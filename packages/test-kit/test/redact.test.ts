@@ -270,6 +270,11 @@ test('只保留已知的 ID 前缀，未知的前缀（可能是随机 token 的
   expect(r.text('ghp_abcdefghijklmnopqrstuvwxyz0123456789')).toMatch(/^REDACTED_\d+$/);
 });
 
+test('displayName 不是账号字段：模型列表里的显示名保持不变', () => {
+  const out = redactRecording(rec('out', { models: [{ value: 'default', displayName: 'Opus 5.5' }] }));
+  expect(out).toContain('Opus 5.5');
+});
+
 describe('findSecrets', () => {
   test('找出邮箱、非占位 UUID 和形似 token 的字符串', () => {
     expect(findSecrets(`a ${EMAIL} b ${SESSION} c ${TOKEN}`)).toEqual(

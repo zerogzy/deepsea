@@ -30,14 +30,16 @@ const TOKEN_PREFIX = /^(?:msg_|toolu_|srvtoolu_|req_|file_|sk-)/;
 /** 驼峰标识符：小写单词开头，后面是首字母大写的单词（至少 3 个字母）或 1–2 位数字（可带一个小写后缀，如 1h），且至少有一个大写字母。 */
 const CAMEL_IDENTIFIER = /^(?=.*[A-Z])[a-z]{2,}(?:[A-Z][a-z]{2,}|[0-9]{1,2}[a-z]?)+$/;
 
-/** 账号信息字段：值整个换掉，不管格式。键名比较时忽略大小写和下划线。 */
+/**
+ * 账号信息字段：值整个换掉，不管格式。键名比较时忽略大小写和下划线。
+ * 不含 displayName：初始化响应的模型列表也用这个键，那是模型名；账号对象里没有这个字段。
+ */
 const ACCOUNT_KEYS = new Set([
   'email',
   'emailaddress',
   'organization',
   'organizationname',
   'orgname',
-  'displayname',
   'accountname',
   'fullname',
 ]);
