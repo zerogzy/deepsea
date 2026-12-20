@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   decodeAtAgent,
   decodeAtClient,
+  decodeFromAgent,
   decodeFromClient,
   encodeFrame,
   errorFrame,
@@ -160,5 +161,29 @@ describe('parseStreamGapData', () => {
 
   it.each([undefined, null, {}, { oldestSeq: 0 }, { oldestSeq: -1 }, { oldestSeq: 1.5 }, { oldestSeq: '5' }])('%j 不合法', (data) => {
     expect(parseStreamGapData(data)).toEqual({ ok: false });
+  });
+});
+
+describe('参数校验的补充用例', () => {
+  it.each([
+    ['session.subscribe', { sid: 's', afterSeq: '3' }],
+    ['exec', { command: 'ls', timeoutMs: -5 }],
+    ['session.open', { cwd: '' }],
+    ['session.open', { model: '' }],
+    ['exec', { command: '' }],
+  ] as const)('%s %j 回 BAD_REQUEST', (method, params) => {
+    const r = parseParams(method, params);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('BAD_REQUEST');
+  });
+});
+
+describe('管理端解码中转端发来的错误响应', () => {
+  it('STREAM_GAP 的 data 原样保留', () => {
+    const data = JSON.stringify({ ch: 'rpc', id: 'm1', error: { code: 'STREAM_GAP', message: 'gap', data: { oldestSeq: 7 } } });
+    expect(decodeFromAgent({ data, binary: false })).toEqual({
+      kind: 'ok',
+      frame: { ch: 'rpc', id: 'm1', error: { code: 'STREAM_GAP', message: 'gap', data: { oldestSeq: 7 } } },
+    });
   });
 });
