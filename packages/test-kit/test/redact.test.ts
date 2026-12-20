@@ -352,6 +352,24 @@ describe('秘密键名按后缀匹配，文本里的赋值形式也替换（第 
   });
 });
 
+describe('findSecrets 的键名兜底更宽，并解析字段里嵌套的 JSON（第 2 组第 2 轮审查）', () => {
+  test('秘密键名下没换掉的值被报出，键名包含 token、auth、secret 等就算', () => {
+    expect(findSecrets(JSON.stringify({ myAuthHeaderValue: 'plainvalue123' }))).toEqual(['plainvalue123']);
+  });
+
+  test('工具结果里嵌套的 JSON（如 cat 出来的凭据文件）也解析', () => {
+    const content = JSON.stringify({ claudeAiOauth: { accessToken: 'plainletterstoken' } });
+    const raw = rec('out', { type: 'user', message: { content: [{ type: 'tool_result', content }] } });
+    expect(findSecrets(raw)).toContain('plainletterstoken');
+  });
+
+  test('脱敏后的嵌套 JSON 不再被报', () => {
+    const content = JSON.stringify({ claudeAiOauth: { accessToken: 'plainletterstoken' } });
+    const out = redactRecording(rec('out', { type: 'user', message: { content: [{ type: 'tool_result', content }] } }));
+    expect(findSecrets(out)).toEqual([]);
+  });
+});
+
 describe('findSecrets', () => {
   test('找出邮箱、非占位 UUID 和形似 token 的字符串', () => {
     expect(findSecrets(`a ${EMAIL} b ${SESSION} c ${TOKEN}`)).toEqual(

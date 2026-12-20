@@ -216,8 +216,8 @@ export function redactRecording(jsonl: string): string {
 const KNOWN_SECRET_PREFIX = /(?:sk-ant-|oat01-|eyJ[A-Za-z0-9_-]{8,})[A-Za-z0-9._-]*/g;
 /** 紧挨着占位符、用 + / = 连着的残片：说明一个 base64 只被替换了一部分。 */
 const PLACEHOLDER_FRAGMENT = /[A-Za-z0-9+/]{4,}[+/]REDACTED_\d+|REDACTED_\d+[+/=][A-Za-z0-9+/=]{4,}/g;
-/** Bearer 后面不是占位符的内容。 */
-const BEARER_LEFTOVER = /\bBearer\s+(?!REDACTED\b)[^\s"'\\]+/g;
+/** Bearer、Basic 后面不是占位符的内容。 */
+const BEARER_LEFTOVER = /\b(?:Bearer|Basic)\s+(?!REDACTED\b)[^\s"'\\]+/g;
 /** 标准 base64：至少 20 个字符，含 + 或 /。 */
 const BASE64_RUN = /[A-Za-z0-9+/]{20,}={0,2}/g;
 
@@ -233,22 +233,36 @@ function isBase64Secret(s: string): boolean {
     .every((seg) => /^(?:[A-Za-z][a-z]*|[A-Z]+|[0-9]+)?$/.test(seg));
 }
 
-/** 解析 JSON（包括记录里 line 字段的内容），找出秘密键名下不是 redacted 的字符串值。 */
+/**
+ * 扫描用的秘密键名：比脱敏的后缀列表宽，键名里包含这些词就算（myAuthHeaderValue、tokenRef 都算）。
+ * 和脱敏的规则分开写，脱敏的键名列表漏了的，扫描仍能报出来。
+ */
+const SCAN_SECRET_KEY = /token|secret|passw|api_?key|credential|cookie|auth|ticket|private_?key|access_?key|session_?key/i;
+
+/** 秘密键名下可以不报的值：已是占位符、太短、纯数字、时间戳。 */
+function isHarmlessSecretValue(v: string): boolean {
+  return v === 'redacted' || v.length < 8 || /^[0-9.]+$/.test(v) || /^\d{4}-\d{2}-\d{2}T[\d:.]+Z?$/.test(v);
+}
+
+/**
+ * 解析 JSON，找出秘密键名下没有换掉的字符串值。以 { 或 [ 开头的字符串值（记录的 line、
+ * 工具结果里 cat 出来的文件等）也尝试当 JSON 解析，逐层往下找。
+ */
 function secretFieldValues(text: string): string[] {
   const found: string[] = [];
   const walk = (v: unknown, key?: string): void => {
     if (typeof v === 'string') {
-      if (key !== undefined && isSecretKey(key) && v !== 'redacted') found.push(v);
-      if (key === 'line') {
+      if (key !== undefined && SCAN_SECRET_KEY.test(key) && !isHarmlessSecretValue(v)) found.push(v);
+      if (/^\s*[[{]/.test(v)) {
         try {
           walk(JSON.parse(v));
         } catch {
-          // line 不是 JSON（标准错误等），只按文本扫描。
+          // 不是 JSON，只按文本扫描。
         }
       }
       return;
     }
-    if (Array.isArray(v)) v.forEach((e) => walk(e));
+    if (Array.isArray(v)) v.forEach((e) => walk(e, key));
     else if (v !== null && typeof v === 'object') for (const [k, e] of Object.entries(v)) walk(e, k);
   };
   for (const l of text.split('\n')) {
