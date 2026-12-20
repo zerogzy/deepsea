@@ -84,8 +84,9 @@ export async function pipeTarToSsh(options: PipeOptions): Promise<{ tarCode: num
   // tar 写满管道缓冲就一直阻塞，收不到 EPIPE，test:vm 永远不退出。
   tar.stdout!.destroy();
   const sshDone = exitCode(ssh, 'ssh').then((code) => {
-    // ssh 已经退出，tar 还在写也没有意义了。
-    if (tar.exitCode === null && tar.signalCode === null) tar.kill();
+    // ssh 失败退出时，tar 还在写也没有意义了。ssh 成功时不动 tar：它可能已经关了输出、正在退出，
+    // 这时结束它会把正常的一次运行误报成"打包失败"。
+    if (code !== 0 && tar.exitCode === null && tar.signalCode === null) tar.kill();
     return code;
   });
   const [tarCode, sshCode] = await Promise.all([tarDone, sshDone]);
