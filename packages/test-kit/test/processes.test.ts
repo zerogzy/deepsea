@@ -43,6 +43,12 @@ describe('子进程登记', () => {
     expect(trackedChildren()).not.toContain(child);
   });
 
+  test('不允许经 shell 启动，避免拼接命令的注入', () => {
+    expect(() => spawnTracked('echo', ['hi'], { shell: true })).toThrow();
+    expect(() => spawnTracked('echo', ['hi'], { shell: '/bin/sh' })).toThrow();
+    expect(trackedChildren()).toEqual([]);
+  });
+
   test('启动失败的子进程从登记表移除', async () => {
     const child = spawnTracked('moor-test-no-such-command', [], { stdio: 'ignore' });
     await new Promise((resolve) => child.once('error', resolve));

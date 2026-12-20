@@ -36,7 +36,14 @@ export function trackChild<T extends ChildProcess>(child: T, options: TrackOptio
   return child;
 }
 
+/**
+ * 启动并登记一个子进程。不经 shell：命令和参数原样传给系统，不存在拼接注入的可能，
+ * 传入 shell 选项直接报错。确实要跑 shell 命令时，显式启动 bash 并把命令作为单个参数传入。
+ */
 export function spawnTracked(command: string, args: readonly string[] = [], options: SpawnOptions = {}): ChildProcess {
+  if (options.shell !== undefined && options.shell !== false) {
+    throw new Error('spawnTracked 不允许 shell 选项');
+  }
   const processGroup = process.platform !== 'win32';
   const child = spawn(command, args, processGroup ? { ...options, detached: true } : options);
   return trackChild(child, { processGroup });
