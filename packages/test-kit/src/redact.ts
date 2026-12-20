@@ -11,7 +11,9 @@
 //     某一段至少 16 个字符、大小写混合（纯字母的随机串）也算；整串至少 20 个字符、字符种类混杂、
 //     又不是全由单词拼成的也算（随机 base64url 会被 - 和 _ 切成短段）
 //                                 → 保留 `msg_`、`toolu_`、`sk-` 这类前缀，其余换成 REDACTED_<n>
-//   - 账号字段（email、organization、displayName 等键）的字符串值 → redacted
+//   - 账号字段（email、organization 等键）和秘密字段（token、apiKey、password、authorization、cookie 等键）
+//     的字符串值 → redacted，不看格式
+//   - `Bearer ` 后面的内容 → REDACTED
 //   - 键名按同样的规则替换（有的对象以 tool_use ID 作键）
 //   - 账号配置（用户决定不进仓库）：commands、skills、plugins、mcp_servers、agents、slash_commands
 //     这几个键的数组清空；utilization 的数值换成 0；credential_expires_at 换成固定值
@@ -39,7 +41,32 @@ const ACCOUNT_KEYS = new Set([
   'fullname',
 ]);
 
-const normalizeKey = (k: string): string => k.toLowerCase().replace(/_/g, '');
+/** 秘密字段：值整个换掉，不管格式。键名比较时忽略大小写、下划线和横线。 */
+const SECRET_KEYS = new Set([
+  'token',
+  'accesstoken',
+  'refreshtoken',
+  'idtoken',
+  'oauthtoken',
+  'apikey',
+  'xapikey',
+  'password',
+  'passwd',
+  'secret',
+  'clientsecret',
+  'authorization',
+  'cookie',
+  'setcookie',
+  'sessionkey',
+  'credential',
+  'credentials',
+  'privatekey',
+]);
+
+const normalizeKey = (k: string): string => k.toLowerCase().replace(/[_-]/g, '');
+const isWholeValueKey = (k: string): boolean => ACCOUNT_KEYS.has(normalizeKey(k)) || SECRET_KEYS.has(normalizeKey(k));
+
+const BEARER = /\b(Bearer\s+)[^\s"']+/g;
 
 /** 从 claude.ai 同步来的账号配置列表，值是数组时整个清空。按原样比较键名。 */
 const ACCOUNT_LIST_KEYS = new Set(['commands', 'skills', 'plugins', 'mcp_servers', 'agents', 'slash_commands']);
@@ -85,6 +112,7 @@ export class Redactor {
   /** 替换一段文本里的邮箱、UUID 和形似 token 的字符串。 */
   text(s: string): string {
     return s
+      .replace(BEARER, (_m, head: string) => `${head}REDACTED`)
       .replace(EMAIL, (m) => this.mapped(this.emails, m.toLowerCase(), (n) => `redacted-email-${n}`))
       .replace(UUID, (m) =>
         PLACEHOLDER_UUID.test(m)
@@ -106,7 +134,7 @@ export class Redactor {
       if (key === 'credential_expires_at' && typeof v === 'string') return FIXED_CREDENTIAL_EXPIRY;
     }
     if (typeof v === 'string') {
-      return key !== undefined && ACCOUNT_KEYS.has(normalizeKey(key)) ? 'redacted' : this.text(v);
+      return key !== undefined && isWholeValueKey(key) ? 'redacted' : this.text(v);
     }
     if (Array.isArray(v)) return v.map((e) => this.value(e));
     if (v !== null && typeof v === 'object') {
@@ -145,14 +173,58 @@ export function redactRecording(jsonl: string): string {
   return out.length === 0 ? '' : `${out.join('\n')}\n`;
 }
 
+/** 已知的凭据开头：Anthropic 的 key 和 OAuth token、JWT。 */
+const KNOWN_SECRET_PREFIX = /(?:sk-ant-|oat01-|eyJ[A-Za-z0-9_-]{8,})[A-Za-z0-9._-]*/g;
+/** Bearer 后面不是占位符的内容。 */
+const BEARER_LEFTOVER = /\bBearer\s+(?!REDACTED\b)[^\s"'\\]+/g;
+/** 标准 base64：至少 40 个字符，含 + 或 /，大小写字母和数字都有。 */
+const BASE64_RUN = /[A-Za-z0-9+/]{40,}={0,2}/g;
+
+function isBase64Secret(s: string): boolean {
+  return /[+/]/.test(s) && /[A-Z]/.test(s) && /[a-z]/.test(s) && /[0-9]/.test(s);
+}
+
+/** 解析 JSON（包括记录里 line 字段的内容），找出秘密键名下不是 redacted 的字符串值。 */
+function secretFieldValues(text: string): string[] {
+  const found: string[] = [];
+  const walk = (v: unknown, key?: string): void => {
+    if (typeof v === 'string') {
+      if (key !== undefined && SECRET_KEYS.has(normalizeKey(key)) && v !== 'redacted') found.push(v);
+      if (key === 'line') {
+        try {
+          walk(JSON.parse(v));
+        } catch {
+          // line 不是 JSON（标准错误等），只按文本扫描。
+        }
+      }
+      return;
+    }
+    if (Array.isArray(v)) v.forEach((e) => walk(e));
+    else if (v !== null && typeof v === 'object') for (const [k, e] of Object.entries(v)) walk(e, k);
+  };
+  for (const l of text.split('\n')) {
+    try {
+      walk(JSON.parse(l));
+    } catch {
+      // 不是 JSON 的行只按文本扫描。
+    }
+  }
+  return found;
+}
+
 /**
- * 找出文本里残留的邮箱、非占位的 UUID 和形似 token 的字符串。
- * 在原始文本上扫描（不解析 JSON），宁可多报：扫描已提交的录制文件时，报出来的都要人看一眼。
+ * 找出文本里残留的凭据和标识。宁可多报：扫描已提交的录制文件时，报出来的都要人看一眼。
+ * 除了和脱敏共用的邮箱、UUID、形似 token 的规则，另有几条脱敏不用的规则作为兜底，脱敏漏掉的不会因为规则相同而一起漏掉：
+ * 已知的凭据开头、Bearer 后的内容、标准 base64、秘密键名下没有换掉的值。
  */
 export function findSecrets(text: string): string[] {
   const found: string[] = [];
   for (const m of text.matchAll(EMAIL)) found.push(m[0]);
   for (const m of text.matchAll(UUID)) if (!PLACEHOLDER_UUID.test(m[0])) found.push(m[0]);
   for (const m of text.matchAll(TOKEN_RUN)) if (looksLikeToken(m[0])) found.push(m[0]);
-  return found;
+  for (const m of text.matchAll(KNOWN_SECRET_PREFIX)) found.push(m[0]);
+  for (const m of text.matchAll(BEARER_LEFTOVER)) found.push(m[0]);
+  for (const m of text.matchAll(BASE64_RUN)) if (isBase64Secret(m[0])) found.push(m[0]);
+  found.push(...secretFieldValues(text));
+  return [...new Set(found)];
 }

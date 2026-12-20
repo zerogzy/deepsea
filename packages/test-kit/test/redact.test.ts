@@ -81,7 +81,7 @@ describe('redactRecording', () => {
 
   test('不是 JSON 的行（标准错误）按文本替换', () => {
     const records = out.trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
-    expect(records[5]!.line).toMatch(/^debug: auth header Bearer sk-REDACTED_\d+ for redacted-email-1$/);
+    expect(records[5]!.line).toBe('debug: auth header Bearer REDACTED for redacted-email-1');
   });
 
   test('再脱敏一遍结果不变', () => {
@@ -216,6 +216,50 @@ describe('全小写的字母数字 token 不能被当成驼峰标识符放过（
       expect(r.text(t), t).not.toBe(t);
       expect(findSecrets(t).length, t).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('按键名和格式识别的秘密（第 2 组第 1 轮审查）', () => {
+  // 值故意选成按 token 形状认不出来的：短、纯字母、或被 / 切开。
+  const SECRET_FIELDS = {
+    accessToken: 'shortsecret',
+    refresh_token: 'anothersecret',
+    apiKey: 'plainletterskey',
+    password: 'hunter2hunter2',
+    authorization: 'Basic dXNlcjpwYXNz',
+    cookie: 'sid=abc',
+    sessionKey: 'sessionvalue',
+    client_secret: 'clientvalue',
+  };
+
+  test('秘密键名的字符串值整个换掉，不看格式', () => {
+    const out = redactRecording(rec('out', SECRET_FIELDS));
+    const line = JSON.parse((JSON.parse(out) as { line: string }).line) as Record<string, string>;
+    for (const k of Object.keys(SECRET_FIELDS)) expect(line[k], k).toBe('redacted');
+    expect(findSecrets(out)).toEqual([]);
+  });
+
+  test('findSecrets 解析 JSON，报出秘密键名下没有换掉的值（脱敏漏了时的兜底）', () => {
+    const raw = rec('out', { nested: { apiKey: 'plainletterskey' } });
+    expect(findSecrets(raw)).toEqual(['plainletterskey']);
+  });
+
+  test('Bearer 后面的内容整个换掉', () => {
+    const r = new Redactor();
+    expect(r.text('Authorization: Bearer abc.def.ghi')).toBe('Authorization: Bearer REDACTED');
+    expect(findSecrets('Authorization: Bearer abc.def.ghi')).toEqual(['Bearer abc.def.ghi']);
+    expect(findSecrets('Authorization: Bearer REDACTED')).toEqual([]);
+  });
+
+  test('findSecrets 另按已知前缀和标准 base64 报出，不依赖脱敏用的规则', () => {
+    expect(findSecrets('x eyJhbGciOiJIUzI1.eyJzdWIi.sig y')).toContain('eyJhbGciOiJIUzI1');
+    expect(findSecrets('k=sk-ant-x')).toContain('sk-ant-x');
+    const b64 = 'wJalrXUt/nFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY+abcdef12';
+    expect(findSecrets(`secret ${b64} end`)).toContain(b64);
+  });
+
+  test('普通路径和 URL 不被当成 base64', () => {
+    expect(findSecrets('/home/moor/.claude/projects/-tmp-x/memory/ https://docs.example.org/a/b/c')).toEqual([]);
   });
 });
 
