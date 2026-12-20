@@ -74,6 +74,8 @@ export const rpcErrorSchema = z.object({
   data: z.unknown().optional(),
 });
 
+export const streamGapDataSchema = z.object({ oldestSeq: positiveSeqSchema });
+
 export const sessionEventSchema = z.object({
   ch: z.literal('session'),
   sid: idSchema,

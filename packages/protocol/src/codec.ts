@@ -15,7 +15,7 @@ import type {
   RpcResponse,
 } from './frames.ts';
 import { MAX_FRAME_BYTES, MAX_JSON_DEPTH, isMethod } from './methods.ts';
-import type { Method, ParamsOf, ResultOf } from './methods.ts';
+import type { Method, ParamsOf, ResultOf, StreamGapData } from './methods.ts';
 import {
   agentSessionEventSchema,
   agentStatusSchema,
@@ -25,6 +25,7 @@ import {
   resultSchemas,
   rpcErrorSchema,
   sessionEventSchema,
+  streamGapDataSchema,
 } from './schemas.ts';
 
 type Obj = Record<string, unknown>;
@@ -203,6 +204,12 @@ export function parseResult<M extends Method>(
   const schema = resultSchemas[method] as { safeParse(v: unknown): { success: true; data: ResultOf<M> } | { success: false } };
   const r = schema.safeParse(result);
   return r.success ? { ok: true, result: r.data } : { ok: false };
+}
+
+/** 校验 STREAM_GAP 错误的 data（客户端据此从 oldestSeq - 1 接着订阅）。 */
+export function parseStreamGapData(data: unknown): { ok: true; data: StreamGapData } | { ok: false } {
+  const r = streamGapDataSchema.safeParse(data);
+  return r.success ? { ok: true, data: r.data } : { ok: false };
 }
 
 /** 构造成功响应帧。result 不能是 undefined（编码后会丢掉，变成既无 result 也无 error 的帧）。 */

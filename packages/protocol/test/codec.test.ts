@@ -6,6 +6,7 @@ import {
   encodeFrame,
   errorFrame,
   parseParams,
+  parseStreamGapData,
   resultFrame,
   rpcError,
   MAX_JSON_DEPTH,
@@ -149,5 +150,15 @@ describe('命令、路径和模型名不能含 NUL', () => {
 describe('maxBytes 选项', () => {
   it.each([Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 1.5])('取值 %s 时抛 RangeError，不悄悄关掉大小检查', (maxBytes) => {
     expect(() => decodeAtClient({ data: '{}', binary: false }, { maxBytes })).toThrow(RangeError);
+  });
+});
+
+describe('parseStreamGapData', () => {
+  it('oldestSeq 是正整数时通过，多余字段去掉', () => {
+    expect(parseStreamGapData({ oldestSeq: 5, x: 1 })).toEqual({ ok: true, data: { oldestSeq: 5 } });
+  });
+
+  it.each([undefined, null, {}, { oldestSeq: 0 }, { oldestSeq: -1 }, { oldestSeq: 1.5 }, { oldestSeq: '5' }])('%j 不合法', (data) => {
+    expect(parseStreamGapData(data)).toEqual({ ok: false });
   });
 });
