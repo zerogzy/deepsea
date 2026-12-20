@@ -227,6 +227,7 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
   - 中转端在设置了 `MOOR_RECORD_DIR` 时，在 SDK 和真实 claude 之间加一层旁路，把双方的 stdio 逐行记成 JSONL：方向、内容、相对时间。
   - 录制只在开发 VM 里、先经用户同意后进行，claude 用开发 VM 自己的登录，不用宿主机上主代理会话的登录。
 - **脱敏**：`scripts/redact-recording.ts` 把会话 ID、账号信息（邮箱、组织 ID）和任何形似 token 的字符串换成占位符，录制文件必须先过这一步才能提交。另有一个单元测试扫描所有已提交的录制文件，查不到邮箱和 token 形式的字符串。
+  - 账号的配置也不进仓库（用户决定，2026-12-21）：初始化消息里从 claude.ai 同步来的命令、技能、插件、连接器和子代理列表（键 `commands`、`skills`、`plugins`、`mcp_servers`、`agents`、`slash_commands`）清空成空数组；用量百分比（`utilization`）换成 0，登录凭据的过期时间（`credential_expires_at`）换成固定值。回放不依赖这些内容，7.1 用 SDK 实际回放时确认。
 - **回放**：
   - test-kit 提供一个 `spawnClaudeCodeProcess` 实现，返回一个假的子进程对象。SDK 每写入一行，它就按脚本吐出随后的 claude 输出；`request_id` 这类动态字段按实际收到的请求替换。
   - 脚本可以注入故障，比如在第 k 行退出或在某行前延迟，用来测试中断和进程崩溃。注入故障属于"在真实录制基础上修改"，要在脚本文件头注明依据。
