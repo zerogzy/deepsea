@@ -3,6 +3,15 @@
 /** 单帧大小上限（字节，按 UTF-8 计），默认 16 MiB。传输层（ws 的 maxPayload）必须设成同一个值，否则超大消息在解码前已整条缓存进内存。 */
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
+/** 管理端转发时改写帧（换 ID、加 cid）可能增大的上限，1 KiB 足够放 cid 和两个最长 ID 的差。 */
+export const FORWARD_MARGIN_BYTES = 1024;
+
+/**
+ * 中转端和使用端接收管理端转发来的帧时用的上限（解码和 ws 的 maxPayload）。
+ * 管理端接收用 MAX_FRAME_BYTES；使用端和中转端发出的帧不超过 MAX_FRAME_BYTES。
+ */
+export const FORWARDED_FRAME_MAX_BYTES = MAX_FRAME_BYTES + FORWARD_MARGIN_BYTES;
+
 /** JSON 嵌套深度（对象和数组）上限，超过的帧丢弃。原样转发的内容重新编码时，耗时随深度平方增长。 */
 export const MAX_JSON_DEPTH = 64;
 
@@ -92,6 +101,14 @@ export type ResultOf<M extends Method> = MethodSpec[M]['result'];
 /** STREAM_GAP 错误的 data。 */
 export interface StreamGapData {
   oldestSeq: number;
+}
+
+/** claude 的消息超过帧上限或嵌套过深时，中转端发出的占位事件（放在会话事件的 msg 里），序号照常占用。 */
+export interface EventOmittedEvent {
+  type: 'moor_event_omitted';
+  reason: 'too_large' | 'too_deep';
+  /** 原消息按 UTF-8 编码的字节数。 */
+  bytes: number;
 }
 
 /** 中转端追加的会话状态事件（放在会话事件的 msg 里）。中转端自己的事件 type 都以 moor_ 开头。 */

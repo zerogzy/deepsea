@@ -11,6 +11,9 @@ import {
   resultFrame,
   rpcError,
   MAX_JSON_DEPTH,
+  FORWARDED_FRAME_MAX_BYTES,
+  MAX_FRAME_BYTES,
+  MAX_ID_LENGTH,
 } from '../src/index.ts';
 import type { RpcError } from '../src/index.ts';
 
@@ -185,5 +188,24 @@ describe('管理端解码中转端发来的错误响应', () => {
       kind: 'ok',
       frame: { ch: 'rpc', id: 'm1', error: { code: 'STREAM_GAP', message: 'gap', data: { oldestSeq: 7 } } },
     });
+  });
+});
+
+describe('转发帧的上限', () => {
+  it('比 MAX_FRAME_BYTES 多出的余量放得下 cid 和最长的 ID', () => {
+    const longest = 'a'.repeat(MAX_ID_LENGTH);
+    const growth = `,"cid":"${longest}"`.length + MAX_ID_LENGTH;
+    expect(FORWARDED_FRAME_MAX_BYTES - MAX_FRAME_BYTES).toBeGreaterThanOrEqual(growth);
+  });
+
+  it('接近 MAX_FRAME_BYTES 的请求改写后仍在转发上限内', () => {
+    const shell = (id: string, cid?: string) =>
+      JSON.stringify(cid === undefined ? { ch: 'rpc', id, method: 'exec', params: { command: '' } } : { ch: 'rpc', id, cid, method: 'exec', params: { command: '' } });
+    const pad = MAX_FRAME_BYTES - shell('r').length;
+    const original = shell('r').replace('"command":""', `"command":"${'x'.repeat(pad)}"`);
+    expect(decodeFromClient({ data: original, binary: false }).kind).toBe('ok');
+    const longest = 'a'.repeat(MAX_ID_LENGTH);
+    const forwarded = shell(longest, longest).replace('"command":""', `"command":"${'x'.repeat(pad)}"`);
+    expect(decodeAtAgent({ data: forwarded, binary: false }, { maxBytes: FORWARDED_FRAME_MAX_BYTES }).kind).toBe('ok');
   });
 });
