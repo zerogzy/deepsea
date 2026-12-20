@@ -263,6 +263,13 @@ describe('按键名和格式识别的秘密（第 2 组第 1 轮审查）', () =
   });
 });
 
+test('只保留已知的 ID 前缀，未知的前缀（可能是随机 token 的开头）一起换掉', () => {
+  const r = new Redactor();
+  expect(r.text('srvtoolu_01AbCdEfGhIjKlMnOpQrSt')).toMatch(/^srvtoolu_REDACTED_\d+$/);
+  expect(r.text('AbCdEfGh-0123456789AbCdEfGhIjKl')).toMatch(/^REDACTED_\d+$/);
+  expect(r.text('ghp_abcdefghijklmnopqrstuvwxyz0123456789')).toMatch(/^REDACTED_\d+$/);
+});
+
 describe('findSecrets', () => {
   test('找出邮箱、非占位 UUID 和形似 token 的字符串', () => {
     expect(findSecrets(`a ${EMAIL} b ${SESSION} c ${TOKEN}`)).toEqual(

@@ -10,7 +10,7 @@
 //     数字段最多 2 位（`cacheCreationEphemeral1hInputTokens`）；全小写的十六进制、base36 不会被当成驼峰；
 //     某一段至少 16 个字符、大小写混合（纯字母的随机串）也算；整串至少 20 个字符、字符种类混杂、
 //     又不是全由单词拼成的也算（随机 base64url 会被 - 和 _ 切成短段）
-//                                 → 保留 `msg_`、`toolu_`、`sk-` 这类前缀，其余换成 REDACTED_<n>
+//                                 → 只保留 msg_、toolu_、srvtoolu_、req_、file_、sk- 这几个已知前缀，其余换成 REDACTED_<n>
 //   - 账号字段（email、organization 等键）和秘密字段（token、apiKey、password、authorization、cookie 等键）
 //     的字符串值 → redacted，不看格式
 //   - `Bearer ` 后面的内容 → REDACTED
@@ -25,7 +25,8 @@ const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}
 const UUID = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g;
 const TOKEN_RUN = /[A-Za-z0-9_-]{16,}/g;
 const PLACEHOLDER_UUID = /^00000000-0000-4000-8000-\d{12}$/;
-const TOKEN_PREFIX = /^[A-Za-z]{2,10}[_-]/;
+/** 替换 token 时保留的前缀：只认 Anthropic 的 ID 和 key 前缀，别的前缀可能是随机 token 的开头。 */
+const TOKEN_PREFIX = /^(?:msg_|toolu_|srvtoolu_|req_|file_|sk-)/;
 /** 驼峰标识符：小写单词开头，后面是首字母大写的单词（至少 3 个字母）或 1–2 位数字（可带一个小写后缀，如 1h），且至少有一个大写字母。 */
 const CAMEL_IDENTIFIER = /^(?=.*[A-Z])[a-z]{2,}(?:[A-Z][a-z]{2,}|[0-9]{1,2}[a-z]?)+$/;
 
