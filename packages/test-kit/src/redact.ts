@@ -273,7 +273,8 @@ export class Redactor {
       if (key === 'credential_expires_at' && typeof v === 'string') return FIXED_CREDENTIAL_EXPIRY;
     }
     if (typeof v === 'string') {
-      return key !== undefined && isWholeValueKey(key) ? 'redacted' : this.text(v);
+      if (key !== undefined && isWholeValueKey(key)) return 'redacted';
+      return this.nestedJson(v) ?? this.text(v);
     }
     // 数组元素沿用父键：{"password": ["…"]} 的元素同样整个换掉。
     if (Array.isArray(v)) return v.map((e) => this.value(e, key));
@@ -283,6 +284,23 @@ export class Redactor {
       return out;
     }
     return v;
+  }
+
+  /**
+   * 字段值本身是 JSON（工具结果里 cat 出来的配置文件等）时，按 JSON 值递归处理，账号和秘密键名才认得出。
+   * 有要换的才重新编码（原文有换行时按 2 格缩进），返回 undefined 表示不是 JSON 或没有要换的，按文本处理。
+   */
+  private nestedJson(s: string): string | undefined {
+    if (!/^\s*[[{]/.test(s)) return undefined;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(s);
+    } catch {
+      return undefined;
+    }
+    const redacted = this.value(parsed);
+    if (JSON.stringify(redacted) === JSON.stringify(parsed)) return undefined;
+    return JSON.stringify(redacted, null, s.includes('\n') ? 2 : undefined);
   }
 
   /** 处理一行 stdio 内容：是 JSON 就按 JSON 处理，否则按文本。 */
@@ -428,20 +446,34 @@ function isBase64Secret(s: string): boolean {
  */
 const SCAN_SECRET_KEY = /token|secret|passw|api_?key|credential|cookie|auth|ticket|private_?key|access_?key|session_?key/i;
 
+/**
+ * 扫描用的账号键名：邮箱、组织名、全名、账号名。不含 displayName：模型列表也用这个键，录制账号的显示名由第一层负责。
+ */
+const SCAN_ACCOUNT_KEY = /email|organization|org_?name|full_?name|account_?name/i;
+
 /** 秘密键名下可以不报的值：已是占位符、太短、纯数字、时间戳。 */
 function isHarmlessSecretValue(v: string): boolean {
-  return v === 'redacted' || v.length < 8 || /^[0-9.]+$/.test(v) || /^\d{4}-\d{2}-\d{2}T[\d:.]+Z?$/.test(v);
+  return (
+    v === 'redacted' ||
+    /^redacted-email-\d+$/.test(v) ||
+    PLACEHOLDER_UUID.test(v) ||
+    v.length < 8 ||
+    /^[0-9.]+$/.test(v) ||
+    /^\d{4}-\d{2}-\d{2}T[\d:.]+Z?$/.test(v)
+  );
 }
 
 /**
- * 解析 JSON，找出秘密键名下没有换掉的字符串值。以 { 或 [ 开头的字符串值（记录的 line、
+ * 解析 JSON，找出秘密键名和账号键名下没有换掉的字符串值。以 { 或 [ 开头的字符串值（记录的 line、
  * 工具结果里 cat 出来的文件等）也尝试当 JSON 解析，逐层往下找。
  */
 function secretFieldValues(text: string): string[] {
   const found: string[] = [];
   const walk = (v: unknown, key?: string): void => {
     if (typeof v === 'string') {
-      if (key !== undefined && SCAN_SECRET_KEY.test(key) && !isHarmlessSecretValue(v)) found.push(v);
+      if (key !== undefined && (SCAN_SECRET_KEY.test(key) || SCAN_ACCOUNT_KEY.test(key)) && !isHarmlessSecretValue(v)) {
+        found.push(v);
+      }
       if (/^\s*[[{]/.test(v)) {
         try {
           walk(JSON.parse(v));

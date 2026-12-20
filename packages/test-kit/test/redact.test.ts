@@ -555,3 +555,34 @@ describe('流式分片拼起来再处理（决策 15，第 2 组第 3 轮安全-
     expect(findSecrets(out)).toEqual([]);
   });
 });
+
+describe('字段值里嵌套的 JSON 按键名处理（第 2 组第 3 轮安全-2）', () => {
+  // 工具结果里 cat 出来的账号文件。值都是编的。
+  const nested = JSON.stringify({
+    oauthAccount: { emailAddress: EMAIL, organizationName: 'Fakeorg Robotics Ltd', accountName: 'fake account name' },
+    apiKey: 'shortkey12',
+  }, null, 2);
+  const raw = rec('out', { type: 'user', message: { content: [{ type: 'tool_result', content: nested }] } });
+
+  test('扫描报出嵌套 JSON 里账号键名下没有换掉的值', () => {
+    expect(findSecrets(raw)).toEqual(expect.arrayContaining(['Fakeorg Robotics Ltd', 'fake account name']));
+  });
+
+  test('脱敏后账号和秘密键名下的值都换成 redacted，仍是合法的、按 2 格缩进的 JSON', () => {
+    const out = redactRecording(raw);
+    const line = JSON.parse(JSON.parse(out.trim()).line as string) as { message: { content: { content: string }[] } };
+    const content = line.message.content[0]!.content;
+    expect(content).toContain('\n  "oauthAccount"');
+    const parsed = JSON.parse(content) as { oauthAccount: Record<string, string>; apiKey: string };
+    expect(parsed.oauthAccount).toEqual({ emailAddress: 'redacted', organizationName: 'redacted', accountName: 'redacted' });
+    expect(parsed.apiKey).toBe('redacted');
+    expect(findSecrets(out)).toEqual([]);
+    expect(redactRecording(out)).toBe(out);
+  });
+
+  test('没有要换的嵌套 JSON 原样保留，不重新编码', () => {
+    const plain = '{ "a": 1,   "b": [true] }';
+    const out = redactRecording(rec('out', { text: plain }));
+    expect((JSON.parse(JSON.parse(out.trim()).line as string) as { text: string }).text).toBe(plain);
+  });
+});
