@@ -10,6 +10,7 @@ import {
   parseStreamGapData,
   resultFrame,
   rpcError,
+  valueDepthExceeds,
   MAX_JSON_DEPTH,
   FORWARDED_FRAME_MAX_BYTES,
   MAX_FRAME_BYTES,
@@ -207,5 +208,48 @@ describe('转发帧的上限', () => {
     const longest = 'a'.repeat(MAX_ID_LENGTH);
     const forwarded = shell(longest, longest).replace('"command":""', `"command":"${'x'.repeat(pad)}"`);
     expect(decodeAtAgent({ data: forwarded, binary: false }, { maxBytes: FORWARDED_FRAME_MAX_BYTES }).kind).toBe('ok');
+  });
+});
+
+describe('valueDepthExceeds', () => {
+  const nestedValue = (depth: number): unknown => {
+    // 最外层是对象（会话事件的 msg 必须是对象），往里对象和数组交替
+    let v: unknown = depth % 2 === 0 ? [] : {};
+    for (let i = depth - 1; i >= 1; i--) v = i % 2 === 0 ? [v] : { k: v };
+    return v;
+  };
+
+  it('值本身是对象或数组时算第 1 层，刚好等于上限不超过', () => {
+    expect(valueDepthExceeds(nestedValue(5), 5)).toBe(false);
+    expect(valueDepthExceeds(nestedValue(6), 5)).toBe(true);
+  });
+
+  it('标量和 null 不算层', () => {
+    expect(valueDepthExceeds('x', 0)).toBe(false);
+    expect(valueDepthExceeds(null, 0)).toBe(false);
+    expect(valueDepthExceeds({ a: 1, b: 'x', c: null }, 1)).toBe(false);
+  });
+
+  it('和解码端的数法一致：msg 不超过 MAX_JSON_DEPTH - 1 层的事件帧能通过解码', () => {
+    const ok = nestedValue(MAX_JSON_DEPTH - 1);
+    const tooDeep = nestedValue(MAX_JSON_DEPTH);
+    expect(valueDepthExceeds(ok, MAX_JSON_DEPTH - 1)).toBe(false);
+    expect(valueDepthExceeds(tooDeep, MAX_JSON_DEPTH - 1)).toBe(true);
+    const frame = (msg: unknown) => ({ data: JSON.stringify({ ch: 'session', sid: 's', seq: 1, msg }), binary: false });
+    expect(decodeAtClient(frame(ok)).kind).toBe('ok');
+    expect(decodeAtClient(frame(tooDeep)).kind).toBe('drop');
+  });
+
+  it('百万层的对象不栈溢出，很快返回', () => {
+    const deep = nestedValue(1_000_000);
+    const start = performance.now();
+    expect(valueDepthExceeds(deep, MAX_JSON_DEPTH - 1)).toBe(true);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+
+  it('循环引用不会死循环', () => {
+    const a: Record<string, unknown> = {};
+    a.self = a;
+    expect(valueDepthExceeds(a, 10)).toBe(true);
   });
 });
