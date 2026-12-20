@@ -227,6 +227,27 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
   - 中转端在设置了 `MOOR_RECORD_DIR` 时，在 SDK 和真实 claude 之间加一层旁路，把双方的 stdio 逐行记成 JSONL：方向、内容、相对时间。
   - 录制只在开发 VM 里、先经用户同意后进行，claude 用开发 VM 自己的登录，不用宿主机上主代理会话的登录。
 - **脱敏**：`scripts/redact-recording.ts` 把会话 ID、账号信息（邮箱、组织 ID）和任何形似 token 的字符串换成占位符，录制文件必须先过这一步才能提交。另有一个单元测试扫描所有已提交的录制文件，查不到邮箱和 token 形式的字符串。
+  - 两层（用户决定，2026-12-21）：
+    - 第一层：按账号的真实值精确替换。录制都来自固定的提示词，能出现在录制里的真实秘密就是录制用的那个账号自己的，这一层保证它们不进仓库。
+    - 第二层：按格式猜的规则（邮箱、UUID、形似 token、秘密键名、文本里的赋值形式等），尽量多抓，不保证完整。以后审查再提第二层的格式漏洞，只有录制里实际可能出现时才采纳。
+  - 各端手里有什么、做什么：
+    - 录制端（开发 VM，录制旁路）：原样写进权限 700 的原始录制目录，不做处理。
+    - 脱敏端（开发 VM，`redact-recording`）：
+      - 输入是原始录制，加上命令行显式给出的两个账号文件：`.claude.json` 和 `.credentials.json`。缺任何一个、或读不出 OAuth token 和邮箱就报错退出，防止给错文件、悄悄少了第一层。
+      - 读出的真实值只留在内存里，不打印、不写文件，错误信息里也不带。真实值包括：
+        - `.credentials.json` 里键名含 token、secret、client、uuid 的字符串；
+        - `.claude.json` 的 `oauthAccount` 里的 accountUuid、emailAddress、organizationUuid、organizationName、displayName、fullName；
+        - 顶层的 userID 和 machineID。
+      - 比较时不分大小写。8 个字符以上的值按子串找；更短的值（如很短的显示名）只按整词找，免得误伤普通文字。邮箱另找 URL 编码的写法；显示名和全名另按其中每个 3 个字符以上的词找。
+      - 替换后的占位符和第二层一致：UUID 换成占位 UUID，邮箱换成 redacted-email-n，其余换成 REDACTED_n。
+    - 流式分片：claude 的流式输出把一段文字拆成很多 `content_block_delta`，每片十几个字符，单看哪一片都认不出秘密。
+      - 脱敏端：按内容块（`parent_tool_use_id` 加 `index`，遇到同一块的 `content_block_start` 重新开始）把 `text_delta.text`、`thinking_delta.thinking`、`input_json_delta.partial_json` 按顺序拼起来，用两层规则一起处理。
+      - 拼起来的内容没有要换的，分片原样逐片处理。有要换的，把替换后的全文放进这一块的第一片，其余分片的这个字段换成空串。回放时仍是合法的流，只是分片边界变了。
+    - 字段值里嵌套的 JSON（例如工具结果里 cat 出来的配置文件）：以 `{`、`[` 开头、能解析的，按 JSON 值递归处理后再编码回去。原文有换行时按 2 格缩进编码。
+    - 扫描：
+      - 脱敏端写出之前，用真实值和第二层规则扫描输出，包括拼起来的分片。还有残留就不写输出，只报条数和行号，不报内容。
+      - 宿主机上的单元测试拿不到真实值，只跑第二层规则，同样会把分片拼起来扫。
+      - 第二层的扫描规则有一部分独立于脱敏规则（已知前缀、更宽的键名、文本赋值），脱敏的规则漏了，扫描不会因为规则相同而一起漏。
   - 账号的配置也不进仓库（用户决定，2026-12-21）：初始化消息里从 claude.ai 同步来的命令、技能、插件、连接器和子代理列表（键 `commands`、`skills`、`plugins`、`mcp_servers`、`agents`、`slash_commands`）清空成空数组，`tools` 里来自账号连接器的 `mcp__` 开头的工具去掉；用量百分比（`utilization`）换成 0，登录凭据的过期时间（`credential_expires_at`）换成固定值。回放不依赖这些内容，7.1 用 SDK 实际回放时确认。
 - **回放**：
   - test-kit 提供一个 `spawnClaudeCodeProcess` 实现，返回一个假的子进程对象。SDK 每写入一行，它就按脚本吐出随后的 claude 输出；`request_id` 这类动态字段按实际收到的请求替换。
