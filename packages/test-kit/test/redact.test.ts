@@ -750,3 +750,48 @@ describe('能解析的 JSON 只按 JSON 处理，不再过文本规则（第 2 �
     }
   });
 });
+
+describe('流式分片的分组（第 2 组第 4 轮功能-3）', () => {
+  const ev = (event: unknown, parent: string | null = null) =>
+    rec('out', { type: 'stream_event', event, session_id: SESSION, parent_tool_use_id: parent });
+  const delta = (index: number, piece: string, parent: string | null = null, type = 'text_delta', field = 'text') =>
+    ev({ type: 'content_block_delta', index, delta: { type, [field]: piece } }, parent);
+  const pieces = (out: string, field = 'text') =>
+    out
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(JSON.parse(l).line as string) as { event: { type: string; delta?: Record<string, string> } })
+      .filter((l) => l.event.type === 'content_block_delta')
+      .map((l) => l.event.delta![field]!);
+  const halves = [TOKEN.slice(0, 15), TOKEN.slice(15)];
+
+  test('两个子代理同一 index 的分片交错时按 parent_tool_use_id 分开拼', () => {
+    // 同一个子代理的两片拼起来是 token；另一个子代理的分片插在中间，不能混进来。
+    const raw = [
+      delta(0, halves[0]!, 'toolu_parentA'),
+      delta(0, '普通文字', 'toolu_parentB'),
+      delta(0, halves[1]!, 'toolu_parentA'),
+      delta(0, '也是普通文字', 'toolu_parentB'),
+    ].join('\n');
+    const out = redactRecording(raw);
+    const [a1, b1, a2, b2] = pieces(out);
+    expect(`${a1}${a2}`).not.toContain('AbCdEf0123456789');
+    expect(a2).toBe('');
+    expect([b1, b2]).toEqual(['普通文字', '也是普通文字']);
+    expect(findSecrets(raw).length).toBeGreaterThan(0);
+  });
+
+  test('thinking_delta 的分片也拼起来处理', () => {
+    const raw = halves.map((h) => delta(0, h, null, 'thinking_delta', 'thinking')).join('\n');
+    expect(findSecrets(raw).length).toBeGreaterThan(0);
+    const out = redactRecording(raw);
+    expect(pieces(out, 'thinking').join('')).not.toContain('AbCdEf0123456789');
+    expect(findSecrets(out)).toEqual([]);
+  });
+
+  test('message_start 之后同一 index 另起一组，不和上一条消息的分片拼在一起', () => {
+    // 上一条消息末尾和下一条消息开头各自普通；错拼在一起会凑出一个形似 token 的串。
+    const raw = [delta(0, 'abcdefgh'), ev({ type: 'message_start', message: {} }), delta(0, '12345678')].join('\n');
+    expect(pieces(redactRecording(raw))).toEqual(['abcdefgh', '12345678']);
+  });
+});
