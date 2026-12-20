@@ -151,6 +151,7 @@ P0 的第一个功能是搭脚手架和测试框架。这时还没有测试框�
 ### 参考代码
 
 - 参考代码在项目内的 `reference/`（不提交，只读）：`reference/orca`（cb8c17e9）、`reference/claude-remote`（9a6ab65），都是 MIT 许可，必须保留版权声明。
+- 需要新的参考项目，clone 到 `reference/` 下，并在本节和 `docs/architecture.md` 记下 commit 和许可证。
 - 从参考代码摘用单个文件或片段时，在文件头写明来源，例如：
 
   ```ts
