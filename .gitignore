@@ -1,1 +1,11 @@
+# 参考代码，只读，不提交
 reference/
+
+# 依赖（含各包里的工作区链接）
+node_modules/
+
+# 本地开发配置：token、证书私钥、manager.json
+.dev/
+
+# 录制的原始 claude stdio，未脱敏，脱敏后才能进 test-kit 的录制目录
+.recordings-raw/
