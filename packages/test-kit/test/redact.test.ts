@@ -586,3 +586,48 @@ describe('字段值里嵌套的 JSON 按键名处理（第 2 组第 3 轮安全-
     expect((JSON.parse(JSON.parse(out.trim()).line as string) as { text: string }).text).toBe(plain);
   });
 });
+
+describe('扫描的键名和文本赋值规则独立于脱敏、范围更宽（第 2 组第 3 轮功能-3、安全-3）', () => {
+  // 这些写法脱敏的后缀规则不认（不是以秘密词结尾，或是 pwd、pass、复数），扫描要能报出。值都是编的。
+  test.each([
+    'DB_PASS=hunter2hunter2',
+    'export GITHUB_PAT_TOKEN_VALUE=ghpabcdefghijklmnop',
+    'pwd=correcthorsebatterystaple',
+    'secrets=correcthorsebatterystaple',
+    'api_tokens=correcthorsebatterystaple',
+    'MYSQL_PWD=s3cretpw2xyz',
+  ])('文本 %s 被报出', (line) => {
+    expect(findSecrets(line).length).toBeGreaterThan(0);
+  });
+
+  test('录制文件里转义过的 JSON 文本也认得出', () => {
+    expect(findSecrets(rec('out', '{"x":"cat .env:\\nDB_PASS=hunter2hunter2"}')).length).toBeGreaterThan(0);
+  });
+
+  test.each([
+    ['api-key-value'],
+    ['private-key-pem'],
+    ['access-key-id'],
+    ['session-key-value'],
+    ['MYSQL_PWD'],
+    ['passcode'],
+    ['pass'],
+  ])('键名 %s 下没换掉的值被报出', (key) => {
+    expect(findSecrets(JSON.stringify({ [key]: 'Ab12cd34ef' }))).toContain('Ab12cd34ef');
+  });
+
+  test.each([
+    'max_tokens=4096',
+    'input_tokens: 12',
+    'auth: redacted',
+    'token=REDACTED_3',
+    'useAuth: true',
+    'passes: none',
+  ])('无害的值 %s 不报', (line) => {
+    expect(findSecrets(line)).toEqual([]);
+  });
+
+  test('bypass、compass 这类词里的 pass 不算秘密键名', () => {
+    expect(findSecrets(JSON.stringify({ bypassPermissions: 'somethinglong', compassHeading: 'northnorthwest' }))).toEqual([]);
+  });
+});

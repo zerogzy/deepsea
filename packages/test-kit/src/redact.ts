@@ -444,7 +444,25 @@ function isBase64Secret(s: string): boolean {
  * 扫描用的秘密键名：比脱敏的后缀列表宽，键名里包含这些词就算（myAuthHeaderValue、tokenRef 都算）。
  * 和脱敏的规则分开写，脱敏的键名列表漏了的，扫描仍能报出来。
  */
-const SCAN_SECRET_KEY = /token|secret|passw|api_?key|credential|cookie|auth|ticket|private_?key|access_?key|session_?key/i;
+const SCAN_SECRET_KEY =
+  /token|secret|passw|passcode|pwd|(?:^|[_-])pass(?:[_-]|$)|api[_-]?key|credential|cookie|auth|ticket|private[_-]?key|access[_-]?key|session[_-]?key/i;
+
+/**
+ * 扫描用的文本赋值：NAME=value、Name: value、"name": "value"（含录制文件里转义过的引号），名字里含秘密词就算。
+ * 和脱敏的 SECRET_ASSIGNMENT 分开写、范围更宽（名字包含即可、含 pwd、单独的 pass 和复数），脱敏漏了的写法这里仍能报出。
+ */
+const SCAN_TEXT_ASSIGNMENT =
+  /([A-Za-z0-9_.-]*(?:passw|passcode|pwd|(?<![A-Za-z])pass(?![A-Za-z])|token|secret|auth|api[_-]?key|private[_-]?key|access[_-]?key|session[_-]?key|cookie|credential|ticket)[A-Za-z0-9_.-]*)\\?["']?[ \t]*[:=][ \t]*\\?["']?([^\s"'\\,;&]+)/gi;
+
+/** 文本赋值的值里可以不报的：占位符、布尔值和空值、JSON 的开头。 */
+function isHarmlessAssignedValue(v: string): boolean {
+  return (
+    isHarmlessSecretValue(v) ||
+    /^(?:redacted|REDACTED)/.test(v) ||
+    /^(?:true|false|null|none|undefined)$/i.test(v) ||
+    /^[[{]/.test(v)
+  );
+}
 
 /**
  * 扫描用的账号键名：邮箱、组织名、全名、账号名。不含 displayName：模型列表也用这个键，录制账号的显示名由第一层负责。
@@ -499,7 +517,7 @@ function secretFieldValues(text: string): string[] {
 /**
  * 扫描一段文本（findSecrets 用）。给了 accountValues 时先查这些真实值。宁可多报：扫描已提交的录制文件时，报出来的都要人看一眼。
  * 除了和脱敏共用的邮箱、UUID、形似 token 的规则，另有几条脱敏不用的规则作为兜底，脱敏漏掉的不会因为规则相同而一起漏掉：
- * 已知的凭据开头、Bearer 后的内容、标准 base64、秘密键名下没有换掉的值。
+ * 已知的凭据开头、Bearer 后的内容、标准 base64、秘密和账号键名下没有换掉的值、文本里的秘密赋值。
  */
 function scanText(text: string, accountValues: readonly string[]): string[] {
   const found: string[] = [];
@@ -517,6 +535,7 @@ function scanText(text: string, accountValues: readonly string[]): string[] {
   }
   for (const m of text.matchAll(BASE64_RUN)) if (isBase64Secret(m[0])) found.push(m[0]);
   found.push(...secretFieldValues(text));
+  for (const m of text.matchAll(SCAN_TEXT_ASSIGNMENT)) if (!isHarmlessAssignedValue(m[2]!)) found.push(m[2]!);
   return found;
 }
 
