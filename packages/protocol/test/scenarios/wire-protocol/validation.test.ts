@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import {
   EXEC_MAX_TIMEOUT_MS,
   MAX_ID_LENGTH,
+  MAX_JSON_DEPTH,
   decodeAtAgent,
   decodeAtClient,
   decodeFromAgent,
@@ -287,6 +288,150 @@ describe('wire-protocol / 收到的帧必须先校验再处理', () => {
         expectUnknownMethod(decodeAtAgent(agentReq(method, {}, 'm-3')), 'm-3');
       },
     );
+  });
+
+  // 层数按帧整体计：帧对象本身是第 1 层，每进入一层对象或数组加 1；基本类型不算层。
+  // 连接保持属于连接层面的行为，在第 4 组管理端网关的测试中覆盖；本层只断言 drop。
+  describe('嵌套过深的帧', () => {
+    /** 深度为 n 的值（n ≥ 1）：对象和数组交替嵌套，最里层是空对象或空数组。 */
+    function nest(n: number): unknown {
+      let v: unknown = n % 2 === 0 ? [] : {};
+      for (let i = n - 1; i >= 1; i--) v = i % 2 === 0 ? [v, 1] : { a: v, b: 'x' };
+      return v;
+    }
+
+    function userMessageWithExtra(extra: unknown): unknown {
+      return { type: 'user', message: { role: 'user', content: 'hi' }, extra };
+    }
+
+    it('上限是 64 层', () => {
+      expect(MAX_JSON_DEPTH).toBe(64);
+    });
+
+    it('decodeAtClient：会话事件刚好 64 层通过，65 层丢弃', () => {
+      // 帧(1) → msg(2) → ...
+      const ok = { ch: 'session', sid: 'sess-1', seq: 1, msg: { deep: nest(MAX_JSON_DEPTH - 2) } };
+      expect(decodeAtClient(text(ok))).toEqual({ kind: 'ok', frame: ok });
+      const deep = { ch: 'session', sid: 'sess-1', seq: 1, msg: { deep: nest(MAX_JSON_DEPTH - 1) } };
+      expect(decodeAtClient(text(deep)).kind).toBe('drop');
+    });
+
+    it('decodeAtClient：响应的 result 过深时丢弃', () => {
+      // 帧(1) → result(2..)
+      expect(decodeAtClient(text({ ch: 'rpc', id: 'r1', result: nest(MAX_JSON_DEPTH - 1) })).kind).toBe('ok');
+      expect(decodeAtClient(text({ ch: 'rpc', id: 'r1', result: nest(MAX_JSON_DEPTH) })).kind).toBe('drop');
+    });
+
+    it('decodeFromAgent：带 cid 的会话事件刚好 64 层通过，65 层丢弃', () => {
+      const ok = { ch: 'session', sid: 'sess-1', seq: 1, cid: 'conn-1', msg: { deep: nest(MAX_JSON_DEPTH - 2) } };
+      expect(decodeFromAgent(text(ok))).toEqual({ kind: 'ok', frame: ok });
+      const deep = { ...ok, msg: { deep: nest(MAX_JSON_DEPTH - 1) } };
+      expect(decodeFromAgent(text(deep)).kind).toBe('drop');
+      expect(decodeFromAgent(text({ ch: 'rpc', id: 'm-1', result: nest(MAX_JSON_DEPTH) })).kind).toBe('drop');
+    });
+
+    it('decodeFromClient：合法请求刚好 64 层通过，65 层丢弃而不是回复', () => {
+      // 帧(1) → params(2) → message(3) → extra(4..)
+      const okParams = { sid: 'sess-1', message: userMessageWithExtra(nest(MAX_JSON_DEPTH - 3)) };
+      expect(decodeFromClient(req('session.send', okParams))).toEqual({
+        kind: 'ok',
+        frame: { ch: 'rpc', id: 'r1', method: 'session.send', params: okParams },
+      });
+      const deepParams = { sid: 'sess-1', message: userMessageWithExtra(nest(MAX_JSON_DEPTH - 2)) };
+      expect(decodeFromClient(req('session.send', deepParams)).kind).toBe('drop');
+    });
+
+    it('decodeFromClient：带合法 id 的过深请求即使参数非法或方法未知也丢弃，不回复', () => {
+      // 帧(1) → params(2) → junk(3..)
+      expect(decodeFromClient(req('exec', { junk: nest(MAX_JSON_DEPTH - 1) })).kind).toBe('drop');
+      expect(decodeFromClient(req('no.such.method', { junk: nest(MAX_JSON_DEPTH - 1) })).kind).toBe('drop');
+      // 对照：同样的非法请求不过深时回复
+      expect(decodeFromClient(req('exec', { junk: nest(MAX_JSON_DEPTH - 2) })).kind).toBe('reply');
+    });
+
+    it('decodeAtAgent：合法请求刚好 64 层通过，65 层丢弃而不是回复', () => {
+      const okParams = { sid: 'sess-1', message: userMessageWithExtra(nest(MAX_JSON_DEPTH - 3)) };
+      expect(decodeAtAgent(agentReq('session.send', okParams))).toEqual({
+        kind: 'ok',
+        frame: { ch: 'rpc', id: 'm-1', cid: 'conn-1', method: 'session.send', params: okParams },
+      });
+      const deepParams = { sid: 'sess-1', message: userMessageWithExtra(nest(MAX_JSON_DEPTH - 2)) };
+      expect(decodeAtAgent(agentReq('session.send', deepParams)).kind).toBe('drop');
+      expect(decodeAtAgent(agentReq('exec', { junk: nest(MAX_JSON_DEPTH - 1) })).kind).toBe('drop');
+    });
+
+    it.each(DECODERS)('%s：纯数组嵌套 65 层（帧顶层不是对象）丢弃', (_name, decode) => {
+      const depth = MAX_JSON_DEPTH + 1;
+      expect(decode({ data: '['.repeat(depth) + ']'.repeat(depth), binary: false }).kind).toBe('drop');
+    });
+
+    it.each(DECODERS)('%s：极深的嵌套（10 万层）丢弃，不抛异常', (_name, decode) => {
+      const n = 100_000;
+      const data = `{"ch":"rpc","id":"r1","method":"exec","params":{"command":"x","junk":${'['.repeat(n)}${']'.repeat(n)}}}`;
+      expect(decode({ data, binary: false }).kind).toBe('drop');
+    });
+
+    it.each(DECODERS)('%s：字符串里的括号不算嵌套', (_name, decode) => {
+      const brackets = '['.repeat(200) + '{'.repeat(200);
+      const frames: Record<string, unknown> = {
+        decodeFromClient: { ch: 'rpc', id: 'r1', method: 'exec', params: { command: brackets } },
+        decodeAtAgent: { ch: 'rpc', id: 'm-1', cid: 'conn-1', method: 'exec', params: { command: brackets } },
+        decodeFromAgent: { ch: 'session', sid: 'sess-1', seq: 1, cid: 'conn-1', msg: { text: brackets } },
+        decodeAtClient: { ch: 'session', sid: 'sess-1', seq: 1, msg: { text: brackets } },
+      };
+      expect(decode(text(frames[_name])).kind).toBe('ok');
+    });
+  });
+
+  // 连接保持在第 4 组管理端网关的测试中覆盖；本层只断言 drop。
+  describe('id 含不允许的字符', () => {
+    const BAD_IDS: Array<[string, string]> = [
+      ['以 . 开头', '.r1'],
+      ['以 - 开头', '-r1'],
+      ['以 _ 开头', '_r1'],
+      ['含冒号', 'r:1'],
+      ['含斜杠', 'a/b'],
+      ['含反斜杠', 'a\\b'],
+      ['含空格', 'r 1'],
+      ['含换行', 'r\n1'],
+      ['含控制字符', 'r\u00001'],
+      ['含非 ASCII 字母', '请求1'],
+      ['含 @', 'r@1'],
+      ['路径穿越形状', '..'],
+    ];
+
+    it.each(BAD_IDS)('decodeFromClient：id %s 的请求丢弃，不回复', (_name, id) => {
+      expect(decodeFromClient(req('session.list', {}, id)).kind).toBe('drop');
+      // 参数非法或方法未知时也不回复
+      expect(decodeFromClient(req('exec', {}, id)).kind).toBe('drop');
+      expect(decodeFromClient(req('no.such.method', {}, id)).kind).toBe('drop');
+    });
+
+    it.each(BAD_IDS)('decodeAtAgent：id %s 的请求丢弃，不回复', (_name, id) => {
+      expect(decodeAtAgent(agentReq('session.list', {}, id)).kind).toBe('drop');
+      expect(decodeAtAgent(agentReq('exec', {}, id)).kind).toBe('drop');
+    });
+
+    it.each([
+      ['单个数字', '0'],
+      ['单个字母', 'Z'],
+      ['字母数字和 . _ -', 'A.b_c-9'],
+      ['首字符是数字', '9-x'],
+      ['UUID 形状', '123e4567-e89b-12d3-a456-426614174000'],
+    ])('允许的 id（%s）正常通过', (_name, id) => {
+      expect(decodeFromClient(req('session.list', {}, id))).toEqual({
+        kind: 'ok',
+        frame: { ch: 'rpc', id, method: 'session.list', params: {} },
+      });
+      expect(decodeAtAgent(agentReq('session.list', {}, id)).kind).toBe('ok');
+    });
+
+    it('128 个允许字符的 id 通过，129 个丢弃', () => {
+      const id = 'a' + '._-9'.repeat(32).slice(0, MAX_ID_LENGTH - 1);
+      expect(id.length).toBe(MAX_ID_LENGTH);
+      expect(decodeFromClient(req('session.list', {}, id)).kind).toBe('ok');
+      expect(decodeFromClient(req('session.list', {}, id + 'x')).kind).toBe('drop');
+    });
   });
 
   describe('二进制消息', () => {
