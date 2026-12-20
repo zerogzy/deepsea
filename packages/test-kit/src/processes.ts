@@ -57,10 +57,18 @@ export function trackedChildren(): ChildProcess[] {
 function signal(child: ChildProcess, sig: NodeJS.Signals): void {
   const pid = child.pid;
   if (pid === undefined || !isRunning(child)) return;
+  if (groupLeaders.has(child)) {
+    try {
+      process.kill(-pid, sig);
+      return;
+    } catch {
+      // 没有这个进程组：调用方用 processGroup 登记了一个并非 detached 启动的子进程。
+      // 退回到只给子进程本身发信号，免得它一直结束不了。
+    }
+  }
   try {
-    if (groupLeaders.has(child)) process.kill(-pid, sig);
     // Windows 上任何信号都等同于 TerminateProcess。
-    else child.kill(sig);
+    child.kill(sig);
   } catch {
     // 已经退出。
   }

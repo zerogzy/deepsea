@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { killTrackedChildren, spawnTracked } from '../src/processes.ts';
+import { spawn } from 'node:child_process';
+import { killTrackedChildren, spawnTracked, trackChild } from '../src/processes.ts';
 import { isProcessAlive } from '../src/temp.ts';
 
 function readLine(stream: NodeJS.ReadableStream): Promise<string> {
@@ -31,4 +32,16 @@ test('结束登记的子进程时，它启动的孙进程一并结束（整个�
   const deadline = Date.now() + 2000;
   while (isProcessAlive(grandchild) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
   expect(isProcessAlive(grandchild)).toBe(false);
+});
+
+test('用 processGroup 登记了一个不是进程组长的子进程时，退回到结束子进程本身', async () => {
+  const child = trackChild(spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' }), {
+    processGroup: true,
+  });
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+
+  await killTrackedChildren(200);
+  await exited;
+
+  expect(isProcessAlive(child.pid!)).toBe(false);
 });
