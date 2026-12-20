@@ -78,14 +78,13 @@ reference/          参考代码（不提交）
 **兼容原则**：使用端主进程里已有一套解析 stream-json 的代码（`reference/claude-remote/src/main.js` 的 `runClaude`），它直接读写 claude 的 stdio 协议。中转端对使用端保持**同样的消息形状**：
 
 - 下行事件：SDK 吐出的消息原样转发（assistant、user、stream_event、system、result 这些和 stream-json 输出同格式）。审批和提问由中转端合成为 `{type:'control_request', request_id, request:{subtype:'can_use_tool', tool_name, input}}`，和 CLI 线上格式一致。
-- 上行指令：使用端照旧发 `{type:'user', ...}`、`{type:'control_request', request:{subtype:'set_model'|'interrupt'|...}}`、`{type:'control_response', ...}`。中转端把它们映射到 SDK 的队列推送、控制方法和回调结果。
+- 上行指令：一律走 RPC，不发不带 ID 的指令帧，这样指令出错（会话不存在、已结束、格式不对）时能把错误回报给发起方。用户消息用 `session.send`，参数里的消息仍是 stream-json 输入的 `{type:'user', ...}` 格式，使用端构造消息的代码不用改；中断用 `session.interrupt`。切换模型、回答审批（原来的 `set_model`、`control_response`）等以后同样加成 RPC 方法。中转端把它们映射到 SDK 的队列推送、控制方法和回调结果。
 
 这样使用端的解析和渲染逻辑基本不用改。外面再包一层信封：
 
 ```
 { ch: 'session', sid, seq, msg }        事件，seq 用于补发
-{ ch: 'session', sid, cmd }              指令
-{ ch: 'rpc', id, method, params }        exec / 文件 / 会话列表等请求
+{ ch: 'rpc', id, method, params }        会话指令、exec、文件、会话列表等请求
 { ch: 'rpc', id, result | error }
 { ch: 'stream', id, data | end }         exec 输出、文件传输分块
 ```
