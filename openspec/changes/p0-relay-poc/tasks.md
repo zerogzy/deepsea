@@ -15,7 +15,7 @@
 
 - [x] 2.1 写 `docs/dev-vm.md`：建 VM、非 root 用户、装 Node 和 pnpm 和 claude、sshd 只允许密钥登录、宿主机防火墙规则、宿主机地址用 `mshome.net` 或 IP；验证：用户照着文档能完成 2.2
 - [x] 2.2 需用户：按文档建好开发 VM，并在 VM 里登录 Claude 订阅；验证：宿主机能用密钥 ssh 登录 VM，VM 里 `claude --version` 输出文档写明的版本
-- [ ] 2.3 实现 `pnpm test:vm`：把工作区同步到开发 VM、按需装依赖、在 VM 里跑 Linux 专有测试；验证：宿主机运行 `pnpm test:vm`，在 VM 里收集到 Linux 专有测试层并全部通过
+- [x] 2.3 实现 `pnpm test:vm`：把工作区同步到开发 VM、按需装依赖、在 VM 里跑 Linux 专有测试；验证：宿主机运行 `pnpm test:vm`，在 VM 里收集到 Linux 专有测试层并全部通过
 - [ ] 2.4 test-kit 实现录制旁路（包装真实的 claude 子进程，把双方 stdio 逐行记成 JSONL），以及 `scripts/redact-recording.ts`；验证：单元测试覆盖脱敏后邮箱、组织 ID、会话 ID 和形似 token 的字符串都被替换
 - [ ] 2.5 需用户：写 `scripts/sdk-spike.ts`，经用户同意后在开发 VM 里用 SDK 0.3.330 加消息队列跑两轮对话和一次中断，同时录制；验证：脚本在 VM 里运行成功，跳过审批模式需要的选项和 claude 的版本搭配写进 design.md 和 `docs/dev-vm.md`。跑不通就停下报告用户
 - [ ] 2.6 需用户：经用户同意后录制设计决策 15 列出的 4 个场景，脱敏后提交到 test-kit 的录制目录；验证：新增的单元测试扫描全部已提交的录制文件，查不到邮箱和 token 形式的字符串
