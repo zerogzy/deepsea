@@ -63,6 +63,39 @@
 
 安全审查范围外提到：Windows 文件名不区分大小写，写成 `Reference/orca` 能绕过 reference/ 的判断，后果只是遍历变慢、可能超时，只读。不是审查意见，记录在此，暂不处理。
 
+## 第 2 组：开发 VM、SDK 验证和录制
+
+功能起点 `489c7af`（第 2 组和第 3 组的提交交错，审查时按路径限定改动范围）。本组没有规格场景，功能审查改为逐条对照 tasks.md 2.3、2.4、2.6 的验证要求。
+
+### 第 1 轮
+
+审查范围：`git diff 489c7af..3f79264 -- docs/dev-vm.md package.json packages/test-kit scripts/test-vm.ts scripts/lib/vm-sync.ts scripts/lib/vm-sync.test.ts scripts/lib/test-vm-remote.sh scripts/lib/test-vm-remote.linux.test.ts scripts/sdk-spike.ts scripts/redact-recording.ts scripts/redact-recording.test.ts`（packages/test-kit 只看 recording、redact、recordings/ 和对应测试）。
+安全审查逐字段检查了 4 份已提交的录制，没有凭据、邮箱或真实 UUID；录制不记环境变量；远程命令 base64 编码、没有外部输入拼接；tar 解包写不到工作目录之外；没有关闭 TLS 或 ssh 主机密钥校验。分配关系、文件 RPC 本组不涉及。功能审查确认测试没有被削弱。
+
+| 意见 | 内容 | 处理 | 理由 | 提交 |
+|---|---|---|---|---|
+| 安全-1（必须改）、功能-2（必须改） | 驼峰豁免的正则不要求大写字母，以字母开头的小写十六进制、base36 被当成驼峰放过，脱敏和扫描都漏（32 位十六进制约 38%） | 采纳 | 实测成立。豁免收窄；补测试时又发现被 `-`、`_` 切成短段的随机 base64url 和纯字母随机串也漏，一并修；录制重新脱敏 | f4a2928 |
+| 安全-2（必须改） | accessToken、apiKey、password 等字段只靠格式判断；findSecrets 和脱敏共用规则，起不到兜底作用 | 采纳（部分） | 按秘密键名整体替换、Bearer 后内容替换；findSecrets 另加已知前缀、Bearer、标准 base64、解析 JSON 查秘密键名四条独立规则。没有把任意键名 `code` 列为秘密键：录制里的错误码会被误伤，登录 code 不经过 stdio | 844989b |
+| 安全-3 | sdk-spike 没有检查是否在开发 VM 里运行，误在宿主机运行会用主代理的登录并跳过审批执行工具 | 采纳 | 检查 Linux、非 root、主机名 moor-dev，否则以 2 退出 | cdb72ca |
+| 安全-4 | 文档没要求首次 ssh 时核对主机密钥指纹 | 采纳 | 补核对步骤 | e6e0e82 |
+| 安全-5（可不改） | 录制保留订阅档位、`overageDisabledReason`、`resetsAt` | 不改 | 不是凭据，也不能关联到具体账号；用户决定的脱敏范围（决策 15）不含这些 | — |
+| 安全-6（可不改） | 录制目录已存在时 mkdir 的 mode 不生效 | 采纳 | 改动很小，补 chmod 和 Linux 测试 | a649a5a |
+| 安全-7（记录） | 宿主机 ssh 密钥没有口令，VM 免密 sudo | 不改 | 用户已授权，dev-vm.md 已写明 | — |
+| 功能-1（必须改） | ssh 提前退出时父进程仍持有管道读端，tar 阻塞，test:vm 永远不退出 | 采纳 | 实测复现。交出管道后关掉读端，ssh 退出时结束 tar；抽出 pipeTarToSsh 和 finalOutcome，用假 ssh 做集成测试 | c9582e3 |
+| 功能-3 | displayName 列为账号字段，模型列表的显示名被换成 redacted | 采纳 | 账号对象里没有这个字段；录制重新脱敏 | 73c7123 |
+| 功能-4 | 保留任意字母前缀，随机 token 的开头可能留在占位符里 | 采纳 | 前缀改白名单 | 7256255 |
+| 功能-5 | 中断那一轮的检查太宽，模型自己停下也能通过 | 采纳 | 要求 `error_during_execution` | 0f24319 |
+| 功能-6 | 录制和 SDK 版本的绑定没有测试守住 | 采纳 | 录制里的 claude_code_version 必须等于 SDK 的 claudeCodeVersion | a192653 |
+| 功能-7 | 缺"装依赖失败"的测试 | 采纳 | 补测试 | 54b7d1f |
+| 功能-8 | 锁的 fd 9 传给 pnpm 和测试，漏下的后台子进程会一直占着锁 | 采纳 | 实测复现，子命令加 `9>&-` | 863ee00 |
+| 功能-9（可不改） | recording.ts 注释、.gitignore 说的原始录制目录和 dev-vm.md 不一致 | 采纳 | 只改注释 | 9316a1f |
+| 功能-10（可不改） | bsdtar 不保留可执行位 | 不改 | 目前没有需要在 VM 里直接执行的文件；以后加了再处理 | — |
+
+范围外（已告知用户）：
+- 决策 15 设计中转端设置 `MOOR_RECORD_DIR` 时开启录制。第 8 组实现时要保证正式环境不会因为一个环境变量就把对话原文落盘（只限开发 VM，或显式确认）。
+
+踩坑记录：docs/lessons.md 补上"豁免规则放过真凭据""管道交给子进程后没关读端"。
+
 ## 第 3 组：协议包（wire-protocol）
 
 功能起点 `f4060d6`。
