@@ -258,22 +258,23 @@ describe('valueDepthExceeds', () => {
 describe('数组校验遇到第一个不合格的元素就停', () => {
   const sendWithContent = (content: string) =>
     `{"ch":"rpc","id":"r1","method":"session.send","params":{"sid":"s1","message":{"type":"user","message":{"role":"user","content":${content}}}}}`;
-  const fill = (item: string) => {
-    const n = Math.floor((MAX_FRAME_BYTES - sendWithContent('[]').length) / (item.length + 1));
-    return sendWithContent(`[${Array(n).fill(item).join(',')}]`);
-  };
 
+  // 只给参数校验计时：构造 16 MiB 的帧再 JSON.parse 要 1–2 s，算进去会偶发超时，而它不是这里要验证的东西。
+  // 所以直接构造参数对象，元素个数取帧上限内能放下的个数。修复前参数校验要 2–20 s，修复后在 100 ms 以内。
   it.each(['1', '{}', '[]', '{"type":1}'])('上限内塞满非法元素 %s 的 content 很快回 BAD_REQUEST', (item) => {
-    const data = fill(item);
-    expect(data.length).toBeLessThanOrEqual(MAX_FRAME_BYTES);
+    const n = Math.floor((MAX_FRAME_BYTES - sendWithContent('[]').length) / (item.length + 1));
+    // 对应的帧长：外壳 + n 个元素 + (n - 1) 个逗号，不超过帧上限
+    expect(sendWithContent('[]').length + n * (item.length + 1) - 1).toBeLessThanOrEqual(MAX_FRAME_BYTES);
+    const params = { sid: 's1', message: { type: 'user', message: { role: 'user', content: Array(n).fill(JSON.parse(item)) } } };
     const start = performance.now();
-    const r = decodeFromClient({ data, binary: false });
-    expect(performance.now() - start).toBeLessThan(2000);
-    expect(r.kind).toBe('reply');
-    if (r.kind === 'reply') {
-      expect(r.error.code).toBe('BAD_REQUEST');
-      expect(r.error.message).toBe('invalid params: message.message.content');
-    }
+    const r = parseParams('session.send', params);
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(r).toEqual({ ok: false, error: { code: 'BAD_REQUEST', message: 'invalid params: message.message.content' } });
+  });
+
+  it('塞满非法元素的帧经 decodeFromClient 回 BAD_REQUEST', () => {
+    const r = decodeFromClient({ data: sendWithContent(`[${Array(1000).fill('1').join(',')}]`), binary: false });
+    expect(r).toEqual({ kind: 'reply', id: 'r1', error: { code: 'BAD_REQUEST', message: 'invalid params: message.message.content' } });
   });
 
   it('只有最后一个元素不合格时仍然拒绝', () => {
