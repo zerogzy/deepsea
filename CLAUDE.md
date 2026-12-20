@@ -2,7 +2,7 @@
 
 三端系统：管理端（manager/）、VM 内的中转端（agent/）、使用端（client/）。总体设计见 `docs/architecture.md`，需求变更走 OpenSpec（`openspec/`）。
 
-参考代码只从项目内的 `reference/` 读（不提交，只读）。不要读 `C:\Users\12953\Desktop\orca`，那是用户的另一个工作区。
+参考代码在项目内的 `reference/`（不提交，只读）。
 
 ## 基准规则
 

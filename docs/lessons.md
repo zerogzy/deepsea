@@ -6,7 +6,7 @@
 
 - 现象：看 orca 怎么连 Claude Code 时，直接读了 `C:\Users\12953\Desktop\orca`。
 - 原因：那是用户的另一个工作区，不属于本项目，里面可能有正在进行的改动。
-- 做法：参考代码只从项目内的 `reference/` 读。需要新的参考项目，就 clone 到 `reference/` 下，并在 `docs/architecture.md` 记下 commit 和许可证。
+- 做法：参考代码只从项目内的 `reference/` 读，不要读 `C:\Users\12953\Desktop\orca` 或其他工作区的代码。需要新的参考项目，就 clone 到 `reference/` 下，并在 `docs/architecture.md` 记下 commit 和许可证。
 
 ## 2026-12-20 在整个 reference/orca 上跑 du 和 grep 超时
 
