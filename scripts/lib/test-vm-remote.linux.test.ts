@@ -17,7 +17,9 @@ let fakeBin: string;
 const FAKE_PNPM = `#!/bin/sh
 echo "$*" >> "$FAKE_LOG"
 case "$1" in
-  install) mkdir -p node_modules/dep && echo kept > node_modules/dep/index.js ;;
+  install)
+    [ "\${FAKE_INSTALL_EXIT:-0}" = 0 ] || exit "$FAKE_INSTALL_EXIT"
+    mkdir -p node_modules/dep && echo kept > node_modules/dep/index.js ;;
   test:linux)
     # 模拟测试里漏掉一个后台子进程：它继承了 test:linux 的全部文件描述符。
     if [ -n "\${FAKE_LEAK_PID_FILE:-}" ]; then sleep 30 >/dev/null 2>&1 </dev/null & echo $! > "$FAKE_LEAK_PID_FILE"; fi
@@ -158,4 +160,14 @@ test('测试漏下的后台子进程不会继承锁，下一次 test:vm 照常�
       // 已经不在了。
     }
   }
+});
+
+test('装依赖失败时：退出码非 0，不跑测试，不写下依赖标记', () => {
+  const r = runRemote(makeTar(v1), 0, { FAKE_INSTALL_EXIT: '4' });
+  expect(r.status).toBe(4);
+  expect(pnpmCalls()).toEqual(['install --frozen-lockfile']);
+  expect(existsSync(path.join(root, 'deps-stamp'))).toBe(false);
+  // 下一次（装依赖成功）会重新装，再跑测试。
+  expect(runRemote(makeTar(v1)).status).toBe(0);
+  expect(pnpmCalls()).toEqual(['install --frozen-lockfile', 'install --frozen-lockfile', 'test:linux']);
 });
