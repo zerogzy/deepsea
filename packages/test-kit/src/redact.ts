@@ -238,6 +238,11 @@ export class Redactor {
     this.known = knownValuePatterns(accountValues);
   }
 
+  /** 只做第一层：把账号的真实值换成占位符。 */
+  accountOnly(s: string): string {
+    return this.replaceKnown(s);
+  }
+
   /** 第一层：把账号的真实值换成占位符。 */
   private replaceKnown(s: string): string {
     let out = s;
@@ -330,7 +335,7 @@ export class Redactor {
 
   /**
    * 字段值本身是 JSON（工具结果里 cat 出来的配置文件等）时，按 JSON 值递归处理，账号和秘密键名才认得出。
-   * 有要换的才重新编码（原文有换行时按 2 格缩进），返回 undefined 表示不是 JSON 或没有要换的，按文本处理。
+   * 有要换的才重新编码（原文有换行时按 2 格缩进），没有要换的原样返回；返回 undefined 表示不是 JSON，按文本处理。
    */
   private nestedJson(s: string): string | undefined {
     if (!/^\s*[[{]/.test(s)) return undefined;
@@ -341,7 +346,8 @@ export class Redactor {
       return undefined;
     }
     const redacted = this.value(parsed);
-    if (JSON.stringify(redacted) === JSON.stringify(parsed)) return undefined;
+    // 能解析的 JSON 只按 JSON 值处理：没有要换的就原样返回，不能再交给文本规则（会改坏转义和键值）。
+    if (JSON.stringify(redacted) === JSON.stringify(parsed)) return s;
     return JSON.stringify(redacted, null, s.includes('\n') ? 2 : undefined);
   }
 
@@ -375,9 +381,10 @@ function streamEvent(line: unknown): { event: JsonObject; parent: string } | und
 /**
  * 把同一内容块的流式分片拼起来，用两层规则处理（决策 15）：单看一片太短，认不出被拆开的 token 和邮箱。
  * 拼起来没有要换的，分片原样留给逐行处理；有要换的，替换后的全文放进第一片，其余分片的内容换成空串。
- * 直接改 lines 里解析好的对象。
+ * 直接改 lines 里解析好的对象。返回已经在整体上处理过的 partial_json 分片，逐行处理时不再碰它们的内容。
  */
-function redactStreamGroups(r: Redactor, lines: (unknown | undefined)[]): void {
+function redactStreamGroups(r: Redactor, lines: (unknown | undefined)[]): Set<JsonObject> {
+  const jsonDeltas = new Set<JsonObject>();
   const groups: { field: string; deltas: JsonObject[] }[] = [];
   const open = new Map<string, { field: string; deltas: JsonObject[] }>();
   for (const line of lines) {
@@ -407,21 +414,36 @@ function redactStreamGroups(r: Redactor, lines: (unknown | undefined)[]): void {
 
   for (const { field, deltas } of groups) {
     const whole = deltas.map((d) => d[field] as string).join('');
-    let redacted = r.text(whole);
+    let redacted: string;
     if (field === 'partial_json') {
+      // partial_json 只在整体上处理，单个分片不再过文本规则（redactRecording 跳过这些分片）。
+      for (const d of deltas) jsonDeltas.add(d);
       try {
         const parsed: unknown = JSON.parse(whole);
         const out = JSON.stringify(r.value(parsed));
         redacted = out === JSON.stringify(parsed) ? whole : out;
       } catch {
-        // 不完整的 JSON（中断时）按文本处理。
+        // 中断时没写完的 JSON：文本规则会改坏它，只做第一层；第二层的残留由扫描报出、拒绝写出。
+        redacted = r.accountOnly(whole);
       }
+    } else {
+      redacted = r.text(whole);
     }
     if (redacted === whole) continue;
     deltas.forEach((d, i) => {
       d[field] = i === 0 ? redacted : '';
     });
   }
+  return jsonDeltas;
+}
+
+/** 处理解析好的一行；已经在整体上处理过的 partial_json 分片，内容原样放回。 */
+function redactLine(r: Redactor, parsed: unknown, jsonDeltas: Set<JsonObject>): unknown {
+  const delta = streamEvent(parsed)?.event.delta;
+  if (!isObject(delta) || !jsonDeltas.has(delta)) return r.value(parsed);
+  const out = r.value(parsed) as { event: { delta: JsonObject } };
+  out.event.delta.partial_json = delta.partial_json;
+  return out;
 }
 
 /**
@@ -443,14 +465,14 @@ export function redactRecording(jsonl: string, accountValues: readonly string[] 
       return undefined;
     }
   });
-  redactStreamGroups(r, lines);
+  const jsonDeltas = redactStreamGroups(r, lines);
 
   const out = records.map((rec, i) => {
     const next: JsonObject = {};
     for (const [k, v] of Object.entries(rec)) {
       if (k === 'line' && typeof v === 'string') {
         const parsed = lines[i];
-        next[k] = parsed === undefined ? r.line(v) : JSON.stringify(r.value(parsed));
+        next[k] = parsed === undefined ? r.line(v) : JSON.stringify(redactLine(r, parsed, jsonDeltas));
       } else {
         next[k] = r.value(v, k);
       }

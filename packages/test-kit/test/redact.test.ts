@@ -670,3 +670,66 @@ describe('文本里的凭据写法（第 2 组第 3 轮功能-1、功能-2、安
     expect(new Redactor().text(text)).toBe(text);
   });
 });
+
+describe('能解析的 JSON 只按 JSON 处理，不再过文本规则（第 2 组第 4 轮功能-1）', () => {
+  const ev = (event: unknown) => rec('out', { type: 'stream_event', event, session_id: SESSION, parent_tool_use_id: null });
+  const start = (index: number) => ev({ type: 'content_block_start', index, content_block: { type: 'tool_use' } });
+  const jsonDelta = (index: number, piece: string) =>
+    ev({ type: 'content_block_delta', index, delta: { type: 'input_json_delta', partial_json: piece } });
+  const chunks = (str: string, n: number) => str.match(new RegExp(`[\\s\\S]{1,${n}}`, 'g')) ?? [];
+  const joinedJson = (out: string) =>
+    out
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(JSON.parse(l).line as string) as { event: { type: string; delta?: { partial_json: string } } })
+      .filter((l) => l.event.type === 'content_block_delta')
+      .map((l) => l.event.delta!.partial_json)
+      .join('');
+
+  // 转义后紧跟 15 个字符、命中秘密词的键名（值不是字符串）：交给文本规则就会被改坏。
+  const RISKY = [
+    { content: 'line1\nAbcdefgh1234567 end' },
+    { tickets: [1, 2] },
+    { limits: { tokens: { max: 5 } } },
+    { command: 'cat x', cookie: false },
+  ];
+
+  test.each(RISKY)('一片完整的 partial_json %j 原样保留', (obj) => {
+    const json = JSON.stringify(obj);
+    const out = redactRecording([start(0), jsonDelta(0, json)].join('\n'));
+    expect(joinedJson(out)).toBe(json);
+  });
+
+  test.each(RISKY)('分成 40 个字符一片的 partial_json %j 原样保留', (obj) => {
+    const json = JSON.stringify(obj);
+    const out = redactRecording([start(0), ...chunks(json, 40).map((c) => jsonDelta(0, c))].join('\n'));
+    expect(joinedJson(out)).toBe(json);
+  });
+
+  test('有要换的分组：替换后拼起来仍能解析，另一个字段里的转义不被改坏', () => {
+    const json = JSON.stringify({ command: `echo ${TOKEN}`, note: 'a\nAbcdefgh1234567', tickets: [1, 2] });
+    const out = redactRecording([start(0), ...chunks(json, 8).map((c) => jsonDelta(0, c))].join('\n'));
+    const parsed = JSON.parse(joinedJson(out)) as { command: string; note: string; tickets: number[] };
+    expect(parsed.command).not.toContain('AbCdEf0123456789');
+    expect(parsed.note).toBe('a\nAbcdefgh1234567');
+    expect(parsed.tickets).toEqual([1, 2]);
+    expect(redactRecording(out)).toBe(out);
+  });
+
+  test('中断时没写完的 partial_json 只做第一层，第二层的残留由扫描报出', () => {
+    const json = `{"command":"echo ${TOKEN} QuimbyFakeAccountValue`;
+    const out = redactRecording([start(0), ...chunks(json, 8).map((c) => jsonDelta(0, c))].join('\n'), ['QuimbyFakeAccountValue']);
+    const joined = joinedJson(out);
+    expect(joined).not.toContain('QuimbyFakeAccountValue');
+    expect(joined.startsWith('{"command":"echo ')).toBe(true);
+    expect(findSecrets(out).length).toBeGreaterThan(0);
+  });
+
+  test('字段值里没有要换的嵌套 JSON 原样保留', () => {
+    for (const obj of RISKY) {
+      const text = JSON.stringify(obj);
+      const out = redactRecording(rec('out', { type: 'user', content: text }));
+      expect((JSON.parse(JSON.parse(out.trim()).line as string) as { content: string }).content).toBe(text);
+    }
+  });
+});
