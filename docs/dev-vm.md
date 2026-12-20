@@ -102,12 +102,12 @@ SDK 和 claude CLI 的版本搭配在任务 2.5 的 SDK 验证中最终确认，
    node --version
    ```
 
-2. 全局包装到用户目录，不用 sudo：
+2. 全局包装到用户目录，不用 sudo。PATH 要加在 `~/.bashrc` 的**开头**：Ubuntu 的 `.bashrc` 对非交互 shell 会提前返回，加在末尾的话，`ssh moor-dev <命令>` 找不到 pnpm 和 claude：
 
    ```bash
    mkdir -p ~/.npm-global
    npm config set prefix ~/.npm-global
-   echo 'export PATH="$HOME/.npm-global/bin:$PATH"' >> ~/.bashrc
+   sed -i '1i export PATH="$HOME/.npm-global/bin:$PATH"' ~/.bashrc
    source ~/.bashrc
    ```
 
@@ -119,7 +119,7 @@ SDK 和 claude CLI 的版本搭配在任务 2.5 的 SDK 验证中最终确认，
    claude --version   # 2.1.330 (Claude Code)
    ```
 
-4. 关掉 claude 的自动更新，免得版本和 SDK 对不上。在 `~/.bashrc` 里加上：
+4. 关掉 claude 的自动更新，免得版本和 SDK 对不上。在 `~/.bashrc` 开头加上：
 
    ```bash
    export DISABLE_AUTOUPDATER=1
@@ -154,9 +154,19 @@ New-NetFirewallRule -DisplayName "Moor dev manager (Default Switch)" `
 - 优先用 `<宿主机主机名>.mshome.net`，宿主机重启后不变。在 VM 里验证：`getent hosts <宿主机主机名>.mshome.net`。
 - 解析不到时改用宿主机在 Default Switch 上的 IP（宿主机 `ipconfig` 里 `vEthernet (Default Switch)` 的 IPv4 地址）。这个 IP 可能在宿主机重启后变化，变了要重新运行 `scripts/dev-init.ts` 生成证书，因为管理端证书的主机名里要包含这个地址。
 
-实际用哪一种，在任务 2.2 完成后按实测结果写在这里。
+实测（2026-12-20）：VM 里 `getent hosts DESKTOP-T9076CI.mshome.net` 能解析到宿主机在 Default Switch 上的地址，用 `mshome.net` 这种。
 
-## 8. 完成后的检查
+## 8. 2026-12-20 实际搭建记录
+
+经用户授权，第 2–4 节由主代理自动完成，和上面手动步骤的差异：
+
+- 用 Ubuntu 24.04.5 服务器版 ISO（SHA256 已核对）加 autoinstall 无人值守安装。autoinstall 配置放在一张卷标为 `cidata` 的小 ISO 里（用 Windows 自带的 IMAPI2 生成），安装器询问 `Continue with autoinstall?` 时经 Hyper-V 的虚拟键盘输入 `yes`。安装文件和虚拟磁盘都在仓库的 `.dev/vm/` 下（已被忽略）。
+- 选的是 `ubuntu-server-minimal`，另装了 curl、ca-certificates、xz-utils、tar、git、rsync。
+- `moor` 的密码被锁定（`passwd -l`），改为免密码 sudo（`/etc/sudoers.d/90-moor`），这样可以无人值守地装软件。VM 只能用 `~/.ssh/moor-dev` 这把密钥登录。
+- 宿主机的 ssh 密钥没有口令，`pnpm test:vm` 无人值守运行要用它。
+- Node 用 v24.24.0。
+
+## 9. 完成后的检查
 
 任务 2.2 的验收：
 
