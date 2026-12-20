@@ -12,9 +12,10 @@
 //     又不是全由单词拼成的也算（随机 base64url 会被 - 和 _ 切成短段）；
 //     含 + 或 / 的标准 base64 先整串判断、整串替换（按 + 和 / 切开后全是单词的路径不算）
 //                                 → 只保留 msg_、toolu_、srvtoolu_、req_、file_、sk- 这几个已知前缀，其余换成 REDACTED_<n>
-//   - 账号字段（email、organization 等键）和秘密字段（token、apiKey、password、authorization、cookie 等键）
-//     的字符串值 → redacted，不看格式
-//   - `Bearer ` 后面的内容 → REDACTED
+//   - 账号字段（email、organization 等键）和秘密字段（键名以 token、apiKey、secret、password、authorization、
+//     cookie、credential、ticket 等结尾）的字符串值 → redacted，不看格式；数组元素沿用父键
+//   - 文本里 NAME=value、Name: value 形式、名字以秘密词结尾的值 → redacted
+//   - `Bearer `、`Basic ` 后面的内容 → REDACTED
 //   - 键名按同样的规则替换（有的对象以 tool_use ID 作键）
 //   - 账号配置（用户决定不进仓库）：commands、skills、plugins、mcp_servers、agents、slash_commands
 //     这几个键的数组清空；tools 里 mcp__ 开头的工具（来自账号连接器）去掉；utilization 的数值换成 0；
@@ -48,32 +49,42 @@ const ACCOUNT_KEYS = new Set([
   'fullname',
 ]);
 
-/** 秘密字段：值整个换掉，不管格式。键名比较时忽略大小写、下划线和横线。 */
-const SECRET_KEYS = new Set([
+/**
+ * 秘密字段：键名（忽略大小写、_ 和 -）以这些词结尾的，字符串值整个换掉，不管格式。
+ * 按后缀匹配，ANTHROPIC_API_KEY、CLAUDE_CODE_OAUTH_TOKEN、frpToken、secretAccessKey 都能命中；
+ * input_tokens 这类键的值是数字，不受影响。
+ */
+const SECRET_KEY_SUFFIXES = [
   'token',
-  'accesstoken',
-  'refreshtoken',
-  'idtoken',
-  'oauthtoken',
   'apikey',
-  'xapikey',
+  'secret',
   'password',
   'passwd',
-  'secret',
-  'clientsecret',
+  'passphrase',
   'authorization',
   'cookie',
-  'setcookie',
-  'sessionkey',
   'credential',
   'credentials',
   'privatekey',
-]);
+  'sessionkey',
+  'accesskey',
+  'ticket',
+];
 
 const normalizeKey = (k: string): string => k.toLowerCase().replace(/[_-]/g, '');
-const isWholeValueKey = (k: string): boolean => ACCOUNT_KEYS.has(normalizeKey(k)) || SECRET_KEYS.has(normalizeKey(k));
+const isSecretKey = (k: string): boolean => {
+  const n = normalizeKey(k);
+  return n === 'auth' || SECRET_KEY_SUFFIXES.some((suffix) => n.endsWith(suffix));
+};
+const isWholeValueKey = (k: string): boolean => ACCOUNT_KEYS.has(normalizeKey(k)) || isSecretKey(k);
 
-const BEARER = /\b(Bearer\s+)[^\s"']+/g;
+/**
+ * 文本里的赋值形式：NAME=value、Name: value、"name":"value"，名字以秘密词结尾时把值换掉。
+ * 值是纯数字（max_tokens=4096）、已经是占位符、或是 Bearer/Basic（由下面的规则处理）时不动。
+ */
+const SECRET_ASSIGNMENT =
+  /\b([A-Za-z0-9_-]*?(?:token|api[_-]?key|secret|passw(?:or)?d|passphrase|authorization|cookie|credentials?|private[_-]?key|session[_-]?key|access[_-]?key|ticket))(["']?\s*[:=]\s*["']?)(?!(?:Bearer|Basic)\b)([^\s"',;&]+)/gi;
+const BEARER = /\b((?:Bearer|Basic)\s+)[^\s"']+/g;
 
 /** 从 claude.ai 同步来的账号配置列表，值是数组时整个清空。按原样比较键名。 */
 const ACCOUNT_LIST_KEYS = new Set(['commands', 'skills', 'plugins', 'mcp_servers', 'agents', 'slash_commands']);
@@ -129,6 +140,9 @@ export class Redactor {
   text(s: string): string {
     return s
       .replace(BEARER, (_m, head: string) => `${head}REDACTED`)
+      .replace(SECRET_ASSIGNMENT, (m, name: string, sep: string, value: string) =>
+        /^[0-9]+$/.test(value) || /^(?:redacted|REDACTED)/.test(value) ? m : `${name}${sep}redacted`,
+      )
       .replace(EMAIL, (m) => this.mapped(this.emails, m.toLowerCase(), (n) => `redacted-email-${n}`))
       .replace(UUID, (m) =>
         PLACEHOLDER_UUID.test(m)
@@ -160,7 +174,8 @@ export class Redactor {
     if (typeof v === 'string') {
       return key !== undefined && isWholeValueKey(key) ? 'redacted' : this.text(v);
     }
-    if (Array.isArray(v)) return v.map((e) => this.value(e));
+    // 数组元素沿用父键：{"password": ["…"]} 的元素同样整个换掉。
+    if (Array.isArray(v)) return v.map((e) => this.value(e, key));
     if (v !== null && typeof v === 'object') {
       const out: Record<string, unknown> = {};
       for (const [k, e] of Object.entries(v)) out[this.text(k)] = this.value(e, k);
@@ -223,7 +238,7 @@ function secretFieldValues(text: string): string[] {
   const found: string[] = [];
   const walk = (v: unknown, key?: string): void => {
     if (typeof v === 'string') {
-      if (key !== undefined && SECRET_KEYS.has(normalizeKey(key)) && v !== 'redacted') found.push(v);
+      if (key !== undefined && isSecretKey(key) && v !== 'redacted') found.push(v);
       if (key === 'line') {
         try {
           walk(JSON.parse(v));

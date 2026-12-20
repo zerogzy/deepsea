@@ -313,6 +313,45 @@ describe('标准 base64 整串替换（第 2 组第 2 轮审查）', () => {
   });
 });
 
+describe('秘密键名按后缀匹配，文本里的赋值形式也替换（第 2 组第 2 轮审查）', () => {
+  const FIELDS = {
+    ANTHROPIC_API_KEY: 'plainletterskey',
+    CLAUDE_CODE_OAUTH_TOKEN: 'abcdefghijklmnop',
+    ANTHROPIC_AUTH_TOKEN: 'anotherplainvalue',
+    auth_token: 'tokenvalue',
+    session_token: 'sessionvalue',
+    frpToken: 'frpvalue',
+    secretAccessKey: 'awsvalue',
+    passphrase: 'phrasevalue',
+    'Proxy-Authorization': 'Basic dXNlcjpwYXNz',
+    connectTicket: 'ticketvalue',
+  };
+
+  test('键名以 token、apiKey、secret、password、authorization、ticket 等结尾的字符串值整个换掉', () => {
+    const out = redactRecording(rec('out', { env: FIELDS }));
+    const line = JSON.parse((JSON.parse(out) as { line: string }).line) as { env: Record<string, string> };
+    for (const k of Object.keys(FIELDS)) expect(line.env[k], k).toBe('redacted');
+  });
+
+  test('秘密键名下的数组元素也换掉；数字值（input_tokens 这类）不动', () => {
+    const out = redactRecording(rec('out', { password: ['first', 'second'], input_tokens: 12, max_tokens: 4096 }));
+    const line = JSON.parse((JSON.parse(out) as { line: string }).line) as Record<string, unknown>;
+    expect(line).toEqual({ password: ['redacted', 'redacted'], input_tokens: 12, max_tokens: 4096 });
+  });
+
+  test.each([
+    ['ANTHROPIC_API_KEY=plainletterskey', 'ANTHROPIC_API_KEY=redacted'],
+    ['export CLAUDE_CODE_OAUTH_TOKEN="abcdefghij"', 'export CLAUDE_CODE_OAUTH_TOKEN="redacted"'],
+    ['x-api-key: plainletterskey', 'x-api-key: redacted'],
+    ['password: hunter2', 'password: redacted'],
+    ['{"frp_token":"shortone"}', '{"frp_token":"redacted"}'],
+    ['Authorization: Basic dXNlcjpwYXNz', 'Authorization: Basic REDACTED'],
+    ['max_tokens=4096', 'max_tokens=4096'],
+  ])('文本 %s', (input, expected) => {
+    expect(new Redactor().text(input)).toBe(expected);
+  });
+});
+
 describe('findSecrets', () => {
   test('找出邮箱、非占位 UUID 和形似 token 的字符串', () => {
     expect(findSecrets(`a ${EMAIL} b ${SESSION} c ${TOKEN}`)).toEqual(
