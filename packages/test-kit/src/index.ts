@@ -11,3 +11,6 @@ export {
 export type { CleanupOptions, CleanupResult, MakeTempDirOptions } from './temp.ts';
 export { killTrackedChildren, killTrackedChildrenSync, spawnTracked, trackChild, trackedChildren } from './processes.ts';
 export type { TrackOptions } from './processes.ts';
+export { createRecordingSpawn, LineSplitter } from './recording.ts';
+export type { ClaudeSpawnOptions, RecordDirection, RecordingSpawnOptions } from './recording.ts';
+export { findSecrets, redactRecording, Redactor } from './redact.ts';

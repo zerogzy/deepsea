@@ -1,0 +1,114 @@
+// 录制脱敏的规则（design.md 决策 15）。下面的值都是编出来的假数据，不是真的凭据。
+import { describe, expect, test } from 'vitest';
+import { findSecrets, redactRecording, Redactor } from '../src/redact.ts';
+
+const SESSION = '3f2b9c1e-7a4d-4e8b-9c0f-1a2b3c4d5e6f';
+const ORG = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
+const EMAIL = 'someone.fake@example.org';
+const TOKEN = 'sk-ant-oat01-AbCdEf0123456789GhIjKlMnOp';
+
+function rec(dir: string, line: unknown): string {
+  return JSON.stringify({ t: 1, dir, line: typeof line === 'string' ? line : JSON.stringify(line) });
+}
+
+/** 一份形状接近真实的录制：初始化响应带账号信息，后面的消息带会话 ID 和消息 ID。 */
+const SAMPLE = [
+  JSON.stringify({ kind: 'meta', format: 1, args: ['--resume', SESSION, '--output-format', 'stream-json'] }),
+  rec('in', { type: 'control_request', request_id: 'req_1', request: { subtype: 'initialize' } }),
+  rec('out', {
+    type: 'control_response',
+    response: {
+      subtype: 'success',
+      request_id: 'req_1',
+      response: {
+        account: { email: EMAIL, organization: `${EMAIL}'s Organization`, subscriptionType: 'max' },
+        organizationUuid: ORG,
+      },
+    },
+  }),
+  rec('out', { type: 'system', subtype: 'init', session_id: SESSION, model: 'claude-opus-5-5' }),
+  rec('out', {
+    type: 'assistant',
+    session_id: SESSION,
+    message: { id: 'msg_01AbCdEfGhIjKlMnOpQrStUv12', content: [{ type: 'text', text: `token 是 ${TOKEN}\n下一行` }] },
+  }),
+  rec('err', `debug: auth header Bearer ${TOKEN} for ${EMAIL}`),
+  JSON.stringify({ t: 9, kind: 'exit', code: 0, signal: null }),
+].join('\n');
+
+describe('redactRecording', () => {
+  const out = redactRecording(SAMPLE);
+
+  test('邮箱、组织 ID、会话 ID 和形似 token 的字符串都被替换', () => {
+    for (const secret of [SESSION, ORG, EMAIL, TOKEN, 'AbCdEf0123456789GhIjKlMnOp', 'msg_01AbCdEfGhIjKlMnOpQrStUv12']) {
+      expect(out).not.toContain(secret);
+    }
+    expect(findSecrets(out)).toEqual([]);
+  });
+
+  test('同一个值换成同一个占位符，回放时前后引用对得上', () => {
+    const records = out.trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    const meta = records[0] as { args: string[] };
+    const init = JSON.parse(records[3]!.line as string) as { session_id: string };
+    const assistant = JSON.parse(records[4]!.line as string) as { session_id: string };
+    expect(meta.args[1]).toBe(init.session_id);
+    expect(assistant.session_id).toBe(init.session_id);
+    expect(init.session_id).toBe('00000000-0000-4000-8000-000000000001');
+  });
+
+  test('账号字段整个换掉；不敏感的字段和结构保持不变', () => {
+    const records = out.trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    const resp = JSON.parse(records[2]!.line as string) as {
+      response: { request_id: string; response: { account: Record<string, string> } };
+    };
+    expect(resp.response.response.account).toEqual({
+      email: 'redacted',
+      organization: 'redacted',
+      subscriptionType: 'max',
+    });
+    expect(resp.response.request_id).toBe('req_1');
+    expect(records[6]).toEqual({ t: 9, kind: 'exit', code: 0, signal: null });
+  });
+
+  test('消息 ID 这类 token 保留前缀，正文里的换行等转义不被弄坏', () => {
+    const records = out.trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    const msg = JSON.parse(records[4]!.line as string) as {
+      message: { id: string; content: { text: string }[] };
+    };
+    expect(msg.message.id).toMatch(/^msg_REDACTED_\d+$/);
+    expect(msg.message.content[0]!.text).toMatch(/^token 是 sk-REDACTED_\d+\n下一行$/);
+  });
+
+  test('不是 JSON 的行（标准错误）按文本替换', () => {
+    const records = out.trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(records[5]!.line).toMatch(/^debug: auth header Bearer sk-REDACTED_\d+ for redacted-email-1$/);
+  });
+
+  test('再脱敏一遍结果不变', () => {
+    expect(redactRecording(out)).toBe(out);
+  });
+
+  test('记录本身不是 JSON 时报错', () => {
+    expect(() => redactRecording('not json\n')).toThrow();
+  });
+});
+
+describe('Redactor.text', () => {
+  test('普通单词、路径、短 ID 和纯数字不被当成 token', () => {
+    const r = new Redactor();
+    const s = 'claude-agent-sdk-user-message-queue /home/moor/moor-vm/work req_1 1234567890123456789012345';
+    expect(r.text(s)).toBe(s);
+  });
+});
+
+describe('findSecrets', () => {
+  test('找出邮箱、非占位 UUID 和形似 token 的字符串', () => {
+    expect(findSecrets(`a ${EMAIL} b ${SESSION} c ${TOKEN}`)).toEqual(
+      expect.arrayContaining([EMAIL, SESSION, TOKEN]),
+    );
+  });
+
+  test('占位符不算', () => {
+    expect(findSecrets('00000000-0000-4000-8000-000000000003 redacted-email-2 msg_REDACTED_7')).toEqual([]);
+  });
+});
