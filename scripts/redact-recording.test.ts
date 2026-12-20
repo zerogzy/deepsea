@@ -164,3 +164,28 @@ test('第一层：账号的真实值（格式上认不出的 token、组织名�
   expect(text).toContain(`你好 ${FAKE_DISPLAY_NAME}！Zedd 不是名字`);
   expect(r.stdout + r.stderr).not.toContain(FAKE_TOKEN);
 });
+
+test('残留只在拼起来的流式分片里时，报错说明在分片里，不打印残留内容', () => {
+  // 中断时没写完的工具参数只做第一层；被拆成两片的 token 单看每片都认不出，拼起来才看得出。
+  const dir = makeTempDir('redact');
+  const input = path.join(dir, 'raw.jsonl');
+  // 没有已知前缀，每片都短于 16 个字符，单看每条记录扫描不出。
+  const token = 'AbCdEf0123456789GhIjKl';
+  const piece = (p: string) =>
+    JSON.stringify({
+      t: 0,
+      dir: 'out',
+      line: JSON.stringify({
+        type: 'stream_event',
+        parent_tool_use_id: null,
+        event: { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: p } },
+      }),
+    });
+  writeFileSync(input, [piece('{"command":"echo AbCdEf0'), piece('123456789GhIjKl')].join('\n') + '\n');
+  const r = run(input, path.join(dir, 'out.jsonl'));
+  expect(r.status).toBe(1);
+  expect(r.stderr).toContain('流式分片');
+  expect(r.stderr).not.toContain('AbCdEf0123456789');
+  expect(r.stderr).not.toContain(token);
+  expect(existsSync(path.join(dir, 'out.jsonl'))).toBe(false);
+});

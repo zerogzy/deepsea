@@ -74,7 +74,9 @@ function main(): void {
     redacted.split('\n').forEach((l, i) => {
       if (findSecrets(l, accountValues).length > 0) lines.add(i + 1);
     });
-    fail(`脱敏后仍有 ${leftovers.length} 处形似凭据的字符串，在第 ${[...lines].join('、')} 条记录，没有写输出`, 1);
+    // 只有把流式分片拼起来才看得出的残留，单看哪一条记录都找不到。
+    const where = lines.size > 0 ? `在第 ${[...lines].join('、')} 条记录` : '在拼起来的流式分片里（单看每条记录找不到）';
+    fail(`脱敏后仍有 ${leftovers.length} 处形似凭据的字符串，${where}，没有写输出`, 1);
   }
 
   writeFileSync(output, redacted, { flag: 'wx' });
