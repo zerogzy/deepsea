@@ -1,5 +1,6 @@
 // pipeTarToSsh 用真实的 tar 打包，ssh 换成 node 写的假进程，检查各种退出情况下都能及时结束、退出码正确。
-import { randomBytes } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
@@ -15,6 +16,7 @@ function bigWorkspace(): { cwd: string; files: string[] } {
 }
 
 const TAR = { command: tarCommand(), args: ['-c', '-f', '-', '--null', '-T', '-'] };
+const sha256 = (file: string) => createHash('sha256').update(readFileSync(file)).digest('hex');
 const fakeSsh = (code: string) => ({ command: process.execPath, args: ['-e', code] });
 
 test('ssh 立即以 255 退出（VM 连不上）时不挂住，按时返回 255', async () => {
@@ -34,19 +36,25 @@ test('ssh 读了一部分就以 75 退出（VM 里拿不到锁）时不挂住，
   expect(r.sshCode).toBe(75);
 }, 20_000);
 
-test('ssh 读完全部数据后正常退出时，两边都是 0，收到的字节数和 tar 输出一致', async () => {
+test('ssh 读完全部数据后正常退出时，两边都是 0，收到的包解开后和原文件逐字节一致', async () => {
   const ws = bigWorkspace();
-  const out = path.join(ws.cwd, 'received.txt');
+  const received = path.join(ws.cwd, 'received.tar');
   const r = await pipeTarToSsh({
     ...ws,
     tar: TAR,
     ssh: fakeSsh(
-      `let n = 0; process.stdin.on('data', (c) => (n += c.length)); process.stdin.on('end', () => { require('fs').writeFileSync(${JSON.stringify(out)}, String(n)); process.exit(0); });`,
+      `const out = require('fs').createWriteStream(${JSON.stringify(received)}); process.stdin.pipe(out); out.on('finish', () => process.exit(0));`,
     ),
     spawnFn: spawnTracked,
   });
   expect(r).toEqual({ tarCode: 0, sshCode: 0 });
-  expect(Number(readFileSync(out, 'utf8'))).toBeGreaterThan(8 * 1024 * 1024);
+
+  const outDir = makeTempDir('vmsync-out');
+  const x = spawnSync(tarCommand(), ['-x', '-f', received, '-C', outDir]);
+  expect(x.status).toBe(0);
+  for (const f of ws.files) {
+    expect(sha256(path.join(outDir, f)), f).toBe(sha256(path.join(ws.cwd, f)));
+  }
 }, 20_000);
 
 test('ssh 启动失败时报错，不挂住', async () => {
