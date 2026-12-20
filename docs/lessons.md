@@ -62,3 +62,9 @@
 - 现象：`pnpm test:vm` 把 tar 的 stdout 作为 ssh 的标准输入。ssh 提前退出（VM 没开机）时，tar 写满管道缓冲后一直阻塞，整个命令永远不退出（第 2 组第 1 轮审查发现）。
 - 原因：Node 把 `child.stdout` 作为另一个子进程的 stdio 时，父进程手里仍持有这个管道的读端；只要有一个读端没关，写端就收不到 EPIPE。
 - 做法：`spawn(b, { stdio: [a.stdout, …] })` 之后立即 `a.stdout.destroy()`；下游退出时，上游还在就结束它。写这类管道时，用"下游立即退出、下游读一部分就退出"两种假下游加超时测一次，并临时去掉修复确认测试能复现。
+
+## 2026-12-21 Node 脚本在模块加载阶段调用 process.exit，Windows 上偶发崩溃
+
+- 现象：`scripts/redact-recording.ts` 参数错误时在顶层直接 `process.exit(2)`，偶尔以 127 退出，stderr 里是 libuv 的断言 `UV_HANDLE_CLOSING`，测试时好时坏。
+- 原因：Node 26 在 Windows 上，模块还在加载（同时引入了 `node:fs` 等会开句柄的模块）时调用 `process.exit`，句柄关闭顺序出错触发断言。
+- 做法：脚本的主体放进 `main()`，用 `setImmediate(main)` 推迟到加载完成后执行；出错时设 `process.exitCode` 后返回，不调 `process.exit`。退出码相关的测试至少连跑几十次，确认不是偶发通过。
