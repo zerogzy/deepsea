@@ -10,3 +10,4 @@ export {
 } from './temp.ts';
 export type { CleanupOptions, CleanupResult, MakeTempDirOptions } from './temp.ts';
 export { killTrackedChildren, killTrackedChildrenSync, spawnTracked, trackChild, trackedChildren } from './processes.ts';
+export type { TrackOptions } from './processes.ts';

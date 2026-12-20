@@ -6,17 +6,28 @@
 // 不用 `taskkill /T`：它按"父 PID 等于此 PID"找子进程，孤儿进程记录的父 PID 不会更新，
 // 如果那个 PID 恰好被我们的子进程复用，会连带结束不相干的进程（例如开发用的会话）。
 // 所以测试启动的辅助进程要自己负责结束它启动的子进程。
+// Linux 等平台上 spawnTracked 让子进程自成一个进程组（detached），结束时向整个进程组发信号，
+// 子进程启动的孙进程（如 bash -c 里的命令）一并结束。只在组长还没退出时按组发，
+// 组长的 PID 这时被 Node 持有、不会被复用，所以进程组号也只指向我们自己的进程组。
 import { spawn } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 
 const tracked = new Set<ChildProcess>();
+/** 自成进程组的子进程（非 Windows 上经 spawnTracked 启动的）。 */
+const groupLeaders = new WeakSet<ChildProcess>();
 
 function isRunning(child: ChildProcess): boolean {
   return child.exitCode === null && child.signalCode === null;
 }
 
-export function trackChild<T extends ChildProcess>(child: T): T {
+export interface TrackOptions {
+  /** 子进程是以 detached 启动、自成进程组的，结束时向整个进程组发信号。Windows 上忽略。 */
+  processGroup?: boolean;
+}
+
+export function trackChild<T extends ChildProcess>(child: T, options: TrackOptions = {}): T {
   tracked.add(child);
+  if (options.processGroup === true && process.platform !== 'win32') groupLeaders.add(child);
   child.once('exit', () => tracked.delete(child));
   // spawn 失败（如可执行文件不存在）时不会有 exit 事件。
   child.once('error', () => {
@@ -26,21 +37,30 @@ export function trackChild<T extends ChildProcess>(child: T): T {
 }
 
 export function spawnTracked(command: string, args: readonly string[] = [], options: SpawnOptions = {}): ChildProcess {
-  return trackChild(spawn(command, args, options));
+  const processGroup = process.platform !== 'win32';
+  const child = spawn(command, args, processGroup ? { ...options, detached: true } : options);
+  return trackChild(child, { processGroup });
 }
 
 export function trackedChildren(): ChildProcess[] {
   return [...tracked];
 }
 
-function forceKill(child: ChildProcess): void {
-  if (child.pid === undefined || !isRunning(child)) return;
+/** 向子进程发信号；自成进程组的发给整个进程组。只对还在运行的子进程发。 */
+function signal(child: ChildProcess, sig: NodeJS.Signals): void {
+  const pid = child.pid;
+  if (pid === undefined || !isRunning(child)) return;
   try {
+    if (groupLeaders.has(child)) process.kill(-pid, sig);
     // Windows 上任何信号都等同于 TerminateProcess。
-    child.kill('SIGKILL');
+    else child.kill(sig);
   } catch {
     // 已经退出。
   }
+}
+
+function forceKill(child: ChildProcess): void {
+  signal(child, 'SIGKILL');
 }
 
 function waitExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
@@ -67,11 +87,7 @@ export async function killTrackedChildren(graceMs = 2000): Promise<void> {
   await Promise.all(
     children.map(async (child) => {
       if (process.platform !== 'win32') {
-        try {
-          child.kill('SIGTERM');
-        } catch {
-          // 已经退出。
-        }
+        signal(child, 'SIGTERM');
         if (await waitExit(child, graceMs)) return;
       }
       forceKill(child);
