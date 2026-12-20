@@ -233,17 +233,19 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
   - 各端手里有什么、做什么：
     - 录制端（开发 VM，录制旁路）：原样写进权限 700 的原始录制目录，不做处理。
     - 脱敏端（开发 VM，`redact-recording`）：
-      - 输入是原始录制，加上命令行显式给出的两个账号文件：`.claude.json` 和 `.credentials.json`。缺任何一个、或读不出 OAuth token 和邮箱就报错退出，防止给错文件、悄悄少了第一层。
+      - 输入是原始录制，加上命令行显式给出的两个账号文件：`.claude.json` 和 `.credentials.json`。缺任何一个、或读不出 OAuth token（`claudeAiOauth.accessToken`）和邮箱就报错退出，防止给错文件、悄悄少了第一层。
       - 读出的真实值只留在内存里，不打印、不写文件，错误信息里也不带。真实值包括：
         - `.credentials.json` 里键名含 token、secret、client、uuid 的字符串；
-        - `.claude.json` 的 `oauthAccount` 里的 accountUuid、emailAddress、organizationUuid、organizationName、displayName、fullName；
+        - `.claude.json` 的 `oauthAccount` 里的 accountUuid、emailAddress、organizationUuid、organizationName；
         - 顶层的 userID 和 machineID。
-      - 比较时不分大小写。8 个字符以上的值按子串找；更短的值（如很短的显示名）只按整词找，免得误伤普通文字。邮箱另找 URL 编码的写法；显示名和全名另按其中每个 3 个字符以上的词找。
+      - 只用 8 个字符以上的值，按子串找，不分大小写；邮箱另找 URL 编码的写法。更短的值不用（用户决定，2026-12-21）：按整词替换短值会撞上 `user`、`max`、VM 用户名这类协议字段、模型名和路径，悄悄改坏回放。所以显示名和全名不进第一层，它们只经账号字段出现，由第二层按键名替换。
+      - 第一层只替换值，不替换键名。
       - 替换后的占位符和第二层一致：UUID 换成占位 UUID，邮箱换成 redacted-email-n，其余换成 REDACTED_n。
     - 流式分片：claude 的流式输出把一段文字拆成很多 `content_block_delta`，每片十几个字符，单看哪一片都认不出秘密。
       - 脱敏端：按内容块（`parent_tool_use_id` 加 `index`，遇到同一块的 `content_block_start` 重新开始）把 `text_delta.text`、`thinking_delta.thinking`、`input_json_delta.partial_json` 按顺序拼起来，用两层规则一起处理。
-      - 拼起来的内容没有要换的，分片原样逐片处理。有要换的，把替换后的全文放进这一块的第一片，其余分片的这个字段换成空串。回放时仍是合法的流，只是分片边界变了。
-    - 字段值里嵌套的 JSON（例如工具结果里 cat 出来的配置文件）：以 `{`、`[` 开头、能解析的，按 JSON 值递归处理后再编码回去。原文有换行时按 2 格缩进编码。
+      - 拼起来的内容没有要换的，分片原样保留。有要换的，把替换后的全文放进这一块的第一片，其余分片的这个字段换成空串。回放时仍是合法的流，只是分片边界变了。
+      - `partial_json` 只在拼起来的整体上处理，单个分片不再过文本规则（分片不是完整的 JSON，文本规则会改坏转义和键值）。拼起来能解析的按 JSON 值处理；不能解析的（中断时没写完）只做第一层，第二层的残留由扫描报出、拒绝写出，交给人处理。
+    - 字段值里嵌套的 JSON（例如工具结果里 cat 出来的配置文件）：以 `{`、`[` 开头、能解析的，只按 JSON 值递归处理，不再交给文本规则。有要换的才重新编码，原文有换行时按 2 格缩进；没有要换的原样保留。
     - 扫描：
       - 脱敏端写出之前，用真实值和第二层规则扫描输出，包括拼起来的分片。还有残留就不写输出，只报条数和行号，不报内容。
       - 宿主机上的单元测试拿不到真实值，只跑第二层规则，同样会把分片拼起来扫。
