@@ -109,6 +109,7 @@ describe('用量统计这类带数字的蛇形键名不算 token', () => {
     'cache_creation_input_tokens_v2_total',
     'cacheCreationEphemeral1hInputTokens',
     'cacheReadInputTokens2Total',
+    'claude-haiku-4-5-20251001',
   ];
 
   test('文本里不被替换', () => {
@@ -178,6 +179,43 @@ describe('账号配置不进录制（design.md 决策 15）', () => {
   test('用量百分比换成 0，凭据过期时间换成固定值', () => {
     expect(lines[2]!.rate.unifiedWindows.five_hour).toEqual({ utilization: 0, status: 'allowed' });
     expect(lines[2]!.credential_expires_at).toBe('2000-01-01T00:00:00.000Z');
+  });
+});
+
+describe('全小写的字母数字 token 不能被当成驼峰标识符放过（第 2 组第 1 轮审查）', () => {
+  const TOKENS = [
+    'deadbeef0123456789abcdef01234567', // 字母开头的十六进制
+    'a3f9c2e1b4d5f6a7b8c9d0e1f2a3b4c5',
+    '0123456789abcdef0123456789abcdef', // 数字开头的十六进制
+    'k3j9x2m8q7w1z5r4t6y0', // base36
+    '3f2b9c1e7a4d4e8b9c0f1a2b3c4d5e6f', // 去掉横线的 UUID，数字开头
+    'f2b9c1e37a4d4e8b9c0f1a2b3c4d5e6f', // 去掉横线的 UUID，字母开头
+    'ghp_abcdefghijklmnopqrstuvwxyz0123456789',
+    'sk-ant-oat01-abcdefgh12345678ijklmnop',
+  ];
+
+  test.each(TOKENS)('%s 被替换，也被扫描报出', (t) => {
+    expect(new Redactor().text(`x ${t} y`)).not.toContain(t);
+    expect(findSecrets(`x ${t} y`)).toContain(t);
+  });
+
+  test('固定种子生成的 200 个随机 base64url token 全部被替换和报出', () => {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    // xorshift32，固定种子，结果可重现。
+    let seed = 0x9e3779b9;
+    const next = () => {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      return seed >>> 0;
+    };
+    for (let i = 0; i < 200; i++) {
+      let t = '';
+      for (let j = 0; j < 40; j++) t += alphabet[next() % 64]!;
+      const r = new Redactor();
+      expect(r.text(t), t).not.toBe(t);
+      expect(findSecrets(t).length, t).toBeGreaterThan(0);
+    }
   });
 });
 

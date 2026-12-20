@@ -6,7 +6,10 @@
 //   - UUID（会话 ID、组织 ID 等）   → 00000000-0000-4000-8000-<n，补足 12 位>
 //   - 形似 token 的字符串：一串 [A-Za-z0-9_-] 里，按 _ 和 - 切开后有一段至少 16 个字符且同时有字母和数字
 //     （`sk-ant-…`、`msg_01…`、`req_…` 都满足；`ephemeral_1h_input_tokens` 这类单词拼成的键名不满足）；
-//     由小写单词、首字母大写的单词和数字拼成的驼峰标识符（`cacheCreationEphemeral1hInputTokens`）不算
+//     真正的驼峰标识符不算：小写单词开头，至少有一个首字母大写的单词，单词至少 2 个字母，
+//     数字段最多 2 位（`cacheCreationEphemeral1hInputTokens`）；全小写的十六进制、base36 不会被当成驼峰；
+//     某一段至少 16 个字符、大小写混合（纯字母的随机串）也算；整串至少 20 个字符、字符种类混杂、
+//     又不是全由单词拼成的也算（随机 base64url 会被 - 和 _ 切成短段）
 //                                 → 保留 `msg_`、`toolu_`、`sk-` 这类前缀，其余换成 REDACTED_<n>
 //   - 账号字段（email、organization、displayName 等键）的字符串值 → redacted
 //   - 键名按同样的规则替换（有的对象以 tool_use ID 作键）
@@ -21,8 +24,8 @@ const UUID = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-
 const TOKEN_RUN = /[A-Za-z0-9_-]{16,}/g;
 const PLACEHOLDER_UUID = /^00000000-0000-4000-8000-\d{12}$/;
 const TOKEN_PREFIX = /^[A-Za-z]{2,10}[_-]/;
-/** 驼峰标识符：小写单词开头，后面是首字母大写的单词或数字（可带小写后缀，如 1h）。 */
-const CAMEL_IDENTIFIER = /^[a-z]+(?:[A-Z][a-z]+|[0-9]+[a-z]*)*$/;
+/** 驼峰标识符：小写单词开头，后面是首字母大写的单词（至少 3 个字母）或 1–2 位数字（可带一个小写后缀，如 1h），且至少有一个大写字母。 */
+const CAMEL_IDENTIFIER = /^(?=.*[A-Z])[a-z]{2,}(?:[A-Z][a-z]{2,}|[0-9]{1,2}[a-z]?)+$/;
 
 /** 账号信息字段：值整个换掉，不管格式。键名比较时忽略大小写和下划线。 */
 const ACCOUNT_KEYS = new Set([
@@ -42,10 +45,27 @@ const normalizeKey = (k: string): string => k.toLowerCase().replace(/_/g, '');
 const ACCOUNT_LIST_KEYS = new Set(['commands', 'skills', 'plugins', 'mcp_servers', 'agents', 'slash_commands']);
 const FIXED_CREDENTIAL_EXPIRY = '2000-01-01T00:00:00.000Z';
 
+/**
+ * 像单词的段：小写单词、全大写常量名、纯数字（如模型 ID 里的日期 20251001）、1–2 位数字带一个小写后缀（如 1h）、
+ * 一个字母加 1–2 位数字（如 v2）、大驼峰单词串（大写字母开头）、驼峰标识符。
+ */
+const WORDISH = /^(?:[a-z]+|[A-Z]+|[0-9]+|[0-9]{1,2}[a-z]|[A-Za-z][0-9]{1,2}|[A-Z][a-z]{2,}(?:[A-Z][a-z]{2,}|[0-9]{1,2}[a-z]?)*)$/;
+
+function isWordish(seg: string): boolean {
+  return WORDISH.test(seg) || CAMEL_IDENTIFIER.test(seg);
+}
+
+/** 字符种类混杂：大小写字母都有，或者字母和数字都有。 */
+function isMixed(x: string): boolean {
+  return (/[A-Z]/.test(x) && /[a-z]/.test(x)) || (/[A-Za-z]/.test(x) && /[0-9]/.test(x));
+}
+
 function looksLikeToken(s: string): boolean {
-  return s
-    .split(/[_-]/)
-    .some((seg) => seg.length >= 16 && /[A-Za-z]/.test(seg) && /[0-9]/.test(seg) && !CAMEL_IDENTIFIER.test(seg));
+  const segs = s.split(/[_-]/);
+  // 某一段本身就像随机串。
+  if (segs.some((seg) => seg.length >= 16 && isMixed(seg) && !isWordish(seg))) return true;
+  // 随机 base64url 里的 - 和 _ 会把它切成很多短段，所以整串再看一次：字符种类混杂，且不是全由单词拼成。
+  return s.length >= 20 && isMixed(s) && !segs.every((seg) => seg === '' || isWordish(seg));
 }
 
 export class Redactor {
