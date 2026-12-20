@@ -1,0 +1,7 @@
+# 中转端代码和脚本要在 Linux VM 里运行，统一用 LF，不受 core.autocrlf 影响
+* text=auto eol=lf
+
+# Windows 脚本保留 CRLF
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
