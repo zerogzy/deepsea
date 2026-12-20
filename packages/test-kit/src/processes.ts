@@ -9,6 +9,8 @@
 // Linux 等平台上 spawnTracked 让子进程自成一个进程组（detached），结束时向整个进程组发信号，
 // 子进程启动的孙进程（如 bash -c 里的命令）一并结束。只在组长还没退出时按组发，
 // 组长的 PID 这时被 Node 持有、不会被复用，所以进程组号也只指向我们自己的进程组。
+// 限制：组长退出后仍留着的孙进程（例如 bash -c 'cmd &' 立即退出）、忽略 SIGTERM 而组长已退出的孙进程，
+// 不会被清理。测试启动的辅助进程不能把进程留在后台（design.md 决策 5）。
 import { spawn } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 
