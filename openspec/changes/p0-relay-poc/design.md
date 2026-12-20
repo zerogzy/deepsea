@@ -111,6 +111,13 @@ P0 的测试不创建 Hyper-V 资源，会用到的是临时目录、端口和�
 
 P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`session.close`、`session.list`、`session.subscribe`、`exec`。
 
+帧校验的补充限制：
+
+- JSON 的嵌套深度（对象和数组）不超过 64 层，超过的帧按非法帧丢弃。深度在 `JSON.parse` 之前对原文线性扫描得出。原因：用户消息、会话事件的 `msg` 和响应的 `result` 都原样转发，管理端转发时要重新编码，而 `JSON.stringify` 处理深层嵌套的耗时随深度平方增长，帧大小上限内的 800 万层嵌套能让管理端卡住几分钟。真实的 stream-json 消息远达不到 64 层。
+- 请求 ID、会话 ID、连接 ID 只能由字母、数字和 `.`、`_`、`:`、`-` 组成，免得以后写进日志时注入换行或控制字符，或者被拿去拼文件路径。
+- exec 的 `command`、`cwd` 和 `session.open` 的 `cwd`、`model` 不能含 NUL 字符（Node 的 `spawn` 和 `fs` 遇到 NUL 会同步抛异常），在协议层回 `BAD_REQUEST`。
+- 传输层（ws 的 `maxPayload`）必须设成同一个帧大小上限，否则超大消息在协议包检查大小之前已经整条缓存进内存。
+
 ### 8. 中转端会话：query() 加消息队列，生产环境用 SDK 自己的 spawn
 
 每个会话：
