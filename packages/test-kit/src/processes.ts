@@ -2,8 +2,11 @@
 //
 // 测试启动的子进程都经 spawnTracked 启动或用 trackChild 登记；
 // 每个测试文件结束时（setup-file.ts 的 afterAll）按登记的 PID 结束它们。
-// Windows 上用 `taskkill /PID <pid> /T /F` 连同它启动的子进程一起结束，仍然只按 PID 定位。
-import { spawn, spawnSync } from 'node:child_process';
+// Windows 上通过 Node 持有的进程句柄结束（TerminateProcess），只结束直接子进程。
+// 不用 `taskkill /T`：它按"父 PID 等于此 PID"找子进程，孤儿进程记录的父 PID 不会更新，
+// 如果那个 PID 恰好被我们的子进程复用，会连带结束不相干的进程（例如开发用的会话）。
+// 所以测试启动的辅助进程要自己负责结束它启动的子进程。
+import { spawn } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 
 const tracked = new Set<ChildProcess>();
@@ -31,16 +34,12 @@ export function trackedChildren(): ChildProcess[] {
 }
 
 function forceKill(child: ChildProcess): void {
-  const pid = child.pid;
-  if (pid === undefined || !isRunning(child)) return;
-  if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-  } else {
-    try {
-      child.kill('SIGKILL');
-    } catch {
-      // 已经退出。
-    }
+  if (child.pid === undefined || !isRunning(child)) return;
+  try {
+    // Windows 上任何信号都等同于 TerminateProcess。
+    child.kill('SIGKILL');
+  } catch {
+    // 已经退出。
   }
 }
 
@@ -61,7 +60,7 @@ function waitExit(child: ChildProcess, timeoutMs: number): Promise<boolean> {
 
 /**
  * 结束所有登记过、还在运行的子进程：先 SIGTERM 给它们机会清理，超时后强制结束。
- * Windows 没有 SIGTERM 的语义，直接按 PID 结束整棵进程树。
+ * Windows 没有 SIGTERM 的语义，直接强制结束。
  */
 export async function killTrackedChildren(graceMs = 2000): Promise<void> {
   const children = [...tracked].filter(isRunning);
