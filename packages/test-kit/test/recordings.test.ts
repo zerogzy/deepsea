@@ -7,6 +7,15 @@ import { describe, expect, test } from 'vitest';
 import { findSecrets, redactRecording } from '../src/redact.ts';
 
 const DIR = fileURLToPath(new URL('../recordings/', import.meta.url));
+
+/** 当前安装的 SDK 绑定的 claude 版本（SDK 的 package.json 里的 claudeCodeVersion）。 */
+function sdkClaudeCodeVersion(): string {
+  const entry = fileURLToPath(import.meta.resolve('@anthropic-ai/claude-agent-sdk'));
+  const pkg = JSON.parse(readFileSync(path.join(path.dirname(entry), 'package.json'), 'utf8')) as {
+    claudeCodeVersion: string;
+  };
+  return pkg.claudeCodeVersion;
+}
 const files = readdirSync(DIR).filter((f) => f.endsWith('.jsonl'));
 
 test('设计决策 15 要求的 4 个场景都有录制', () => {
@@ -22,6 +31,12 @@ describe.each(files)('%s', (name) => {
 
   test('再脱敏一遍内容不变', () => {
     expect(redactRecording(text)).toBe(text);
+  });
+
+  test('录制时的 claude 版本和当前 SDK 绑定的版本一致（升级 SDK 后要重新录制）', () => {
+    const versions = [...text.matchAll(/\\"claude_code_version\\":\\"([^\\"]+)\\"/g)].map((m) => m[1]);
+    expect(versions.length).toBeGreaterThan(0);
+    expect(new Set(versions)).toEqual(new Set([sdkClaudeCodeVersion()]));
   });
 
   test('第一条是 meta，最后一条是退出记录', () => {
