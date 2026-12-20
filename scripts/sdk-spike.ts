@@ -1,4 +1,5 @@
 // SDK 验证和录制（design.md 决策 8、15；任务 2.5、2.6）。只在开发 VM 里、经用户同意后运行，会消耗订阅额度。
+// 不在开发 VM（Linux、主机名 moor-dev、非 root）里时直接退出，退出码 2。
 //   node scripts/sdk-spike.ts --scenario <场景> --record-dir <目录> [--claude <claude 路径>] [--model <模型>]
 //
 // 场景：
@@ -192,7 +193,26 @@ async function runScenario(session: Session, scenario: Scenario): Promise<void> 
   }
 }
 
+/** 开发 VM 的主机名，见 docs/dev-vm.md。 */
+const DEV_VM_HOSTNAME = 'moor-dev';
+
+/**
+ * 这个脚本以跳过审批模式跑真实 claude，只允许在开发 VM 里、以非 root 用户运行：
+ * 在宿主机上跑会用到主代理会话的 Claude 登录（违反决策 15），并在宿主机上不经审批执行工具。
+ */
+function checkEnvironment(): string | undefined {
+  if (process.platform !== 'linux') return `只能在开发 VM（Linux）里运行，当前平台是 ${process.platform}`;
+  if (process.getuid?.() === 0) return '不能以 root 运行（claude 拒绝在 root 下跳过审批）';
+  if (os.hostname() !== DEV_VM_HOSTNAME) return `只能在开发 VM（主机名 ${DEV_VM_HOSTNAME}）里运行，当前主机名是 ${os.hostname()}`;
+  return undefined;
+}
+
 async function main(): Promise<void> {
+  const envError = checkEnvironment();
+  if (envError !== undefined) {
+    console.error(`sdk-spike: ${envError}`);
+    process.exit(2);
+  }
   const { values } = parseArgs({
     options: {
       scenario: { type: 'string' },
