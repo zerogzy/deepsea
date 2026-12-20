@@ -631,3 +631,42 @@ describe('扫描的键名和文本赋值规则独立于脱敏、范围更宽（�
     expect(findSecrets(JSON.stringify({ bypassPermissions: 'somethinglong', compassHeading: 'northnorthwest' }))).toEqual([]);
   });
 });
+
+describe('文本里的凭据写法（第 2 组第 3 轮功能-1、功能-2、安全-4）', () => {
+  // 值都是编的。每条都要求：原来的凭据不在输出里，输出再扫描为空。
+  test.each([
+    ['小写 bearer', 'Authorization: bearer abcdefghijklmnopqrstuv', 'abcdefghijklmnopqrstuv'],
+    ['bearer 单独出现', 'header bearer abcdefghijklmnopqrstuv', 'abcdefghijklmnopqrstuv'],
+    ['Authorization 用其他认证方式', 'Authorization: Token deadbeefcafebabe', 'deadbeefcafebabe'],
+    ['Authorization 是 Digest', 'authorization: Digest username="x", response="abcdef123456"', 'abcdef123456'],
+    ['引号里带空格的口令', '"token": "s3cr3t pass phrase"', 'pass phrase'],
+    ['单引号里带空格的口令', "password='correct horse battery'", 'horse battery'],
+    ['多个 cookie', 'Cookie: a=1; sid=qwertyuiopasdfgh', 'qwertyuiopasdfgh'],
+    ['pwd', 'MYSQL_PWD=s3cretpw2', 's3cretpw2'],
+    ['单独的 pass', 'DB_PASS=hunter2hunter2', 'hunter2hunter2'],
+    ['复数', 'secrets=correcthorsebatterystaple', 'correcthorsebatterystaple'],
+    ['URL 里的授权码', 'https://h.test/cb?code=AbCd1234EfGh&state=xyz', 'AbCd1234EfGh'],
+  ])('%s：%s', (_n, input, secret) => {
+    const out = new Redactor().line(input);
+    expect(out).not.toContain(secret);
+    expect(findSecrets(out)).toEqual([]);
+  });
+
+  test('{name, value} 键值对：name 是秘密键名时 value 整个换掉；普通的不动', () => {
+    const out = JSON.parse(
+      new Redactor().line(
+        JSON.stringify([
+          { name: 'ANTHROPIC_API_KEY', value: 'abcd1234efgh' },
+          { key: 'DB_PASSWORD', value: 'plain words here' },
+          { name: 'PATH', value: '/usr/bin' },
+        ]),
+      ),
+    ) as { value: string }[];
+    expect(out.map((e) => e.value)).toEqual(['redacted', 'redacted', '/usr/bin']);
+  });
+
+  test('正文里的 basic、tokens 这类普通英文不被误伤', () => {
+    const text = 'a basic example: the tokens are counted, max_tokens=4096, input_tokens: 12, code is fine';
+    expect(new Redactor().text(text)).toBe(text);
+  });
+});

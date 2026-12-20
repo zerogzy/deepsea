@@ -19,10 +19,12 @@
 //     又不是全由单词拼成的也算（随机 base64url 会被 - 和 _ 切成短段）；
 //     含 + 或 / 的标准 base64 先整串判断、整串替换（按 + 和 / 切开后全是单词的路径不算）
 //                                 → 只保留 msg_、toolu_、srvtoolu_、req_、file_、sk- 这几个已知前缀，其余换成 REDACTED_<n>
-//   - 账号字段（email、organization 等键）和秘密字段（键名以 token、apiKey、secret、password、authorization、
-//     cookie、credential、ticket 等结尾）的字符串值 → redacted，不看格式；数组元素沿用父键
-//   - 文本里 NAME=value、Name: value 形式、名字以秘密词结尾的值 → redacted
-//   - `Bearer `、`Basic ` 后面的内容 → REDACTED
+//   - 账号字段（email、organization 等键）和秘密字段（键名以 token、apiKey、secret、password、pwd、authorization、
+//     cookie、credential、ticket 等或其复数结尾，或就是 auth、pass）的字符串值 → redacted，不看格式；数组元素沿用父键
+//   - 文本里 NAME=value、Name: value 形式、名字以秘密词结尾的值 → redacted（值带引号时换掉引号里的全部）
+//   - Authorization、Cookie 请求头冒号后面到行尾的整个值 → redacted
+//   - `Bearer `（不分大小写）、`Basic ` 后面的内容 → REDACTED；URL 查询参数里 code= 的值 → redacted
+//   - {"name": <秘密键名>, "value": …} 这种键值对，value 按秘密键处理
 //   - 键名按同样的规则替换（有的对象以 tool_use ID 作键）
 //   - 账号配置（用户决定不进仓库）：commands、skills、plugins、mcp_servers、agents、slash_commands
 //     这几个键的数组清空；tools 里 mcp__ 开头的工具（来自账号连接器）去掉；utilization 的数值换成 0；
@@ -63,35 +65,56 @@ const ACCOUNT_KEYS = new Set([
  */
 const SECRET_KEY_SUFFIXES = [
   'token',
+  'tokens',
   'apikey',
+  'apikeys',
   'secret',
+  'secrets',
   'password',
+  'passwords',
   'passwd',
+  'pwd',
   'passphrase',
+  'passcode',
   'authorization',
   'cookie',
+  'cookies',
   'credential',
   'credentials',
   'privatekey',
+  'privatekeys',
   'sessionkey',
+  'sessionkeys',
   'accesskey',
+  'accesskeys',
   'ticket',
+  'tickets',
 ];
 
 const normalizeKey = (k: string): string => k.toLowerCase().replace(/[_-]/g, '');
 const isSecretKey = (k: string): boolean => {
   const n = normalizeKey(k);
-  return n === 'auth' || SECRET_KEY_SUFFIXES.some((suffix) => n.endsWith(suffix));
+  return n === 'auth' || n === 'pass' || SECRET_KEY_SUFFIXES.some((suffix) => n.endsWith(suffix));
 };
 const isWholeValueKey = (k: string): boolean => ACCOUNT_KEYS.has(normalizeKey(k)) || isSecretKey(k);
 
 /**
- * 文本里的赋值形式：NAME=value、Name: value、"name":"value"，名字以秘密词结尾时把值换掉。
- * 值是纯数字（max_tokens=4096）、已经是占位符、或是 Bearer/Basic（由下面的规则处理）时不动。
+ * 文本里的赋值形式：NAME=value、Name: value、"name": "value"，名字以秘密词（含复数、pwd、单独的 pass）结尾时把值换掉。
+ * 值带引号时换掉引号里的全部（口令里可能有空格）。值是纯数字（max_tokens=4096）、已经是占位符、
+ * 或是 Bearer/Basic（由 BEARER 处理）时不动。
  */
 const SECRET_ASSIGNMENT =
-  /\b([A-Za-z0-9_-]*?(?:token|api[_-]?key|secret|passw(?:or)?d|passphrase|authorization|cookie|credentials?|private[_-]?key|session[_-]?key|access[_-]?key|ticket))(["']?\s*[:=]\s*["']?)(?!(?:Bearer|Basic)\b)([^\s"',;&]+)/gi;
-const BEARER = /\b((?:Bearer|Basic)\s+)[^\s"']+/g;
+  /\b([A-Za-z0-9_-]*?(?:tokens?|api[_-]?keys?|secrets?|passw(?:or)?ds?|passphrase|passcode|(?<![A-Za-z])pwd|(?<![A-Za-z])pass|authorization|cookies?|credentials?|private[_-]?keys?|session[_-]?keys?|access[_-]?keys?|tickets?))(["']?\s*[:=]\s*)(?!["']?(?:Bearer|Basic)\b)("[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)/gi;
+/**
+ * Authorization、Cookie 这类请求头：不管认证方式是什么（Token、Digest、多个 cookie），值整个换掉，只留开头的认证方式名。
+ * 值前面有引号（"authorization": "…"）时换到引号为止，否则换到行尾。
+ */
+const AUTH_HEADER =
+  /\b((?:proxy-)?authorization|set-cookie|cookie)(\\?["']?[ \t]*:[ \t]*)(?:(\\?["'])((?:[A-Za-z][A-Za-z-]*[ \t]+)?)([^\n\r"'\\]*)|((?:[A-Za-z][A-Za-z-]*[ \t]+)?)([^\n\r]*))/gi;
+/** Bearer、Basic 后面的内容。bearer 不分大小写（请求头里常写成小写）；basic 只认 Basic，免得误伤正文里的英文单词。 */
+const BEARER = /\b((?:[Bb]earer|BEARER|Basic)\s+)[^\s"']+/g;
+/** URL 查询参数里的 code（登录回调带的授权码，CLAUDE.md 列为凭据）。只认 ?、&、# 后面的，不碰任意键名 code。 */
+const URL_CODE = /([?&#]code=)[^&#\s"'\\]+/g;
 
 /** 从 claude.ai 同步来的账号配置列表，值是数组时整个清空。按原样比较键名。 */
 const ACCOUNT_LIST_KEYS = new Set(['commands', 'skills', 'plugins', 'mcp_servers', 'agents', 'slash_commands']);
@@ -202,6 +225,8 @@ export function loadAccountValues(claudeJsonText: string, credentialsJsonText: s
   return values;
 }
 
+type JsonObject = Record<string, unknown>;
+
 export class Redactor {
   private readonly emails = new Map<string, string>();
   private readonly uuids = new Map<string, string>();
@@ -240,10 +265,22 @@ export class Redactor {
   /** 先按第一层换掉账号的真实值，再按第二层替换邮箱、UUID 和形似 token 的字符串。 */
   text(s: string): string {
     return this.replaceKnown(s)
-      .replace(BEARER, (_m, head: string) => `${head}REDACTED`)
-      .replace(SECRET_ASSIGNMENT, (m, name: string, sep: string, value: string) =>
-        /^[0-9]+$/.test(value) || /^(?:redacted|REDACTED)/.test(value) ? m : `${name}${sep}redacted`,
+      .replace(
+        AUTH_HEADER,
+        (m, name: string, sep: string, quote?: string, qScheme?: string, qRest?: string, scheme?: string, rest?: string) => {
+          const value = quote !== undefined ? qRest! : rest!;
+          if (value.trim() === '' || /^(?:redacted|REDACTED)\b/.test(value)) return m;
+          return `${name}${sep}${quote ?? ''}${quote !== undefined ? qScheme! : scheme!}REDACTED`;
+        },
       )
+      .replace(BEARER, (_m, head: string) => `${head}REDACTED`)
+      .replace(URL_CODE, (_m, head: string) => `${head}redacted`)
+      .replace(SECRET_ASSIGNMENT, (m, name: string, sep: string, value: string) => {
+        const quote = /^["']/.test(value) ? value[0]! : '';
+        const inner = quote === '' ? value : value.slice(1, -1);
+        if (inner === '' || /^[0-9]+$/.test(inner) || /^(?:redacted|REDACTED)/.test(inner)) return m;
+        return `${name}${sep}${quote}redacted${quote}`;
+      })
       .replace(EMAIL, (m) => this.mapped(this.emails, m.toLowerCase(), (n) => `redacted-email-${n}`))
       .replace(UUID, (m) =>
         PLACEHOLDER_UUID.test(m)
@@ -280,7 +317,12 @@ export class Redactor {
     if (Array.isArray(v)) return v.map((e) => this.value(e, key));
     if (v !== null && typeof v === 'object') {
       const out: Record<string, unknown> = {};
-      for (const [k, e] of Object.entries(v)) out[this.text(k)] = this.value(e, k);
+      // {"name": "ANTHROPIC_API_KEY", "value": "…"} 这种键值对：value 按 name 当键名处理。
+      const pairName = (v as JsonObject).name ?? (v as JsonObject).key;
+      const pairKey = typeof pairName === 'string' && isWholeValueKey(pairName) ? pairName : undefined;
+      for (const [k, e] of Object.entries(v)) {
+        out[this.text(k)] = this.value(e, k === 'value' && pairKey !== undefined ? pairKey : k);
+      }
       return out;
     }
     return v;
@@ -322,7 +364,6 @@ const DELTA_FIELDS: Record<string, string> = {
   input_json_delta: 'partial_json',
 };
 
-type JsonObject = Record<string, unknown>;
 const isObject = (v: unknown): v is JsonObject => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** 一条 claude 输出如果是流式事件，返回它的事件和所属的子代理（parent_tool_use_id）。 */
@@ -424,7 +465,7 @@ const KNOWN_SECRET_PREFIX = /(?:sk-ant-|oat01-|eyJ[A-Za-z0-9_-]{8,})[A-Za-z0-9._
 /** 紧挨着占位符、用 + / = 连着的残片：说明一个 base64 只被替换了一部分。 */
 const PLACEHOLDER_FRAGMENT = /[A-Za-z0-9+/]{4,}[+/]REDACTED_\d+|REDACTED_\d+[+/=][A-Za-z0-9+/=]{4,}/g;
 /** Bearer、Basic 后面不是占位符的内容。 */
-const BEARER_LEFTOVER = /\b(?:Bearer|Basic)\s+(?!REDACTED\b)[^\s"'\\]+/g;
+const BEARER_LEFTOVER = /\b(?:[Bb]earer|BEARER|Basic)\s+(?!REDACTED\b)[^\s"'\\]+/g;
 /** 标准 base64：至少 20 个字符，含 + 或 /。 */
 const BASE64_RUN = /[A-Za-z0-9+/]{20,}={0,2}/g;
 
