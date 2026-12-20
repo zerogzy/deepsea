@@ -51,7 +51,14 @@ describe('子进程登记', () => {
 
   test('启动失败的子进程从登记表移除', async () => {
     const child = spawnTracked('moor-test-no-such-command', [], { stdio: 'ignore' });
+    const closed = new Promise((resolve) => child.once('close', resolve));
     await new Promise((resolve) => child.once('error', resolve));
+    await closed;
     expect(trackedChildren()).not.toContain(child);
+  });
+
+  test('登记不会吞掉 spawn 错误：不注册 error 监听，调用方没处理时照常报错', () => {
+    const child = spawnTracked(process.execPath, ['-e', '0'], { stdio: 'ignore' });
+    expect(child.listenerCount('error')).toBe(0);
   });
 });

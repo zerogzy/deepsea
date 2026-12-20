@@ -29,10 +29,10 @@ export function trackChild<T extends ChildProcess>(child: T, options: TrackOptio
   tracked.add(child);
   if (options.processGroup === true && process.platform !== 'win32') groupLeaders.add(child);
   child.once('exit', () => tracked.delete(child));
-  // spawn 失败（如可执行文件不存在）时不会有 exit 事件。
-  child.once('error', () => {
-    if (child.pid === undefined) tracked.delete(child);
-  });
+  // spawn 失败（如可执行文件不存在）时没有 exit，但有 close。
+  // 这里不注册 error 监听：调用方没处理 spawn 错误时，应当照 Node 的默认行为当场报错，
+  // 而不是被登记逻辑吞掉、让测试一直等到超时。
+  child.once('close', () => tracked.delete(child));
   return child;
 }
 
