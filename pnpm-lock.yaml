@@ -47,7 +47,11 @@ importers:
 
   packages/protocol: {}
 
-  packages/test-kit: {}
+  packages/test-kit:
+    dependencies:
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@26.6.11)(vite@8.4.4(@types/node@26.6.11))
 
 packages:
 
