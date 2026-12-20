@@ -71,6 +71,8 @@ function nestingExceeds(text: string, limit: number): boolean {
 /** 大小、二进制、UTF-8、JSON、对象、通道的检查。通过时返回对象。 */
 function decodeObject(raw: RawMessage, channels: readonly string[], options?: DecodeOptions): Obj | Fail {
   const max = options?.maxBytes ?? MAX_FRAME_BYTES;
+  // 配置写错（NaN、Infinity、负数）时 "大于上限" 恒为假，大小检查会悄悄失效，所以当作编程错误直接抛
+  if (!Number.isSafeInteger(max) || max <= 0) throw new RangeError('maxBytes must be a positive integer');
   if (byteLength(raw.data) > max) return { kind: 'close', reason: 'frame too large' };
   if (raw.binary) return { kind: 'drop', reason: 'binary message' };
   let text: string;

@@ -145,3 +145,9 @@ describe('命令、路径和模型名不能含 NUL', () => {
     expect(parseParams('exec', { command: 'cat', stdin: 'a\0b' })).toEqual({ ok: true, params: { command: 'cat', stdin: 'a\0b' } });
   });
 });
+
+describe('maxBytes 选项', () => {
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, 0, -1, 1.5])('取值 %s 时抛 RangeError，不悄悄关掉大小检查', (maxBytes) => {
+    expect(() => decodeAtClient({ data: '{}', binary: false }, { maxBytes })).toThrow(RangeError);
+  });
+});

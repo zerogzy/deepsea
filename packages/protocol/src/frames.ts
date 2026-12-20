@@ -80,6 +80,6 @@ export type DecodeResult<F> =
   | { kind: 'close'; reason: string };
 
 export interface DecodeOptions {
-  /** 帧大小上限（字节），默认 MAX_FRAME_BYTES。 */
+  /** 帧大小上限（字节），默认 MAX_FRAME_BYTES。必须是正整数，否则解码函数抛 RangeError。 */
   maxBytes?: number;
 }
