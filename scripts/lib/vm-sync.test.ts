@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { parseGitFileList, readRemoteScript, remoteCommand, SSH_OPTIONS } from './vm-sync.ts';
+import { finalOutcome, parseGitFileList, readRemoteScript, remoteCommand, SSH_OPTIONS } from './vm-sync.ts';
 
 describe('parseGitFileList', () => {
   test('按 \\0 切分，去掉末尾的空项', () => {
@@ -36,4 +36,27 @@ describe('remoteCommand', () => {
 test('ssh 不交互：没有可用密钥时直接失败，不等输入密码', () => {
   expect(SSH_OPTIONS.join(' ')).toContain('BatchMode=yes');
   expect(SSH_OPTIONS.join(' ')).toMatch(/ConnectTimeout=\d+/);
+});
+
+describe('finalOutcome', () => {
+  test('都成功时返回 0', () => {
+    expect(finalOutcome(0, 0)).toEqual({ code: 0 });
+  });
+
+  test('ssh 连不上（255）时返回 255 并提示检查 VM，不看 tar', () => {
+    const o = finalOutcome(1, 255);
+    expect(o.code).toBe(255);
+    expect(o.message).toContain('连不上开发 VM');
+  });
+
+  test('VM 里测试失败或拿不到锁时，ssh 的退出码原样返回', () => {
+    expect(finalOutcome(1, 1)).toEqual({ code: 1 });
+    expect(finalOutcome(0, 75)).toEqual({ code: 75 });
+  });
+
+  test('ssh 成功但 tar 失败时，结果不算数，返回 1', () => {
+    const o = finalOutcome(2, 0);
+    expect(o.code).toBe(1);
+    expect(o.message).toContain('不算数');
+  });
 });
