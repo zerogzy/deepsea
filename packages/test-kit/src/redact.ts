@@ -4,18 +4,23 @@
 // 替换规则（同一个文件里同一个值换成同一个占位符，回放时前后引用的 ID 仍然对得上）：
 //   - 邮箱                        → redacted-email-<n>
 //   - UUID（会话 ID、组织 ID 等）   → 00000000-0000-4000-8000-<n，补足 12 位>
-//   - 形似 token 的字符串：至少 24 个 [A-Za-z0-9_-] 且同时有字母和数字
+//   - 形似 token 的字符串：一串 [A-Za-z0-9_-] 里，按 _ 和 - 切开后有一段至少 16 个字符且同时有字母和数字
+//     （`sk-ant-…`、`msg_01…`、`req_…` 都满足；`ephemeral_1h_input_tokens` 这类单词拼成的键名不满足）；
+//     由小写单词、首字母大写的单词和数字拼成的驼峰标识符（`cacheCreationEphemeral1hInputTokens`）不算
 //                                 → 保留 `msg_`、`toolu_`、`sk-` 这类前缀，其余换成 REDACTED_<n>
 //   - 账号字段（email、organization、displayName 等键）的字符串值 → redacted
+//   - 键名按同样的规则替换（有的对象以 tool_use ID 作键）
 //
 // 录制里 SDK 和 claude 之间的每一行通常是 JSON。先解析成对象，对每个字符串值做替换再重新编码，
 // 不在编码后的文本上直接替换：那样会把 `\n` 这类转义的一半替换掉，弄坏 JSON。
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 const UUID = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g;
-const TOKEN_RUN = /[A-Za-z0-9_-]{24,}/g;
+const TOKEN_RUN = /[A-Za-z0-9_-]{16,}/g;
 const PLACEHOLDER_UUID = /^00000000-0000-4000-8000-\d{12}$/;
 const TOKEN_PREFIX = /^[A-Za-z]{2,10}[_-]/;
+/** 驼峰标识符：小写单词开头，后面是首字母大写的单词或数字（可带小写后缀，如 1h）。 */
+const CAMEL_IDENTIFIER = /^[a-z]+(?:[A-Z][a-z]+|[0-9]+[a-z]*)*$/;
 
 /** 账号信息字段：值整个换掉，不管格式。键名比较时忽略大小写和下划线。 */
 const ACCOUNT_KEYS = new Set([
@@ -32,7 +37,9 @@ const ACCOUNT_KEYS = new Set([
 const normalizeKey = (k: string): string => k.toLowerCase().replace(/_/g, '');
 
 function looksLikeToken(s: string): boolean {
-  return /[A-Za-z]/.test(s) && /[0-9]/.test(s);
+  return s
+    .split(/[_-]/)
+    .some((seg) => seg.length >= 16 && /[A-Za-z]/.test(seg) && /[0-9]/.test(seg) && !CAMEL_IDENTIFIER.test(seg));
 }
 
 export class Redactor {
@@ -65,7 +72,7 @@ export class Redactor {
       });
   }
 
-  /** 递归处理 JSON 值：字符串做文本替换，账号字段的字符串值整个换掉。键名不改。 */
+  /** 递归处理 JSON 值：字符串做文本替换，账号字段的字符串值整个换掉，键名也做文本替换。 */
   value(v: unknown, key?: string): unknown {
     if (typeof v === 'string') {
       return key !== undefined && ACCOUNT_KEYS.has(normalizeKey(key)) ? 'redacted' : this.text(v);
@@ -73,7 +80,7 @@ export class Redactor {
     if (Array.isArray(v)) return v.map((e) => this.value(e));
     if (v !== null && typeof v === 'object') {
       const out: Record<string, unknown> = {};
-      for (const [k, e] of Object.entries(v)) out[k] = this.value(e, k);
+      for (const [k, e] of Object.entries(v)) out[this.text(k)] = this.value(e, k);
       return out;
     }
     return v;

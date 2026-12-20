@@ -101,6 +101,45 @@ describe('Redactor.text', () => {
   });
 });
 
+describe('用量统计这类带数字的蛇形键名不算 token', () => {
+  // 真实录制里 result 消息的 usage 有这类键名（任务 2.6 录制时发现被误报）。
+  const KEYS = [
+    'ephemeral_1h_input_tokens',
+    'ephemeral_5m_input_tokens',
+    'cache_creation_input_tokens_v2_total',
+    'cacheCreationEphemeral1hInputTokens',
+    'cacheReadInputTokens2Total',
+  ];
+
+  test('文本里不被替换', () => {
+    const r = new Redactor();
+    for (const k of KEYS) expect(r.text(k)).toBe(k);
+  });
+
+  test('findSecrets 不报', () => {
+    expect(findSecrets(JSON.stringify(Object.fromEntries(KEYS.map((k) => [k, 1]))))).toEqual([]);
+  });
+
+  test('被 _ 或 - 分成几段的真 token 仍然算：有一段至少 16 个字符且同时有字母和数字', () => {
+    const r = new Redactor();
+    expect(r.text('req_011CAbCdEfGhIjKlMnOp')).toMatch(/^req_REDACTED_\d+$/);
+    expect(findSecrets('x 0123456789abcdef y')).toEqual(['0123456789abcdef']);
+  });
+});
+
+test('键名是 ID 时也替换，和值里的同一个 ID 换成同一个占位符', () => {
+  const id = 'toolu_01AbCdEfGhIjKlMnOpQrStUv';
+  const out = redactRecording(rec('out', { wire_tool_inputs: { [id]: { command: 'echo' } }, tool_use_id: id }));
+  expect(out).not.toContain(id);
+  const line = JSON.parse((JSON.parse(out) as { line: string }).line) as {
+    wire_tool_inputs: Record<string, unknown>;
+    tool_use_id: string;
+  };
+  expect(line.tool_use_id).toMatch(/^toolu_REDACTED_\d+$/);
+  expect(Object.keys(line.wire_tool_inputs)).toEqual([line.tool_use_id]);
+  expect(findSecrets(out)).toEqual([]);
+});
+
 describe('findSecrets', () => {
   test('找出邮箱、非占位 UUID 和形似 token 的字符串', () => {
     expect(findSecrets(`a ${EMAIL} b ${SESSION} c ${TOKEN}`)).toEqual(

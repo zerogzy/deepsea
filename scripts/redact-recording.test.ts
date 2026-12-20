@@ -71,12 +71,12 @@ test('输入不是合法的录制时报错，错误信息不带原文', () => {
 test('脱敏后仍有残留时不写输出，也不打印残留内容', () => {
   const dir = makeTempDir('redact');
   const input = path.join(dir, 'raw.jsonl');
-  // 23 个字符的 token 不会被替换；JSON 编码后前面的 \n 转义让它在文本里连成 24 个字符，扫描会报出来。
-  const line = JSON.stringify({ text: '\nAbCdEf0123456789GhIjKlM' });
+  // 15 个字符的一段不会被替换；JSON 编码后前面的 \n 转义让它在文本里连成 16 个字符，扫描会报出来。
+  const line = JSON.stringify({ text: '\nABCDEF012345678' });
   writeFileSync(input, `${JSON.stringify({ t: 0, dir: 'out', line })}\n`);
   const r = run(input, path.join(dir, 'out.jsonl'));
   expect(r.status).toBe(1);
   expect(r.stderr).toContain('没有写输出');
-  expect(r.stderr).not.toContain('AbCdEf0123456789GhIjKlM');
+  expect(r.stderr).not.toContain('ABCDEF012345678');
   expect(existsSync(path.join(dir, 'out.jsonl'))).toBe(false);
 });
