@@ -65,7 +65,8 @@ export interface ExecResult {
  * 各方法的参数和结果。
  * - 参数里的 sid 是非空字符串，最长 MAX_ID_LENGTH；
  * - afterSeq 是不小于 0 的整数；lastSeq 是不小于 0 的整数（会话还没有事件时为 0）；
- * - exec 的 command 是非空字符串；timeoutMs 是 1 到 EXEC_MAX_TIMEOUT_MS 的整数；
+ * - exec 的 command、cwd 和 session.open 的 cwd、model 是非空字符串，且不含 NUL 字符（stdin 不限）；
+ * - timeoutMs 是 1 到 EXEC_MAX_TIMEOUT_MS 的整数；
  * - session.open 和 session.list 的 params 可以省略，省略等同于 {}。
  * 参数对象里多余的字段在校验时被去掉（UserMessage 内部的字段除外，原样保留）。
  */

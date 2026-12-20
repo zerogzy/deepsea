@@ -24,20 +24,23 @@ const userMessageSchema = z.looseObject({
 
 const empty = z.object({});
 
+/** 非空、不含 NUL 的字符串：命令、路径、模型名。Node 的 spawn 和 fs 遇到 NUL 会同步抛异常。 */
+const safeText = z.string().min(1).refine((v) => !v.includes('\0'));
+
 type ParamSchemas = { [M in Method]: z.ZodType<ParamsOf<M>> };
 type ResultSchemas = { [M in Method]: z.ZodType<ResultOf<M>> };
 
 export const paramSchemas: ParamSchemas = {
-  'session.open': z.object({ cwd: z.string().min(1).optional(), model: z.string().min(1).optional() }),
+  'session.open': z.object({ cwd: safeText.optional(), model: safeText.optional() }),
   'session.send': z.object({ sid: idSchema, message: userMessageSchema }) as z.ZodType<ParamsOf<'session.send'>>,
   'session.interrupt': z.object({ sid: idSchema }),
   'session.close': z.object({ sid: idSchema }),
   'session.list': empty as z.ZodType<ParamsOf<'session.list'>>,
   'session.subscribe': z.object({ sid: idSchema, afterSeq: seqSchema }),
   exec: z.object({
-    command: z.string().min(1),
+    command: safeText,
     stdin: z.string().optional(),
-    cwd: z.string().min(1).optional(),
+    cwd: safeText.optional(),
     timeoutMs: z.number().int().min(1).max(EXEC_MAX_TIMEOUT_MS).optional(),
   }),
 };

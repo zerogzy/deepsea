@@ -128,3 +128,20 @@ describe('ID 的字符集', () => {
     expect(decodeAtClient(sessionEvent('Ab09._:-')).kind).toBe('ok');
   });
 });
+
+describe('命令、路径和模型名不能含 NUL', () => {
+  it.each([
+    ['exec', { command: 'ls\0' }],
+    ['exec', { command: 'ls', cwd: '/tmp\0' }],
+    ['session.open', { cwd: '/tmp\0x' }],
+    ['session.open', { model: 'm\0' }],
+  ] as const)('%s %j 回 BAD_REQUEST', (method, params) => {
+    const r = parseParams(method, params);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('BAD_REQUEST');
+  });
+
+  it('exec 的 stdin 可以含 NUL', () => {
+    expect(parseParams('exec', { command: 'cat', stdin: 'a\0b' })).toEqual({ ok: true, params: { command: 'cat', stdin: 'a\0b' } });
+  });
+});
