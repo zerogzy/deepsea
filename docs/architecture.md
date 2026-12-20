@@ -1,0 +1,237 @@
+# Moor 架构设计（草案）
+
+> 状态：讨论中。标 **[待定]** 的地方还没拍板。
+
+## 1. 已定决策
+
+| 决策 | 内容 |
+|---|---|
+| 产品名 | **Moor**（系泊：每台 VM 是拴在码头边的一条船） |
+| 三端 | Windows 管理端、VM 中转端、使用端 |
+| 账号体系 | 管理员创建子账号；管理员建好装有 Claude 的 VM，再把 VM 分配给子账号 |
+| 隔离单位 | 一台 Hyper-V 虚拟机对应一个 Claude 订阅登录。VM 和子账号分开管理，靠分配关系关联 |
+| 分配规则 | 一台 VM 只分给一个子账号，且只能分配一次。收回即销毁这台 VM 和它的全部数据，不能再分给其他人 |
+| 会话空闲回收 | 默认 30 分钟 |
+| 连接 Claude Code 的方式 | 按 orca 的模式**自己实现**：中转端用官方 Agent SDK 的 `query()` 驱动常驻的 claude 进程。从 orca 摘代码改造，不直接部署 orca |
+| Claude 登录 | 照搬 orca 的"粘贴 code"方式：VM 里跑 `claude auth login --claudeai`，链接交给管理员，管理员授权后把 code 粘回后台（见 4.2） |
+| 审计 | 管理端明文转发并记审计日志。每段线路仍是 TLS，TLS 在管理端终结（见 4.3） |
+| 使用端 | 以 claude-remote 为壳；必须用子账号登录，登录后直接连到分配给该子账号的 VM，去掉原来的 SSH 连接方式 |
+| 连接方向 | VM 主动连管理端；VM 不开任何入站端口，也不跑 sshd |
+| 对外访问 | 管理端内置 frpc；frps 的地址、端口、token 由管理员在后台填写 |
+| 资源配置 | VM 的 CPU、内存、磁盘和台数都由管理员建 VM 时自己填，系统不设上限 |
+
+参考代码放在 `reference/` 下（已加入 `.gitignore`，只读，不进本仓库的提交）：
+
+- orca：`reference/orca`，提交 `cb8c17e9`，MIT
+- claude-remote：`reference/claude-remote`，提交 `9a6ab65`，MIT
+
+两个项目都是 MIT 协议，摘用代码时保留原版权声明（放进 `THIRD_PARTY_NOTICES`）。
+
+## 2. 总览
+
+```
+使用端(Electron) ─WSS─► frps(公网，只转发 TCP) ─► frpc ─► 管理端 ◄─WSS(VM 主动连出)─ VM 中转端 ─ Agent SDK ─ claude（常驻）
+                                                              │
+                                                              ├ 用户 API：子账号登录、签发短期票据
+                                                              ├ 网关：按分配关系把使用端连接接到对应 VM，同时写审计
+                                                              ├ 管理后台：子账号、VM、分配、Claude 授权、用量、审计
+                                                              ├ Hyper-V 编排、frpc 管理
+                                                              └ 存储：SQLite 存账号、VM、分配、用量和审计索引；审计正文按天写文件
+```
+
+技术栈：中转端和管理端用 TypeScript 写，跑在 Node 上（Agent SDK 和 orca 都是 TS）。使用端沿用 claude-remote 的纯 JS 加 Electron。
+
+仓库结构（计划）：
+
+```
+agent/              VM 中转端
+manager/            Windows 管理端（含 web 后台）
+client/             使用端（claude-remote 改造）
+packages/protocol/  三端共用的消息定义
+docs/
+reference/          参考代码（不提交）
+```
+
+## 3. VM 中转端（agent）
+
+### 3.1 职责
+
+1. 开机后主动连管理端：每台 VM 有独立凭据，断线后自动重连。
+2. 会话管理：一个对话对应一个 `query()`，prompt 是消息队列（orca 的做法），claude 进程在多轮之间一直常驻。
+3. 事件转发：每条 SDK 消息带上**会话内递增序号**转发出去；使用端断线重连时按序号补发。
+4. 控制指令：中断、切模型、切 effort、切权限模式、停后台任务、上下文用量、MCP 状态。
+5. 审批和提问：`canUseTool` 与 `onUserDialog` 回调转成事件发给使用端，等使用端回答后再返回给 SDK。
+6. 通用 exec 和文件 RPC：见 3.4。
+7. 用量记录：从每轮的 `result` 消息取 `usage` 和 `modelUsage` 实时记录，再用 jsonl 扫描对账；定期查询 5 小时和每周额度。
+8. Claude 登录：按 orca 的粘贴 code 方式，流程见 4.2。
+9. 健康上报：心跳、claude 版本、登录状态、磁盘和内存。
+
+### 3.2 会话生命周期
+
+- 第一条消息：`query({ prompt: 队列, options: { sessionId 或 resume, model, permissionMode, cwd, ... } })`
+- 后续消息推进同一个队列，不再像 claude-remote 那样每轮起一个新进程。
+- 空闲回收：一个对话对应一个常驻的 claude 进程，每个占几百 MB 内存，用户关掉窗口后它不会自己退出。所以当没有进行中的轮次、没有后台任务、也没有待回答的提问，持续 30 分钟（默认值，管理员可改）后，中转端结束这个进程。会话记录本来就存在 VM 磁盘上，下一条消息用 `resume` 接上同一个会话 ID，上下文不丢，只是这一条回复开头会慢几秒。
+- 中转端自己重启时，正在跑的轮次会中断，会话可以 resume。v1 接受这个限制。orca 用守护进程加磁盘 spool 让进程活过重启，那套有五十多个文件，v1 不移植。
+
+### 3.3 协议（中转端 ⇄ 使用端，经管理端转发）
+
+**兼容原则**：使用端主进程里已有一套解析 stream-json 的代码（`reference/claude-remote/src/main.js` 的 `runClaude`），它直接读写 claude 的 stdio 协议。中转端对使用端保持**同样的消息形状**：
+
+- 下行事件：SDK 吐出的消息原样转发（assistant、user、stream_event、system、result 这些和 stream-json 输出同格式）。审批和提问由中转端合成为 `{type:'control_request', request_id, request:{subtype:'can_use_tool', tool_name, input}}`，和 CLI 线上格式一致。
+- 上行指令：使用端照旧发 `{type:'user', ...}`、`{type:'control_request', request:{subtype:'set_model'|'interrupt'|...}}`、`{type:'control_response', ...}`。中转端把它们映射到 SDK 的队列推送、控制方法和回调结果。
+
+这样使用端的解析和渲染逻辑基本不用改。外面再包一层信封：
+
+```
+{ ch: 'session', sid, seq, msg }        事件，seq 用于补发
+{ ch: 'session', sid, cmd }              指令
+{ ch: 'rpc', id, method, params }        exec / 文件 / 会话列表等请求
+{ ch: 'rpc', id, result | error }
+{ ch: 'stream', id, data | end }         exec 输出、文件传输分块
+```
+
+补发：中转端为每个会话在内存里保留最近 N 条事件，同时追加写到磁盘的事件日志。使用端订阅时带上 `afterSeq`，中转端先补发再推实时事件。
+
+### 3.4 通用 exec 和文件 RPC
+
+claude-remote 有五十多处功能靠 `remote.exec(shell)` 和 `remote.sftp()` 实现，包括历史记录、MCP、插件、模型列表、改名、移动会话等。中转端提供：
+
+- `exec(command, stdin)`、`execStream`：以 claude 用户身份在 VM 里执行
+- `fs.list / stat / mkdir / rename / remove / read(分块) / write(分块) / realpath`
+
+安全性：VM 本来就是分给这个子账号的沙箱，Claude 在里面以 `bypassPermissions` 运行，exec 并不比 Claude 自己能做的事权限更大。前提是管理端严格按分配关系路由，一个使用端只能碰到分给自己的 VM。
+
+### 3.5 从 orca 摘取的代码（路径相对 `reference/orca`）
+
+| orca 文件 | 用途 | 处理 |
+|---|---|---|
+| `src/main/claude/claude-stream-json-connection.ts` | `query()` 加消息队列加读循环 | 摘骨架。去掉进程树回收的证明阶梯、relay 替身、provider 准入这些 orca 特有逻辑 |
+| `src/main/claude/child-process/claude-agent-sdk-process-spawn.ts` | `spawnClaudeCodeProcess` 接管子进程 | 只保留直接 spawn 分支 |
+| `src/main/claude/sdk-transport/claude-agent-sdk-user-message-queue.ts` | 用户消息队列 | 基本照搬 |
+| `src/main/claude/sdk-transport/claude-agent-sdk-control-requests.ts` | 控制指令和超时处理 | 照搬大部分 |
+| `src/main/claude-usage/transcript-record-parser.ts`、`claude-usage-dedupe-key.ts`、`claude-model-pricing.ts` | jsonl 用量解析、去重、计价 | 照搬，用于对账 |
+| `src/main/rate-limits/providers/claude/claude-oauth-usage-request.ts` | 5 小时和每周额度 | 照搬 |
+| `src/main/claude-accounts/sign-in/claude-pasted-code-login.ts` | 扫描授权链接、把 code 写回 stdin | 照搬，`channel` 换成管理端通道 |
+| `src/main/claude-accounts/sign-in/claude-command-process.ts` | 启动 `claude auth login`、超时、拒绝检测 | 只保留 Linux 分支，去掉 Windows 和 WSL 分支 |
+| `src/main/claude-accounts/sign-in/claude-sign-in-browser.ts` | 假 `BROWSER` 脚本，拦住打开浏览器 | 照搬 |
+
+端到端加密（`src/shared/remote-runtime/e2ee/*`）不移植：已选明文转发加审计。
+
+`node_modules/@anthropic-ai/claude-agent-sdk` 的版本跟 orca 对齐（`0.3.330`），后续跟进 Claude Code 版本。
+
+## 4. 管理端（manager）
+
+### 4.1 子账号和 VM
+
+- 角色：管理员、子账号，v1 只有这两种。
+- 子账号：管理员增删、停用、重置密码。停用后立刻断开该子账号的所有连接，作废票据。
+- VM 的状态（单向，不会回到就绪）：
+
+  ```
+  创建中 → 待授权 → 就绪 → 已分配 → 已销毁
+                      └──────────→ 已销毁（未分配就删除）
+  ```
+
+  - 创建中：管理员填 CPU、内存、磁盘，管理端用黄金镜像起 VM，等中转端连回来
+  - 待授权：中转端自动发起 Claude 登录，后台出现授权链接
+  - 就绪：授权完成，可以分配
+  - 已分配：子账号登录后能连上。一台 VM 只分给一个子账号，分配后不能改给别人
+  - 已销毁：见下面的"收回"
+- 一个子账号可以分到多台 VM：只有一台时登录后直接连，多台时先选一台。
+- **收回即销毁**：管理员收回 VM 时（需要二次确认），管理端依次断开该子账号到这台 VM 的连接、关机、删除 VM 和它的差分盘、seed ISO，再作废这台 VM 的中转端凭据。VM 里的会话记录、文件和 Claude 登录凭据随磁盘一起删除。这个订阅账号要再用，就新建一台 VM 重新授权。
+- 删除子账号时，分给它的 VM 全部按上面的流程销毁。停用子账号只断开连接、作废票据，VM 保留，重新启用后照常使用。
+- 审计日志存在管理端，不随 VM 销毁，按保留期清理。
+- 网关在建立连接和转发每条指令时都校验"这个子账号此刻是否拥有这台 VM"。
+
+### 4.2 Claude 授权（照搬 orca 的粘贴 code 方式）
+
+orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令，把链接交给用户，再把用户粘贴的 code 送回去。我们把"用户"换成管理后台：
+
+1. 中转端在 VM 里写一个假的 `BROWSER` 脚本，它只把链接写进文件，不打开浏览器。
+2. 带上 `CLAUDE_CONFIG_DIR` 和这个 `BROWSER` 启动 `claude auth login --claudeai`，stdin 保持打开。
+3. 扫描 stdout，找 `claude.ai` 或 `claude.com` 下 `/oauth/authorize`（或 `/cai/oauth/authorize`）、且回调地址不是 localhost 的那条链接。这条就是"手动粘贴 code"用的授权链接。
+4. 中转端把链接上报，后台显示这条链接和一个输入框。
+5. 管理员在自己的浏览器里打开链接，登录这台 VM 要用的 Claude 订阅账号并授权，页面会显示一串 code。
+6. 管理员把 code 粘进后台，管理端发给中转端，中转端写进 claude 的 stdin。claude 用它换取 token，写入 VM 里的 `.credentials.json`，退出码为 0 即成功。
+7. 失败处理：10 分钟超时、授权被拒、code 不对（提交 code 后 CLI 非 0 退出）都会在后台提示，管理员重新发起即可。
+
+凭据只存在 VM 里，不传回管理端；token 由 claude 自己续期。中转端定期上报登录状态和额度，失效时后台提示重新授权。
+
+### 4.3 转发与审计
+
+**"明文"指哪一段**：整条链路是 使用端 → frps → frpc → 管理端 → 中转端 → claude。每一段线路上都是 TLS，中间抓包看不到内容。"明文转发"是说**管理端这一个节点**解开 TLS 后能读到内容，所以能写审计日志。与之相对的端到端加密，是使用端和中转端之间直接加密，管理端只搬运密文，也就没法审计。
+
+由此有两条硬要求：
+
+- **TLS 在管理端终结，不在 frps 终结**。frp 用 `tcp` 类型穿透，证书放在管理端。这样公网 VPS 上只有密文，能看到明文的只有管理端。
+- 管理端到中转端这一段也走 WSS：管理端自签 CA，CA 证书在建 VM 时注入。
+
+**记什么**：
+
+| 类别 | 内容 |
+|---|---|
+| 管理操作 | 管理员登录、子账号增删和停用、VM 增删、分配和收回、Claude 授权 |
+| 登录 | 子账号登录和登出、IP、客户端版本、失败次数 |
+| 对话 | 用户发的每条消息、Claude 的完整回复、工具调用（命令、文件路径、参数）、审批和提问的答复、中断、切模型 |
+| exec 和文件 | 使用端发起的每条 exec 命令；文件上传下载记路径、大小和哈希，不存文件内容 |
+
+- 对话只记完整消息，不记 `stream_event` 增量：增量量太大，且完整消息已经包含全部内容。
+- 审计以管理端的记录为准。VM 里虽然也有会话记录，但 Claude 在 VM 里有 root，可以改也可以删。
+- 存储：元数据进 SQLite 方便检索，对话正文按天追加写 JSONL 文件，只追加不修改，保留期由管理员设置。
+- 只有管理员能查看审计。建议在使用端登录页写明"会话内容会被记录"。
+
+### 4.4 其他
+
+- **用户 API**（经 frp 对公网）：子账号登录，签发短期票据；WSS 网关校验票据后接到对应 VM 的通道。
+- **管理后台**：只在内网开放，或加 2FA 和 IP 白名单。用量报表按子账号、VM、模型、日期统计输入、输出、缓存读、缓存写。
+- **中转端接入**：每台 VM 用独立凭据（token 或 mTLS 证书），只能声明自己的身份；管理端把中转端视为不可信。
+- **Hyper-V 编排**：用 PowerShell 完成。黄金镜像 VHDX 加差分盘，cloud-init 的 NoCloud seed ISO 注入主机名、中转端凭据、管理端地址和 CA 证书。
+- **frpc**：内置并托管 frpc 进程，配置由管理端按管理员填写的 frps 参数生成。
+
+## 5. 使用端（client，claude-remote 改造）
+
+### 5.1 切口
+
+渲染层通过 `reference/claude-remote/src/preload.js` 暴露的 `window.api` 和主进程通信。**这个接口基本保持不变**，改动都在主进程里。
+
+### 5.2 改动
+
+| 部分 | 处理 |
+|---|---|
+| `src/ssh.js` 的 `Remote` 类 | 新写 `src/agent-remote.js`，提供**同样的接口**（`ensure / exec / execStream / list / stat / upload / download / mkdirp / rename / remove / walk / homeDir / resolve / toShell`），底层走 WSS RPC。这样五十多处 exec 调用不用改 |
+| 直接调用 `remote.sftp()` 的少数地方 | 改成调用上面的文件 RPC |
+| `runClaude`（`main.js` 约 365–760 行） | 去掉"每轮起进程、后台安静后关输入"的逻辑，改为订阅中转端的会话事件。stream-json 解析部分保留 |
+| `claude:input / setModel / stop / permAnswer / answer / planAnswer` | 原来写 stdin，改为发会话指令，格式不变 |
+| 新增 | 子账号登录页（必须登录才能用）、分到多台 VM 时的选择页、票据刷新、断线重连和补发 |
+| 删除 | 配置向导 `setup.js`、服务器列表 `servers.js`、VPN（`vpn.js`、`vpn/`）、代理 `proxy.js`、本机模式 `localhost.js`、Claude 登录相关的 `setup:auth*`（改由管理员在后台完成） |
+| v1 先不做 | tmux 模式和终端视图（需要中转端提供 PTY RPC）、手机遥控（`mobile/`、`relay/`） |
+| 品牌 | 改名为 Moor、换图标、改更新源 |
+
+## 6. 网络隔离
+
+- 所有 VM 接一个 **Private 交换机**，每台 VM 分一个独立 VLAN（`Set-VMNetworkAdapterVlan -Access -VlanId N`），VM 之间二层不通。
+- 一台**路由 VM**（Linux），trunk 接入所有 VLAN，再加一张外网网卡：
+  - 做 NAT 出网
+  - 拒绝一切去往 10/8、172.16/12、192.168/16、169.254/16 的流量
+  - 唯一例外：放行管理端的中转端口
+- 宿主不接入这个 Private 交换机。
+- 备选方案：Internal 交换机加 Hyper-V 端口 ACL，需要实测它在 Windows 客户端版上是否可用。
+- VM 内的防火墙只算辅助：Claude 有可能拿到 root。
+
+## 7. 分阶段计划
+
+| 阶段 | 内容 | 验收 |
+|---|---|---|
+| P0 PoC | 中转端（`query()`、消息队列、WSS 反连、补发、exec RPC）；管理端只做路由（固定 token）；命令行客户端。可以先在本机跑，不需要 VM | 发消息、流式收回复、中途中断、断线重连后补发、执行一条 exec |
+| P1 使用端 | 导入 claude-remote，写 `agent-remote.js`，替换 `runClaude`，加登录页，删掉多余模块 | 原有的聊天、上传下载、审批提问、切模型都正常 |
+| P2 管理端 | 子账号、VM 状态、分配、Claude 授权流程、审计、用量入库和报表 | 管理员建子账号、完成授权、分配 VM，子账号登录即可使用；审计里查得到对话 |
+| P3 VM | Hyper-V 编排、黄金镜像、cloud-init、网络隔离、frp | 后台建 VM 后自动起机并进入待授权；隔离测试通过 |
+| P4 打磨 | 终端视图、手机端、自动更新、备份 | — |
+
+## 8. 待定问题
+
+目前没有。新的问题记在这里。
+
+## 9. 规格管理
+
+项目用 OpenSpec（spec-driven）管理需求变更：`openspec/specs/` 放已生效的能力规格，`openspec/changes/` 放进行中的变更提案。本文是总体设计，具体到每个阶段的需求和任务走 OpenSpec 的变更流程（`/openspec-propose`）。
