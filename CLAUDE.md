@@ -158,7 +158,7 @@ P0 的第一个功能是搭脚手架和测试框架。这时还没有测试框�
   // 改动：把 channel 换成管理端驱动
   ```
 
-- 整体沿用的（`client/` 以 claude-remote 为壳）保留原 LICENSE 文件。
+- 整体沿用的（`client/` 以 claude-remote 为壳）保留原 LICENSE 文件。先原样导入一次并在提交说明里写明来源 commit，再在后续提交里改，以后方便和上游对比。
 - 两种情况都要在 `THIRD_PARTY_NOTICES` 里登记来源项目、commit 和版权声明。
 
 ### 设计变更
