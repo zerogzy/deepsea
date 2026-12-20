@@ -18,7 +18,10 @@ const FAKE_PNPM = `#!/bin/sh
 echo "$*" >> "$FAKE_LOG"
 case "$1" in
   install) mkdir -p node_modules/dep && echo kept > node_modules/dep/index.js ;;
-  test:linux) exit "\${FAKE_TEST_EXIT:-0}" ;;
+  test:linux)
+    # 模拟测试里漏掉一个后台子进程：它继承了 test:linux 的全部文件描述符。
+    if [ -n "\${FAKE_LEAK_PID_FILE:-}" ]; then sleep 30 >/dev/null 2>&1 </dev/null & echo $! > "$FAKE_LEAK_PID_FILE"; fi
+    exit "\${FAKE_TEST_EXIT:-0}" ;;
 esac
 `;
 
@@ -55,7 +58,7 @@ function hostEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-function runRemote(tar: Buffer, testExit = 0): SpawnSyncReturns<string> {
+function runRemote(tar: Buffer, testExit = 0, extraEnv: Record<string, string> = {}): SpawnSyncReturns<string> {
   return spawnSync('sh', ['-c', remoteCommand(readRemoteScript())], {
     input: tar,
     encoding: 'utf8',
@@ -70,6 +73,7 @@ function runRemote(tar: Buffer, testExit = 0): SpawnSyncReturns<string> {
       PATH: `${fakeBin}:${process.env.PATH}`,
       FAKE_LOG: log,
       FAKE_TEST_EXIT: String(testExit),
+      ...extraEnv,
     },
   });
 }
@@ -136,4 +140,22 @@ test('另一次 test:vm 正在运行时直接退出 75，不动工作目录', as
   expect(r.stderr).toContain('另一次 test:vm 正在使用');
   expect(readFileSync(path.join(work, 'a.ts'), 'utf8')).toBe('a');
   expect(pnpmCalls()).toEqual(['install --frozen-lockfile', 'test:linux']);
+});
+
+test('测试漏下的后台子进程不会继承锁，下一次 test:vm 照常运行', () => {
+  const pidFile = path.join(base, 'leak.pid');
+  expect(runRemote(makeTar(v1), 0, { FAKE_LEAK_PID_FILE: pidFile }).status).toBe(0);
+  const leaked = Number(readFileSync(pidFile, 'utf8'));
+  try {
+    expect(process.kill(leaked, 0)).toBe(true);
+    const r = runRemote(makeTar(v1));
+    expect(r.status, r.stderr).toBe(0);
+  } finally {
+    // 只结束本测试自己留下的那个 sleep（按记下的 PID）。
+    try {
+      process.kill(leaked, 'SIGKILL');
+    } catch {
+      // 已经不在了。
+    }
+  }
 });

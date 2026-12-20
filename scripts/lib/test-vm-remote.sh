@@ -15,6 +15,8 @@ root="${MOOR_VM_ROOT:-$HOME/moor-vm}"
 work="$root/work"
 mkdir -p "$work"
 
+# 锁由本脚本的 bash 持有到结束。下面启动的命令都关掉 fd 9（9>&-）：测试里漏下的后台子进程
+# 如果继承了它，会一直占着锁，之后每次 test:vm 都拿不到。
 exec 9>"$root/lock"
 if ! flock -n 9; then
   echo "test:vm: 另一次 test:vm 正在使用 $root，等它结束再跑" >&2
@@ -31,8 +33,8 @@ stamp="$(find . -name node_modules -prune -o \( -name package.json -o -name pnpm
 stamp_file="$root/deps-stamp"
 if [ ! -d node_modules ] || [ ! -f "$stamp_file" ] || [ "$(cat "$stamp_file")" != "$stamp" ]; then
   rm -f "$stamp_file"
-  pnpm install --frozen-lockfile
+  pnpm install --frozen-lockfile 9>&-
   printf '%s\n' "$stamp" > "$stamp_file"
 fi
 
-pnpm test:linux
+pnpm test:linux 9>&-

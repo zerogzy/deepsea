@@ -28,7 +28,7 @@ describe('remoteCommand', () => {
   test('VM 脚本能读到，用 bash 严格模式并在最后跑 Linux 专有测试', () => {
     const script = readRemoteScript();
     expect(script).toContain('set -euo pipefail');
-    expect(script.trimEnd().endsWith('pnpm test:linux')).toBe(true);
+    expect(script.trimEnd().endsWith('pnpm test:linux 9>&-')).toBe(true);
     expect(script).not.toContain('\r');
   });
 });
