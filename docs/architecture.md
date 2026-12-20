@@ -86,8 +86,13 @@ reference/          参考代码（不提交）
 { ch: 'session', sid, seq, msg }        事件，seq 用于补发
 { ch: 'rpc', id, method, params }        会话指令、exec、文件、会话列表等请求
 { ch: 'rpc', id, result | error }
+{ ch: 'ctl', type, ... }                 连接层通知，由管理端发出
 { ch: 'stream', id, data | end }         exec 输出、文件传输分块
 ```
+
+P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`session.close`、`session.list`、`session.subscribe`、`exec`；P0 的 `ctl` 有发给使用端的 `agent_status`（中转端上下线）和发给中转端的 `client_gone`（使用端连接断开）。`stream` 通道和文件 RPC 不在 P0。
+
+管理端和中转端之间的请求和会话事件另带使用端的连接 ID `cid`，由管理端分配和改写，使用端发来的帧里的路由字段一律去掉（见 p0-relay-poc 设计决策 6）。
 
 补发：中转端为每个会话在内存里保留最近 N 条事件，同时追加写到磁盘的事件日志。使用端订阅时带上 `afterSeq`，中转端先补发再推实时事件。
 
