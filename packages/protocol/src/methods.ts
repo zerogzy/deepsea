@@ -18,8 +18,8 @@ export const MAX_JSON_DEPTH = 64;
 /** 请求 ID、会话 ID、连接 ID 的最大长度（字符）。三者都是非空字符串，只能由 ID_PATTERN 里的字符组成。 */
 export const MAX_ID_LENGTH = 128;
 
-/** ID 允许的字符：字母、数字和 . _ : -。不含换行、控制字符和路径分隔符，写进日志或拼路径时不会出问题。 */
-export const ID_PATTERN = /^[A-Za-z0-9._:-]+$/;
+/** ID 允许的字符：字母、数字和 . _ -，首字符必须是字母或数字。不含换行、控制字符和路径分隔符；即便如此 ID 也不得直接拼进文件路径，按 ID 查表用 Map。 */
+export const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export const EXEC_DEFAULT_TIMEOUT_MS = 60_000;
 export const EXEC_MAX_TIMEOUT_MS = 600_000;

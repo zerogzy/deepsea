@@ -120,7 +120,7 @@ describe('JSON 嵌套深度上限', () => {
 describe('ID 的字符集', () => {
   const sessionEvent = (sid: string) => ({ data: JSON.stringify({ ch: 'session', sid, seq: 1, msg: {} }), binary: false });
 
-  it.each(['a\nINJECT', 'a b', '../x', 'a/b', 'a\\b', '\u001b[31m', '\ud800', '中文', 'a\0'])('含不允许的字符 %j 时不合法', (bad) => {
+  it.each(['.', '..', '-a', '_a', 'a:b', 'C:', 'a\nINJECT', 'a b', '../x', 'a/b', 'a\\b', '\u001b[31m', '\ud800', '中文', 'a\0'])('含不允许的字符 %j 时不合法', (bad) => {
     expect(decodeAtClient(sessionEvent(bad)).kind).toBe('drop');
     expect(decodeFromClient({ data: JSON.stringify({ ch: 'rpc', id: bad, method: 'session.list' }), binary: false }).kind).toBe('drop');
     expect(parseParams('session.close', { sid: bad }).ok).toBe(false);
@@ -129,8 +129,8 @@ describe('ID 的字符集', () => {
     ).toBe('reply');
   });
 
-  it('字母、数字和 . _ : - 都可以用', () => {
-    expect(decodeAtClient(sessionEvent('Ab09._:-')).kind).toBe('ok');
+  it('字母、数字和 . _ - 都可以用（首字符是字母或数字）', () => {
+    expect(decodeAtClient(sessionEvent('Ab09._-')).kind).toBe('ok');
   });
 });
 
