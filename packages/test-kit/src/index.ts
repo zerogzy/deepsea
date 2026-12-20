@@ -1,5 +1,5 @@
 // 测试脚手架、模拟 claude、录制回放。
-export { getRunId, getRunPid, newRunId, RUN_ID_ENV, RUN_PID_ENV } from './run.ts';
+export { getRunId, getRunPid, initRun, newRunId, RUN_ID_ENV, RUN_PID_ENV } from './run.ts';
 export {
   cleanupStaleTempDirs,
   isProcessAlive,

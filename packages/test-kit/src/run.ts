@@ -41,3 +41,19 @@ export function getRunPid(): number {
   process.env[RUN_PID_ENV] = String(process.pid);
   return process.pid;
 }
+
+/**
+ * 在一次运行的主进程里（vitest 全局准备阶段）调用，定下这次运行的编号和主进程 PID。
+ *
+ * 环境变量里已有的值只有在记录的 PID 就是当前进程时才沿用：这说明是同一个 vitest 主进程
+ * 在为下一个 project 做准备。否则这些值是从外面继承来的（测试里再起一次 vitest、
+ * 开发者的 shell 里残留了变量），沿用会让两次运行共用一个编号，一方结束时删掉另一方的临时目录，
+ * 或者让 pid 文件指向一个已经不在的进程，被并发运行当成残留删掉。
+ */
+export function initRun(): string {
+  if (process.env[RUN_PID_ENV] !== String(process.pid)) {
+    process.env[RUN_ID_ENV] = newRunId();
+    process.env[RUN_PID_ENV] = String(process.pid);
+  }
+  return getRunId();
+}
