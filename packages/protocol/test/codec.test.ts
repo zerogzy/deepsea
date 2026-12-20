@@ -7,6 +7,7 @@ import {
   encodeFrame,
   errorFrame,
   parseParams,
+  parseResult,
   parseStreamGapData,
   resultFrame,
   rpcError,
@@ -251,5 +252,54 @@ describe('valueDepthExceeds', () => {
     const a: Record<string, unknown> = {};
     a.self = a;
     expect(valueDepthExceeds(a, 10)).toBe(true);
+  });
+});
+
+describe('数组校验遇到第一个不合格的元素就停', () => {
+  const sendWithContent = (content: string) =>
+    `{"ch":"rpc","id":"r1","method":"session.send","params":{"sid":"s1","message":{"type":"user","message":{"role":"user","content":${content}}}}}`;
+  const fill = (item: string) => {
+    const n = Math.floor((MAX_FRAME_BYTES - sendWithContent('[]').length) / (item.length + 1));
+    return sendWithContent(`[${Array(n).fill(item).join(',')}]`);
+  };
+
+  it.each(['1', '{}', '[]', '{"type":1}'])('上限内塞满非法元素 %s 的 content 很快回 BAD_REQUEST', (item) => {
+    const data = fill(item);
+    expect(data.length).toBeLessThanOrEqual(MAX_FRAME_BYTES);
+    const start = performance.now();
+    const r = decodeFromClient({ data, binary: false });
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(r.kind).toBe('reply');
+    if (r.kind === 'reply') {
+      expect(r.error.code).toBe('BAD_REQUEST');
+      expect(r.error.message).toBe('invalid params: message.message.content');
+    }
+  });
+
+  it('只有最后一个元素不合格时仍然拒绝', () => {
+    const r = decodeFromClient({ data: sendWithContent('[{"type":"text"},{"type":"text"},1]'), binary: false });
+    expect(r.kind).toBe('reply');
+  });
+
+  it('合法的 content 数组照常通过，元素原样保留', () => {
+    const r = decodeFromClient({ data: sendWithContent('[{"type":"text","text":"hi"}]'), binary: false });
+    expect(r.kind).toBe('ok');
+    if (r.kind === 'ok' && r.frame.method === 'session.send') {
+      expect(r.frame.params.message.message.content).toEqual([{ type: 'text', text: 'hi' }]);
+    }
+  });
+
+  it('session.list 的结果里塞满非法会话很快被拒', () => {
+    const sessions = Array(2_000_000).fill({ sid: 1, state: 'x', lastSeq: -1 });
+    const start = performance.now();
+    const r = parseResult('session.list', { sessions });
+    expect(performance.now() - start).toBeLessThan(2000);
+    expect(r.ok).toBe(false);
+  });
+
+  it('session.list 的结果只有最后一个会话不合格时仍然拒绝', () => {
+    const good = { sid: 's1', state: 'idle', lastSeq: 0 };
+    expect(parseResult('session.list', { sessions: [good, good] }).ok).toBe(true);
+    expect(parseResult('session.list', { sessions: [good, { ...good, lastSeq: -1 }] }).ok).toBe(false);
   });
 });

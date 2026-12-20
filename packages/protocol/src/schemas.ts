@@ -14,11 +14,26 @@ export const plainObjectSchema = z.custom<Record<string, unknown>>(
   (v) => typeof v === 'object' && v !== null && !Array.isArray(v),
 );
 
+/**
+ * 遇到第一个不合格的元素就停的数组校验。zod 的 z.array 会给每个不合格的元素各记一条 issue，
+ * 帧上限内塞几百万个非法元素就能让解码卡十几秒、占几 GB 内存。先逐个预检、遇错即停，
+ * 全部合格后再交给 z.array 生成输出（照常去掉 __proto__ 这类键）。
+ */
+function failFastArray<T extends z.ZodType>(item: T) {
+  return z
+    .custom<unknown[]>((v) => {
+      if (!Array.isArray(v)) return false;
+      for (const e of v) if (!item.safeParse(e).success) return false;
+      return true;
+    })
+    .pipe(z.array(item));
+}
+
 const userMessageSchema = z.looseObject({
   type: z.literal('user'),
   message: z.looseObject({
     role: z.literal('user'),
-    content: z.union([z.string(), z.array(z.looseObject({ type: z.string() }))]),
+    content: z.union([z.string(), failFastArray(z.looseObject({ type: z.string() }))]),
   }),
 });
 
@@ -53,7 +68,7 @@ export const resultSchemas: ResultSchemas = {
   'session.interrupt': emptyResult,
   'session.close': emptyResult,
   'session.list': z.object({
-    sessions: z.array(
+    sessions: failFastArray(
       z.object({ sid: idSchema, state: z.enum(['idle', 'running', 'ended']), lastSeq: seqSchema }),
     ),
   }),
