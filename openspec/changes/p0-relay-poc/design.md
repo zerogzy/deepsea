@@ -114,9 +114,10 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 帧校验的补充限制：
 
 - JSON 的嵌套深度（对象和数组）不超过 64 层，超过的帧按非法帧丢弃。深度在 `JSON.parse` 之前对原文线性扫描得出。原因：用户消息、会话事件的 `msg` 和响应的 `result` 都原样转发，管理端转发时要重新编码，而 `JSON.stringify` 处理深层嵌套的耗时随深度平方增长，帧大小上限内的 800 万层嵌套能让管理端卡住几分钟。真实的 stream-json 消息远达不到 64 层。
-- 请求 ID、会话 ID、连接 ID 只能由字母、数字和 `.`、`_`、`:`、`-` 组成，免得以后写进日志时注入换行或控制字符，或者被拿去拼文件路径。
+- 请求 ID、会话 ID、连接 ID 只能由字母、数字和 `.`、`_`、`-` 组成，首字符必须是字母或数字，免得写进日志时注入换行或控制字符。即便如此，ID 也不得直接拼进文件路径（`a..b` 之类在 Windows 上仍有设备名等问题），按 ID 查表一律用 `Map`，不用普通对象。嵌套过深、id 不合法的请求丢弃且不回复（规格 wire-protocol 有对应场景）。
 - exec 的 `command`、`cwd` 和 `session.open` 的 `cwd`、`model` 不能含 NUL 字符（Node 的 `spawn` 和 `fs` 遇到 NUL 会同步抛异常），在协议层回 `BAD_REQUEST`。
-- 传输层（ws 的 `maxPayload`）必须设成同一个帧大小上限，否则超大消息在协议包检查大小之前已经整条缓存进内存。
+- 传输层（ws 的 `maxPayload`）必须设成和解码时相同的上限，否则超大消息在协议包检查大小之前已经整条缓存进内存。
+- 管理端转发时会改写帧（换请求 ID、加或去掉 `cid`），帧可能变大。所以接收方分两种上限：管理端收使用端和中转端的帧用 `MAX_FRAME_BYTES`；中转端和使用端收管理端转发来的帧用 `FORWARDED_FRAME_MAX_BYTES`（`MAX_FRAME_BYTES` 加 1 KiB 的余量，够放 `cid` 和两个最长 ID 的差）。发送方保证自己发出的帧不超过对端的上限：使用端和中转端发出的帧不超过 `MAX_FRAME_BYTES`，管理端改写后再检查一次，超过 `FORWARDED_FRAME_MAX_BYTES` 的不转发（请求回 `BAD_REQUEST`，响应回 `INTERNAL`，事件丢弃并记日志，正常的中转端不会出现后两种）。
 
 ### 8. 中转端会话：query() 加消息队列，生产环境用 SDK 自己的 spawn
 
@@ -137,6 +138,8 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 
 容量按条数计，默认 10000，可配置。订阅时先在缓冲里找 `afterSeq` 之后的事件：早于最早保留的就返回 `STREAM_GAP`。补发和实时推送在同一个事件循环里完成：先把补发的事件按序写出，再把这个订阅登记为实时订阅者，中间没有让出执行权，所以不会漏也不会重复。
 
+中转端把 claude 的消息放进事件缓冲之前，先检查编码成事件帧后是否超过 `MAX_FRAME_BYTES`、`msg` 放进帧后的嵌套是否超过协议的深度上限；超限的消息换成占位事件 `{type:'moor_event_omitted', reason, bytes}` 再放进缓冲，序号照常占用，补发时也是占位事件（规格 session-event-stream「事件原样转发」的例外）。检查时帧里的 `cid` 按最长 ID 估算。
+
 `docs/architecture.md` 3.3 里的磁盘事件日志不在 P0 做，它要等"中转端重启后接续会话"一起做才有意义。
 
 ### 10. exec
@@ -145,7 +148,7 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 - Linux 上以独立进程组启动，超时后向整个进程组发送 SIGKILL。Windows 只在测试时用，超时只结束 shell 进程本身；"子进程一并结束"的场景测试是 Linux 专有测试。
 - 输出按字节累计，超过 8 MiB 的部分丢弃，结束时按 UTF-8 解码，无法解码的字节替换为替换字符。
   - 替换字符占 3 个字节，解码后的文本按 UTF-8 编码可能超过 8 MiB，这时在字符边界上再截短到 8 MiB 以内，`truncated` 为 true。
-  - stdout 和 stderr 各 8 MiB，加上 JSON 转义（控制字符写成 `\u00XX` 是 6 个字节），整条响应编码后可能超过 16 MiB 的帧上限，管理端会因此关掉整条中转端连接。所以中转端发送前计算响应编码后的大小，超过帧上限（留出信封的余量）时继续截短较长的那一路输出，直到放得下，`truncated` 为 true。
+  - stdout 和 stderr 各 8 MiB，加上 JSON 转义（控制字符写成 `\u00XX` 是 6 个字节），整条响应编码后可能超过 16 MiB 的帧上限，管理端会因此关掉整条中转端连接。所以中转端发送前计算响应编码后的大小，超过 `MAX_FRAME_BYTES`（响应帧不带 `cid`，按管理端改写后的大小留在转发余量之内）时继续截短较长的那一路输出，直到放得下，`truncated` 为 true。
 
 ### 11. 管理端：HTTPS 服务器加 WebSocket，token 只存哈希
 
