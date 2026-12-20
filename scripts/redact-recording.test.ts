@@ -148,7 +148,7 @@ test('账号文件不存在时报错', () => {
   expect(existsSync(path.join(dir, 'out.jsonl'))).toBe(false);
 });
 
-test('第一层：账号的真实值（格式上认不出的 token、组织名、短显示名）按账号文件精确替换，输出和日志里都没有', () => {
+test('第一层：账号的真实值（格式上认不出的 token、组织名）按账号文件精确替换，输出和日志里都没有；短的显示名不进第一层', () => {
   const dir = makeTempDir('redact');
   const input = path.join(dir, 'raw.jsonl');
   const out = path.join(dir, 'out.jsonl');
@@ -160,8 +160,7 @@ test('第一层：账号的真实值（格式上认不出的 token、组织名�
   const r = spawnScript([...accountFiles(dir), input, out]);
   expect(r.status, r.stderr).toBe(0);
   const text = readFileSync(out, 'utf8');
-  for (const v of [FAKE_TOKEN, FAKE_ORG_NAME, 'Fakeorg', 'Robotics']) expect(text.toLowerCase()).not.toContain(v.toLowerCase());
-  expect(text).not.toMatch(/\bZed\b/);
-  expect(text).toContain('Zedd 不是名字');
+  for (const v of [FAKE_TOKEN, FAKE_ORG_NAME]) expect(text.toLowerCase()).not.toContain(v.toLowerCase());
+  expect(text).toContain(`你好 ${FAKE_DISPLAY_NAME}！Zedd 不是名字`);
   expect(r.stdout + r.stderr).not.toContain(FAKE_TOKEN);
 });

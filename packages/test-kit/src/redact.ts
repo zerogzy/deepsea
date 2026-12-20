@@ -4,9 +4,9 @@
 // 两层（决策 15）：第一层按录制账号的真实值精确替换（loadAccountValues 从账号文件读出，交给 Redactor），
 // 保证账号自己的秘密不进仓库；第二层是下面按格式猜的规则，尽量多抓，不保证完整。
 //
-// 第一层：真实值不分大小写；8 个字符以上的按子串找，更短的只按整词找；邮箱另找 URL 编码的写法；
-// 显示名和全名另按其中每个 3 个字符以上的词找。UUID 形式的换成占位 UUID，邮箱换成 redacted-email-<n>，
-// 其余换成 REDACTED_<n>，和第二层共用编号。
+// 第一层：只用 8 个字符以上的真实值，按子串找，不分大小写；邮箱另找 URL 编码的写法。只替换值，不替换键名。
+// 更短的值不用：按整词替换短值会撞上 user、max 这类协议字段和模型名，悄悄改坏回放（显示名、全名因此不进第一层）。
+// UUID 形式的换成占位 UUID，邮箱换成 redacted-email-<n>，其余换成 REDACTED_<n>，和第二层共用编号。
 //
 // 第二层替换规则（同一个文件里同一个值换成同一个占位符，回放时前后引用的 ID 仍然对得上）：
 //   - 邮箱                        → redacted-email-<n>
@@ -153,18 +153,21 @@ function looksLikeStdBase64(s: string): boolean {
 }
 
 
+type JsonObject = Record<string, unknown>;
+
+const isObject = (v: unknown): v is JsonObject => v !== null && typeof v === 'object' && !Array.isArray(v);
+
 const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** 第一层的匹配规则：8 个字符以上按子串找，更短的只按整词找（前后不是字母、数字、_），都不分大小写。 */
+/** 第一层只用这么长以上的值（决策 15）。 */
+const MIN_ACCOUNT_VALUE_LENGTH = 8;
+
+/** 第一层的匹配规则：按子串找，不分大小写；短于 MIN_ACCOUNT_VALUE_LENGTH 的值不用。 */
 function knownValuePatterns(values: readonly string[]): RegExp[] {
-  const unique = [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))];
-  // 长的先换：一个值是另一个值的一部分时（全名和其中的词），先把整个换掉。
+  const unique = [...new Set(values.map((v) => v.trim()).filter((v) => v.length >= MIN_ACCOUNT_VALUE_LENGTH))];
+  // 长的先换：一个值是另一个值的一部分时，先把整个换掉。
   unique.sort((a, b) => b.length - a.length);
-  return unique.map((v) =>
-    v.length >= 8
-      ? new RegExp(escapeRegExp(v), 'gi')
-      : new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(v)}(?![A-Za-z0-9_])`, 'gi'),
-  );
+  return unique.map((v) => new RegExp(escapeRegExp(v), 'gi'));
 }
 
 /** 账号文件格式不对或缺了必需的值。message 里不带文件内容。 */
@@ -189,13 +192,9 @@ export function loadAccountValues(claudeJsonText: string, credentialsJsonText: s
   const values: string[] = [];
 
   // .credentials.json：键名含 token、secret、client、uuid 的字符串，不管在哪一层。
-  let oauthToken = false;
   const walk = (v: unknown, key?: string): void => {
     if (typeof v === 'string') {
-      if (key !== undefined && /token|secret|client|uuid/i.test(key) && v !== '') {
-        values.push(v);
-        if (key === 'accessToken') oauthToken = true;
-      }
+      if (key !== undefined && /token|secret|client|uuid/i.test(key)) values.push(v);
     } else if (Array.isArray(v)) v.forEach((e) => walk(e, key));
     else if (v !== null && typeof v === 'object') for (const [k, e] of Object.entries(v)) walk(e, k);
   };
@@ -210,22 +209,18 @@ export function loadAccountValues(claudeJsonText: string, credentialsJsonText: s
   }
   const email = str(accountObj.emailAddress);
   if (email !== undefined) values.push(email, encodeURIComponent(email));
-  for (const k of ['displayName', 'fullName']) {
-    const v = str(accountObj[k]);
-    if (v === undefined) continue;
-    values.push(v, ...v.split(/\s+/).filter((w) => w.length >= 3));
-  }
   for (const k of ['userID', 'machineID']) {
     const v = str(claudeJson[k]);
     if (v !== undefined) values.push(v);
   }
 
+  // 只认订阅的 OAuth token；MCP 连接器的 accessToken 不算，否则没有订阅 token 时也能通过。
+  const oauth = credentials.claudeAiOauth;
+  const oauthToken = isObject(oauth) && typeof oauth.accessToken === 'string' && oauth.accessToken.length >= MIN_ACCOUNT_VALUE_LENGTH;
   if (!oauthToken) throw new AccountFileError('.credentials.json 里没有 OAuth token（claudeAiOauth.accessToken）');
   if (email === undefined) throw new AccountFileError('.claude.json 里没有账号邮箱（oauthAccount.emailAddress）');
-  return values;
+  return values.filter((v) => v.trim().length >= MIN_ACCOUNT_VALUE_LENGTH);
 }
-
-type JsonObject = Record<string, unknown>;
 
 export class Redactor {
   private readonly emails = new Map<string, string>();
@@ -269,7 +264,12 @@ export class Redactor {
 
   /** 先按第一层换掉账号的真实值，再按第二层替换邮箱、UUID 和形似 token 的字符串。 */
   text(s: string): string {
-    return this.replaceKnown(s)
+    return this.formatRules(this.replaceKnown(s));
+  }
+
+  /** 第二层：按格式替换。键名只过这一层（决策 15：第一层不替换键名）。 */
+  private formatRules(s: string): string {
+    return s
       .replace(
         AUTH_HEADER,
         (m, name: string, sep: string, quote?: string, qScheme?: string, qRest?: string, scheme?: string, rest?: string) => {
@@ -326,7 +326,7 @@ export class Redactor {
       const pairName = (v as JsonObject).name ?? (v as JsonObject).key;
       const pairKey = typeof pairName === 'string' && isWholeValueKey(pairName) ? pairName : undefined;
       for (const [k, e] of Object.entries(v)) {
-        out[this.text(k)] = this.value(e, k === 'value' && pairKey !== undefined ? pairKey : k);
+        out[this.formatRules(k)] = this.value(e, k === 'value' && pairKey !== undefined ? pairKey : k);
       }
       return out;
     }
@@ -370,7 +370,6 @@ const DELTA_FIELDS: Record<string, string> = {
   input_json_delta: 'partial_json',
 };
 
-const isObject = (v: unknown): v is JsonObject => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** 一条 claude 输出如果是流式事件，返回它的事件和所属的子代理（parent_tool_use_id）。 */
 function streamEvent(line: unknown): { event: JsonObject; parent: string } | undefined {

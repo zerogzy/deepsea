@@ -396,6 +396,7 @@ describe('第一层：按账号的真实值精确替换（决策 15，第 2 组�
       accessToken: ACCESS,
       refreshToken: REFRESH,
       expiresAt: 1,
+      tokenType: 'Bearer',
       scopes: ['user:inference'],
       subscriptionType: 'max',
       accountUuid: ACCOUNT_UUID,
@@ -419,17 +420,19 @@ describe('第一层：按账号的真实值精确替换（决策 15，第 2 组�
   });
   const values = loadAccountValues(claudeJson, credentials);
 
-  test('loadAccountValues 读出 token、账号和组织 ID、邮箱（含 URL 编码）、组织名、显示名和全名的词、userID、machineID', () => {
-    for (const v of [ACCESS, REFRESH, MCP_CLIENT, ACCOUNT_UUID, ORG_UUID, EMAIL, encodeURIComponent(EMAIL), 'Fakeorg Robotics Ltd', 'Zed', 'Zed Quimby', 'Quimby', USER_ID, MACHINE_ID]) {
+  test('loadAccountValues 读出 token、账号和组织 ID、邮箱（含 URL 编码）、组织名、userID、machineID', () => {
+    for (const v of [ACCESS, REFRESH, MCP_CLIENT, ACCOUNT_UUID, ORG_UUID, EMAIL, encodeURIComponent(EMAIL), 'Fakeorg Robotics Ltd', USER_ID, MACHINE_ID]) {
       expect(values).toContain(v);
     }
-    // 角色、订阅类型这类枚举值不是秘密，替换会误伤普通文字。
-    for (const v of ['admin', 'max', 'user:inference', 'Ltd']) expect(values).not.toContain(v);
+    // 角色、订阅类型这类枚举值不是秘密；显示名、全名和 8 个字符以下的值不进第一层（第 2 组第 4 轮功能-2，用户决定）。
+    for (const v of ['admin', 'max', 'user:inference', 'Ltd', 'Zed', 'Zed Quimby', 'Quimby', 'Bearer']) expect(values).not.toContain(v);
+    expect(values.every((v) => v.length >= 8)).toBe(true);
   });
 
   test.each([
     ['不是 JSON', 'nope', credentials],
     ['没有 OAuth token', claudeJson, JSON.stringify({ claudeAiOauth: { refreshToken: REFRESH } })],
+    ['只有 MCP 连接器的 accessToken', claudeJson, JSON.stringify({ mcpOAuth: { 's|1': { accessToken: ACCESS } } })],
     ['没有邮箱', JSON.stringify({ oauthAccount: {} }), credentials],
   ])('账号文件%s时抛 AccountFileError，message 不带文件内容', (_n, cj, cr) => {
     let err: unknown;
@@ -446,19 +449,18 @@ describe('第一层：按账号的真实值精确替换（决策 15，第 2 组�
   const raw = [
     rec('out', {
       type: 'assistant',
-      text: `你好 Zed Quimby，你的 token 是 ${ACCESS.toUpperCase()}，刷新用 ${REFRESH}，组织 fakeorg robotics ltd，`,
+      text: `你好 Zed Quimby，你的 token 是 xx${ACCESS.toUpperCase()}yy，刷新用 ${REFRESH}，组织 fakeorg robotics ltd，`,
       url: `https://example.test/?u=${encodeURIComponent(EMAIL)}&m=${MACHINE_ID}`,
     }),
-    rec('err', `uid=${USER_ID} client=${MCP_CLIENT} zed=1 Zedd 和 amazed 不是名字`),
+    rec('err', `uid=${USER_ID} client=${MCP_CLIENT}`),
   ].join('\n');
 
-  test('真实值不分大小写地换掉，第二层认不出的格式也换掉；短的值只按整词换', () => {
+  test('真实值不分大小写地按子串换掉（紧贴字母也换），第二层认不出的格式也换掉', () => {
     const out = redactRecording(raw, values);
-    for (const v of [ACCESS, REFRESH, MCP_CLIENT, USER_ID, MACHINE_ID, 'fakeorg', 'quimby', encodeURIComponent(EMAIL).toLowerCase()]) {
+    for (const v of [ACCESS, REFRESH, MCP_CLIENT, USER_ID, MACHINE_ID, 'fakeorg robotics ltd', encodeURIComponent(EMAIL).toLowerCase()]) {
       expect(out.toLowerCase()).not.toContain(v.toLowerCase());
     }
-    expect(out).not.toMatch(/\bzed\b/i);
-    expect(out).toContain('Zedd 和 amazed 不是名字');
+    expect(out).toMatch(/xxREDACTED_\d+yy/);
     expect(findSecrets(out, values)).toEqual([]);
   });
 
@@ -466,7 +468,22 @@ describe('第一层：按账号的真实值精确替换（决策 15，第 2 组�
     const out = redactRecording(raw);
     expect(out).toContain(REFRESH);
     expect(findSecrets(out)).not.toContain(REFRESH);
-    expect(findSecrets(out, values)).toEqual(expect.arrayContaining([REFRESH, 'Zed']));
+    expect(findSecrets(out, values)).toEqual(expect.arrayContaining([REFRESH]));
+  });
+
+  test('短值、显示名不进第一层：撞上协议字段、模型名、路径时不改坏它们（第 2 组第 4 轮功能-2）', () => {
+    const vals = loadAccountValues(
+      JSON.stringify({ oauthAccount: { emailAddress: EMAIL, displayName: 'user', fullName: 'Max Haiku' } }),
+      JSON.stringify({ claudeAiOauth: { accessToken: ACCESS, tokenType: 'moor' } }),
+    );
+    const line = { type: 'user', message: { role: 'user', model: 'claude-haiku-5-5', max: 1 }, cwd: '/home/moor/x moor-bash-ok' };
+    const out = redactRecording(rec('out', line), vals);
+    expect(JSON.parse(JSON.parse(out.trim()).line as string)).toEqual(line);
+  });
+
+  test('第一层不替换键名', () => {
+    const out = redactRecording(rec('out', { [`k${ACCESS}`]: 1 }), [ACCESS]);
+    expect(out).toContain(`k${ACCESS}`);
   });
 
   test('UUID 形式的真实值换成占位 UUID，和第二层换掉的同一个值对得上', () => {
