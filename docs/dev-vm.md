@@ -19,10 +19,17 @@ P0 用一台手动建的 Hyper-V Linux VM 跑中转端和真实 claude，用于 
 | pnpm | 11.5.2，与宿主机一致 |
 | claude CLI | 2.1.330，与 `@anthropic-ai/claude-agent-sdk` 0.3.330 的 `claudeCodeVersion` 一致 |
 | 宿主机 ssh 别名 | `moor-dev`（`pnpm test:vm` 用它连 VM） |
-| VM 里的工作区 | `/home/moor/moor` |
+| VM 里的工作区 | `/home/moor/moor-vm/work`，由 `pnpm test:vm` 同步（每次同步会删掉上次的文件，只保留 `node_modules`，不要在这里放别的东西） |
+| 原始录制 | `/home/moor/moor-recordings-raw`，未脱敏，只留在 VM 里 |
 | 管理端端口 | 8443 |
 
-SDK 和 claude CLI 的版本搭配在任务 2.5 的 SDK 验证中最终确认，确认结果会更新到这里。升级任何一个都要重新录制模拟 claude 的输出。
+SDK 和 claude CLI 的版本搭配已在任务 2.5 确认（2026-12-21）：`@anthropic-ai/claude-agent-sdk` 0.3.330 加 claude 2.1.330，用 `scripts/sdk-spike.ts --scenario spike` 跑通两轮对话、一次中断和中断后再发一轮。跳过审批模式要同时给 `permissionMode: 'bypassPermissions'` 和 `allowDangerouslySkipPermissions: true`，并且 claude 不能以 root 运行。升级任何一个都要重新跑这个验证，并重新录制模拟 claude 的输出。
+
+SDK 验证和录制（会消耗订阅额度，先经用户同意）：先在宿主机跑一次 `pnpm test:vm` 把代码同步过去，再
+
+```bash
+ssh moor-dev 'cd ~/moor-vm/work && node scripts/sdk-spike.ts --scenario <spike|single|two-turn|interrupt|bash> --record-dir ~/moor-recordings-raw'
+```
 
 ## 2. 建 VM
 
