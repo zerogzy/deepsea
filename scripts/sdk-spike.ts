@@ -177,7 +177,9 @@ async function runScenario(session: Session, scenario: Scenario): Promise<void> 
   if (scenario === 'interrupt' || scenario === 'spike') {
     const t3 = await session.interruptedTurn();
     print('interrupt', t3);
-    expectOk('interrupt', t3, (s) => s.resultSubtype !== '' && !/300/.test(s.text));
+    // 中断生效的标志是这一轮以 error_during_execution 结束（design.md 决策 8 的实测结论），
+    // 模型自己提前停下、以 success 结束不算。
+    expectOk('interrupt', t3, (s) => s.resultSubtype === 'error_during_execution' && !/300/.test(s.text));
     // 规格 agent-session「回复进行中中断」：中断后再发一条消息，能正常得到回复。
     const t4 = await session.turn('Reply with exactly the word: pong');
     print('after-interrupt', t4);
