@@ -16,6 +16,8 @@ function fakeRepo(): string {
   const outside = makeTempDir('outside');
   writeFileSync(path.join(outside, 'x.ts'), '');
   symlinkSync(outside, path.join(root, 'test/scenarios/cap/linked'), 'junction');
+  mkdirSync(path.join(root, 'reference/orca'), { recursive: true });
+  writeFileSync(path.join(root, 'reference/orca/big.ts'), '');
   mkdirSync(path.join(root, 'empty'));
   writeFileSync(path.join(root, 'empty/notes.md'), '');
   return root;
@@ -29,6 +31,13 @@ describe('parseRelatedArgs', () => {
     const { files, options } = parseRelatedArgs(['test/scenarios/cap'], { root, existsInHead: neverInHead });
     expect(files.sort()).toEqual(['test/scenarios/cap/nested/t.test.ts', 'test/scenarios/cap/s.test.ts']);
     expect(options).toEqual([]);
+  });
+
+  test('展开仓库根时不进入 reference/', () => {
+    const root = fakeRepo();
+    const { files } = parseRelatedArgs(['.'], { root, existsInHead: neverInHead });
+    expect(files.some((f) => f.startsWith('reference/'))).toBe(false);
+    expect(files).toContain('src/a.ts');
   });
 
   test('文件原样保留，路径统一为相对仓库根、/ 分隔', () => {

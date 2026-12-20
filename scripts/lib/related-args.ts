@@ -2,13 +2,14 @@
 //
 // 用法：pnpm test:related <改动的文件或目录...> [-- <vitest 选项...>]
 // - `--` 之前只能是路径；以 - 开头的会被拒绝，免得 `--reporter verbose` 这种带独立取值的选项把文件路径吞掉。
-// - 目录展开成其中的 .ts 文件，不进入 node_modules、.dev、.git，不跟随符号链接（pnpm 在 Windows 上用 junction）。
+// - 目录展开成其中的 .ts 文件，不进入 node_modules、.dev、.git、reference，不跟随符号链接（pnpm 在 Windows 上用 junction）。
 // - 路径不存在时，只有 HEAD 里有它（确实是删掉的文件）才原样交给 vitest；否则多半是写错了，报错。
 //   否则一个拼错的场景测试目录会让单项测试"没有找到测试"而照样通过。
 import { lstatSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
-const SKIP_DIRS = new Set(['node_modules', '.dev', '.git']);
+// reference/ 有几百 MB，遍历会超时（见 docs/lessons.md），里面也没有本项目的测试。
+const SKIP_DIRS = new Set(['node_modules', '.dev', '.git', 'reference']);
 
 export class UsageError extends Error {}
 
