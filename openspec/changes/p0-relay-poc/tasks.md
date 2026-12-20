@@ -23,9 +23,9 @@
 
 ## 3. 协议包（wire-protocol）
 
-- [ ] 3.1 按设计决策 7 修改 `docs/architecture.md` 3.3：上行指令改为 RPC，单独提交；验证：3.3 与 design.md 的 RPC 方法列表一致
-- [ ] 3.2 派子代理按 `specs/wire-protocol` 写场景测试，放在 `packages/protocol/test/scenarios/wire-protocol/`；验证：测试能运行，并且因为还没有实现而失败
-- [ ] 3.3 实现帧的 schema 和校验、RPC 方法和 `ctl` 类型的定义、错误码、帧大小上限，补单元测试；验证：单项测试（相关单元测试加 wire-protocol 场景测试）全部通过
+- [x] 3.1 按设计决策 7 修改 `docs/architecture.md` 3.3：上行指令改为 RPC，单独提交；验证：3.3 与 design.md 的 RPC 方法列表一致
+- [x] 3.2 派子代理按 `specs/wire-protocol` 写场景测试，放在 `packages/protocol/test/scenarios/wire-protocol/`；验证：测试能运行，并且因为还没有实现而失败
+- [x] 3.3 实现帧的 schema 和校验、RPC 方法和 `ctl` 类型的定义、错误码、帧大小上限，补单元测试；验证：单项测试（相关单元测试加 wire-protocol 场景测试）全部通过
 - [ ] 3.4 功能审查和安全审查通过，记录写进 `review.md`
 
 ## 4. 管理端网关（gateway-routing）
