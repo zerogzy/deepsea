@@ -181,7 +181,7 @@ export function decodeFromAgent(raw: RawMessage, options?: DecodeOptions): Decod
   return fromSchema(agentSessionEventSchema, obj, 'session event');
 }
 
-/** 中转端解码管理端发来的帧。接受带 cid 的 rpc 请求和 client_gone。 */
+/** 中转端解码管理端发来的帧。接受带 cid 的 rpc 请求和 client_gone。调用方要传 maxBytes: FORWARDED_FRAME_MAX_BYTES（转发帧比原帧大）。 */
 export function decodeAtAgent(raw: RawMessage, options?: DecodeOptions): DecodeResult<AgentInbound> {
   const obj = decodeObject(raw, ['rpc', 'ctl'], options);
   if (isFail(obj)) return obj;
@@ -189,7 +189,7 @@ export function decodeAtAgent(raw: RawMessage, options?: DecodeOptions): DecodeR
   return fromSchema(clientGoneSchema, obj, 'ctl frame');
 }
 
-/** 客户端解码管理端发来的帧。接受 rpc 响应、不带 cid 的会话事件和 agent_status。 */
+/** 客户端解码管理端发来的帧。接受 rpc 响应、不带 cid 的会话事件和 agent_status。调用方要传 maxBytes: FORWARDED_FRAME_MAX_BYTES（转发帧比原帧大）。 */
 export function decodeAtClient(raw: RawMessage, options?: DecodeOptions): DecodeResult<ClientInbound> {
   const obj = decodeObject(raw, ['rpc', 'session', 'ctl'], options);
   if (isFail(obj)) return obj;
