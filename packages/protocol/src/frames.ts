@@ -58,7 +58,8 @@ export interface RawMessage {
 
 /**
  * 解码结果：
- * - ok：合法帧，额外字段已去掉（msg 和 UserMessage 内部除外）；
+ * - ok：合法帧，额外字段已去掉。原样保留不校验内容的有：会话事件的 msg、UserMessage 内部、响应的 result 和 error.data；
+ *   result 要由客户端用 parseResult 按方法校验，这些内容都按不可信数据对待；
  * - drop：丢弃，不做任何动作，连接保持（不是 JSON、不是对象、二进制、缺少可用的 id 等）；
  * - reply：带合法 id 的非法 RPC 请求，应以 error 回复该 id（BAD_REQUEST 或 UNKNOWN_METHOD），请求不执行；
  * - close：超过帧大小上限，应关闭发送方的连接。
