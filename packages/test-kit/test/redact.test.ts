@@ -140,6 +140,47 @@ test('键名是 ID 时也替换，和值里的同一个 ID 换成同一个占位
   expect(findSecrets(out)).toEqual([]);
 });
 
+describe('账号配置不进录制（design.md 决策 15）', () => {
+  const init = {
+    type: 'system',
+    subtype: 'init',
+    tools: ['Bash', 'Read'],
+    skills: ['fake-plugin:some-skill'],
+    plugins: [{ name: 'fake-plugin', path: '/home/u/.claude/plugins/synced/x' }],
+    mcp_servers: [{ name: 'plugin:fake:mail', status: 'needs-auth' }],
+    agents: ['claude', 'fake-plugin:agent'],
+    slash_commands: ['fake-plugin:cmd'],
+    model: 'claude-haiku-5-5',
+  };
+  const control = {
+    type: 'control_response',
+    response: { subtype: 'success', response: { commands: [{ name: 'fake-plugin:cmd' }], agents: [{ name: 'x' }] } },
+  };
+  const result = {
+    type: 'result',
+    credential_expires_at: '2031-05-06T07:08:09.000Z',
+    rate: { unifiedWindows: { five_hour: { utilization: 0.31, status: 'allowed' } } },
+  };
+  const out = redactRecording([rec('out', control), rec('out', init), rec('out', result)].join('\n'));
+  const lines = out.trim().split('\n').map((l) => JSON.parse((JSON.parse(l) as { line: string }).line) as Record<string, any>);
+
+  test('命令、技能、插件、连接器、子代理列表清空成空数组', () => {
+    expect(out).not.toContain('fake-plugin');
+    expect(out).not.toContain('plugin:fake:mail');
+    expect(lines[0]!.response.response).toEqual({ commands: [], agents: [] });
+    expect(lines[1]).toMatchObject({ skills: [], plugins: [], mcp_servers: [], agents: [], slash_commands: [] });
+  });
+
+  test('和账号无关的字段保持不变', () => {
+    expect(lines[1]).toMatchObject({ type: 'system', subtype: 'init', tools: ['Bash', 'Read'], model: 'claude-haiku-5-5' });
+  });
+
+  test('用量百分比换成 0，凭据过期时间换成固定值', () => {
+    expect(lines[2]!.rate.unifiedWindows.five_hour).toEqual({ utilization: 0, status: 'allowed' });
+    expect(lines[2]!.credential_expires_at).toBe('2000-01-01T00:00:00.000Z');
+  });
+});
+
 describe('findSecrets', () => {
   test('找出邮箱、非占位 UUID 和形似 token 的字符串', () => {
     expect(findSecrets(`a ${EMAIL} b ${SESSION} c ${TOKEN}`)).toEqual(

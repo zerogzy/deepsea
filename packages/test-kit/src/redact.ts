@@ -10,6 +10,8 @@
 //                                 → 保留 `msg_`、`toolu_`、`sk-` 这类前缀，其余换成 REDACTED_<n>
 //   - 账号字段（email、organization、displayName 等键）的字符串值 → redacted
 //   - 键名按同样的规则替换（有的对象以 tool_use ID 作键）
+//   - 账号配置（用户决定不进仓库）：commands、skills、plugins、mcp_servers、agents、slash_commands
+//     这几个键的数组清空；utilization 的数值换成 0；credential_expires_at 换成固定值
 //
 // 录制里 SDK 和 claude 之间的每一行通常是 JSON。先解析成对象，对每个字符串值做替换再重新编码，
 // 不在编码后的文本上直接替换：那样会把 `\n` 这类转义的一半替换掉，弄坏 JSON。
@@ -35,6 +37,10 @@ const ACCOUNT_KEYS = new Set([
 ]);
 
 const normalizeKey = (k: string): string => k.toLowerCase().replace(/_/g, '');
+
+/** 从 claude.ai 同步来的账号配置列表，值是数组时整个清空。按原样比较键名。 */
+const ACCOUNT_LIST_KEYS = new Set(['commands', 'skills', 'plugins', 'mcp_servers', 'agents', 'slash_commands']);
+const FIXED_CREDENTIAL_EXPIRY = '2000-01-01T00:00:00.000Z';
 
 function looksLikeToken(s: string): boolean {
   return s
@@ -74,6 +80,11 @@ export class Redactor {
 
   /** 递归处理 JSON 值：字符串做文本替换，账号字段的字符串值整个换掉，键名也做文本替换。 */
   value(v: unknown, key?: string): unknown {
+    if (key !== undefined) {
+      if (ACCOUNT_LIST_KEYS.has(key) && Array.isArray(v)) return [];
+      if (key === 'utilization' && typeof v === 'number') return 0;
+      if (key === 'credential_expires_at' && typeof v === 'string') return FIXED_CREDENTIAL_EXPIRY;
+    }
     if (typeof v === 'string') {
       return key !== undefined && ACCOUNT_KEYS.has(normalizeKey(key)) ? 'redacted' : this.text(v);
     }
