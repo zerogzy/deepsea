@@ -281,6 +281,38 @@ test('displayName 不是账号字段：模型列表里的显示名保持不变',
   expect(out).toContain('Opus 5.5');
 });
 
+describe('标准 base64 整串替换（第 2 组第 2 轮审查）', () => {
+  test('固定种子生成的 200 个 16–48 字节的标准 base64，整串换成占位符并被报出', () => {
+    let seed = 0x2545f491;
+    const next = () => {
+      seed ^= seed << 13;
+      seed ^= seed >>> 17;
+      seed ^= seed << 5;
+      return seed >>> 0;
+    };
+    for (let i = 0; i < 200; i++) {
+      const n = 16 + (i % 33);
+      const t = Buffer.from(Array.from({ length: n }, () => next() & 0xff)).toString('base64');
+      // 不含 + 和 / 的会走普通 token 规则，末尾的 = 填充留下（不是秘密）。
+      expect(new Redactor().text(`k ${t} v`), t).toMatch(/^k REDACTED_\d+=* v$/);
+      expect(findSecrets(t).length, t).toBeGreaterThan(0);
+    }
+  });
+
+  test('路径和 URL 里的 / 不会让它们被当成 base64', () => {
+    const r = new Redactor();
+    for (const p of ['/home/moor/moor-vm/work/node_modules/.pnpm', 'docs/a/b/c', '/run/user/1000/cc-socks/10404.sock', 'a+b/c']) {
+      expect(r.text(p)).toBe(p);
+    }
+  });
+
+  test('findSecrets 报出紧挨着占位符的残片（替换不完整时的兜底）', () => {
+    expect(findSecrets('Y7Gipm4TgvvG0K+REDACTED_1+3PdFFxeTEYg=').length).toBeGreaterThan(0);
+    // 路径里挨着占位符的单词不算。
+    expect(findSecrets('/home/moor/.claude/projects/REDACTED_1/memory/')).toEqual([]);
+  });
+});
+
 describe('findSecrets', () => {
   test('找出邮箱、非占位 UUID 和形似 token 的字符串', () => {
     expect(findSecrets(`a ${EMAIL} b ${SESSION} c ${TOKEN}`)).toEqual(

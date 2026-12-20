@@ -9,7 +9,8 @@
 //     真正的驼峰标识符不算：小写单词开头，至少有一个首字母大写的单词，单词至少 2 个字母，
 //     数字段最多 2 位（`cacheCreationEphemeral1hInputTokens`）；全小写的十六进制、base36 不会被当成驼峰；
 //     某一段至少 16 个字符、大小写混合（纯字母的随机串）也算；整串至少 20 个字符、字符种类混杂、
-//     又不是全由单词拼成的也算（随机 base64url 会被 - 和 _ 切成短段）
+//     又不是全由单词拼成的也算（随机 base64url 会被 - 和 _ 切成短段）；
+//     含 + 或 / 的标准 base64 先整串判断、整串替换（按 + 和 / 切开后全是单词的路径不算）
 //                                 → 只保留 msg_、toolu_、srvtoolu_、req_、file_、sk- 这几个已知前缀，其余换成 REDACTED_<n>
 //   - 账号字段（email、organization 等键）和秘密字段（token、apiKey、password、authorization、cookie 等键）
 //     的字符串值 → redacted，不看格式
@@ -25,6 +26,8 @@
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/g;
 const UUID = /[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/g;
 const TOKEN_RUN = /[A-Za-z0-9_-]{16,}/g;
+/** 标准 base64：+ 和 / 会把它切成几段，要整串看。 */
+const STD_BASE64_RUN = /[A-Za-z0-9+/]{16,}={0,2}/g;
 const PLACEHOLDER_UUID = /^00000000-0000-4000-8000-\d{12}$/;
 /** 替换 token 时保留的前缀：只认 Anthropic 的 ID 和 key 前缀，别的前缀可能是随机 token 的开头。 */
 const TOKEN_PREFIX = /^(?:msg_|toolu_|srvtoolu_|req_|file_|sk-)/;
@@ -99,6 +102,15 @@ function looksLikeToken(s: string): boolean {
   return s.length >= 20 && isMixed(s) && !segs.every((seg) => seg === '' || isWordish(seg));
 }
 
+/** 含 + 或 / 的一串，字符种类混杂，按 + 和 / 切开后又不全是单词（排除 a/b/c 这类路径）。 */
+function looksLikeStdBase64(s: string): boolean {
+  if (!/[+/]/.test(s) || !isMixed(s)) return false;
+  return !s
+    .replace(/=+$/, '')
+    .split(/[+/]/)
+    .every((seg) => seg === '' || isWordish(seg));
+}
+
 export class Redactor {
   private readonly emails = new Map<string, string>();
   private readonly uuids = new Map<string, string>();
@@ -123,6 +135,10 @@ export class Redactor {
           ? m
           : this.mapped(this.uuids, m.toLowerCase(), (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`),
       )
+      .replace(STD_BASE64_RUN, (m) => {
+        if (!looksLikeStdBase64(m)) return m;
+        return this.mapped(this.tokens, m, (n) => `REDACTED_${n}`);
+      })
       .replace(TOKEN_RUN, (m) => {
         if (!looksLikeToken(m) || PLACEHOLDER_UUID.test(m)) return m;
         const prefix = TOKEN_PREFIX.exec(m)?.[0] ?? '';
@@ -183,13 +199,23 @@ export function redactRecording(jsonl: string): string {
 
 /** 已知的凭据开头：Anthropic 的 key 和 OAuth token、JWT。 */
 const KNOWN_SECRET_PREFIX = /(?:sk-ant-|oat01-|eyJ[A-Za-z0-9_-]{8,})[A-Za-z0-9._-]*/g;
+/** 紧挨着占位符、用 + / = 连着的残片：说明一个 base64 只被替换了一部分。 */
+const PLACEHOLDER_FRAGMENT = /[A-Za-z0-9+/]{4,}[+/]REDACTED_\d+|REDACTED_\d+[+/=][A-Za-z0-9+/=]{4,}/g;
 /** Bearer 后面不是占位符的内容。 */
 const BEARER_LEFTOVER = /\bBearer\s+(?!REDACTED\b)[^\s"'\\]+/g;
-/** 标准 base64：至少 40 个字符，含 + 或 /，大小写字母和数字都有。 */
-const BASE64_RUN = /[A-Za-z0-9+/]{40,}={0,2}/g;
+/** 标准 base64：至少 20 个字符，含 + 或 /。 */
+const BASE64_RUN = /[A-Za-z0-9+/]{20,}={0,2}/g;
 
+/**
+ * 扫描自己的 base64 判断，不用脱敏的 isWordish：字符种类混杂，且按 / 和 + 切开后
+ * 不全是普通单词（首字母可大写的纯字母词、纯数字），排除 Users/Desktop/MyApp 这类路径。
+ */
 function isBase64Secret(s: string): boolean {
-  return /[+/]/.test(s) && /[A-Z]/.test(s) && /[a-z]/.test(s) && /[0-9]/.test(s);
+  if (!/[+/]/.test(s) || !isMixed(s)) return false;
+  return !s
+    .replace(/=+$/, '')
+    .split(/[+/]/)
+    .every((seg) => /^(?:[A-Za-z][a-z]*|[A-Z]+|[0-9]+)?$/.test(seg));
 }
 
 /** 解析 JSON（包括记录里 line 字段的内容），找出秘密键名下不是 redacted 的字符串值。 */
@@ -232,6 +258,11 @@ export function findSecrets(text: string): string[] {
   for (const m of text.matchAll(TOKEN_RUN)) if (looksLikeToken(m[0])) found.push(m[0]);
   for (const m of text.matchAll(KNOWN_SECRET_PREFIX)) found.push(m[0]);
   for (const m of text.matchAll(BEARER_LEFTOVER)) found.push(m[0]);
+  for (const m of text.matchAll(PLACEHOLDER_FRAGMENT)) {
+    // 去掉占位符后剩下的部分像随机串才报；路径里挨着占位符的单词（projects/REDACTED_1）不算。
+    const rest = m[0].replace(/REDACTED_\d+/, '');
+    if (looksLikeStdBase64(`/${rest}`) || looksLikeToken(rest.replace(/[+/=]/g, ''))) found.push(m[0]);
+  }
   for (const m of text.matchAll(BASE64_RUN)) if (isBase64Secret(m[0])) found.push(m[0]);
   found.push(...secretFieldValues(text));
   return [...new Set(found)];
