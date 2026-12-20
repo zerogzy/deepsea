@@ -68,6 +68,12 @@
 - 整体沿用的（`client/` 以 claude-remote 为壳）保留原 LICENSE 文件。
 - 两种情况都要在 `THIRD_PARTY_NOTICES` 里登记来源项目、commit 和版权声明。
 
+### 设计变更
+
+- 实现时发现设计行不通或需要调整，先改文档，再改代码：总体设计改 `docs/architecture.md`，当前变更的改 design.md 或 specs。不让代码和文档对不上。
+- 改设计单独提交，不和代码改动混在一起。
+- 涉及 `docs/architecture.md` 第 1 节「已定决策」的，先问用户，不自己改。
+
 ### 踩坑记录
 
 - 开发中真实犯过的错误，记到 `docs/lessons.md`，写清现象、原因和正确做法，防止下次再踩。
