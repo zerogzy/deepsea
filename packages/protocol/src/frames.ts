@@ -67,7 +67,7 @@ export interface RawMessage {
  * 判定顺序和细节：
  * 1. 先查大小：超过上限一律 close，不论是二进制还是文本、能不能解析；
  * 2. binary 为 true 的 drop；binary 为 false 而 data 是 Uint8Array 的，按 UTF-8 文本解码，不是合法 UTF-8 的 drop；
- * 3. 不是 JSON、不是对象（含 null 和数组）、ch 缺失或不是这条链路接受的通道，drop；
+ * 3. JSON 嵌套超过 MAX_JSON_DEPTH 层、不是 JSON、不是对象（含 null 和数组）、ch 缺失或不是这条链路接受的通道，drop；
  * 4. 接受请求的一端（管理端收客户端、中转端收管理端）：ch 为 rpc 时，id 不合法 drop；id 合法时，
  *    method 缺失或不是字符串回 BAD_REQUEST，是字符串但不在 METHODS 里（含空串）回 UNKNOWN_METHOD，
  *    中转端收到的请求 cid 缺失或不合法回 BAD_REQUEST，params 不合法（null 也算不合法）回 BAD_REQUEST；

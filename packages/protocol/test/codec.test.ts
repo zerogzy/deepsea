@@ -7,6 +7,7 @@ import {
   parseParams,
   resultFrame,
   rpcError,
+  MAX_JSON_DEPTH,
 } from '../src/index.ts';
 import type { RpcError } from '../src/index.ts';
 
@@ -75,5 +76,37 @@ describe('响应帧的构造', () => {
     const err = Object.assign(rpcError('INTERNAL', 'internal error'), { stack: '/home/x/a.ts:1', token: 'fake' });
     const frame = errorFrame('a', err as RpcError);
     expect(JSON.parse(encodeFrame(frame))).toEqual({ ch: 'rpc', id: 'a', error: { code: 'INTERNAL', message: 'internal error' } });
+  });
+});
+
+describe('JSON 嵌套深度上限', () => {
+  const nested = (depth: number) => '['.repeat(depth) + ']'.repeat(depth);
+  const frameWithDepth = (total: number) =>
+    // 帧对象自身占 1 层，msg 占 1 层，其余是数组
+    `{"ch":"session","sid":"s","seq":1,"msg":{"x":${nested(total - 2)}}}`;
+
+  it('刚好等于上限通过，多一层丢弃', () => {
+    expect(decodeAtClient({ data: frameWithDepth(MAX_JSON_DEPTH), binary: false }).kind).toBe('ok');
+    expect(decodeAtClient({ data: frameWithDepth(MAX_JSON_DEPTH + 1), binary: false })).toEqual({
+      kind: 'drop',
+      reason: 'nesting too deep',
+    });
+  });
+
+  it('字符串里的括号和转义的引号不算嵌套', () => {
+    const inString = JSON.stringify({ ch: 'session', sid: 's', seq: 1, msg: { t: '\\"' + '['.repeat(200) + '{'.repeat(200) } });
+    expect(decodeAtClient({ data: inString, binary: false }).kind).toBe('ok');
+  });
+
+  it('请求里超深的用户消息被丢弃，不回复（还没有解析出 id）', () => {
+    const data = `{"ch":"rpc","id":"a","method":"session.send","params":{"sid":"s","message":{"type":"user","message":{"role":"user","content":"x"},"x":${nested(200)}}}}`;
+    expect(decodeFromClient({ data, binary: false }).kind).toBe('drop');
+  });
+
+  it('上限内最深的帧也很快（帧大小上限内的深嵌套不会卡住）', () => {
+    const data = `{"ch":"session","sid":"s","seq":1,"msg":{"x":${nested(8_000_000)}}}`;
+    const start = performance.now();
+    expect(decodeAtClient({ data, binary: false }).kind).toBe('drop');
+    expect(performance.now() - start).toBeLessThan(2000);
   });
 });

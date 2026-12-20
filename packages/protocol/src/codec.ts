@@ -14,7 +14,7 @@ import type {
   RpcRequest,
   RpcResponse,
 } from './frames.ts';
-import { MAX_FRAME_BYTES, isMethod } from './methods.ts';
+import { MAX_FRAME_BYTES, MAX_JSON_DEPTH, isMethod } from './methods.ts';
 import type { Method, ParamsOf, ResultOf } from './methods.ts';
 import {
   agentSessionEventSchema,
@@ -51,6 +51,23 @@ function byteLength(data: string | Uint8Array): number {
   return bytes;
 }
 
+/** 在原文上线性扫描字符串之外的 { 和 [，嵌套超过 limit 层时返回 true。不是合法 JSON 的结果无意义，交给 JSON.parse 判断。 */
+function nestingExceeds(text: string, limit: number): boolean {
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (inString) {
+      if (c === 0x5c) i++; // 反斜杠：跳过被转义的字符
+      else if (c === 0x22) inString = false;
+    } else if (c === 0x22) inString = true;
+    else if (c === 0x7b || c === 0x5b) {
+      if (++depth > limit) return true;
+    } else if (c === 0x7d || c === 0x5d) depth--;
+  }
+  return false;
+}
+
 /** 大小、二进制、UTF-8、JSON、对象、通道的检查。通过时返回对象。 */
 function decodeObject(raw: RawMessage, channels: readonly string[], options?: DecodeOptions): Obj | Fail {
   const max = options?.maxBytes ?? MAX_FRAME_BYTES;
@@ -65,6 +82,7 @@ function decodeObject(raw: RawMessage, channels: readonly string[], options?: De
       return { kind: 'drop', reason: 'invalid utf-8' };
     }
   }
+  if (nestingExceeds(text, MAX_JSON_DEPTH)) return { kind: 'drop', reason: 'nesting too deep' };
   let value: unknown;
   try {
     value = JSON.parse(text);
