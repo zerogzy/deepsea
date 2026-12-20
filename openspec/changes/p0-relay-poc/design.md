@@ -124,13 +124,14 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 每个会话：
 
 - 一个用户消息队列（摘自 orca 的 `claude-agent-sdk-user-message-queue.ts`，去掉 `writeEach`）；
-- 一次 `query()` 调用，`prompt` 传队列，`options` 带 `cwd`、`model`、`permissionMode: 'bypassPermissions'`、`includePartialMessages: true`（流式增量要靠它）和 `pathToClaudeCodeExecutable`；
+- 一次 `query()` 调用，`prompt` 传队列，`options` 带 `cwd`、`model`、`permissionMode: 'bypassPermissions'` 加 `allowDangerouslySkipPermissions: true`（SDK 0.3.330 要求两者同时给，任务 2.5 验证）、`includePartialMessages: true`（流式增量要靠它）和 `pathToClaudeCodeExecutable`；
 - 一个读循环，把 SDK 吐出的每条消息编号后放进事件缓冲，再推给订阅者。
 
 状态转换：`session.send` 把会话置为 `running`，读到 `result` 消息回到 `idle`，关闭或进程退出后为 `ended`。读循环结束或抛错，就判定 claude 进程退出，追加 `moor_session_state` 结束事件。
 
 - 中断：调用 query 的 `interrupt()`，超时 30 秒。超时处理照 orca 的 `claude-agent-sdk-control-requests.ts` 简化。
-- 关闭：先结束队列，等进程退出，最多等 5 秒，超时强制结束。
+- 关闭：先结束队列，等进程退出，最多等 5 秒，超时强制结束。关闭时读循环抛错也按正常关闭处理：任务 2.5 实测，中断之后紧接着关闭，claude 在 stdin 结束后以退出码 1 退出，SDK 在读下一条消息时抛 `Claude Code returned an error result`。结束事件的原因按"是谁先发起的"定：已经调用了关闭的，记为关闭，不记为进程意外退出。
+- 中断后会话照常可用：任务 2.5 实测，中断那一轮的 `result` 是 `error_during_execution`，之后再发消息正常回复。
 - `spawnClaudeCodeProcess` 只在测试（模拟 claude）和录制（旁路记录）时注入。orca 的进程树回收证明、relay、准入这些逻辑都不移植。
 - 中转端必须以非 root 用户运行：claude 拒绝在 root 下跳过权限确认。
 
