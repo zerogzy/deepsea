@@ -138,7 +138,7 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 
 容量按条数计，默认 10000，可配置。订阅时先在缓冲里找 `afterSeq` 之后的事件：早于最早保留的就返回 `STREAM_GAP`。补发和实时推送在同一个事件循环里完成：先把补发的事件按序写出，再把这个订阅登记为实时订阅者，中间没有让出执行权，所以不会漏也不会重复。
 
-中转端把 claude 的消息放进事件缓冲之前，先检查编码成事件帧后是否超过 `MAX_FRAME_BYTES`、`msg` 放进帧后的嵌套是否超过协议的深度上限；超限的消息换成占位事件 `{type:'moor_event_omitted', reason, bytes}` 再放进缓冲，序号照常占用，补发时也是占位事件（规格 session-event-stream「事件原样转发」的例外）。检查顺序：先用协议包的 `valueDepthExceeds` 对 SDK 交来的消息对象做迭代式深度检查（`msg` 自身超过 63 层就是 `too_deep`，查到超限立即停，不再编码），因为深层对象的 `JSON.stringify` 耗时随深度平方增长，先编码会让中转端卡住；深度合格后再编码，按编码结果量大小。`bytes` 是 `JSON.stringify(消息对象)` 按 UTF-8 的字节数（`too_deep` 时不编码，`bytes` 取 SDK 交来的那一行原文的字节数，拿不到时为 0）。量大小时帧里的 `cid` 按最长 ID 估算。
+中转端把 claude 的消息放进事件缓冲之前，先检查编码成事件帧后是否超过 `MAX_FRAME_BYTES`、`msg` 放进帧后的嵌套是否超过协议的深度上限；超限的消息换成占位事件 `{type:'moor_event_omitted', reason, bytes?}` 再放进缓冲，序号照常占用，补发时也是占位事件（规格 session-event-stream「事件原样转发」的例外）。检查顺序：先用协议包的 `valueDepthExceeds` 对 SDK 交来的消息对象做迭代式深度检查（`msg` 自身超过 63 层就是 `too_deep`，查到超限立即停，不再编码），因为深层对象的 `JSON.stringify` 耗时随深度平方增长，先编码会让中转端卡住；深度合格后再编码，按编码结果量大小。`bytes` 只在 `too_large` 时带，是 `JSON.stringify(消息对象)` 按 UTF-8 的字节数；`too_deep` 时不编码，中转端从 SDK 拿到的只有解析后的对象、没有原文，所以不带 `bytes`。量大小时帧里的 `cid` 按最长 ID 估算。
 
 `docs/architecture.md` 3.3 里的磁盘事件日志不在 P0 做，它要等"中转端重启后接续会话"一起做才有意义。
 
