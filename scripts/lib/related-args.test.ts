@@ -18,6 +18,8 @@ function fakeRepo(): string {
   symlinkSync(outside, path.join(root, 'test/scenarios/cap/linked'), 'junction');
   mkdirSync(path.join(root, 'reference/orca'), { recursive: true });
   writeFileSync(path.join(root, 'reference/orca/big.ts'), '');
+  mkdirSync(path.join(root, 'test/scenarios/cap/reference'), { recursive: true });
+  writeFileSync(path.join(root, 'test/scenarios/cap/reference/r.test.ts'), '');
   mkdirSync(path.join(root, 'empty'));
   writeFileSync(path.join(root, 'empty/notes.md'), '');
   return root;
@@ -29,7 +31,11 @@ describe('parseRelatedArgs', () => {
   test('目录展开成其中的 .ts 文件，不进入 node_modules，不跟随链接', () => {
     const root = fakeRepo();
     const { files, options } = parseRelatedArgs(['test/scenarios/cap'], { root, existsInHead: neverInHead });
-    expect(files.sort()).toEqual(['test/scenarios/cap/nested/t.test.ts', 'test/scenarios/cap/s.test.ts']);
+    expect(files.sort()).toEqual([
+      'test/scenarios/cap/nested/t.test.ts',
+      'test/scenarios/cap/reference/r.test.ts',
+      'test/scenarios/cap/s.test.ts',
+    ]);
     expect(options).toEqual([]);
   });
 
@@ -38,6 +44,14 @@ describe('parseRelatedArgs', () => {
     const { files } = parseRelatedArgs(['.'], { root, existsInHead: neverInHead });
     expect(files.some((f) => f.startsWith('reference/'))).toBe(false);
     expect(files).toContain('src/a.ts');
+    // 只跳过仓库根下的 reference/，包里叫 reference 的子目录照常展开。
+    expect(files).toContain('test/scenarios/cap/reference/r.test.ts');
+  });
+
+  test('直接指定仓库根下的 reference/ 时报错', () => {
+    const root = fakeRepo();
+    expect(() => parseRelatedArgs(['reference/orca'], { root, existsInHead: neverInHead })).toThrow(UsageError);
+    expect(() => parseRelatedArgs(['reference'], { root, existsInHead: neverInHead })).toThrow(UsageError);
   });
 
   test('文件原样保留，路径统一为相对仓库根、/ 分隔', () => {
