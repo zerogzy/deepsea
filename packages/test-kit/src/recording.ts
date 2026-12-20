@@ -11,7 +11,7 @@
 //   {"t":900,"kind":"exit","code":0,"signal":null}       最后一行；启动失败时是 {"kind":"spawn_error","code":"ENOENT"}
 import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import { createWriteStream, mkdirSync } from 'node:fs';
+import { chmodSync, createWriteStream, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
@@ -77,6 +77,8 @@ export function createRecordingSpawn(
 ): (spawnOptions: ClaudeSpawnOptions) => ChildProcessWithoutNullStreams {
   return (spawnOptions) => {
     mkdirSync(options.dir, { recursive: true, mode: 0o700 });
+    // mkdir 的 mode 只对新建的目录生效；目录已存在时也收紧，原始录制未脱敏。Windows 上没有这套权限位。
+    if (process.platform !== 'win32') chmodSync(options.dir, 0o700);
     const file = path.join(options.dir, recordFileName(options.name ?? 'claude'));
     const out = createWriteStream(file, { flags: 'wx', mode: 0o600 });
     const start = performance.now();
