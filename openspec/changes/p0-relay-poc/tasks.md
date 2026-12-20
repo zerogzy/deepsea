@@ -34,7 +34,7 @@
 - [ ] 4.2 test-kit 实现网关测试脚手架：临时 CA、随机端口、临时配置，以及模拟中转端和客户端的测试连接；验证：用它启动管理端并完成一次握手的单元测试通过
 - [ ] 4.3 派子代理按 `specs/gateway-routing` 写场景测试，放在 `manager/test/scenarios/gateway-routing/`；同时按 `specs/wire-protocol` 写管理端连接层面的场景测试，放在 `manager/test/scenarios/wire-protocol/`（非法帧后连接保持、带 id 的非法请求收到错误响应、超大帧关闭发送方连接而其他连接照常服务）；验证：测试能运行并失败
 - [ ] 4.4 实现 HTTPS 加 WebSocket 服务、两个接入路径的鉴权（哈希加固定时间比较）、日志脱敏，ws 的 `maxPayload` 设为协议包的 `MAX_FRAME_BYTES`；转发前按实际编码结果检查改写后的帧不超过 `FORWARDED_FRAME_MAX_BYTES`（设计决策 7）；验证：鉴权相关的单元测试和场景测试通过，另有单元测试用写满 `1e20` 的 16 MiB 请求和响应确认：重新编码后超限的请求回 `BAD_REQUEST`、响应回 `INTERNAL`，都不转发，中转端和使用端的连接不断
-- [ ] 4.5 实现路由：连接 ID、请求 ID 改写、事件投递检查、`client_gone`、`agent_status`、`AGENT_OFFLINE`、同一中转端重复连接替换、管理端侧心跳；处理帧时的未预料异常回 `INTERNAL`，不带异常内容；验证：gateway-routing 和管理端的 wire-protocol 场景测试全部通过，另有单元测试确认异常带路径和堆栈时响应里没有这些内容
+- [ ] 4.5 实现路由：连接 ID、请求 ID 改写、事件投递检查、`client_gone`、`agent_status`、`AGENT_OFFLINE`、同一中转端重复连接替换、管理端侧心跳；处理帧时的未预料异常回 `INTERNAL`，不带异常内容；每条连接的接收限速（设计决策 11：解码前计数，使用端超限 1008 关闭，中转端超限暂停读取、按序排队、暂停期间不判心跳超时，`limits` 配置校验）；验证：gateway-routing 和管理端的 wire-protocol 场景测试全部通过，另有单元测试确认异常带路径和堆栈时响应里没有这些内容，令牌桶和 `limits` 校验的单元测试通过，限速日志里没有帧内容
 - [ ] 4.6 功能审查和安全审查通过，记录写进 `review.md`
 
 ## 5. 中转端连接（agent-connection）
