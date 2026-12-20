@@ -1,0 +1,244 @@
+# Design
+
+## Context
+
+仓库里目前只有文档，没有代码。总体设计见 `docs/architecture.md`，动机见 proposal.md，行为要求见本变更的 specs。
+
+影响方案的约束：
+
+- 开发机是 Windows 11，有 Node 26、pnpm 11、Git Bash、Hyper-V，没有 WSL。
+- 中转端的正式运行环境是 Linux VM。P0 用一台手动建的 Hyper-V Linux 开发 VM 跑中转端和真实 claude，管理端和命令行客户端跑在宿主机上。
+- `CLAUDE.md` 的测试规则要求：单元和集成测试用按真实输出录制的模拟 claude；端到端测试单独手动跑；测试不碰宿主机已有资源；P0 搭测试框架时要定下"相关单项测试怎么认定""测试资源怎么清理""中转端测试在哪跑"三件事（见决策 3、4、5）。
+- orca 的 `claude-stream-json-connection.ts` 证明了 `query()` 加消息队列的做法可行，但它带着进程树回收、relay、准入等大量 orca 特有逻辑，P0 只取骨架。
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- 用最少的代码验证 `docs/architecture.md` 第 7 节 P0 的验收项：发消息、流式收回复、中途中断、断线重连后补发、执行一条 exec。
+- 定下以后各阶段沿用的东西：仓库结构、协议包、测试框架和命令、模拟 claude 的录制和回放、开发 VM 的用法。
+- 客户端的连接、重连和补发逻辑放进一个独立的包，P1 的使用端直接复用。
+
+**Non-Goals:**
+
+- 中转端的打包、systemd 服务、自动更新（P3 做黄金镜像时再定）。
+- 性能调优和压力测试。
+- 管理端的持久化。P0 的管理端没有数据库，配置全部来自一个 JSON 文件。
+
+## Decisions
+
+### 1. 仓库和工具链：pnpm 工作区，TypeScript 源码直接用 Node 运行
+
+```
+agent/                  @moor/agent        中转端
+manager/                @moor/manager      管理端（P0 只有网关）
+packages/protocol/      @moor/protocol     帧定义、校验、错误码
+packages/client-core/   @moor/client-core  客户端连接、RPC、订阅、重连补发
+packages/cli/           @moor/cli          命令行客户端
+packages/test-kit/      @moor/test-kit     测试脚手架、模拟 claude、录制回放
+scripts/                开发脚本（生成证书和 token、同步到开发 VM、脱敏录制）
+```
+
+TypeScript 只用可擦除的语法（`erasableSyntaxOnly`），源码用 Node 24 以上自带的类型擦除直接运行，P0 不需要构建步骤；类型检查用 `tsc --noEmit`。
+
+- 备选：`tsc` 编译出 JS 再运行，或用 `tsx`。前者多一个构建步骤，开发 VM 里也要构建；后者多一个运行时依赖。P0 不需要这两样。P1 的 Electron 要用 `client-core` 时，再给它加构建输出。
+
+### 2. 测试框架：vitest，按文件名分层
+
+| 层 | 文件名 | 在哪跑 |
+|---|---|---|
+| 单元 | `*.test.ts` | 宿主机 |
+| 集成 | `*.int.test.ts` | 宿主机 |
+| Linux 专有 | `*.linux.test.ts` | 开发 VM |
+| 端到端 | `*.e2e.test.ts` | 开发 VM 加宿主机，真实 claude |
+
+命令（具体写进根目录的 `package.json`，并回填到 `CLAUDE.md` 的测试规则）：
+
+- 单项：`pnpm test:related <改动的文件...>`，加上当前能力的场景测试目录。
+- 全量基准：`pnpm test:full`，依次跑类型检查、宿主机上的单元和集成测试、`pnpm test:vm`（开发 VM 里的 Linux 专有测试）。
+- 端到端：`pnpm test:e2e`，必须设置 `MOOR_E2E=1` 才会运行，跑之前先经用户同意。
+
+按平台排除测试写在 vitest 的配置里：Linux 专有测试只在 `process.platform === 'linux'` 时被收进去，测试代码里不写 skip。
+
+- 备选：jest。vitest 原生支持 TypeScript 和 ESM，自带按依赖关系找测试的 `related`，配置更少。
+
+### 3. 中转端测试在哪跑
+
+和平台无关的逻辑（协议、会话状态、事件缓冲、网关路由、客户端重连）都在宿主机上跑单元和集成测试。中转端在宿主机测试时 exec 用 Git Bash 的 `bash`，shell 路径可配置。
+
+依赖 Linux 行为的测试放进 `*.linux.test.ts`，例如 exec 超时结束整个进程组、在真正的 Linux shell 下的输出。`pnpm test:vm` 把工作区里的文件（已跟踪的和新增未忽略的）用 `tar` 经 ssh 同步到开发 VM，必要时在 VM 里装依赖，再在 VM 里跑这一组测试。
+
+- 备选：全部测试都在 VM 里跑。和正式环境最接近，但每改一次都要同步，开发循环太慢。
+
+### 4. "相关的单项测试"怎么认定
+
+单项测试由两部分合成：
+
+- `vitest related` 按 import 依赖图找出受改动文件影响的单元和集成测试。改了 `packages/protocol`，引用它的三端测试都会被找出来。
+- 当前正在实现的能力的场景测试，统一放在 `<包>/test/scenarios/<能力名>/` 下，按目录整个跑。
+
+### 5. 测试资源的清理
+
+P0 的测试不创建 Hyper-V 资源，会用到的是临时目录、端口和子进程：
+
+- 每次测试运行生成一个运行编号，临时目录命名为 `moor-test-<运行编号>-*`，目录里写一个 pid 文件记录测试进程。
+- 端口一律监听 0，由系统分配。
+- test-kit 登记自己启动的每个子进程，测试结束时按 PID 结束。
+- vitest 的全局准备阶段扫描临时目录：pid 文件记录的进程已经不在的 `moor-test-*` 目录才删除，正在跑的另一次测试的目录不碰。
+- 测试用的 CA 和证书每次运行临时生成，放在测试自己的临时目录里，不写系统证书存储。
+
+### 6. 管理端和中转端之间的帧：管理端改写请求 ID，中转端按客户端连接寻址
+
+管理端给每个客户端连接分配一个连接 ID `cid`。
+
+- 客户端到中转端：管理端先按协议严格校验并去掉多余字段（客户端塞进去的路由字段在这一步就没了），再把请求 ID 换成管理端自己生成的 ID，并记下"管理端 ID → (cid, 原请求 ID)"，然后转发给中转端，同时带上 `cid`。
+- 中转端到客户端：
+  - RPC 响应只认管理端发出去、尚未完成的 ID，按记录找回 `cid` 和原 ID，其他的丢弃；
+  - 会话事件带 `cid`，管理端检查这个 `cid` 是否连在这台中转端上、是否成功订阅过这个会话，不满足就丢弃，满足就去掉 `cid` 后投递。
+- 管理端发给中转端的 `ctl` 帧：`client_gone {cid}`，中转端据此取消该连接的订阅。
+- 管理端发给客户端的 `ctl` 帧：`agent_status {online}`。
+
+这样客户端无法指定目标，中转端也无法把东西投递给不属于它的连接，对应 `gateway-routing` 的两条"不信任"要求。
+
+- 备选：中转端按会话广播事件，由管理端按订阅关系分发。补发是按连接各自的 `afterSeq` 进行的，广播做不了，所以中转端还是要按连接寻址。
+
+### 7. 客户端发消息和中断都用 RPC
+
+`docs/architecture.md` 3.3 原来的设计是客户端发不带 ID 的 `{ch:'session', sid, cmd}` 指令帧。P0 改成 RPC：`session.send`、`session.interrupt`。用户消息的内容格式仍与 claude stream-json 输入相同，使用端的消息构造代码不受影响。改成 RPC 是因为指令出错（会话不存在、已结束、格式不对）时要能回报给发起方，不带 ID 的指令帧做不到。`docs/architecture.md` 3.3 在本分支上同步修改。
+
+P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`session.close`、`session.list`、`session.subscribe`、`exec`。
+
+### 8. 中转端会话：query() 加消息队列，生产环境用 SDK 自己的 spawn
+
+每个会话：
+
+- 一个用户消息队列（摘自 orca 的 `claude-agent-sdk-user-message-queue.ts`，去掉 `writeEach`）；
+- 一次 `query()` 调用，`prompt` 传队列，`options` 带 `cwd`、`model`、`permissionMode: 'bypassPermissions'`、`includePartialMessages: true`（流式增量要靠它）和 `pathToClaudeCodeExecutable`；
+- 一个读循环，把 SDK 吐出的每条消息编号后放进事件缓冲，再推给订阅者。
+
+状态转换：`session.send` 把会话置为 `running`，读到 `result` 消息回到 `idle`，关闭或进程退出后为 `ended`。读循环结束或抛错，就判定 claude 进程退出，追加 `moor_session_state` 结束事件。
+
+- 中断：调用 query 的 `interrupt()`，超时 30 秒。超时处理照 orca 的 `claude-agent-sdk-control-requests.ts` 简化。
+- 关闭：先结束队列，等进程退出，最多等 5 秒，超时强制结束。
+- `spawnClaudeCodeProcess` 只在测试（模拟 claude）和录制（旁路记录）时注入。orca 的进程树回收证明、relay、准入这些逻辑都不移植。
+- 中转端必须以非 root 用户运行：claude 拒绝在 root 下跳过权限确认。
+
+### 9. 事件缓冲：每个会话一个内存环形缓冲
+
+容量按条数计，默认 10000，可配置。订阅时先在缓冲里找 `afterSeq` 之后的事件：早于最早保留的就返回 `STREAM_GAP`。补发和实时推送在同一个事件循环里完成：先把补发的事件按序写出，再把这个订阅登记为实时订阅者，中间没有让出执行权，所以不会漏也不会重复。
+
+`docs/architecture.md` 3.3 里的磁盘事件日志不在 P0 做，它要等"中转端重启后接续会话"一起做才有意义。
+
+### 10. exec
+
+- 用配置的 shell 执行：Linux 默认 `/bin/bash -lc <command>`。先检查 `cwd` 是否存在，不存在返回 `EXEC_FAILED`。
+- Linux 上以独立进程组启动，超时后向整个进程组发送 SIGKILL。Windows 只在测试时用，超时只结束 shell 进程本身；"子进程一并结束"的场景测试是 Linux 专有测试。
+- 输出按字节累计，超过 8 MiB 的部分丢弃，结束时按 UTF-8 解码，无法解码的字节替换为替换字符。
+
+### 11. 管理端：HTTPS 服务器加 WebSocket，token 只存哈希
+
+- 一个 HTTPS 服务器，两个接入路径：`/agent` 和 `/client`。握手时校验 `Authorization: Bearer <token>`，失败直接返回 401，不升级为 WebSocket。
+- 配置文件只存 token 的 SHA-256 哈希，校验时算出收到的 token 的哈希，用固定时间比较。
+- 明文 token 只由初始化脚本生成一次，写进中转端和客户端各自的 token 文件。
+
+配置示例（`.dev/manager.json`，已被忽略，不进仓库）：
+
+```json
+{
+  "listen": { "host": "0.0.0.0", "port": 8443 },
+  "tls": { "cert": ".dev/server.crt", "key": ".dev/server.key" },
+  "agents": [{ "id": "dev-vm", "tokenSha256": "<哈希>" }],
+  "clients": [{ "name": "cli", "tokenSha256": "<哈希>", "agentId": "dev-vm" }]
+}
+```
+
+管理端日志由一个统一的日志函数写出，它在输出前删掉名为 `token`、`authorization` 等的字段。鉴权失败只记时间、来源地址和接入路径。
+
+- 备选：配置里存明文 token。这样配置文件一旦泄露，所有 token 跟着泄露，存哈希没有额外成本。
+
+### 12. TLS 和开发用 CA
+
+`scripts/dev-init.ts` 用 `@peculiar/x509` 生成：
+
+- 一个开发 CA（ECDSA P-256）；
+- 一张管理端证书，主机名包括 `localhost`、`127.0.0.1` 和开发 VM 访问宿主机用的地址；
+- 各端的 token。
+
+这些文件都写进 `.dev/`，该目录加入 `.gitignore`。
+
+中转端和客户端用 `ca` 选项信任开发 CA，代码里任何地方都不出现 `rejectUnauthorized: false`，这一点列为安全审查必查项。P2、P3 的管理端正式生成自签 CA 时，继续用同一个库。
+
+- 备选：用 Git Bash 自带的 `openssl` 生成。它依赖 PATH，测试里也不好用，管理端正式运行时还得再找一个库。
+
+### 13. 心跳
+
+用 WebSocket 的 ping 和 pong。管理端对每条连接、中转端对管理端，都每 15 秒发一次 ping；30 秒内没有收到对方的任何数据或 pong，就关闭连接。两个时间可以配置，测试里调短。
+
+### 14. client-core 和命令行客户端
+
+`client-core` 负责：
+
+- 连接，以及按退避规则重连（鉴权失败不重连）；
+- 带超时的 RPC 调用；
+- 订阅。每个订阅记住最后收到的 `seq`，并丢弃 `seq` 不大于它的事件作为兜底。重连成功或收到中转端上线的通知后，自动以 `afterSeq = 最后的 seq` 重新订阅。收到 `STREAM_GAP` 时，先回调告知调用方，再从 `oldestSeq - 1` 接着订阅。
+
+命令行客户端 `moor` 有三个子命令：`chat [--session <sid>]`、`exec -- <命令>`、`sessions`。
+
+- 地址和 CA 从 `--url`、`--ca` 或 `MOOR_URL`、`MOOR_CA` 读取；token 从 `MOOR_TOKEN` 或 `--token-file` 读取。
+- 打印回复时以 `text_delta` 增量为准，按消息 ID 记下已经显示过增量的消息；补发从一条消息的中间开始、拿不到开头的增量时，改用这条完整消息的文本。这样历史回放和断线补发都不会重复显示。
+
+### 15. 模拟 claude：录制真实 stdio，按脚本回放
+
+- **录制**：
+  - 中转端在设置了 `MOOR_RECORD_DIR` 时，在 SDK 和真实 claude 之间加一层旁路，把双方的 stdio 逐行记成 JSONL：方向、内容、相对时间。
+  - 录制只在开发 VM 里、先经用户同意后进行，claude 用开发 VM 自己的登录，不用宿主机上主代理会话的登录。
+- **脱敏**：`scripts/redact-recording.ts` 把会话 ID、账号信息（邮箱、组织 ID）和任何形似 token 的字符串换成占位符，录制文件必须先过这一步才能提交。另有一个单元测试扫描所有已提交的录制文件，查不到邮箱和 token 形式的字符串。
+- **回放**：
+  - test-kit 提供一个 `spawnClaudeCodeProcess` 实现，返回一个假的子进程对象。SDK 每写入一行，它就按脚本吐出随后的 claude 输出；`request_id` 这类动态字段按实际收到的请求替换。
+  - 脚本可以注入故障，比如在第 k 行退出或在某行前延迟，用来测试中断和进程崩溃。注入故障属于"在真实录制基础上修改"，要在脚本文件头注明依据。
+- **要录制的场景**：
+  - 单轮纯文本回复；
+  - 两轮对话；
+  - 回复中途中断；
+  - 调用 Bash 工具的一轮（跳过审批模式）。
+- 录制文件绑定 SDK 和 claude 的版本，升级任何一个都要重新录制。
+
+- 备选：手写假的 claude 输出。规则禁止凭空编造，而且 SDK 和 CLI 之间的初始化握手细节很容易编错。
+
+### 16. 开发 VM
+
+完整步骤写进 `docs/dev-vm.md`，由用户手动完成：
+
+- Ubuntu Server 24.04 LTS，Hyper-V 第二代虚拟机，接 Default Switch。
+- 建一个非 root 用户 `moor`；装 Node 24 以上、pnpm 和与 SDK 版本匹配的 claude CLI。
+- 开发期间开 openssh-server，只允许密钥登录，供 `pnpm test:vm` 和同步代码用。这只是开发 VM 的便利，不代表正式 VM 的做法。
+- 中转端从 VM 连宿主机上的管理端时，地址优先用 Default Switch 提供的 `<主机名>.mshome.net`，宿主机重启后它不变；不可用时改用宿主机在 Default Switch 上的 IP，IP 变了要重新生成证书。
+- 宿主机需要一条防火墙规则放行管理端端口。由用户手动添加，测试代码不改防火墙。
+
+### 17. 摘用 orca 代码
+
+摘两处：
+
+- `claude-agent-sdk-user-message-queue.ts`：几乎原样；
+- `claude-agent-sdk-control-requests.ts` 的超时处理：只取 interrupt 用到的部分。
+
+按 `CLAUDE.md` 在文件头标注来源和 commit `cb8c17e9`，并新建 `THIRD_PARTY_NOTICES` 登记。`@anthropic-ai/claude-agent-sdk` 精确锁定为 0.3.330，与 orca 对齐。
+
+## Risks / Trade-offs
+
+- **SDK 0.3.330 和开发 VM 里 claude CLI 的版本不匹配，初始化握手失败。** → 实现阶段第一个和 SDK 有关的任务，先在开发 VM 里用一个最小脚本跑通"`query()` 加队列、两轮对话、中断"，顺带完成第一次录制。版本搭配写进 `docs/dev-vm.md`。
+- **SDK 对 `bypassPermissions` 有额外要求**（例如另需一个显式允许的开关）。→ 在上一条的最小脚本里一并验证，按实际情况调整会话的选项。
+- **模拟 claude 和真实行为有偏差，测试全过、真实环境出错。** → 模拟只回放真实录制；端到端测试是 P0 收尾的必要步骤，在开发 VM 里用真实 claude 跑一遍全部验收项。
+- **事件缓冲只在内存里**：中转端重启后会话和事件全部丢失，长时间断线超过 10000 条事件也会产生缺口。→ P0 接受；缺口有明确的 `STREAM_GAP` 告知，不会悄悄丢失。
+- **宿主机上跑的 exec 测试用的是 Git Bash**，和 Linux 的 bash 有差异。→ 依赖 Linux 行为的断言只写在 Linux 专有测试里，在开发 VM 里跑。
+- **开发 VM 开了 sshd**，和正式 VM"不开入站端口"的要求不一致。→ 只限开发 VM，只允许密钥登录，`docs/dev-vm.md` 和正式镜像的设计（P3）分开写。
+- **`<主机名>.mshome.net` 不一定在所有环境都能解析。** → 有退路：改用 IP，IP 变了就重新生成证书。
+- **`docs/architecture.md` 8.1 的订阅凭据问题在开发 VM 上同样存在。** → P0 不处理，开发 VM 只有用户自己使用。
+
+## Migration Plan
+
+新建代码，没有迁移。回退：丢弃 `change/p0-relay-poc` 分支。
+
+## Open Questions
+
+- 开发 VM 访问宿主机，最终用 `mshome.net` 还是固定 IP：实现时按实测结果选，不影响规格和任务划分。
