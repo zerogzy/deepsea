@@ -1,7 +1,8 @@
 // 录制旁路（design.md 决策 15）：包装真实的 claude 子进程，把 SDK 和 claude 之间的 stdio 逐行记成 JSONL。
 //
 // 用作 SDK 的 spawnClaudeCodeProcess：中转端在设置了 MOOR_RECORD_DIR 时注入。
-// 录制只在开发 VM 里、经用户同意后进行；录下的原始文件放在 .recordings-raw/（不进仓库），
+// 录制只在开发 VM 里、经用户同意后进行；录下的原始文件放在 VM 的 ~/moor-recordings-raw（见 docs/dev-vm.md），
+// 不要放在 ~/moor-vm/work 下面（test:vm 每次同步都会清掉），也不进仓库；
 // 必须先经 scripts/redact-recording.ts 脱敏，才能放进 test-kit 的录制目录提交。
 //
 // 文件格式，每行一个 JSON：

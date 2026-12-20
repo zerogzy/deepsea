@@ -7,7 +7,8 @@ node_modules/
 # 本地开发配置：token、证书私钥、manager.json
 .dev/
 
-# 录制的原始 claude stdio，未脱敏，脱敏后才能进 test-kit 的录制目录
+# 录制的原始 claude stdio，未脱敏，脱敏后才能进 test-kit 的录制目录。
+# 正常放在开发 VM 的 ~/moor-recordings-raw；这一条是万一录在仓库里时的兜底
 .recordings-raw/
 
 # 第二道防线：秘密文件不该出现在 .dev/ 以外，万一写错位置也不进仓库
