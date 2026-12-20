@@ -72,7 +72,11 @@ ssh moor-dev 'cd ~/moor-vm/work && node scripts/sdk-spike.ts --scenario <spike|s
 
    Default Switch 会给 VM 注册 `<主机名>.mshome.net`。如果解析不到，用 VM 里 `ip -4 addr show eth0` 看到的 IP 代替（VM 重启后 IP 可能变）。
 
-3. 把公钥放进 VM。这时 VM 还允许密码登录：
+3. 第一次连接前先核对 VM 的主机密钥指纹。Default Switch 上的 `mshome.net` 名字可能被同一交换机上的其他 VM 抢注，第一次连接时 ssh 只会提示"无法确认主机"，不能盲目接受：
+   - 在 Hyper-V 控制台里登录 VM，运行 `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`，记下 `SHA256:` 开头的指纹；
+   - 在宿主机第一次 ssh 时，提示里的 ED25519 指纹和它一致才输入 `yes`。之后指纹记在宿主机的 `~/.ssh/known_hosts` 里，`pnpm test:vm` 用 `BatchMode=yes` 连接，指纹对不上会直接失败，不会再提示。
+
+   然后把公钥放进 VM。这时 VM 还允许密码登录：
 
    ```bash
    ssh-copy-id -i ~/.ssh/moor-dev.pub moor@moor-dev.mshome.net
