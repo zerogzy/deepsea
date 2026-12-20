@@ -1,0 +1,10 @@
+{
+  "name": "@moor/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "description": "三端共用的帧定义、校验和错误码",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  }
+}
