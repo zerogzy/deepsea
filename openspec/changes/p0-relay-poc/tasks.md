@@ -32,21 +32,21 @@
 
 - [ ] 4.1 实现管理端的 CA 和服务器证书生成，以及 `scripts/dev-init.ts`（生成 `.dev/` 下的证书、各端 token 和只存哈希的 `manager.json`）；验证：单元测试确认生成的证书能通过 Node 的 TLS 校验、SAN 包含给定主机名；dev-init 写出的文件都在 `.gitignore` 范围内
 - [ ] 4.2 test-kit 实现网关测试脚手架：临时 CA、随机端口、临时配置，以及模拟中转端和客户端的测试连接；验证：用它启动管理端并完成一次握手的单元测试通过
-- [ ] 4.3 派子代理按 `specs/gateway-routing` 写场景测试，放在 `manager/test/scenarios/gateway-routing/`；验证：测试能运行并失败
-- [ ] 4.4 实现 HTTPS 加 WebSocket 服务、两个接入路径的鉴权（哈希加固定时间比较）、日志脱敏；验证：鉴权相关的单元测试和场景测试通过
-- [ ] 4.5 实现路由：连接 ID、请求 ID 改写、事件投递检查、`client_gone`、`agent_status`、`AGENT_OFFLINE`、同一中转端重复连接替换、管理端侧心跳；验证：gateway-routing 全部场景测试通过
+- [ ] 4.3 派子代理按 `specs/gateway-routing` 写场景测试，放在 `manager/test/scenarios/gateway-routing/`；同时按 `specs/wire-protocol` 写管理端连接层面的场景测试，放在 `manager/test/scenarios/wire-protocol/`（非法帧后连接保持、带 id 的非法请求收到错误响应、超大帧关闭发送方连接而其他连接照常服务）；验证：测试能运行并失败
+- [ ] 4.4 实现 HTTPS 加 WebSocket 服务、两个接入路径的鉴权（哈希加固定时间比较）、日志脱敏，ws 的 `maxPayload` 设为协议包的 `MAX_FRAME_BYTES`；验证：鉴权相关的单元测试和场景测试通过
+- [ ] 4.5 实现路由：连接 ID、请求 ID 改写、事件投递检查、`client_gone`、`agent_status`、`AGENT_OFFLINE`、同一中转端重复连接替换、管理端侧心跳；处理帧时的未预料异常回 `INTERNAL`，不带异常内容；验证：gateway-routing 和管理端的 wire-protocol 场景测试全部通过，另有单元测试确认异常带路径和堆栈时响应里没有这些内容
 - [ ] 4.6 功能审查和安全审查通过，记录写进 `review.md`
 
 ## 5. 中转端连接（agent-connection）
 
 - [ ] 5.1 派子代理按 `specs/agent-connection` 写场景测试，放在 `agent/test/scenarios/agent-connection/`（"中转端不开放端口"放在第 9 组的端到端测试里）；验证：测试能运行并失败
-- [ ] 5.2 实现中转端配置读取（管理端地址、CA、token 文件、claude 路径、shell）、WSS 连接和 CA 校验、退避重连、心跳、RPC 方法分发；验证：退避算法的单元测试和 agent-connection 场景测试通过
+- [ ] 5.2 实现中转端配置读取（管理端地址、CA、token 文件、claude 路径、shell）、WSS 连接和 CA 校验、退避重连、心跳、RPC 方法分发（`maxPayload` 设为 `MAX_FRAME_BYTES`；方法处理抛出的未预料异常回 `INTERNAL`，不带异常内容）；验证：退避算法的单元测试和 agent-connection 场景测试通过，另有单元测试确认非法帧后连接保持、处理方法抛出带路径和堆栈的异常时响应是 `INTERNAL` 且不含这些内容
 - [ ] 5.3 功能审查和安全审查通过，记录写进 `review.md`
 
 ## 6. exec（agent-exec）
 
 - [ ] 6.1 派子代理按 `specs/agent-exec` 写场景测试，放在 `agent/test/scenarios/agent-exec/`，"超时后整组结束"写成 Linux 专有测试；验证：测试能运行并失败
-- [ ] 6.2 实现 exec：检查 cwd、用独立进程组启动、超时整组结束、输出上限和 UTF-8 解码；验证：宿主机上的单项测试通过，`pnpm test:vm` 里的 Linux 专有测试通过
+- [ ] 6.2 实现 exec：检查 cwd、用独立进程组启动、超时整组结束、输出上限和 UTF-8 解码，以及设计决策 10 的两处截短（解码后超过 8 MiB、整条响应超过帧上限）；验证：宿主机上的单项测试通过，`pnpm test:vm` 里的 Linux 专有测试通过
 - [ ] 6.3 功能审查和安全审查通过，记录写进 `review.md`
 
 ## 7. 模拟 claude 回放（不写场景测试）
@@ -65,7 +65,7 @@
 ## 9. client-core 和命令行客户端（cli-client）
 
 - [ ] 9.1 派子代理按 `specs/cli-client` 写场景测试，放在 `packages/cli/test/scenarios/cli-client/`，以子进程方式运行 CLI，连 test-kit 启动的管理端、中转端和模拟 claude；验证：测试能运行并失败
-- [ ] 9.2 实现 client-core：连接和退避重连（鉴权失败不重连）、带超时的 RPC、订阅和最后序号、重新订阅、`STREAM_GAP` 回调；验证：client-core 单元测试通过
+- [ ] 9.2 实现 client-core：连接和退避重连（鉴权失败不重连）、带超时的 RPC、订阅和最后序号、重新订阅、`STREAM_GAP` 回调，`maxPayload` 设为 `MAX_FRAME_BYTES`；验证：client-core 单元测试通过
 - [ ] 9.3 实现命令行客户端：`chat`、`exec`、`sessions` 三个子命令，token 只从环境变量或文件读取，Ctrl+C 的中断和退出，显示去重；验证：cli-client 全部场景测试通过
 - [ ] 9.4 功能审查和安全审查通过，记录写进 `review.md`
 
