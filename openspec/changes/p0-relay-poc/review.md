@@ -34,3 +34,15 @@
 - `pnpm test:full` 在任务 2.3 之前必然失败（`test:vm` 是占位）。
 - Linux 上能否收集到 Linux 专有层、`processes.linux.test.ts` 能否通过，要在任务 2.3 的开发 VM 里确认。
 - test-kit 把 vitest 声明为 peer 依赖，以后如果运行时代码引用 test-kit 会连带引入 vitest（工程问题）。
+
+### 第 2 轮
+
+审查范围：`git diff fb81072..1bf5473`。两边都确认第 1 轮采纳的意见已改对，接受全部不采纳的理由，没有"必须改"的意见。
+
+| 意见 | 内容 | 处理 | 理由 | 提交 |
+|---|---|---|---|---|
+| 安全-1、功能-1 | Windows 上重发 SIGHUP 抛 ENOSYS，worker 以未捕获异常退出 | 采纳 | 已实测；改为重发失败时以 128+信号编号退出 | fd3404a |
+| 安全-2 | `test-related.ts` 按 PATH 查找 `git`，Windows 会先找当前目录 | 不采纳 | 前提是攻击者已能写工作区，那时已经可以直接改脚本；参数不经 shell、不可能被当成选项。审查方也不要求改，记为接受的风险 | — |
+| 功能-2 | 组长退出后留下的孙进程、忽略 SIGTERM 的孙进程不会被清理 | 采纳（写明限制） | 审查方接受这个取舍，建议写进文档 | 478630a、6ca4d7a |
+| 功能-3 | `processGroup` 误用于非 detached 子进程时，按组发信号失败被吞掉，子进程结束不了 | 采纳 | 按组发信号失败时退回到 `child.kill` | 60653cd |
+| 功能-4 | 目录展开不跳过 `reference/`，`pnpm test:related .` 会遍历几百 MB | 采纳 | 正是 docs/lessons.md 记过的超时问题 | aecbc3d |
