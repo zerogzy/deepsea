@@ -117,7 +117,7 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 - 请求 ID、会话 ID、连接 ID 只能由字母、数字和 `.`、`_`、`-` 组成，首字符必须是字母或数字，免得写进日志时注入换行或控制字符。即便如此，ID 也不得直接拼进文件路径（`a..b` 之类在 Windows 上仍有设备名等问题），按 ID 查表一律用 `Map`，不用普通对象。嵌套过深、id 不合法的请求丢弃且不回复（规格 wire-protocol 有对应场景）。
 - exec 的 `command`、`cwd` 和 `session.open` 的 `cwd`、`model` 不能含 NUL 字符（Node 的 `spawn` 和 `fs` 遇到 NUL 会同步抛异常），在协议层回 `BAD_REQUEST`。
 - 传输层（ws 的 `maxPayload`）必须设成和解码时相同的上限，否则超大消息在协议包检查大小之前已经整条缓存进内存。
-- 管理端转发时会改写帧（换请求 ID、加或去掉 `cid`），帧可能变大。所以接收方分两种上限：管理端收使用端和中转端的帧用 `MAX_FRAME_BYTES`；中转端和使用端收管理端转发来的帧用 `FORWARDED_FRAME_MAX_BYTES`（`MAX_FRAME_BYTES` 加 1 KiB 的余量，够放 `cid` 和两个最长 ID 的差）。发送方保证自己发出的帧不超过对端的上限：使用端和中转端发出的帧不超过 `MAX_FRAME_BYTES`，管理端改写后再检查一次，超过 `FORWARDED_FRAME_MAX_BYTES` 的不转发（请求回 `BAD_REQUEST`，响应回 `INTERNAL`，事件丢弃并记日志，正常的中转端不会出现后两种）。
+- 管理端转发时会改写帧（换请求 ID、加或去掉 `cid`），帧可能变大。所以接收方分两种上限：管理端收使用端和中转端的帧用 `MAX_FRAME_BYTES`；中转端和使用端收管理端转发来的帧用 `FORWARDED_FRAME_MAX_BYTES`（`MAX_FRAME_BYTES` 加 1 KiB 的余量，够放 `cid` 和两个最长 ID 的差）。发送方保证自己发出的帧不超过对端的上限：使用端和中转端发出的帧不超过 `MAX_FRAME_BYTES`，管理端改写后再检查一次：量的是实际编码出来的字符串按 UTF-8 的字节数，不能用"原帧大小加 ID 差"估算，因为解码后重新编码会改变非规范的写法（例如数字 `1e20` 展开成 21 位），帧可能放大到原来的 4 倍以上，1 KiB 余量只覆盖 ID 和 `cid` 的变化。超过 `FORWARDED_FRAME_MAX_BYTES` 的不转发（请求回 `BAD_REQUEST`，响应回 `INTERNAL`，事件丢弃并记日志，正常的中转端不会出现后两种）。
 
 ### 8. 中转端会话：query() 加消息队列，生产环境用 SDK 自己的 spawn
 
