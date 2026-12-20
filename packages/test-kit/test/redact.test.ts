@@ -1,6 +1,6 @@
 // 录制脱敏的规则（design.md 决策 15）。下面的值都是编出来的假数据，不是真的凭据。
 import { describe, expect, test } from 'vitest';
-import { findSecrets, redactRecording, Redactor } from '../src/redact.ts';
+import { AccountFileError, findSecrets, loadAccountValues, redactRecording, Redactor } from '../src/redact.ts';
 
 const SESSION = '3f2b9c1e-7a4d-4e8b-9c0f-1a2b3c4d5e6f';
 const ORG = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
@@ -379,5 +379,100 @@ describe('findSecrets', () => {
 
   test('占位符不算', () => {
     expect(findSecrets('00000000-0000-4000-8000-000000000003 redacted-email-2 msg_REDACTED_7')).toEqual([]);
+  });
+});
+
+describe('第一层：按账号的真实值精确替换（决策 15，第 2 组第 3 轮审查）', () => {
+  // 形状和开发 VM 上的账号文件一样，值都是编的。token 用全小写字母，第二层按格式认不出。
+  const ACCESS = 'onlylowercaseletterstokenvalue';
+  const REFRESH = 'anotherlowercaserefreshvalue';
+  const MCP_CLIENT = 'mcpclientidfake';
+  const ACCOUNT_UUID = '11111111-2222-4333-8444-555555555555';
+  const ORG_UUID = '66666666-7777-4888-8999-aaaaaaaaaaaa';
+  const USER_ID = 'ab'.repeat(32);
+  const MACHINE_ID = 'cd'.repeat(32);
+  const credentials = JSON.stringify({
+    claudeAiOauth: {
+      accessToken: ACCESS,
+      refreshToken: REFRESH,
+      expiresAt: 1,
+      scopes: ['user:inference'],
+      subscriptionType: 'max',
+      accountUuid: ACCOUNT_UUID,
+      organizationUuid: ORG_UUID,
+    },
+    mcpOAuth: { 'plugin:x|1': { serverName: 'x', accessToken: '', clientId: MCP_CLIENT } },
+  });
+  const claudeJson = JSON.stringify({
+    userID: USER_ID,
+    machineID: MACHINE_ID,
+    oauthAccount: {
+      accountUuid: ACCOUNT_UUID,
+      emailAddress: EMAIL,
+      organizationUuid: ORG_UUID,
+      organizationName: 'Fakeorg Robotics Ltd',
+      organizationRole: 'admin',
+      displayName: 'Zed',
+      fullName: 'Zed Quimby',
+    },
+    numStartups: 3,
+  });
+  const values = loadAccountValues(claudeJson, credentials);
+
+  test('loadAccountValues 读出 token、账号和组织 ID、邮箱（含 URL 编码）、组织名、显示名和全名的词、userID、machineID', () => {
+    for (const v of [ACCESS, REFRESH, MCP_CLIENT, ACCOUNT_UUID, ORG_UUID, EMAIL, encodeURIComponent(EMAIL), 'Fakeorg Robotics Ltd', 'Zed', 'Zed Quimby', 'Quimby', USER_ID, MACHINE_ID]) {
+      expect(values).toContain(v);
+    }
+    // 角色、订阅类型这类枚举值不是秘密，替换会误伤普通文字。
+    for (const v of ['admin', 'max', 'user:inference', 'Ltd']) expect(values).not.toContain(v);
+  });
+
+  test.each([
+    ['不是 JSON', 'nope', credentials],
+    ['没有 OAuth token', claudeJson, JSON.stringify({ claudeAiOauth: { refreshToken: REFRESH } })],
+    ['没有邮箱', JSON.stringify({ oauthAccount: {} }), credentials],
+  ])('账号文件%s时抛 AccountFileError，message 不带文件内容', (_n, cj, cr) => {
+    let err: unknown;
+    try {
+      loadAccountValues(cj, cr);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(AccountFileError);
+    const msg = (err as Error).message;
+    for (const v of [ACCESS, REFRESH, EMAIL, 'nope']) expect(msg).not.toContain(v);
+  });
+
+  const raw = [
+    rec('out', {
+      type: 'assistant',
+      text: `你好 Zed Quimby，你的 token 是 ${ACCESS.toUpperCase()}，刷新用 ${REFRESH}，组织 fakeorg robotics ltd，`,
+      url: `https://example.test/?u=${encodeURIComponent(EMAIL)}&m=${MACHINE_ID}`,
+    }),
+    rec('err', `uid=${USER_ID} client=${MCP_CLIENT} zed=1 Zedd 和 amazed 不是名字`),
+  ].join('\n');
+
+  test('真实值不分大小写地换掉，第二层认不出的格式也换掉；短的值只按整词换', () => {
+    const out = redactRecording(raw, values);
+    for (const v of [ACCESS, REFRESH, MCP_CLIENT, USER_ID, MACHINE_ID, 'fakeorg', 'quimby', encodeURIComponent(EMAIL).toLowerCase()]) {
+      expect(out.toLowerCase()).not.toContain(v.toLowerCase());
+    }
+    expect(out).not.toMatch(/\bzed\b/i);
+    expect(out).toContain('Zedd 和 amazed 不是名字');
+    expect(findSecrets(out, values)).toEqual([]);
+  });
+
+  test('不给真实值时第二层漏掉的，findSecrets 带上真实值能报出来', () => {
+    const out = redactRecording(raw);
+    expect(out).toContain(REFRESH);
+    expect(findSecrets(out)).not.toContain(REFRESH);
+    expect(findSecrets(out, values)).toEqual(expect.arrayContaining([REFRESH, 'Zed']));
+  });
+
+  test('UUID 形式的真实值换成占位 UUID，和第二层换掉的同一个值对得上', () => {
+    const out = redactRecording([rec('out', { a: ACCOUNT_UUID.toUpperCase() }), rec('out', { b: ACCOUNT_UUID })].join('\n'), values);
+    const [a, b] = out.trim().split('\n').map((l) => JSON.parse(JSON.parse(l).line as string) as Record<string, string>);
+    expect(a!.a).toMatch(/^00000000-0000-4000-8000-\d{12}$/);
+    expect(b!.b).toBe(a!.a);
   });
 });

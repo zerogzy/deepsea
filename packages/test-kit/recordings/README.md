@@ -4,7 +4,7 @@
 
 - 录制时间：2026-12-21，在开发 VM 里用 VM 自己的 Claude 登录，经用户同意。
 - 版本：`@anthropic-ai/claude-agent-sdk` 0.3.330，claude 2.1.330，模型 `haiku`（claude-haiku-5-5）。升级 SDK 或 claude 后要重新录制。
-- 生成方式：`scripts/sdk-spike.ts --scenario <场景>` 录下原始文件，`scripts/redact-recording.ts` 脱敏后复制到这里，没有手工修改。
+- 生成方式：`scripts/sdk-spike.ts --scenario <场景>` 录下原始文件，在开发 VM 里用 `node scripts/redact-recording.ts --claude-json ~/.claude.json --credentials ~/.claude/.credentials.json <原始录制> <输出>` 脱敏（第一层按录制账号的真实值替换），再复制到这里，没有手工修改。
 
 | 文件 | 场景 |
 |---|---|

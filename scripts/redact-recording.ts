@@ -1,12 +1,15 @@
 // 录制文件脱敏（design.md 决策 15）：
-//   node scripts/redact-recording.ts <原始录制.jsonl> <输出.jsonl>
-// 把会话 ID、账号信息（邮箱、组织 ID）和形似 token 的字符串换成占位符，规则见 packages/test-kit/src/redact.ts。
-// 脱敏后再扫描一遍，还有残留就报错，不写输出。输出文件已存在时报错，不覆盖。
+//   node scripts/redact-recording.ts --claude-json <.claude.json> --credentials <.credentials.json> <原始录制.jsonl> <输出.jsonl>
+// 第一层：从录制账号的两个文件读出真实值（OAuth token、邮箱、账号和组织 ID、组织名、显示名等），精确替换；
+// 第二层：按格式把会话 ID、邮箱和形似 token 的字符串换成占位符。规则见 packages/test-kit/src/redact.ts。
+// 脱敏后再用两层规则扫描一遍，还有残留就报错，不写输出。输出文件已存在时报错，不覆盖。
+// 读出的真实值只在内存里，不打印、不写文件，错误信息里也不带。
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { findSecrets, redactRecording } from '../packages/test-kit/src/redact.ts';
+import { AccountFileError, findSecrets, loadAccountValues, redactRecording } from '../packages/test-kit/src/redact.ts';
 
-const USAGE = '用法：node scripts/redact-recording.ts <原始录制.jsonl> <输出.jsonl>';
+const USAGE =
+  '用法：node scripts/redact-recording.ts --claude-json <.claude.json> --credentials <.credentials.json> <原始录制.jsonl> <输出.jsonl>';
 
 /** 带退出码的失败，由 main 外层转成 process.exitCode。 */
 class Failure extends Error {
@@ -23,28 +26,53 @@ function fail(message: string, code = 2): never {
 
 function main(): void {
   const args = process.argv.slice(2);
-  if (args.length !== 2 || args.some((a) => a.startsWith('-'))) fail(`参数不对\n${USAGE}`);
-  const [input, output] = args as [string, string];
+  const options = new Map<string, string>();
+  const positional: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === '--claude-json' || a === '--credentials') {
+      const v = args[++i];
+      if (v === undefined || options.has(a)) fail(`参数不对\n${USAGE}`);
+      options.set(a, v);
+    } else if (a.startsWith('-')) {
+      fail(`参数不对\n${USAGE}`);
+    } else {
+      positional.push(a);
+    }
+  }
+  const claudeJson = options.get('--claude-json');
+  const credentials = options.get('--credentials');
+  if (positional.length !== 2 || claudeJson === undefined || credentials === undefined) fail(`参数不对\n${USAGE}`);
+  const [input, output] = positional as [string, string];
 
   if (!existsSync(input)) fail(`找不到输入文件 ${input}`);
   if (existsSync(output)) fail(`输出文件 ${output} 已存在，不覆盖；确认要替换就先删掉它`);
   if (path.resolve(output) === realpathSync(input)) fail('输出和输入是同一个文件');
 
+  for (const f of [claudeJson, credentials]) if (!existsSync(f)) fail(`找不到账号文件 ${f}`);
+  let accountValues: string[];
+  try {
+    accountValues = loadAccountValues(readFileSync(claudeJson, 'utf8'), readFileSync(credentials, 'utf8'));
+  } catch (err) {
+    if (err instanceof AccountFileError) fail(`账号文件不对：${err.message}`);
+    throw err;
+  }
+
   let redacted: string;
   try {
-    redacted = redactRecording(readFileSync(input, 'utf8'));
+    redacted = redactRecording(readFileSync(input, 'utf8'), accountValues);
   } catch (err) {
     // 只报错误类型，不报 message：JSON 解析错误的 message 里会带上原文片段。
     fail(`输入不是合法的录制文件（${err instanceof Error ? err.name : 'Error'}）`, 1);
   }
   if (redacted === '') fail('输入文件是空的', 1);
 
-  const leftovers = findSecrets(redacted);
+  const leftovers = findSecrets(redacted, accountValues);
   if (leftovers.length > 0) {
     // 不打印残留的内容本身，只给出个数和所在行号，由人打开输出前的原始文件核对。
     const lines = new Set<number>();
     redacted.split('\n').forEach((l, i) => {
-      if (findSecrets(l).length > 0) lines.add(i + 1);
+      if (findSecrets(l, accountValues).length > 0) lines.add(i + 1);
     });
     fail(`脱敏后仍有 ${leftovers.length} 处形似凭据的字符串，在第 ${[...lines].join('、')} 条记录，没有写输出`, 1);
   }

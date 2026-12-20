@@ -31,6 +31,12 @@ SDK 验证和录制（会消耗订阅额度，先经用户同意）：先在宿�
 ssh moor-dev 'cd ~/moor-vm/work && node scripts/sdk-spike.ts --scenario <spike|single|two-turn|interrupt|bash> --record-dir ~/moor-recordings-raw'
 ```
 
+录下的原始文件在 VM 里脱敏后才能拷出来。脱敏要给出 VM 里录制账号的两个文件，第一层按其中的真实值替换（design.md 决策 15）：
+
+```bash
+ssh moor-dev 'cd ~/moor-vm/work && node scripts/redact-recording.ts --claude-json ~/.claude.json --credentials ~/.claude/.credentials.json ~/moor-recordings-raw/<文件> ~/moor-recordings-redacted/<场景>.jsonl'
+```
+
 ## 2. 建 VM
 
 1. 下载 Ubuntu Server 24.04 LTS 的 ISO，并核对官方公布的 SHA256。

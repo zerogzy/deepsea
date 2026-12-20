@@ -1,7 +1,14 @@
 // 录制文件脱敏（design.md 决策 15）。scripts/redact-recording.ts 用它处理录下的原始文件，
 // 2.6 的扫描测试用 findSecrets 检查已提交的录制文件。
 //
-// 替换规则（同一个文件里同一个值换成同一个占位符，回放时前后引用的 ID 仍然对得上）：
+// 两层（决策 15）：第一层按录制账号的真实值精确替换（loadAccountValues 从账号文件读出，交给 Redactor），
+// 保证账号自己的秘密不进仓库；第二层是下面按格式猜的规则，尽量多抓，不保证完整。
+//
+// 第一层：真实值不分大小写；8 个字符以上的按子串找，更短的只按整词找；邮箱另找 URL 编码的写法；
+// 显示名和全名另按其中每个 3 个字符以上的词找。UUID 形式的换成占位 UUID，邮箱换成 redacted-email-<n>，
+// 其余换成 REDACTED_<n>，和第二层共用编号。
+//
+// 第二层替换规则（同一个文件里同一个值换成同一个占位符，回放时前后引用的 ID 仍然对得上）：
 //   - 邮箱                        → redacted-email-<n>
 //   - UUID（会话 ID、组织 ID 等）   → 00000000-0000-4000-8000-<n，补足 12 位>
 //   - 形似 token 的字符串：一串 [A-Za-z0-9_-] 里，按 _ 和 - 切开后有一段至少 16 个字符且同时有字母和数字
@@ -122,10 +129,104 @@ function looksLikeStdBase64(s: string): boolean {
     .every((seg) => seg === '' || isWordish(seg));
 }
 
+
+const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** 第一层的匹配规则：8 个字符以上按子串找，更短的只按整词找（前后不是字母、数字、_），都不分大小写。 */
+function knownValuePatterns(values: readonly string[]): RegExp[] {
+  const unique = [...new Set(values.map((v) => v.trim()).filter((v) => v !== ''))];
+  // 长的先换：一个值是另一个值的一部分时（全名和其中的词），先把整个换掉。
+  unique.sort((a, b) => b.length - a.length);
+  return unique.map((v) =>
+    v.length >= 8
+      ? new RegExp(escapeRegExp(v), 'gi')
+      : new RegExp(`(?<![A-Za-z0-9_])${escapeRegExp(v)}(?![A-Za-z0-9_])`, 'gi'),
+  );
+}
+
+/** 账号文件格式不对或缺了必需的值。message 里不带文件内容。 */
+export class AccountFileError extends Error {}
+
+/**
+ * 从开发 VM 的 Claude 账号文件读出第一层要替换的真实值（决策 15）。参数是两个文件的内容。
+ * 读不出 OAuth token 或邮箱时抛 AccountFileError：多半是给错了文件，不能悄悄少了第一层。
+ */
+export function loadAccountValues(claudeJsonText: string, credentialsJsonText: string): string[] {
+  const parse = (text: string, name: string): Record<string, unknown> => {
+    try {
+      const v: unknown = JSON.parse(text);
+      if (v !== null && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>;
+    } catch {
+      // 下面统一报错，不带解析错误的 message（里面有原文片段）。
+    }
+    throw new AccountFileError(`${name} 不是 JSON 对象`);
+  };
+  const claudeJson = parse(claudeJsonText, '.claude.json');
+  const credentials = parse(credentialsJsonText, '.credentials.json');
+  const values: string[] = [];
+
+  // .credentials.json：键名含 token、secret、client、uuid 的字符串，不管在哪一层。
+  let oauthToken = false;
+  const walk = (v: unknown, key?: string): void => {
+    if (typeof v === 'string') {
+      if (key !== undefined && /token|secret|client|uuid/i.test(key) && v !== '') {
+        values.push(v);
+        if (key === 'accessToken') oauthToken = true;
+      }
+    } else if (Array.isArray(v)) v.forEach((e) => walk(e, key));
+    else if (v !== null && typeof v === 'object') for (const [k, e] of Object.entries(v)) walk(e, k);
+  };
+  walk(credentials);
+
+  const account = claudeJson.oauthAccount;
+  const accountObj = account !== null && typeof account === 'object' ? (account as Record<string, unknown>) : {};
+  const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined);
+  for (const k of ['accountUuid', 'organizationUuid', 'organizationName']) {
+    const v = str(accountObj[k]);
+    if (v !== undefined) values.push(v);
+  }
+  const email = str(accountObj.emailAddress);
+  if (email !== undefined) values.push(email, encodeURIComponent(email));
+  for (const k of ['displayName', 'fullName']) {
+    const v = str(accountObj[k]);
+    if (v === undefined) continue;
+    values.push(v, ...v.split(/\s+/).filter((w) => w.length >= 3));
+  }
+  for (const k of ['userID', 'machineID']) {
+    const v = str(claudeJson[k]);
+    if (v !== undefined) values.push(v);
+  }
+
+  if (!oauthToken) throw new AccountFileError('.credentials.json 里没有 OAuth token（claudeAiOauth.accessToken）');
+  if (email === undefined) throw new AccountFileError('.claude.json 里没有账号邮箱（oauthAccount.emailAddress）');
+  return values;
+}
+
 export class Redactor {
   private readonly emails = new Map<string, string>();
   private readonly uuids = new Map<string, string>();
   private readonly tokens = new Map<string, string>();
+  private readonly known: RegExp[];
+
+  /** accountValues：第一层要精确替换的真实值，由 loadAccountValues 读出。不给时只用第二层。 */
+  constructor(accountValues: readonly string[] = []) {
+    this.known = knownValuePatterns(accountValues);
+  }
+
+  /** 第一层：把账号的真实值换成占位符。 */
+  private replaceKnown(s: string): string {
+    let out = s;
+    for (const re of this.known) {
+      out = out.replace(re, (m) => {
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(m)) {
+          return this.mapped(this.uuids, m.toLowerCase(), (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`);
+        }
+        if (/^[^@\s]+@[^@\s]+$/.test(m)) return this.mapped(this.emails, m.toLowerCase(), (n) => `redacted-email-${n}`);
+        return this.mapped(this.tokens, m.toLowerCase(), (n) => `REDACTED_${n}`);
+      });
+    }
+    return out;
+  }
 
   private mapped(map: Map<string, string>, key: string, make: (n: number) => string): string {
     let v = map.get(key);
@@ -136,9 +237,9 @@ export class Redactor {
     return v;
   }
 
-  /** 替换一段文本里的邮箱、UUID 和形似 token 的字符串。 */
+  /** 先按第一层换掉账号的真实值，再按第二层替换邮箱、UUID 和形似 token 的字符串。 */
   text(s: string): string {
-    return s
+    return this.replaceKnown(s)
       .replace(BEARER, (_m, head: string) => `${head}REDACTED`)
       .replace(SECRET_ASSIGNMENT, (m, name: string, sep: string, value: string) =>
         /^[0-9]+$/.test(value) || /^(?:redacted|REDACTED)/.test(value) ? m : `${name}${sep}redacted`,
@@ -196,9 +297,12 @@ export class Redactor {
   }
 }
 
-/** 脱敏整个录制文件（JSONL）。每条记录的 line 字段按 stdio 内容处理，其余字段按 JSON 值处理。 */
-export function redactRecording(jsonl: string): string {
-  const r = new Redactor();
+/**
+ * 脱敏整个录制文件（JSONL）。每条记录的 line 字段按 stdio 内容处理，其余字段按 JSON 值处理。
+ * accountValues 是第一层要精确替换的真实值（loadAccountValues 读出）。
+ */
+export function redactRecording(jsonl: string, accountValues: readonly string[] = []): string {
+  const r = new Redactor(accountValues);
   const out: string[] = [];
   for (const raw of jsonl.split('\n')) {
     if (raw.trim() === '') continue;
@@ -276,12 +380,14 @@ function secretFieldValues(text: string): string[] {
 }
 
 /**
- * 找出文本里残留的凭据和标识。宁可多报：扫描已提交的录制文件时，报出来的都要人看一眼。
+ * 找出文本里残留的凭据和标识。给了 accountValues（脱敏端有）时，先查这些真实值有没有残留。宁可多报：扫描已提交的录制文件时，报出来的都要人看一眼。
  * 除了和脱敏共用的邮箱、UUID、形似 token 的规则，另有几条脱敏不用的规则作为兜底，脱敏漏掉的不会因为规则相同而一起漏掉：
  * 已知的凭据开头、Bearer 后的内容、标准 base64、秘密键名下没有换掉的值。
  */
-export function findSecrets(text: string): string[] {
+export function findSecrets(text: string, accountValues: readonly string[] = []): string[] {
   const found: string[] = [];
+  // 第一层的真实值一处都不能留。
+  for (const re of knownValuePatterns(accountValues)) for (const m of text.matchAll(re)) found.push(m[0]);
   for (const m of text.matchAll(EMAIL)) found.push(m[0]);
   for (const m of text.matchAll(UUID)) if (!PLACEHOLDER_UUID.test(m[0])) found.push(m[0]);
   for (const m of text.matchAll(TOKEN_RUN)) if (looksLikeToken(m[0])) found.push(m[0]);
