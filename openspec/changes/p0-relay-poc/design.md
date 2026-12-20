@@ -144,6 +144,8 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 - 用配置的 shell 执行：Linux 默认 `/bin/bash -lc <command>`。先检查 `cwd` 是否存在，不存在返回 `EXEC_FAILED`。
 - Linux 上以独立进程组启动，超时后向整个进程组发送 SIGKILL。Windows 只在测试时用，超时只结束 shell 进程本身；"子进程一并结束"的场景测试是 Linux 专有测试。
 - 输出按字节累计，超过 8 MiB 的部分丢弃，结束时按 UTF-8 解码，无法解码的字节替换为替换字符。
+  - 替换字符占 3 个字节，解码后的文本按 UTF-8 编码可能超过 8 MiB，这时在字符边界上再截短到 8 MiB 以内，`truncated` 为 true。
+  - stdout 和 stderr 各 8 MiB，加上 JSON 转义（控制字符写成 `\u00XX` 是 6 个字节），整条响应编码后可能超过 16 MiB 的帧上限，管理端会因此关掉整条中转端连接。所以中转端发送前计算响应编码后的大小，超过帧上限（留出信封的余量）时继续截短较长的那一路输出，直到放得下，`truncated` 为 true。
 
 ### 11. 管理端：HTTPS 服务器加 WebSocket，token 只存哈希
 
