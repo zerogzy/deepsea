@@ -6,8 +6,11 @@ export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 /** JSON 嵌套深度（对象和数组）上限，超过的帧丢弃。原样转发的内容重新编码时，耗时随深度平方增长。 */
 export const MAX_JSON_DEPTH = 64;
 
-/** 请求 ID、会话 ID、连接 ID 的最大长度（字符）。三者都是非空字符串。 */
+/** 请求 ID、会话 ID、连接 ID 的最大长度（字符）。三者都是非空字符串，只能由 ID_PATTERN 里的字符组成。 */
 export const MAX_ID_LENGTH = 128;
+
+/** ID 允许的字符：字母、数字和 . _ : -。不含换行、控制字符和路径分隔符，写进日志或拼路径时不会出问题。 */
+export const ID_PATTERN = /^[A-Za-z0-9._:-]+$/;
 
 export const EXEC_DEFAULT_TIMEOUT_MS = 60_000;
 export const EXEC_MAX_TIMEOUT_MS = 600_000;

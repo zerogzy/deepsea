@@ -2,10 +2,10 @@
 
 import * as z from 'zod';
 import { ERROR_CODES } from './errors.ts';
-import { EXEC_MAX_TIMEOUT_MS, MAX_ID_LENGTH } from './methods.ts';
+import { EXEC_MAX_TIMEOUT_MS, ID_PATTERN, MAX_ID_LENGTH } from './methods.ts';
 import type { Method, ParamsOf, ResultOf } from './methods.ts';
 
-export const idSchema = z.string().min(1).max(MAX_ID_LENGTH);
+export const idSchema = z.string().min(1).max(MAX_ID_LENGTH).regex(ID_PATTERN);
 const seqSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const positiveSeqSchema = seqSchema.min(1);
 
