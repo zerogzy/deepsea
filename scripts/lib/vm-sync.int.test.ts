@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { makeTempDir, spawnTracked } from '../../packages/test-kit/src/index.ts';
-import { pipeTarToSsh, tarCommand } from './vm-sync.ts';
+import { finalOutcome, pipeTarToSsh, tarCommand } from './vm-sync.ts';
 
 /** 一个比管道缓冲大得多的工作区：ssh 提前退出时 tar 一定还没写完。 */
 function bigWorkspace(): { cwd: string; files: string[] } {
@@ -34,6 +34,19 @@ test('ssh 读了一部分就以 75 退出（VM 里拿不到锁）时不挂住，
     spawnFn: spawnTracked,
   });
   expect(r.sshCode).toBe(75);
+}, 20_000);
+
+test('ssh 读了一部分就以 0 退出时也不挂住：tar 收到 EPIPE 失败，最终结果判为失败', async () => {
+  const ws = bigWorkspace();
+  const r = await pipeTarToSsh({
+    ...ws,
+    tar: TAR,
+    ssh: fakeSsh("process.stdin.once('data', () => process.exit(0))"),
+    spawnFn: spawnTracked,
+  });
+  expect(r.sshCode).toBe(0);
+  expect(r.tarCode).not.toBe(0);
+  expect(finalOutcome(r.tarCode, r.sshCode).code).not.toBe(0);
 }, 20_000);
 
 test('ssh 读完全部数据后正常退出时，两边都是 0，收到的包解开后和原文件逐字节一致', async () => {
