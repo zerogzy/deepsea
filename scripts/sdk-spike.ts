@@ -135,12 +135,20 @@ class Session {
     return summary;
   }
 
-  /** 结束队列，读完剩下的消息，等 SDK 结束。 */
+  /**
+   * 结束队列，读完剩下的消息，等 SDK 结束。claude 在 stdin 结束后以非 0 退出时，SDK 在这里抛错
+   * （带上最后一个错误 result 的文本），这不算本次验证失败，只报告出来，供设计关闭流程时参考。
+   */
   async close(): Promise<void> {
     this.queue.end();
-    for (;;) {
-      const r = await withTimeout(this.it.next(), TURN_TIMEOUT_MS, '等待会话结束');
-      if (r.done) return;
+    try {
+      for (;;) {
+        const r = await withTimeout(this.it.next(), TURN_TIMEOUT_MS, '等待会话结束');
+        if (r.done) break;
+      }
+      console.log('[close] SDK 正常结束');
+    } catch (err) {
+      console.log(`[close] SDK 在关闭时抛错：${err instanceof Error ? err.message : String(err)}`);
     }
   }
 }
@@ -170,6 +178,10 @@ async function runScenario(session: Session, scenario: Scenario): Promise<void> 
     const t3 = await session.interruptedTurn();
     print('interrupt', t3);
     expectOk('interrupt', t3, (s) => s.resultSubtype !== '' && !/300/.test(s.text));
+    // 规格 agent-session「回复进行中中断」：中断后再发一条消息，能正常得到回复。
+    const t4 = await session.turn('Reply with exactly the word: pong');
+    print('after-interrupt', t4);
+    expectOk('after-interrupt', t4, (s) => success(s) && /pong/i.test(s.text));
   }
   if (scenario === 'bash') {
     const t = await session.turn('Use the Bash tool to run: echo moor-bash-ok — then reply with its output only.');
