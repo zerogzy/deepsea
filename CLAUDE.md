@@ -2,8 +2,6 @@
 
 三端系统：管理端（manager/）、VM 内的中转端（agent/）、使用端（client/）。总体设计见 `docs/architecture.md`，需求变更走 OpenSpec（`openspec/`）。
 
-参考代码在项目内的 `reference/`（不提交，只读）。
-
 ## 基准规则
 
 ### 开发流程
@@ -56,6 +54,19 @@
   - 子账号和管理员的密码。
 - 审计记录对话是明文的，最容易顺手把这些记进去。写日志和审计的代码要对这些字段脱敏。
 - 测试里用假的凭据，不用真的。
+
+### 参考代码
+
+- 参考代码在项目内的 `reference/`（不提交，只读）：`reference/orca`（cb8c17e9）、`reference/claude-remote`（9a6ab65），都是 MIT 许可，必须保留版权声明。
+- 从参考代码摘用单个文件或片段时，在文件头写明来源，例如：
+
+  ```ts
+  // 摘自 orca src/main/claude-accounts/sign-in/claude-pasted-code-login.ts @ cb8c17e9（MIT）
+  // 改动：把 channel 换成管理端驱动
+  ```
+
+- 整体沿用的（`client/` 以 claude-remote 为壳）保留原 LICENSE 文件。
+- 两种情况都要在 `THIRD_PARTY_NOTICES` 里登记来源项目、commit 和版权声明。
 
 ### 踩坑记录
 
