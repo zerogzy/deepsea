@@ -16,7 +16,8 @@
 //   - `Bearer ` 后面的内容 → REDACTED
 //   - 键名按同样的规则替换（有的对象以 tool_use ID 作键）
 //   - 账号配置（用户决定不进仓库）：commands、skills、plugins、mcp_servers、agents、slash_commands
-//     这几个键的数组清空；utilization 的数值换成 0；credential_expires_at 换成固定值
+//     这几个键的数组清空；tools 里 mcp__ 开头的工具（来自账号连接器）去掉；utilization 的数值换成 0；
+//     credential_expires_at 换成固定值
 //
 // 录制里 SDK 和 claude 之间的每一行通常是 JSON。先解析成对象，对每个字符串值做替换再重新编码，
 // 不在编码后的文本上直接替换：那样会把 `\n` 这类转义的一半替换掉，弄坏 JSON。
@@ -133,6 +134,10 @@ export class Redactor {
   value(v: unknown, key?: string): unknown {
     if (key !== undefined) {
       if (ACCOUNT_LIST_KEYS.has(key) && Array.isArray(v)) return [];
+      // tools 里 mcp__ 开头的是账号连接器提供的工具，和 mcp_servers 一样不进仓库；内置工具保留。
+      if (key === 'tools' && Array.isArray(v)) {
+        return v.filter((t) => !(typeof t === 'string' && t.startsWith('mcp__'))).map((e) => this.value(e));
+      }
       if (key === 'utilization' && typeof v === 'number') return 0;
       if (key === 'credential_expires_at' && typeof v === 'string') return FIXED_CREDENTIAL_EXPIRY;
     }

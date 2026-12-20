@@ -172,6 +172,12 @@ describe('账号配置不进录制（design.md 决策 15）', () => {
     expect(lines[1]).toMatchObject({ skills: [], plugins: [], mcp_servers: [], agents: [], slash_commands: [] });
   });
 
+  test('tools 列表里来自账号连接器的 mcp__ 工具去掉，内置工具保留', () => {
+    const o = redactRecording(rec('out', { type: 'system', subtype: 'init', tools: ['Bash', 'mcp__claude_ai_Fake__read', 'Read'] }));
+    const l = JSON.parse((JSON.parse(o) as { line: string }).line) as { tools: string[] };
+    expect(l.tools).toEqual(['Bash', 'Read']);
+  });
+
   test('和账号无关的字段保持不变', () => {
     expect(lines[1]).toMatchObject({ type: 'system', subtype: 'init', tools: ['Bash', 'Read'], model: 'claude-haiku-5-5' });
   });

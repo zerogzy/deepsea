@@ -29,6 +29,10 @@ describe.each(files)('%s', (name) => {
     expect(findSecrets(text)).toEqual([]);
   });
 
+  test('没有账号连接器的工具名（mcp__ 开头）', () => {
+    expect(text).not.toMatch(/mcp__/);
+  });
+
   test('再脱敏一遍内容不变', () => {
     expect(redactRecording(text)).toBe(text);
   });
