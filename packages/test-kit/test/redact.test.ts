@@ -476,3 +476,82 @@ describe('第一层：按账号的真实值精确替换（决策 15，第 2 组�
     expect(b!.b).toBe(a!.a);
   });
 });
+
+describe('流式分片拼起来再处理（决策 15，第 2 组第 3 轮安全-1）', () => {
+  // 形状照录制里的 stream_event。值都是编的。
+  const ev = (event: unknown) => rec('out', { type: 'stream_event', event, session_id: SESSION, parent_tool_use_id: null });
+  const start = (index: number, type = 'text') => ev({ type: 'content_block_start', index, content_block: { type } });
+  const delta = (index: number, type: string, field: string, piece: string) =>
+    ev({ type: 'content_block_delta', index, delta: { type, [field]: piece } });
+  const chunks = (s: string, n = 8) => s.match(new RegExp(`[\\s\\S]{1,${n}}`, 'g')) ?? [];
+
+  const SECRET_TEXT = `密钥 ${TOKEN} mail ${EMAIL}`;
+
+  function deltaPieces(out: string, field: string): string[] {
+    return out
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(JSON.parse(l).line as string) as { event: { type: string; delta?: Record<string, string> } })
+      .filter((l) => l.event.type === 'content_block_delta')
+      .map((l) => l.event.delta![field]!);
+  }
+
+  test('token 和邮箱被拆成 8 个字符一片时，拼起来认得出：全文替换后放进第一片，其余为空串', () => {
+    const raw = [start(0), ...chunks(SECRET_TEXT).map((c) => delta(0, 'text_delta', 'text', c))].join('\n');
+    // 扫描本身也要能报出拆开的秘密（不依赖脱敏）。
+    expect(findSecrets(raw)).toEqual(expect.arrayContaining([EMAIL]));
+    expect(findSecrets(raw).some((f) => f.includes('AbCdEf0123456789'))).toBe(true);
+
+    const out = redactRecording(raw);
+    const pieces = deltaPieces(out, 'text');
+    const joined = pieces.join('');
+    expect(joined).not.toContain(EMAIL);
+    expect(joined).not.toContain('AbCdEf0123456789GhIjKlMnOp');
+    expect(joined).toMatch(/^密钥 sk-REDACTED_\d+ mail redacted-email-1$/);
+    expect(pieces.slice(1).every((p) => p === '')).toBe(true);
+    expect(findSecrets(out)).toEqual([]);
+    expect(redactRecording(out)).toBe(out);
+  });
+
+  test('账号的真实值（如显示名）被拆开时，第一层也能认出', () => {
+    const values = ['Quimbyfakename'];
+    const raw = [start(0), ...chunks('你好 Quimbyfakename，欢迎', 4).map((c) => delta(0, 'text_delta', 'text', c))].join('\n');
+    expect(findSecrets(raw, values)).toContain('Quimbyfakename');
+    const out = redactRecording(raw, values);
+    expect(deltaPieces(out, 'text').join('')).not.toContain('Quimbyfakename');
+    expect(findSecrets(out, values)).toEqual([]);
+  });
+
+  test('工具参数的 partial_json 被拆开时，拼起来按 JSON 处理，结果仍是合法 JSON', () => {
+    const json = JSON.stringify({ command: `curl -H 'x: ${TOKEN}' https://example.test`, description: 'x' });
+    const raw = [start(0, 'tool_use'), ...chunks(json).map((c) => delta(0, 'input_json_delta', 'partial_json', c))].join('\n');
+    const out = redactRecording(raw);
+    const joined = deltaPieces(out, 'partial_json').join('');
+    const parsed = JSON.parse(joined) as { command: string; description: string };
+    expect(parsed.command).not.toContain('AbCdEf0123456789');
+    expect(parsed.description).toBe('x');
+    expect(findSecrets(out)).toEqual([]);
+  });
+
+  test('拼起来没有要换的，分片原样保留', () => {
+    const text = '这是一段普通的回复，没有任何秘密，只是比较长而已。';
+    const raw = [start(0), ...chunks(text).map((c) => delta(0, 'text_delta', 'text', c))].join('\n');
+    const out = redactRecording(raw);
+    expect(deltaPieces(out, 'text')).toEqual(chunks(text));
+  });
+
+  test('不同内容块、内容块重新开始时不会拼在一起', () => {
+    // 两个块各自普通；如果错拼在一起会凑出一个 16 个字符以上、字母数字混杂的串。
+    const raw = [
+      start(0),
+      delta(0, 'text_delta', 'text', 'abcdefgh'),
+      start(1),
+      delta(1, 'text_delta', 'text', '12345678'),
+      start(0),
+      delta(0, 'text_delta', 'text', '12345678'),
+    ].join('\n');
+    const out = redactRecording(raw);
+    expect(deltaPieces(out, 'text')).toEqual(['abcdefgh', '12345678', '12345678']);
+    expect(findSecrets(out)).toEqual([]);
+  });
+});

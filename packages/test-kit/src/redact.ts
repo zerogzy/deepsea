@@ -297,22 +297,107 @@ export class Redactor {
   }
 }
 
+/** 流式分片里装内容的字段，按 delta 的类型。signature_delta 是不透明的签名，不拼。 */
+const DELTA_FIELDS: Record<string, string> = {
+  text_delta: 'text',
+  thinking_delta: 'thinking',
+  input_json_delta: 'partial_json',
+};
+
+type JsonObject = Record<string, unknown>;
+const isObject = (v: unknown): v is JsonObject => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/** 一条 claude 输出如果是流式事件，返回它的事件和所属的子代理（parent_tool_use_id）。 */
+function streamEvent(line: unknown): { event: JsonObject; parent: string } | undefined {
+  if (!isObject(line) || line.type !== 'stream_event' || !isObject(line.event)) return undefined;
+  return { event: line.event, parent: typeof line.parent_tool_use_id === 'string' ? line.parent_tool_use_id : '' };
+}
+
+/**
+ * 把同一内容块的流式分片拼起来，用两层规则处理（决策 15）：单看一片太短，认不出被拆开的 token 和邮箱。
+ * 拼起来没有要换的，分片原样留给逐行处理；有要换的，替换后的全文放进第一片，其余分片的内容换成空串。
+ * 直接改 lines 里解析好的对象。
+ */
+function redactStreamGroups(r: Redactor, lines: (unknown | undefined)[]): void {
+  const groups: { field: string; deltas: JsonObject[] }[] = [];
+  const open = new Map<string, { field: string; deltas: JsonObject[] }>();
+  for (const line of lines) {
+    const se = streamEvent(line);
+    if (se === undefined) continue;
+    const { event, parent } = se;
+    if (event.type === 'message_start') {
+      for (const k of [...open.keys()]) if (k.startsWith(`${parent}|`)) open.delete(k);
+      continue;
+    }
+    const key = `${parent}|${String(event.index)}`;
+    if (event.type === 'content_block_start') {
+      open.delete(key);
+      continue;
+    }
+    if (event.type !== 'content_block_delta' || !isObject(event.delta)) continue;
+    const field = DELTA_FIELDS[String(event.delta.type)];
+    if (field === undefined || typeof event.delta[field] !== 'string') continue;
+    let g = open.get(key);
+    if (g === undefined || g.field !== field) {
+      g = { field, deltas: [] };
+      open.set(key, g);
+      groups.push(g);
+    }
+    g.deltas.push(event.delta);
+  }
+
+  for (const { field, deltas } of groups) {
+    const whole = deltas.map((d) => d[field] as string).join('');
+    let redacted = r.text(whole);
+    if (field === 'partial_json') {
+      try {
+        const parsed: unknown = JSON.parse(whole);
+        const out = JSON.stringify(r.value(parsed));
+        redacted = out === JSON.stringify(parsed) ? whole : out;
+      } catch {
+        // 不完整的 JSON（中断时）按文本处理。
+      }
+    }
+    if (redacted === whole) continue;
+    deltas.forEach((d, i) => {
+      d[field] = i === 0 ? redacted : '';
+    });
+  }
+}
+
 /**
  * 脱敏整个录制文件（JSONL）。每条记录的 line 字段按 stdio 内容处理，其余字段按 JSON 值处理。
+ * claude 输出的流式分片先按内容块拼起来处理（redactStreamGroups）。
  * accountValues 是第一层要精确替换的真实值（loadAccountValues 读出）。
  */
 export function redactRecording(jsonl: string, accountValues: readonly string[] = []): string {
   const r = new Redactor(accountValues);
-  const out: string[] = [];
-  for (const raw of jsonl.split('\n')) {
-    if (raw.trim() === '') continue;
-    const rec = JSON.parse(raw) as Record<string, unknown>;
-    const next: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(rec)) {
-      next[k] = k === 'line' && typeof v === 'string' ? r.line(v) : r.value(v, k);
+  const records = jsonl
+    .split('\n')
+    .filter((raw) => raw.trim() !== '')
+    .map((raw) => JSON.parse(raw) as JsonObject);
+  const lines = records.map((rec) => {
+    if (rec.dir !== 'out' || typeof rec.line !== 'string') return undefined;
+    try {
+      return JSON.parse(rec.line) as unknown;
+    } catch {
+      return undefined;
     }
-    out.push(JSON.stringify(next));
-  }
+  });
+  redactStreamGroups(r, lines);
+
+  const out = records.map((rec, i) => {
+    const next: JsonObject = {};
+    for (const [k, v] of Object.entries(rec)) {
+      if (k === 'line' && typeof v === 'string') {
+        const parsed = lines[i];
+        next[k] = parsed === undefined ? r.line(v) : JSON.stringify(r.value(parsed));
+      } else {
+        next[k] = r.value(v, k);
+      }
+    }
+    return JSON.stringify(next);
+  });
   return out.length === 0 ? '' : `${out.join('\n')}\n`;
 }
 
@@ -380,11 +465,11 @@ function secretFieldValues(text: string): string[] {
 }
 
 /**
- * 找出文本里残留的凭据和标识。给了 accountValues（脱敏端有）时，先查这些真实值有没有残留。宁可多报：扫描已提交的录制文件时，报出来的都要人看一眼。
+ * 扫描一段文本（findSecrets 用）。给了 accountValues 时先查这些真实值。宁可多报：扫描已提交的录制文件时，报出来的都要人看一眼。
  * 除了和脱敏共用的邮箱、UUID、形似 token 的规则，另有几条脱敏不用的规则作为兜底，脱敏漏掉的不会因为规则相同而一起漏掉：
  * 已知的凭据开头、Bearer 后的内容、标准 base64、秘密键名下没有换掉的值。
  */
-export function findSecrets(text: string, accountValues: readonly string[] = []): string[] {
+function scanText(text: string, accountValues: readonly string[]): string[] {
   const found: string[] = [];
   // 第一层的真实值一处都不能留。
   for (const re of knownValuePatterns(accountValues)) for (const m of text.matchAll(re)) found.push(m[0]);
@@ -400,5 +485,52 @@ export function findSecrets(text: string, accountValues: readonly string[] = [])
   }
   for (const m of text.matchAll(BASE64_RUN)) if (isBase64Secret(m[0])) found.push(m[0]);
   found.push(...secretFieldValues(text));
+  return found;
+}
+
+/**
+ * 扫描用的分片拼接，和脱敏的 redactStreamGroups 分开写：凡是 delta 里的 text、thinking、partial_json
+ * 字符串都按（子代理、内容块序号）接起来，内容块重新开始时另起一段。不看 delta 的类型，宁可多拼。
+ */
+function assembleStreamText(text: string): string[] {
+  const done: string[] = [];
+  const open = new Map<string, string>();
+  for (const raw of text.split('\n')) {
+    let event: unknown;
+    let parent = '';
+    try {
+      const rec = JSON.parse(raw) as { line?: unknown };
+      if (typeof rec.line !== 'string') continue;
+      const line = JSON.parse(rec.line) as { event?: unknown; parent_tool_use_id?: unknown };
+      event = line.event;
+      parent = String(line.parent_tool_use_id ?? '');
+    } catch {
+      continue;
+    }
+    if (event === null || typeof event !== 'object') continue;
+    const ev = event as { type?: unknown; index?: unknown; delta?: Record<string, unknown> };
+    const key = `${parent}|${String(ev.index)}`;
+    if (ev.type === 'content_block_start' || ev.type === 'content_block_stop') {
+      const prev = open.get(key);
+      if (prev !== undefined) done.push(prev);
+      open.delete(key);
+      continue;
+    }
+    if (ev.delta === null || typeof ev.delta !== 'object') continue;
+    for (const f of ['text', 'thinking', 'partial_json']) {
+      const piece = ev.delta[f];
+      if (typeof piece === 'string') open.set(key, (open.get(key) ?? '') + piece);
+    }
+  }
+  return [...done, ...open.values()];
+}
+
+/**
+ * 找出文本里残留的凭据和标识。text 是录制文件（JSONL）或其中的一段。流式分片另外按内容块拼起来再查一遍，
+ * 被拆开的 token 和邮箱也能报出。给了 accountValues（脱敏端有）时，先查这些真实值有没有残留。
+ */
+export function findSecrets(text: string, accountValues: readonly string[] = []): string[] {
+  const found = scanText(text, accountValues);
+  for (const piece of assembleStreamText(text)) found.push(...scanText(piece, accountValues));
   return [...new Set(found)];
 }
