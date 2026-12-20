@@ -3,7 +3,8 @@ import type { ChildProcess } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { describe, expect, test } from 'vitest';
+import type { Options } from '@anthropic-ai/claude-agent-sdk';
+import { describe, expect, expectTypeOf, test } from 'vitest';
 import { trackChild } from '../src/processes.ts';
 import { createRecordingSpawn, LineSplitter } from '../src/recording.ts';
 import { makeTempDir } from '../src/temp.ts';
@@ -48,6 +49,10 @@ function readRecords(file: string): Rec[] {
 }
 
 describe('createRecordingSpawn', () => {
+  test('返回值能直接作为 SDK 的 spawnClaudeCodeProcess', () => {
+    expectTypeOf(createRecordingSpawn({ dir: '' })).toExtend<NonNullable<Options['spawnClaudeCodeProcess']>>();
+  });
+
   test('SDK 一侧照常收发；双方的每一行和退出码都按顺序记下来', async () => {
     const dir = makeTempDir('rec');
     const { child, file: done } = startRecorded(dir);

@@ -10,23 +10,15 @@
 //   {"t":30,"dir":"out","line":"..."}                     out 是 claude 的标准输出，err 是标准错误
 //   {"t":900,"kind":"exit","code":0,"signal":null}       最后一行；启动失败时是 {"kind":"spawn_error","code":"ENOENT"}
 import { spawn } from 'node:child_process';
-import type { ChildProcess } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createWriteStream, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
+import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 
-/**
- * SDK 调用 spawnClaudeCodeProcess 时传入的参数（与 @anthropic-ai/claude-agent-sdk 的 SpawnOptions 结构一致）。
- * test-kit 还没有依赖 SDK，先按结构写；装上 SDK 后改成直接引用它的类型。
- */
-export interface ClaudeSpawnOptions {
-  command: string;
-  args: string[];
-  cwd?: string;
-  env: Record<string, string | undefined>;
-  signal: AbortSignal;
-}
+/** SDK 调用 spawnClaudeCodeProcess 时传入的参数。 */
+export type ClaudeSpawnOptions = SpawnOptions;
 
 export type RecordDirection = 'in' | 'out' | 'err';
 
@@ -80,7 +72,9 @@ function recordFileName(name: string): string {
  * 把它的 stdin、stdout 换成中间的 PassThrough，经过时逐行记录。返回的仍是 ChildProcess，
  * pid、kill、exit 事件这些行为不变。
  */
-export function createRecordingSpawn(options: RecordingSpawnOptions): (spawnOptions: ClaudeSpawnOptions) => ChildProcess {
+export function createRecordingSpawn(
+  options: RecordingSpawnOptions,
+): (spawnOptions: ClaudeSpawnOptions) => ChildProcessWithoutNullStreams {
   return (spawnOptions) => {
     mkdirSync(options.dir, { recursive: true, mode: 0o700 });
     const file = path.join(options.dir, recordFileName(options.name ?? 'claude'));
@@ -100,7 +94,7 @@ export function createRecordingSpawn(options: RecordingSpawnOptions): (spawnOpti
       signal: spawnOptions.signal,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true,
-    });
+    }) as ChildProcessWithoutNullStreams;
 
     let finished = false;
     const finish = (rec: Record<string, unknown>): void => {
@@ -110,8 +104,8 @@ export function createRecordingSpawn(options: RecordingSpawnOptions): (spawnOpti
       out.end(() => options.onFinished?.(file));
     };
 
-    const realStdin = child.stdin!;
-    const realStdout = child.stdout!;
+    const realStdin = child.stdin;
+    const realStdout = child.stdout;
     const sdkStdin = new PassThrough();
     const sdkStdout = new PassThrough();
 
@@ -129,8 +123,8 @@ export function createRecordingSpawn(options: RecordingSpawnOptions): (spawnOpti
 
     // SDK 不读 stderr，只记录。
     const errLines = new LineSplitter(record('err'));
-    child.stderr!.on('data', (chunk: Buffer) => errLines.push(chunk));
-    child.stderr!.on('end', () => errLines.end());
+    child.stderr.on('data', (chunk: Buffer) => errLines.push(chunk));
+    child.stderr.on('end', () => errLines.end());
 
     child.stdin = sdkStdin;
     child.stdout = sdkStdout;
