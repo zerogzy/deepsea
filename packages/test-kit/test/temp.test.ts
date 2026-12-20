@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { getRunId } from '../src/run.ts';
@@ -117,6 +117,42 @@ describe('cleanupStaleTempDirs', () => {
     expect(asked.sort()).toEqual([111, 222]);
     expect(existsSync(a)).toBe(false);
     expect(existsSync(b)).toBe(true);
+  });
+});
+
+describe('链接不会把删除带到目录外', () => {
+  // Windows 上建 junction 不需要管理员权限；其他平台上 'junction' 类型被忽略，建的是目录符号链接。
+
+  test('顶层是 moor-test-* 名字的链接时不删，也不删链接指向的目录', async () => {
+    const root = makeTempDir('link');
+    const outside = fakeDir(root, 'outside', await deadPid());
+    const link = path.join(root, 'moor-test-iiiiii9-link-1');
+    symlinkSync(outside, link, 'junction');
+
+    cleanupStaleTempDirs({ root, isAlive: () => false });
+    removeRunTempDirs('iiiiii9', root);
+
+    expect(existsSync(link)).toBe(true);
+    expect(existsSync(path.join(outside, 'data.txt'))).toBe(true);
+  });
+
+  test('残留目录里有指向外部的链接时，只删链接本身，外部的文件还在', async () => {
+    const root = makeTempDir('link');
+    const sentinelDir = path.join(root, 'sentinel');
+    mkdirSync(sentinelDir);
+    writeFileSync(path.join(sentinelDir, 'keep.txt'), 'keep');
+
+    const stale = fakeDir(root, 'moor-test-jjjjjj1-x-1', await deadPid());
+    symlinkSync(sentinelDir, path.join(stale, 'escape'), 'junction');
+    const staleRun = makeTempDir('x', { root, runId: 'kkkkkk2' });
+    symlinkSync(sentinelDir, path.join(staleRun, 'escape'), 'junction');
+
+    cleanupStaleTempDirs({ root });
+    removeRunTempDirs('kkkkkk2', root);
+
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(staleRun)).toBe(false);
+    expect(readFileSync(path.join(sentinelDir, 'keep.txt'), 'utf8')).toBe('keep');
   });
 });
 
