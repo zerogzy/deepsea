@@ -165,6 +165,8 @@ New-NetFirewallRule -DisplayName "Moor dev manager (Default Switch)" `
 - `moor` 的密码被锁定（`passwd -l`），改为免密码 sudo（`/etc/sudoers.d/90-moor`），这样可以无人值守地装软件。VM 只能用 `~/.ssh/moor-dev` 这把密钥登录。
 - 宿主机的 ssh 密钥没有口令，`pnpm test:vm` 无人值守运行要用它。
 - Node 用 v24.24.0。
+- 2026-12-21 登录 Claude 订阅：主代理在 VM 里装了 tmux，在 tmux 会话里运行 `claude auth login --claudeai`，把打印的授权链接交给用户。用户在宿主机浏览器授权后，CLI 自己收到了回调、登录完成，没有用到粘贴 code 这一步。订阅类型是 max。
+- 2026-12-21 防火墙规则：经用户授权由主代理添加，用 `Start-Process -Verb RunAs` 提权，用户在 UAC 里确认。用一个临时的 TCP 监听实测过，VM 能连到 `DESKTOP-T9076CI.mshome.net:8443`。
 
 ## 9. 完成后的检查
 
