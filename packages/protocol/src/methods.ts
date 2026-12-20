@@ -107,12 +107,18 @@ export interface StreamGapData {
 }
 
 /** claude 的消息超过帧上限或嵌套过深时，中转端发出的占位事件（放在会话事件的 msg 里），序号照常占用。 */
-export interface EventOmittedEvent {
-  type: 'moor_event_omitted';
-  reason: 'too_large' | 'too_deep';
-  /** 原消息按 UTF-8 编码的字节数。 */
-  bytes: number;
-}
+export type EventOmittedEvent =
+  | {
+      type: 'moor_event_omitted';
+      reason: 'too_large';
+      /** 原消息编码成 JSON 后按 UTF-8 的字节数。 */
+      bytes: number;
+    }
+  | {
+      /** 嵌套过深的消息中转端不编码，算不出字节数，所以不带 bytes。 */
+      type: 'moor_event_omitted';
+      reason: 'too_deep';
+    };
 
 /** 中转端追加的会话状态事件（放在会话事件的 msg 里）。中转端自己的事件 type 都以 moor_ 开头。 */
 export interface SessionStateEvent {
