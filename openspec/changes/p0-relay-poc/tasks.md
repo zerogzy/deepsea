@@ -6,7 +6,7 @@
 
 - [x] 1.1 建 pnpm 工作区和各包骨架（`agent`、`manager`、`packages/protocol`、`packages/client-core`、`packages/cli`、`packages/test-kit`），统一 tsconfig（`strict`、`erasableSyntaxOnly`）；验证：`pnpm install` 成功，`pnpm typecheck` 通过
 - [x] 1.2 `.gitignore` 加上 `.dev/`、`node_modules/` 和录制原始文件目录；验证：`git check-ignore` 对这几个路径都命中
-- [ ] 1.3 配置 vitest 分层（单元、集成、Linux 专有、端到端）和根目录命令 `test:related`、`test:full`、`test:vm`、`test:e2e`；验证：用 vitest 的 `list` 确认各命令只收集到对应层，在 Windows 上收集不到 Linux 专有测试，未设置 `MOOR_E2E=1` 时端到端测试不运行
+- [x] 1.3 配置 vitest 分层（单元、集成、Linux 专有、端到端）和根目录命令 `test:related`、`test:full`、`test:vm`、`test:e2e`；验证：用 vitest 的 `list` 确认各命令只收集到对应层，在 Windows 上收集不到 Linux 专有测试，未设置 `MOOR_E2E=1` 时端到端测试不运行
 - [ ] 1.4 test-kit 实现运行编号、`moor-test-<运行编号>-*` 临时目录和 pid 文件、子进程登记和按 PID 清理、全局准备阶段清理残留；验证：单元测试覆盖"进程已不在的残留目录被删除、进程还在的不碰"
 - [ ] 1.5 需用户：把测试命令和设计决策 3、4、5 的结论回填到 `CLAUDE.md` 的测试规则（改 `CLAUDE.md` 先经用户同意）；验证：`CLAUDE.md` 里的命令与 `package.json` 的脚本一致
 - [ ] 1.6 功能审查和安全审查通过，记录写进 `review.md`
