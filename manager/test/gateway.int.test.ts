@@ -24,6 +24,29 @@ test('使用端超限的日志只有连接、路径和超限种类，没有帧�
   expect(gw.logLines.join('\n')).not.toContain(marker);
 });
 
+// 统一审查第 1 轮功能-3（管理端）：超限后只发关闭帧的话，ws 在 CLOSING 状态下照常读、照常解析，
+// 不配合关闭的对端最多还能被读 30 秒（ws 默认的关闭超时）。
+test('使用端超限被 1008 关闭后不回关闭帧：管理端很快断开 TCP，不再读它', async () => {
+  gw = await startTestGateway({ limits: { client: { framesBurst: 2, framesPerSec: 0.5 } } });
+  await gw.connectAgent('agent-a');
+  const client = await gw.connectClient('client-agent-a');
+  // 不读 socket：收不到关闭帧，也就不会回关闭帧
+  (client.ws as unknown as { _socket: { pause(): void } })._socket.pause();
+  for (let i = 0; i < 3; i++) client.send({ ch: 'rpc', id: `r${i}`, method: 'session.list' });
+  await gw.waitForLog('rate_limited');
+  const t0 = Date.now();
+  // 不配合的对端继续发数据
+  const flood = setInterval(() => {
+    if (client.ws.readyState === WebSocket.OPEN) client.send({ ch: 'rpc', id: 'x', method: 'session.list' });
+  }, 20);
+  try {
+    await gw.waitForLog('client_disconnected', undefined, 5000);
+  } finally {
+    clearInterval(flood);
+  }
+  expect(Date.now() - t0).toBeLessThan(3000);
+});
+
 test('使用端不回 pong、也不发数据时，心跳超时后关闭连接', async () => {
   gw = await startTestGateway({ heartbeat: { intervalMs: 50, timeoutMs: 200 } });
   const ws = new WebSocket(`${gw.url}/client`, {

@@ -86,6 +86,9 @@ function authenticate(config: ManagerConfig, path: string, header: string | unde
   return { kind: 'client', name: c.name, agentId: c.agentId };
 }
 
+/** 使用端超限被关闭后，等它回关闭帧的时间；超过就直接断开。 */
+const CLIENT_CLOSE_GRACE_MS = 1000;
+
 /** 发送积压上限（design.md 决策 11）：两条最大的帧。 */
 export const SEND_BUFFER_LIMIT_BYTES = 2 * MAX_FRAME_BYTES;
 
@@ -236,6 +239,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         limited = true;
         log.warn('rate_limited', { cid: conn.cid, path: '/client', kind });
         ws.close(CLOSE_CODES.rateLimited, 'rate limited');
+        // 不再读它：ws 在等对端回关闭帧期间照常读和解析，不配合的对端最多还能被读 30 秒。
+        // 停止读取，给正常的对端 1 秒回关闭帧，之后直接断开
+        ws.pause();
+        setTimeout(() => ws.terminate(), CLIENT_CLOSE_GRACE_MS).unref();
         return;
       }
       router.handleClientMessage(conn, { data: toBytes(data), binary: isBinary });
