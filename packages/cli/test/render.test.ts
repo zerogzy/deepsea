@@ -77,6 +77,32 @@ describe('ReplyRenderer', () => {
     }
   });
 
+  // SDK 每个内容块单独发一条 assistant（同一个消息 ID），紧跟在这个块的增量后面（统一审查第 2 轮功能-3）
+  test('一条消息两个文字块：缺口在第二块中间时，从已显示的地方补齐，不缺字', () => {
+    const msgs = [start('m1'), delta('First. '), assistant('m1', 'First. '), delta('Sec'), assistant('m1', 'Second.'), stop(), result()];
+    expect(render(msgs)).toBe('First. Second.\n[end]\n');
+    expect(render(msgs, 4)).toBe('First. Second.\n[end]\n');
+  });
+
+  test('一条消息两个文字块：从任意位置开始回放、在任意位置出现缺口，文字都正好显示一次', () => {
+    const msgs = [
+      start('m1'),
+      delta('ab'),
+      delta('c'),
+      assistant('m1', 'abc'),
+      { type: 'assistant', message: { id: 'm1', content: [{ type: 'tool_use', name: 'Bash', input: {} }] } },
+      delta('de'),
+      delta('f'),
+      assistant('m1', 'def'),
+      stop(),
+      result(),
+    ];
+    for (let from = 0; from <= 3; from++) {
+      expect(render(msgs.slice(from))).toBe('abcdef\n[end]\n');
+      for (let gapAt = 1; gapAt < msgs.length - from; gapAt++) expect(render(msgs.slice(from), gapAt), `from ${from} gap ${gapAt}`).toBe('abcdef\n[end]\n');
+    }
+  });
+
   test('handle 报告一轮结束', () => {
     const r = new ReplyRenderer(() => {});
     expect(r.handle(delta('x')).turnEnded).toBe(false);
