@@ -124,7 +124,7 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 每个会话：
 
 - 一个用户消息队列（摘自 orca 的 `claude-agent-sdk-user-message-queue.ts`，去掉 `writeEach`）；
-- 一次 `query()` 调用，`prompt` 传队列，`options` 带 `cwd`、`model`、`permissionMode: 'bypassPermissions'` 加 `allowDangerouslySkipPermissions: true`（SDK 0.3.330 要求两者同时给，任务 2.5 验证）、`includePartialMessages: true`（流式增量要靠它）和 `pathToClaudeCodeExecutable`；
+- 一次 `query()` 调用，`prompt` 传队列，`options` 带 `cwd`、`model`、`permissionMode: 'bypassPermissions'` 加 `allowDangerouslySkipPermissions: true`（SDK 0.3.330 要求两者同时给，任务 2.5 验证）、`includePartialMessages: true`（流式增量要靠它）、`persistSession: false`（claude 不把对话写进 VM 的 `~/.claude/projects`，免得 VM 再分配后留给下一个人；P0 不需要恢复会话）和 `pathToClaudeCodeExecutable`；
 - 一个读循环，把 SDK 吐出的每条消息编号后放进事件缓冲，再推给订阅者。
 
 状态转换：`session.send` 把会话置为 `running`，读到 `result` 消息回到 `idle`，关闭或进程退出后为 `ended`。读循环结束或抛错，就判定 claude 进程退出，追加 `moor_session_state` 结束事件。
@@ -247,7 +247,7 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 ### 15. 模拟 claude：录制真实 stdio，按脚本回放
 
 - **录制**：
-  - 录制脚本 `scripts/sdk-spike.ts` 在 SDK 和真实 claude 之间加一层旁路（test-kit 的 `createRecordingSpawn`），把双方的 stdio 逐行记成 JSONL：方向、内容、相对时间。正式的中转端入口不支持录制，不会因为某个环境变量就把对话原文写到磁盘上（review.md 第 2 组第 1 轮的待办）。
+  - 录制脚本 `scripts/sdk-spike.ts` 在 SDK 和真实 claude 之间加一层旁路（test-kit 的 `createRecordingSpawn`），把双方的 stdio 逐行记成 JSONL：方向、内容、相对时间。正式的中转端入口不支持录制（review.md 第 2 组第 1 轮的待办）。中转端自己不把对话写到磁盘；claude 的会话记录由 `persistSession: false` 关掉（决策 8）。SDK 设了 `DEBUG_CLAUDE_AGENT_SDK` 时会往 `~/.claude/debug` 写调试日志，中转端的运行环境不设这个变量。
   - 录制只在开发 VM 里、先经用户同意后进行，claude 用开发 VM 自己的登录，不用宿主机上主代理会话的登录。
 - **脱敏**：`scripts/redact-recording.ts` 把会话 ID、账号信息（邮箱、组织 ID）和任何形似 token 的字符串换成占位符，录制文件必须先过这一步才能提交。另有一个单元测试扫描所有已提交的录制文件，查不到邮箱和 token 形式的字符串。
   - 两层（用户决定，2026-12-21）：
