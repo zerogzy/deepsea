@@ -28,6 +28,23 @@ P1a 的录制（p1a-session-interaction design.md 决策 11，任务 1.3、1.4�
 | `resume-1.jsonl`、`resume-2.jsonl` | 同一个工作目录先后两个进程：第一个跑一轮后关闭，第二个以 `resume` 接上再跑一轮 |
 | `auto-default.jsonl` | 显式传 `permissionMode: 'auto'`（中转端不带权限模式时的做法），跑一条 Bash，分类器直接放行，没有调用 canUseTool |
 
+回放时 SDK 要按下面的顺序写入（回放只比类型、控制请求的 subtype 和审批回答的 `behavior`，用户消息的正文不比；顺序不对或多写一行，回放记错误、以 1 退出）。`answer:allow` 是对录制里审批请求的回答：
+
+| 录制 | SDK 依次写入 | 审批请求的工具 | stdin 结束后的退出码 |
+|---|---|---|---|
+| `perm-allow` | initialize → user → answer:allow | Bash | 0 |
+| `perm-deny` | initialize → user → answer:deny | Bash | 0 |
+| `perm-interrupt` | initialize → user → interrupt → answer:deny（claude 先发 `control_cancel_request` 撤回请求，SDK 触发 signal，回答方回一个 deny） | Bash | 1 |
+| `ask-question` | initialize → user → answer:allow | AskUserQuestion | 0 |
+| `plan-approve` | initialize → user → answer:allow | ExitPlanMode | 0 |
+| `controls` | initialize → user → set_model → apply_flag_settings → set_permission_mode → user | | 0 |
+| `controls-reject` | initialize → user → set_model（被拒绝）→ user | | 0 |
+| `background-stop` | initialize → user → stop_task → stop_task（第二次的回应之前出现 `task_notification` 和空的 `background_tasks_changed`） | | 0 |
+| `resume-1`、`resume-2` | initialize → user | | 0 |
+| `auto-default` | initialize → user | | 0 |
+
+故障脚本 `faults/control-rejected`、`faults/control-delayed` 基于 `controls`，写入顺序和它相同。
+
 录制时确认的五件事（design.md 决策 11）：
 
 - **`auto` 模式能用**：能用，但要显式传。显式传 `permissionMode: 'auto'` 时初始化消息报告 `auto`，Bash 由分类器放行；不传时 claude 以 `default` 启动。和设计"不带即 auto"的前提不一致，已改设计：中转端不带权限模式时显式传 `auto`（用户确认，2026-12-21）。

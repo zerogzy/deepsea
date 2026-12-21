@@ -9,6 +9,13 @@
 //   其余由它之前最近的一条 in 行触发。触发它的输入到了，才按录制顺序吐出；前面的 out 行还没吐出时后面的也等着。
 //   所以中断录制里，回复会停在中断请求之前，直到 SDK 真的发来 interrupt。
 // - 动态字段：control_response 里的 request_id 换成 SDK 实际发来的。
+// - 会话 ID（p1a design.md 决策 11）：录制里的 Claude 对话 ID 取 meta 行启动参数里的 --session-id 或 --resume
+//   （没有时取第一条带 session_id 的 out 行），吐出时换成这次启动参数里 --session-id 或 --resume 的值。
+//   参数可以写成 --session-id=<ID> 或 --session-id <ID>，SDK 0.3.330 用前一种。
+// - 审批回答核对（p1a design.md 决策 11）：SDK 写入的 control_response 回答的是录制里的审批请求时
+//   （录制里那一行带 response.response.behavior），比对 behavior 是否相同，不同就记进 errors、以 1 退出。
+// - 多次启动：createReplaySpawnSequence(scripts) 第 n 次启动用第 n 份录制，spawns 记下每次的启动参数；
+//   启动次数超出时记错误，这个假进程以 1 退出。
 // - stdin 结束后，吐完已触发的输出，按录制的退出码退出。kill() 立即以该信号退出。
 // - 时间：timeScale 为 0（默认）时不按录制的时间间隔等待，只在行之间让出事件循环；
 //   设成 1 按录制的节奏回放。
@@ -18,6 +25,10 @@
 //   { kind: 'delay', beforeLine, ms }            吐出第 beforeLine 行之前等 ms 毫秒
 //   { kind: 'replace', line, with: 'too_large' } 把第 line 行的消息加一个大字段，编码后超过帧上限
 //   { kind: 'replace', line, with: 'too_deep' }  把第 line 行的消息加一个嵌套超过协议深度的字段
+//   { kind: 'replace', line, with: 'control_error', error, error_code? }
+//                                                把第 line 行的 control_response 换成 claude 拒绝的格式
+//                                                {"type":"control_response","response":{"subtype":"error","request_id":..,"error":..}}
+//                                                （格式取自录制 controls-reject，request_id 照常换成 SDK 发来的）
 // 行号是录制文件里的行号（从 1 数，第 1 行是 meta）。
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
@@ -41,10 +52,13 @@ export interface RecordLine {
 export type ReplayFault =
   | { kind: 'exit'; beforeLine: number; code: number | null; signal?: NodeJS.Signals }
   | { kind: 'delay'; beforeLine: number; ms: number }
-  | { kind: 'replace'; line: number; with: 'too_large' | 'too_deep' };
+  | { kind: 'replace'; line: number; with: 'too_large' | 'too_deep' }
+  | { kind: 'replace'; line: number; with: 'control_error'; error: string; error_code?: string };
 
 export interface ReplayScript {
   name: string;
+  /** 录制时 claude 的启动参数（meta 行）。 */
+  args: string[];
   lines: RecordLine[];
   exit: { code: number | null; signal: NodeJS.Signals | null };
   faults: ReplayFault[];
@@ -54,10 +68,14 @@ export interface ReplayScript {
 export function parseRecording(text: string, name: string): ReplayScript {
   const lines: RecordLine[] = [];
   let exit: ReplayScript['exit'] | undefined;
+  let args: string[] = [];
   text.split('\n').forEach((raw, i) => {
     if (raw.trim() === '') return;
     const rec = JSON.parse(raw) as Record<string, unknown>;
-    if (rec.kind === 'meta') return;
+    if (rec.kind === 'meta') {
+      if (Array.isArray(rec.args)) args = rec.args.map(String);
+      return;
+    }
     if (rec.kind === 'exit') {
       exit = { code: (rec.code as number | null) ?? null, signal: (rec.signal as NodeJS.Signals | null) ?? null };
       return;
@@ -69,7 +87,7 @@ export function parseRecording(text: string, name: string): ReplayScript {
     throw new Error(`${name}: unrecognized record at line ${i + 1}`);
   });
   if (exit === undefined) throw new Error(`${name}: recording has no exit record`);
-  return { name, lines, exit, faults: [] };
+  return { name, args, lines, exit, faults: [] };
 }
 
 /** 读 test-kit/recordings 下的录制，name 不带扩展名，如 'single'。 */
@@ -99,6 +117,11 @@ export function withFaults(script: ReplayScript, faults: ReplayFault[], name = s
   for (const f of faults) {
     const at = f.kind === 'replace' ? f.line : f.beforeLine;
     if (!outLines.has(at)) throw new Error(`${name}: fault refers to line ${at}, which is not an out line`);
+    if (f.kind === 'replace' && f.with === 'control_error') {
+      const obj = parse(script.lines.find((l) => l.fileLine === at)!.line);
+      if (obj?.type !== 'control_response') throw new Error(`${name}: control_error fault refers to line ${at}, which is not a control_response`);
+      if (typeof f.error !== 'string' || f.error === '') throw new Error(`${name}: control_error fault needs an error text`);
+    }
   }
   return { ...script, name, faults: [...script.faults, ...faults] };
 }
@@ -110,6 +133,39 @@ function parse(line: string): Record<string, any> | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** 启动参数里某个选项的值：--name=<值> 或 --name <值>。 */
+export function argValue(args: readonly string[], name: string): string | undefined {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a.startsWith(`${name}=`)) return a.slice(name.length + 1);
+    if (a === name && i + 1 < args.length) return args[i + 1];
+  }
+  return undefined;
+}
+
+/** 启动参数里的 Claude 对话 ID（--session-id 或 --resume）。 */
+export function sessionIdArg(args: readonly string[]): string | undefined {
+  return argValue(args, '--session-id') ?? argValue(args, '--resume');
+}
+
+/** 录制里的 Claude 对话 ID：启动参数里的，没有时取第一条带 session_id 的 out 行。 */
+function recordedSessionId(script: ReplayScript): string | undefined {
+  const fromArgs = sessionIdArg(script.args);
+  if (fromArgs !== undefined) return fromArgs;
+  for (const l of script.lines) {
+    if (l.dir !== 'out') continue;
+    const id = parse(l.line)?.session_id;
+    if (typeof id === 'string' && id !== '') return id;
+  }
+  return undefined;
+}
+
+function approvalBehavior(obj: Record<string, any> | undefined): string | undefined {
+  if (obj?.type !== 'control_response') return undefined;
+  const b = obj.response?.response?.behavior;
+  return typeof b === 'string' ? b : undefined;
 }
 
 function inputKey(obj: Record<string, any> | undefined): string {
@@ -140,6 +196,10 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
   signalCode: NodeJS.Signals | null = null;
   /** SDK 写进来的每一行。 */
   readonly inputs: string[] = [];
+  /** SDK 写进来的每一行，解析成对象（不是 JSON 对象的行为 undefined），和 inputs 一一对应。 */
+  readonly inputMessages: Array<Record<string, any> | undefined> = [];
+  /** 这次启动的参数（SDK 传给 spawnClaudeCodeProcess 的 args）。 */
+  readonly args: string[];
   /** 吐给 SDK 的每一行（替换动态字段、注入故障之后的）。 */
   readonly outputs: string[] = [];
   /** 回放出错的说明（输入对不上等）。测试应当断言它为空。 */
@@ -157,12 +217,18 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
   private exited = false;
   private lastT = 0;
   private readonly requestIds = new Map<string, string>();
+  /** 录制里的 Claude 对话 ID 和这次启动的，不需要替换时为 undefined。 */
+  private readonly sessionSwap: { from: string; to: string } | undefined;
 
   constructor(script: ReplayScript, spawnOptions: SpawnOptions, timeScale: number) {
     super();
     this.script = script;
     this.spawnOptions = spawnOptions;
+    this.args = [...(spawnOptions.args ?? [])];
     this.timeScale = timeScale;
+    const from = recordedSessionId(script);
+    const to = sessionIdArg(this.args);
+    this.sessionSwap = from !== undefined && to !== undefined && from !== to ? { from, to } : undefined;
     this.expectedInputs = script.lines.filter((l) => l.dir === 'in').map((line) => ({ line, obj: parse(line.line) }));
     // 每条 out 行的触发输入
     const controlIndex = new Map<string, number>();
@@ -198,10 +264,16 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
     return true;
   }
 
+  /** 让这个假进程以 1 退出，并记下原因（多次启动超出录制份数时用）。 */
+  abort(message: string): void {
+    this.fail(message);
+  }
+
   private onInput(line: string): void {
     if (this.exited) return;
     this.inputs.push(line);
     const obj = parse(line);
+    this.inputMessages.push(obj);
     const expected = this.expectedInputs[this.received];
     if (expected === undefined) {
       this.fail(`unexpected input after the end of ${this.script.name}: ${inputKey(obj)}`);
@@ -209,6 +281,11 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
     }
     if (inputKey(obj) !== inputKey(expected.obj)) {
       this.fail(`input mismatch in ${this.script.name} at line ${expected.line.fileLine}: expected ${inputKey(expected.obj)}, got ${inputKey(obj)}`);
+      return;
+    }
+    const recordedAnswer = approvalBehavior(expected.obj);
+    if (recordedAnswer !== undefined && approvalBehavior(obj) !== recordedAnswer) {
+      this.fail(`approval answer mismatch in ${this.script.name} at line ${expected.line.fileLine}: expected ${recordedAnswer}, got ${approvalBehavior(obj) ?? '(none)'}`);
       return;
     }
     if (obj?.type === 'control_request' && typeof expected.obj?.request_id === 'string' && typeof obj.request_id === 'string') {
@@ -229,11 +306,18 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
 
   private render(entry: RecordLine): string {
     let text = entry.line;
+    if (this.sessionSwap !== undefined) text = text.split(this.sessionSwap.from).join(this.sessionSwap.to);
     const replace = this.faultsAt(entry.fileLine).find((f) => f.kind === 'replace');
     const obj = parse(text);
     if (obj !== undefined && obj.type === 'control_response' && this.requestIds.has(obj.response?.request_id)) {
       obj.response.request_id = this.requestIds.get(obj.response.request_id);
       text = JSON.stringify(obj);
+    }
+    if (replace !== undefined && replace.kind === 'replace' && replace.with === 'control_error') {
+      const requestId = parse(text)?.response?.request_id;
+      const response: Record<string, unknown> = { subtype: 'error', request_id: requestId, error: replace.error };
+      if (replace.error_code !== undefined) response.error_code = replace.error_code;
+      return JSON.stringify({ type: 'control_response', response });
     }
     if (replace !== undefined && replace.kind === 'replace') {
       const o = parse(text) ?? {};
@@ -292,4 +376,48 @@ export function createReplaySpawn(script: ReplayScript, options: ReplayOptions =
     options.onSpawn?.(proc);
     return proc;
   };
+}
+
+/** 一次启动的记录。 */
+export interface ReplaySpawnRecord {
+  /** SDK 传给 spawnClaudeCodeProcess 的参数。 */
+  args: string[];
+  proc: ReplayProcess;
+}
+
+export interface ReplaySpawnSequence {
+  /** 交给 SDK（或中转端）的 spawnClaudeCodeProcess。 */
+  spawn: (spawnOptions: SpawnOptions) => SpawnedProcess;
+  /** 每次启动的记录，按启动顺序；超出录制份数的那次也在里面。 */
+  readonly spawns: ReplaySpawnRecord[];
+  /** 启动次数超出录制份数等错误。各假进程自己的错误在 spawns[i].proc.errors。 */
+  readonly errors: string[];
+}
+
+/** 空的录制：超出录制份数的启动用它，进程立即以 1 退出。 */
+const BEYOND_SEQUENCE: ReplayScript = { name: '(beyond sequence)', args: [], lines: [], exit: { code: 1, signal: null }, faults: [] };
+
+/**
+ * 按顺序给多次启动各配一份录制（p1a design.md 决策 11）：第 n 次启动用 scripts[n-1]。
+ * 启动次数超出时把错误记进 errors 和那个假进程的 errors，并让它以 1 退出。
+ */
+export function createReplaySpawnSequence(scripts: ReplayScript[], options: ReplayOptions = {}): ReplaySpawnSequence {
+  if (scripts.length === 0) throw new Error('at least one script is required');
+  const spawns: ReplaySpawnRecord[] = [];
+  const errors: string[] = [];
+  const spawn = (spawnOptions: SpawnOptions): SpawnedProcess => {
+    const n = spawns.length;
+    const script = scripts[n] ?? BEYOND_SEQUENCE;
+    const proc = new ReplayProcess(script, spawnOptions, options.timeScale ?? 0);
+    spawns.push({ args: proc.args, proc });
+    options.onSpawn?.(proc);
+    if (n >= scripts.length) {
+      const message = `spawn #${n + 1} exceeds the ${scripts.length} recording(s) of the sequence`;
+      errors.push(message);
+      // 等 SDK 接好监听再退出。
+      setImmediate(() => proc.abort(message));
+    }
+    return proc;
+  };
+  return { spawn, spawns, errors };
 }

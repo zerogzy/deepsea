@@ -1,9 +1,10 @@
 // 模拟 claude 回放（tasks 7.1）：用 2.6 的录制驱动真实的 SDK query()。
+import { randomUUID } from 'node:crypto';
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import type { SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, PermissionMode, SDKMessage, SDKUserMessage, SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, test } from 'vitest';
 import { MAX_FRAME_BYTES } from '../../protocol/src/index.ts';
-import { createReplaySpawn, loadFaultScript, loadRecording, parseRecording, withFaults } from '../src/replay.ts';
+import { argValue, createReplaySpawn, createReplaySpawnSequence, loadFaultScript, loadRecording, parseRecording, sessionIdArg, withFaults } from '../src/replay.ts';
 import type { ReplayProcess, ReplayScript } from '../src/replay.ts';
 
 /** 和中转端一样的用法：prompt 是一个可以随时推消息的队列。 */
@@ -248,6 +249,174 @@ describe('recordings/faults 下的故障脚本', () => {
     for (const f of s.faults) {
       const at = f.kind === 'replace' ? f.line : f.beforeLine;
       expect(JSON.parse(s.lines.find((l) => l.fileLine === at)!.line).type).toBe('assistant');
+    }
+  });
+});
+
+// p1a-session-interaction 任务 2.1：回放扩展（design.md 决策 11）。
+describe('P1a 的回放扩展', () => {
+  /** 按中转端的用法启动：带 canUseTool、新对话用 sessionId、接上用 resume。 */
+  function startP1a(
+    spawn: (o: SpawnOptions) => SpawnedProcess,
+    opts: { permissionMode?: PermissionMode; sessionId?: string; resume?: string; canUseTool?: CanUseTool } = {},
+  ) {
+    const queue = new Queue();
+    const q = query({
+      prompt: queue,
+      options: {
+        pathToClaudeCodeExecutable: process.execPath,
+        allowDangerouslySkipPermissions: true,
+        includePartialMessages: true,
+        permissionMode: opts.permissionMode ?? 'default',
+        canUseTool: opts.canUseTool ?? (async (_n, input) => ({ behavior: 'allow', updatedInput: input })),
+        ...(opts.resume !== undefined ? { resume: opts.resume } : { sessionId: opts.sessionId ?? randomUUID() }),
+        spawnClaudeCodeProcess: spawn,
+      },
+    });
+    const it = q[Symbol.asyncIterator]();
+    const turn = async (): Promise<SDKMessage[]> => {
+      const msgs: SDKMessage[] = [];
+      for (;;) {
+        const r = await it.next();
+        if (r.done) throw new Error('stream ended early');
+        msgs.push(r.value);
+        if (r.value.type === 'result') return msgs;
+      }
+    };
+    const finish = async () => {
+      queue.end();
+      try {
+        while (!(await it.next()).done);
+      } catch {
+        // 录制里 claude 以非 0 退出时 SDK 在这里抛错，和测试无关
+      }
+    };
+    return { q, it, queue, turn, finish };
+  }
+
+  test('perm-allow：回答允许能跑完，交给 claude 的回答是 allow', async () => {
+    const seq = createReplaySpawnSequence([loadRecording('perm-allow')]);
+    const s = startP1a(seq.spawn);
+    s.queue.push('run it');
+    const msgs = await s.turn();
+    expect(msgs.at(-1)).toMatchObject({ type: 'result', subtype: 'success' });
+    await s.finish();
+    const proc = seq.spawns[0]!.proc;
+    expect(proc.errors).toEqual([]);
+    const answer = proc.inputMessages.find((m) => m?.type === 'control_response');
+    expect(answer?.response?.response?.behavior).toBe('allow');
+    expect(proc.inputMessages).toHaveLength(proc.inputs.length);
+  });
+
+  test('perm-allow：回答拒绝时回放记下错误、以 1 退出', async () => {
+    const seq = createReplaySpawnSequence([loadRecording('perm-allow')]);
+    const s = startP1a(seq.spawn, { canUseTool: async () => ({ behavior: 'deny', message: 'no' }) });
+    s.queue.push('run it');
+    await expect(s.turn()).rejects.toThrow();
+    const proc = seq.spawns[0]!.proc;
+    expect(proc.errors.join('\n')).toMatch(/approval answer mismatch.*expected allow, got deny/);
+    expect(proc.exitCode).toBe(1);
+  });
+
+  test('resume-1、resume-2 按顺序两次启动，第二次的参数带 --resume=<ID>，事件里的 session_id 等于启动参数里的 ID', async () => {
+    const id = randomUUID();
+    const seq = createReplaySpawnSequence([loadRecording('resume-1'), loadRecording('resume-2')]);
+    const a = startP1a(seq.spawn, { sessionId: id });
+    a.queue.push('remember');
+    const t1 = await a.turn();
+    await a.finish();
+    const b = startP1a(seq.spawn, { resume: id });
+    b.queue.push('recall');
+    const t2 = await b.turn();
+    await b.finish();
+    expect(seq.spawns).toHaveLength(2);
+    expect(seq.spawns[0]!.args).toContain(`--session-id=${id}`);
+    expect(seq.spawns[1]!.args).toContain(`--resume=${id}`);
+    expect(sessionIdArg(seq.spawns[1]!.args)).toBe(id);
+    for (const msgs of [t1, t2]) {
+      const init = msgs.find((m) => m.type === 'system' && (m as any).subtype === 'init') as any;
+      expect(init.session_id).toBe(id);
+      expect(msgs.every((m) => (m as any).session_id === undefined || (m as any).session_id === id)).toBe(true);
+    }
+    // 录制里的占位 ID 不再出现在吐出的内容里
+    const recorded = sessionIdArg(loadRecording('resume-2').args)!;
+    expect(recorded).not.toBe(id);
+    expect(seq.spawns.flatMap((x) => x.proc.outputs).some((o) => o.includes(recorded))).toBe(false);
+    expect(seq.errors).toEqual([]);
+    expect(seq.spawns.flatMap((x) => x.proc.errors)).toEqual([]);
+  });
+
+  test('启动次数超出录制份数时记错误、以 1 退出', async () => {
+    const seq = createReplaySpawnSequence([loadRecording('single')]);
+    const a = startP1a(seq.spawn, { permissionMode: 'bypassPermissions' });
+    a.queue.push('x');
+    await a.turn();
+    await a.finish();
+    const b = startP1a(seq.spawn, { permissionMode: 'bypassPermissions' });
+    b.queue.push('y');
+    await expect(b.turn()).rejects.toThrow();
+    expect(seq.spawns).toHaveLength(2);
+    expect(seq.errors.join('\n')).toMatch(/exceeds/);
+    const extra = seq.spawns[1]!.proc;
+    await new Promise((r) => setImmediate(r));
+    expect(extra.exitCode).toBe(1);
+    expect(extra.errors.length).toBeGreaterThan(0);
+  });
+
+  test('argValue 认得 --name=<值> 和 --name <值>', () => {
+    expect(argValue(['--a=1', '--b', '2'], '--a')).toBe('1');
+    expect(argValue(['--a=1', '--b', '2'], '--b')).toBe('2');
+    expect(argValue(['--b'], '--b')).toBeUndefined();
+    expect(argValue(['--ab=1'], '--a')).toBeUndefined();
+  });
+
+  /** controls 录制：一轮，然后 setModel、applyFlagSettings、setPermissionMode。 */
+  async function controlsUntilModel(script: ReplayScript) {
+    const seq = createReplaySpawnSequence([script]);
+    const s = startP1a(seq.spawn);
+    s.queue.push('pong');
+    await s.turn();
+    return { seq, s };
+  }
+
+  test('control-rejected：setModel 以 claude 拒绝失败（不是超时），之后的控制指令照常', async () => {
+    const { seq, s } = await controlsUntilModel(loadFaultScript('control-rejected'));
+    await expect(s.q.setModel('sonnet')).rejects.toThrow(/not found/);
+    await s.q.applyFlagSettings({ effortLevel: 'low' });
+    await s.q.setPermissionMode('acceptEdits');
+    s.queue.push('pong');
+    expect((await s.turn()).at(-1)).toMatchObject({ type: 'result', subtype: 'success' });
+    await s.finish();
+    expect(seq.spawns[0]!.proc.errors).toEqual([]);
+    const setModel = seq.spawns[0]!.proc.inputMessages.find((m) => m?.request?.subtype === 'set_model');
+    expect(setModel?.request?.model).toBe('sonnet');
+  });
+
+  test('control-delayed：applyFlagSettings 在期限内没有回应', async () => {
+    const { s } = await controlsUntilModel(loadFaultScript('control-delayed'));
+    await s.q.setModel('sonnet');
+    const t0 = Date.now();
+    const outcome = await Promise.race([
+      s.q.applyFlagSettings({ effortLevel: 'low' }).then(() => 'answered'),
+      new Promise((r) => setTimeout(() => r('timeout'), 300)),
+    ]);
+    expect(outcome).toBe('timeout');
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(290);
+    s.q.close();
+  });
+
+  test('control_error 故障只能指向 control_response，并且要有说明文字', () => {
+    const controls = loadRecording('controls');
+    const assistant = controls.lines.find((l) => l.dir === 'out' && JSON.parse(l.line).type === 'assistant')!.fileLine;
+    expect(() => withFaults(controls, [{ kind: 'replace', line: assistant, with: 'control_error', error: 'x' }])).toThrow(/not a control_response/);
+    expect(() => withFaults(controls, [{ kind: 'replace', line: 20, with: 'control_error', error: '' }])).toThrow(/error text/);
+  });
+
+  test.each(['control-rejected', 'control-delayed'])('%s 指向 controls 里控制指令的回应', (name) => {
+    const s = loadFaultScript(name);
+    for (const f of s.faults) {
+      const at = f.kind === 'replace' ? f.line : f.beforeLine;
+      expect(JSON.parse(s.lines.find((l) => l.fileLine === at)!.line).type).toBe('control_response');
     }
   });
 });

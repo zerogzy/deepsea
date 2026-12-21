@@ -11,7 +11,7 @@
 
 ## 2. 回放扩展（不写场景测试：测试工具）
 
-- [ ] 2.1 test-kit 的 `replay.ts` 实现 design.md 决策 11 的回放扩展：`createReplaySpawnSequence`、每次启动的 `spawns[i].args`、按启动参数替换会话 ID、核对审批回答的 `behavior`、按顺序记录 SDK 写入的 `inputs`；在 `recordings/faults/` 加"控制指令被拒绝"和"控制指令回应前延迟"两个故障脚本，依据写 `controls-reject` 里录到的拒绝格式；验证：单元测试用 1.4 的录制驱动真实的 SDK `query()`，确认这几件事：
+- [x] 2.1 test-kit 的 `replay.ts` 实现 design.md 决策 11 的回放扩展：`createReplaySpawnSequence`、每次启动的 `spawns[i].args`、按启动参数替换会话 ID、核对审批回答的 `behavior`、按顺序记录 SDK 写入的 `inputs`；在 `recordings/faults/` 加"控制指令被拒绝"和"控制指令回应前延迟"两个故障脚本，依据写 `controls-reject` 里录到的拒绝格式；验证：单元测试用 1.4 的录制驱动真实的 SDK `query()`，确认这几件事：
   - 用 `perm-allow` 回答允许能跑完；回答拒绝时回放记下错误、以 1 退出；
   - `resume-1`、`resume-2` 按顺序两次启动，第二次的 `args` 含 `--resume <ID>`；
   - 事件里的 `session_id` 等于启动参数里的 ID；
