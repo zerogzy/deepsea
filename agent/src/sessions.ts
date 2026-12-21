@@ -302,7 +302,6 @@ export class SessionManager {
     s.conversationStarted = resume !== undefined;
     this.startRun(s);
     this.sessions.set(sid, s);
-    if (!s.run!.delivery.available) this.opts.logger.warn('approval_order_unavailable', { sid });
     this.opts.logger.info('session_opened', { sid, resumed: resume !== undefined });
     this.schedule(s);
     return { sid, claudeSessionId, attached: false };
@@ -346,6 +345,7 @@ export class SessionManager {
     });
     run = new ClaudeRun(queue, q);
     s.run = run;
+    if (!run.delivery.available) this.opts.logger.warn('approval_order_unavailable', { sid: s.sid });
     s.backgroundTasks = 0;
     const r = run;
     r.done = (async () => {
