@@ -1,0 +1,295 @@
+// 模拟 claude：按录制回放（design.md 决策 15，tasks 7.1）。
+//
+// createReplaySpawn(script) 返回一个 spawnClaudeCodeProcess 实现，交给 SDK 的 query()。它不启动任何进程，
+// 返回一个假的子进程对象：
+// - SDK 每写入一行，按顺序和录制里的下一条 in 行比对（只比 type，control_request 再比 request.subtype；
+//   用户消息的正文不比，测试可以发任何内容）；对不上，或者录制里已经没有 in 行了，记进 errors 并以退出码 1 退出，
+//   让测试明确失败。
+// - 每条 out 行有一个"触发它的输入"：control_response 由 request_id 相同的那条 control_request 触发，
+//   其余由它之前最近的一条 in 行触发。触发它的输入到了，才按录制顺序吐出；前面的 out 行还没吐出时后面的也等着。
+//   所以中断录制里，回复会停在中断请求之前，直到 SDK 真的发来 interrupt。
+// - 动态字段：control_response 里的 request_id 换成 SDK 实际发来的。
+// - stdin 结束后，吐完已触发的输出，按录制的退出码退出。kill() 立即以该信号退出。
+// - 时间：timeScale 为 0（默认）时不按录制的时间间隔等待，只在行之间让出事件循环；
+//   设成 1 按录制的节奏回放。
+//
+// 故障注入（属于"在真实录制基础上修改"，脚本文件头必须注明依据，见 recordings/faults/README.md）：
+//   { kind: 'exit', beforeLine, code, signal? }  吐出录制文件第 beforeLine 行之前，以 code / signal 退出
+//   { kind: 'delay', beforeLine, ms }            吐出第 beforeLine 行之前等 ms 毫秒
+//   { kind: 'replace', line, with: 'too_large' } 把第 line 行的消息加一个大字段，编码后超过帧上限
+//   { kind: 'replace', line, with: 'too_deep' }  把第 line 行的消息加一个嵌套超过协议深度的字段
+// 行号是录制文件里的行号（从 1 数，第 1 行是 meta）。
+import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import { MAX_FRAME_BYTES, MAX_JSON_DEPTH } from '../../protocol/src/index.ts';
+import { LineSplitter } from './recording.ts';
+
+export const RECORDINGS_DIR = fileURLToPath(new URL('../recordings/', import.meta.url));
+
+export interface RecordLine {
+  /** 录制文件里的行号（从 1 数）。 */
+  fileLine: number;
+  t: number;
+  dir: 'in' | 'out' | 'err';
+  line: string;
+}
+
+export type ReplayFault =
+  | { kind: 'exit'; beforeLine: number; code: number | null; signal?: NodeJS.Signals }
+  | { kind: 'delay'; beforeLine: number; ms: number }
+  | { kind: 'replace'; line: number; with: 'too_large' | 'too_deep' };
+
+export interface ReplayScript {
+  name: string;
+  lines: RecordLine[];
+  exit: { code: number | null; signal: NodeJS.Signals | null };
+  faults: ReplayFault[];
+}
+
+/** 解析录制文件的文本。 */
+export function parseRecording(text: string, name: string): ReplayScript {
+  const lines: RecordLine[] = [];
+  let exit: ReplayScript['exit'] | undefined;
+  text.split('\n').forEach((raw, i) => {
+    if (raw.trim() === '') return;
+    const rec = JSON.parse(raw) as Record<string, unknown>;
+    if (rec.kind === 'meta') return;
+    if (rec.kind === 'exit') {
+      exit = { code: (rec.code as number | null) ?? null, signal: (rec.signal as NodeJS.Signals | null) ?? null };
+      return;
+    }
+    if (rec.dir === 'in' || rec.dir === 'out' || rec.dir === 'err') {
+      lines.push({ fileLine: i + 1, t: Number(rec.t) || 0, dir: rec.dir, line: String(rec.line) });
+      return;
+    }
+    throw new Error(`${name}: unrecognized record at line ${i + 1}`);
+  });
+  if (exit === undefined) throw new Error(`${name}: recording has no exit record`);
+  return { name, lines, exit, faults: [] };
+}
+
+/** 读 test-kit/recordings 下的录制，name 不带扩展名，如 'single'。 */
+export function loadRecording(name: string): ReplayScript {
+  if (!/^[a-z0-9-]+$/.test(name)) throw new Error('invalid recording name');
+  return parseRecording(readFileSync(path.join(RECORDINGS_DIR, `${name}.jsonl`), 'utf8'), name);
+}
+
+/**
+ * 读 test-kit/recordings/faults 下的故障脚本：{"recording":"single","basis":"<依据>","faults":[...]}。
+ * 没写 basis 的拒绝加载。
+ */
+export function loadFaultScript(name: string): ReplayScript {
+  if (!/^[a-z0-9-]+$/.test(name)) throw new Error('invalid fault script name');
+  const spec = JSON.parse(readFileSync(path.join(RECORDINGS_DIR, 'faults', `${name}.json`), 'utf8')) as {
+    recording: string;
+    basis: string;
+    faults: ReplayFault[];
+  };
+  if (typeof spec.basis !== 'string' || spec.basis.trim() === '') throw new Error(`${name}: fault script must state its basis`);
+  return withFaults(loadRecording(spec.recording), spec.faults, name);
+}
+
+/** 给录制加上故障，返回新的脚本。 */
+export function withFaults(script: ReplayScript, faults: ReplayFault[], name = script.name): ReplayScript {
+  const outLines = new Set(script.lines.filter((l) => l.dir === 'out').map((l) => l.fileLine));
+  for (const f of faults) {
+    const at = f.kind === 'replace' ? f.line : f.beforeLine;
+    if (!outLines.has(at)) throw new Error(`${name}: fault refers to line ${at}, which is not an out line`);
+  }
+  return { ...script, name, faults: [...script.faults, ...faults] };
+}
+
+function parse(line: string): Record<string, any> | undefined {
+  try {
+    const v = JSON.parse(line);
+    return typeof v === 'object' && v !== null ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function inputKey(obj: Record<string, any> | undefined): string {
+  if (obj === undefined) return '(not json)';
+  return obj.type === 'control_request' ? `control_request:${obj.request?.subtype}` : String(obj.type);
+}
+
+/** 嵌套 depth 层的对象。 */
+function nested(depth: number): unknown {
+  let v: unknown = {};
+  for (let i = 1; i < depth; i++) v = { n: v };
+  return v;
+}
+
+export interface ReplayOptions {
+  /** 按录制时间间隔回放的比例，默认 0（不等待）。 */
+  timeScale?: number;
+  /** 每次 SDK 启动"claude"时回调，可以拿到假进程做断言（收到的输入、错误）。 */
+  onSpawn?: (proc: ReplayProcess) => void;
+}
+
+/** 假的 claude 子进程。 */
+export class ReplayProcess extends EventEmitter implements SpawnedProcess {
+  readonly stdin = new PassThrough();
+  readonly stdout = new PassThrough();
+  killed = false;
+  exitCode: number | null = null;
+  signalCode: NodeJS.Signals | null = null;
+  /** SDK 写进来的每一行。 */
+  readonly inputs: string[] = [];
+  /** 吐给 SDK 的每一行（替换动态字段、注入故障之后的）。 */
+  readonly outputs: string[] = [];
+  /** 回放出错的说明（输入对不上等）。测试应当断言它为空。 */
+  readonly errors: string[] = [];
+  readonly spawnOptions: SpawnOptions;
+
+  private readonly script: ReplayScript;
+  private readonly timeScale: number;
+  private readonly expectedInputs: Array<{ line: RecordLine; obj: Record<string, any> | undefined }>;
+  private readonly outs: Array<{ line: RecordLine; trigger: number }>;
+  private received = 0;
+  private next = 0;
+  private pumping = false;
+  private stdinEnded = false;
+  private exited = false;
+  private lastT = 0;
+  private readonly requestIds = new Map<string, string>();
+
+  constructor(script: ReplayScript, spawnOptions: SpawnOptions, timeScale: number) {
+    super();
+    this.script = script;
+    this.spawnOptions = spawnOptions;
+    this.timeScale = timeScale;
+    this.expectedInputs = script.lines.filter((l) => l.dir === 'in').map((line) => ({ line, obj: parse(line.line) }));
+    // 每条 out 行的触发输入
+    const controlIndex = new Map<string, number>();
+    this.expectedInputs.forEach((e, i) => {
+      if (e.obj?.type === 'control_request' && typeof e.obj.request_id === 'string') controlIndex.set(e.obj.request_id, i);
+    });
+    this.outs = [];
+    let lastIn = -1;
+    for (const line of script.lines) {
+      if (line.dir === 'in') lastIn++;
+      if (line.dir !== 'out') continue;
+      const obj = parse(line.line);
+      const rid = obj?.type === 'control_response' ? obj.response?.request_id : undefined;
+      const trigger = typeof rid === 'string' && controlIndex.has(rid) ? controlIndex.get(rid)! : lastIn;
+      this.outs.push({ line, trigger });
+    }
+
+    const splitter = new LineSplitter((l) => this.onInput(l));
+    this.stdin.on('data', (chunk: Buffer) => splitter.push(chunk));
+    this.stdin.on('end', () => {
+      splitter.end();
+      this.stdinEnded = true;
+      this.pump();
+    });
+    this.stdout.on('error', () => {});
+    setImmediate(() => this.pump());
+  }
+
+  kill(signal: NodeJS.Signals = 'SIGTERM'): boolean {
+    if (this.exited) return false;
+    this.killed = true;
+    setImmediate(() => this.exit(null, signal));
+    return true;
+  }
+
+  private onInput(line: string): void {
+    if (this.exited) return;
+    this.inputs.push(line);
+    const obj = parse(line);
+    const expected = this.expectedInputs[this.received];
+    if (expected === undefined) {
+      this.fail(`unexpected input after the end of ${this.script.name}: ${inputKey(obj)}`);
+      return;
+    }
+    if (inputKey(obj) !== inputKey(expected.obj)) {
+      this.fail(`input mismatch in ${this.script.name} at line ${expected.line.fileLine}: expected ${inputKey(expected.obj)}, got ${inputKey(obj)}`);
+      return;
+    }
+    if (obj?.type === 'control_request' && typeof expected.obj?.request_id === 'string' && typeof obj.request_id === 'string') {
+      this.requestIds.set(expected.obj.request_id, obj.request_id);
+    }
+    this.received++;
+    this.pump();
+  }
+
+  private fail(message: string): void {
+    this.errors.push(message);
+    this.exit(1, null);
+  }
+
+  private faultsAt(fileLine: number): ReplayFault[] {
+    return this.script.faults.filter((f) => (f.kind === 'replace' ? f.line : f.beforeLine) === fileLine);
+  }
+
+  private render(entry: RecordLine): string {
+    let text = entry.line;
+    const replace = this.faultsAt(entry.fileLine).find((f) => f.kind === 'replace');
+    const obj = parse(text);
+    if (obj !== undefined && obj.type === 'control_response' && this.requestIds.has(obj.response?.request_id)) {
+      obj.response.request_id = this.requestIds.get(obj.response.request_id);
+      text = JSON.stringify(obj);
+    }
+    if (replace !== undefined && replace.kind === 'replace') {
+      const o = parse(text) ?? {};
+      if (replace.with === 'too_large') o.moor_test_padding = 'x'.repeat(MAX_FRAME_BYTES);
+      else o.moor_test_nested = nested(MAX_JSON_DEPTH + 4);
+      text = JSON.stringify(o);
+    }
+    return text;
+  }
+
+  private async pump(): Promise<void> {
+    if (this.pumping || this.exited) return;
+    this.pumping = true;
+    try {
+      while (!this.exited && this.next < this.outs.length && this.outs[this.next]!.trigger < this.received) {
+        const { line } = this.outs[this.next]!;
+        const wait = this.timeScale > 0 ? Math.max(0, (line.t - this.lastT) * this.timeScale) : 0;
+        this.lastT = line.t;
+        for (const f of this.faultsAt(line.fileLine)) {
+          if (f.kind === 'delay') await new Promise((r) => setTimeout(r, f.ms));
+          if (f.kind === 'exit') {
+            this.exit(f.code, f.signal ?? null);
+            return;
+          }
+        }
+        await new Promise((r) => (wait > 0 ? setTimeout(r, wait) : setImmediate(r)));
+        if (this.exited) return;
+        const rendered = this.render(line);
+        this.outputs.push(rendered);
+        this.stdout.write(`${rendered}\n`);
+        this.next++;
+      }
+      if (this.stdinEnded && !this.exited) this.exit(this.script.exit.code, this.script.exit.signal);
+    } finally {
+      this.pumping = false;
+    }
+  }
+
+  private exit(code: number | null, signal: NodeJS.Signals | null): void {
+    if (this.exited) return;
+    this.exited = true;
+    this.exitCode = code;
+    this.signalCode = signal;
+    this.stdout.end();
+    setImmediate(() => {
+      this.emit('exit', code, signal);
+      this.emit('close', code, signal);
+    });
+  }
+}
+
+/** 返回一个按脚本回放的 spawnClaudeCodeProcess。每次调用（每个会话）都从脚本开头回放。 */
+export function createReplaySpawn(script: ReplayScript, options: ReplayOptions = {}): (spawnOptions: SpawnOptions) => SpawnedProcess {
+  return (spawnOptions) => {
+    const proc = new ReplayProcess(script, spawnOptions, options.timeScale ?? 0);
+    options.onSpawn?.(proc);
+    return proc;
+  };
+}

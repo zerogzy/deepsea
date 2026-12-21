@@ -20,3 +20,5 @@ export { startBadTlsServer, startTcpProxy } from './net.ts';
 export type { BadTlsServer, TcpProxy } from './net.ts';
 export { testShell } from './shell.ts';
 export type { TestShell } from './shell.ts';
+export { createReplaySpawn, loadFaultScript, loadRecording, parseRecording, RECORDINGS_DIR, ReplayProcess, withFaults } from './replay.ts';
+export type { RecordLine, ReplayFault, ReplayOptions, ReplayScript } from './replay.ts';
