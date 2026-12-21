@@ -96,6 +96,8 @@ describe('agent-session / 按会话选择权限模式 / 跳过审批模式', () 
     // 事件流里没有审批请求（session-approval 的审批请求是 type 为 control_request 的事件），也没有作废/回答的通知
     expect(evs.some((e) => e.msg.type === 'control_request')).toBe(false);
     expect(evs.some((e) => e.msg.type === 'moor_request_settled')).toBe(false);
+    // 也没有别的和审批有关的事件
+    expect(evs.some((e) => /permission/i.test(String(e.msg.subtype ?? '')))).toBe(false);
     // 客户端收到的只有 RPC 响应、会话事件和连接状态通知
     for (const f of client.frames) {
       const kind = f?.ch === 'rpc' ? (f.method === undefined ? 'response' : 'request') : f?.ch === 'session' ? 'event' : f?.ch === 'ctl' ? `ctl:${f.type}` : 'other';
