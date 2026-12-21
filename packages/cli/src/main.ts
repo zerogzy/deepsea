@@ -214,7 +214,8 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
           say(`events lost, resuming from seq ${oldestSeq}`);
         },
         onError: (err) => {
-          // 断线、中转端离线时的订阅失败由 client-core 在重连或上线后重试
+          // 首次订阅失败由 ready 失败、main 统一打印一次；断线、中转端离线时的订阅失败由 client-core 在重连或上线后重试
+          if (!started) return;
           if (!(err instanceof ClientError && err.kind === 'disconnected') && !(err instanceof RpcCallError && err.code === 'AGENT_OFFLINE')) {
             say(`subscribe failed: ${describe(err)}`);
           }
