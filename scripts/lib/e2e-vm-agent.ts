@@ -16,25 +16,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { parseE2eVmInput } from './e2e-vm-input.ts';
+import type { E2eVmInput } from './e2e-vm-input.ts';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const RUN_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
-
-interface Input {
-  runId: string;
-  port: number;
-  ca: string;
-  token: string;
-}
-
-function parseInput(line: string): Input {
-  const v = JSON.parse(line) as Partial<Input>;
-  if (typeof v.runId !== 'string' || !RUN_ID_PATTERN.test(v.runId)) throw new Error('bad runId');
-  if (typeof v.port !== 'number' || !Number.isInteger(v.port) || v.port <= 0 || v.port > 65535) throw new Error('bad port');
-  if (typeof v.ca !== 'string' || !v.ca.includes('-----BEGIN CERTIFICATE-----')) throw new Error('bad ca');
-  if (typeof v.token !== 'string' || v.token.length === 0 || /\s/.test(v.token)) throw new Error('bad token');
-  return v as Input;
-}
 
 function out(obj: Record<string, unknown>): void {
   process.stdout.write(`${JSON.stringify(obj)}\n`);
@@ -70,11 +55,11 @@ function main(): void {
   rl.on('line', (line) => {
     if (!first) return;
     first = false;
-    let input: Input;
+    let input: E2eVmInput;
     try {
-      input = parseInput(line);
+      input = parseE2eVmInput(line);
     } catch (err) {
-      // 不回显输入（里面有 token）
+      // 不回显输入（里面有 token）：parseE2eVmInput 只抛固定文案
       process.stderr.write(`e2e-vm-agent: ${err instanceof Error ? err.message : 'bad input'}\n`);
       process.exitCode = 2;
       stop();
