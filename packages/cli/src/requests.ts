@@ -1,6 +1,6 @@
 // chat 的待回答请求（p1a design.md 决策 10「待回答的请求」，约定见 main.ts 文件头）。
 //
-// 中转端发来的 control_request 按收到的顺序排队，下一行输入就是队首请求的回答：
+// 中转端发来的 control_request 按收到的顺序排队，队首请求的提示打印之后输入的下一行就是它的回答（哪一行算，由 main.ts 判断）：
 // - 审批：y 允许，n 拒绝（message 为 "denied by user"）；
 // - 计划（ExitPlanMode）：y 允许，n 拒绝（message 为 "plan rejected by user"）；
 // - 提问（AskUserQuestion）：逐题读一行。输入编号就选那个选项的 label，多选题用逗号分隔几个编号，
@@ -103,7 +103,7 @@ export class RequestQueue {
     return true;
   }
 
-  /** 收到一个 control_request 事件。格式不对的忽略，返回 false。新请求排到队首时返回 true（该打印它了）。 */
+  /** 收到一个 control_request 事件。格式不对的忽略，返回 false。新请求排到队首时返回 true。 */
   add(msg: Record<string, unknown>): boolean {
     const id = msg['request_id'];
     const req = msg['request'] as Record<string, unknown> | undefined;
