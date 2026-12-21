@@ -145,7 +145,7 @@ claude-remote 实际怎样用控制通道，决定了本变更的范围：
 | `session.stopTask({sid, taskId})` | `q.stopTask(taskId)` | `CONTROL_FAILED`，`reason: "no_process"` |
 
 - 超时用 `runClaudeControl`，默认 30 秒，可配置为 `controlTimeoutMs`，测试里调小。
-- 指令在途时会话被回收（`q.close()` 让在途请求失败）：按休眠处理，前三个只记下设置、回 `{}`，`stopTask` 回 `no_process`；只有会话已关闭或结束时才回 `SESSION_ENDED`（统一审查第 1 轮功能-A2）。
+- 指令在途时会话被回收（`q.close()` 让在途请求失败）：按休眠处理，前三个只记下设置、回 `{}`，`stopTask` 回 `no_process`；只有会话已关闭或结束时才回 `SESSION_ENDED`（统一审查第 1 轮功能-A2）。这只针对"没等到 claude 的回答"（请求因 query 关闭而失败，或超时）；回收途中收到的是 claude 的拒绝时，照常回 `CONTROL_FAILED`（`rejected`），不记设置（统一审查第 2 轮功能-A2-1）。
 - 错误映射：
   - 超时：`CONTROL_FAILED`，`data: {reason:"timeout"}`；
   - claude 拒绝（SDK 抛出其他错误）：`CONTROL_FAILED`，`data: {reason:"rejected"}`；
