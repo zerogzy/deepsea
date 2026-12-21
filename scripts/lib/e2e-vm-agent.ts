@@ -10,8 +10,9 @@
 //   启动后在标准输出写一行 {"event":"started","pid":<中转端 PID>}，中转端退出时写 {"event":"exited","code":...,"signal":...}。
 // - 标准输入结束（宿主机结束测试、或 ssh 断开）或收到 SIGTERM、SIGHUP 时，向中转端发 SIGTERM（它会关闭会话、
 //   结束 claude），5 秒后还在就向它的进程组发 SIGKILL（中转端以 detached 启动、自成一组，组里是它和它启动的
-//   claude 等），然后删掉临时目录、退出。中转端无论因为什么退出，都再清一次这个组：先 SIGTERM，2 秒后还有进程
-//   再 SIGKILL（不直接 SIGKILL，免得 claude 写 VM 里的登录状态写到一半）。只结束自己启动的那组进程。
+//   claude 等），然后删掉临时目录、退出。中转端无论因为什么退出，都再清一次这个组：先 SIGTERM，每 100 毫秒看一次
+//   组空了没有，空了就收尾，2 秒后还有进程再 SIGKILL（不直接 SIGKILL，免得 claude 写 VM 里的登录状态写到一半）。
+//   只结束自己启动的那组进程。
 //   管不到的：另开进程组或会话的后代，包括中转端 exec 起的 shell（Linux 上 exec 的命令自成进程组）；中转端退出时
 //   还没跑完的 exec 命令会留到它自己结束。
 // - 宿主机的 ssh 被强杀后标准输出成了断开的管道，写入出错（EPIPE）时忽略，照常走上面的收尾。
@@ -128,14 +129,17 @@ function main(): void {
     });
     child.once('spawn', () => out({ event: 'started', pid: child.pid }));
     child.once('exit', (code, signal) => {
+      // 在这一刻定结果：清组的这段时间里收到 stop，不能把中转端的意外退出算成正常结束
+      const unexpected = !stopping;
       const finish = (): void => {
         out({ event: 'exited', code, signal });
         cleanup();
-        process.exitCode = stopping ? 0 : 1;
+        process.exitCode = unexpected ? 1 : 0;
         rl.close();
         process.stdin.destroy();
       };
-      // 组长已退出，但组里还有进程时组 ID 不会被复用；组已经空了就是 ESRCH
+      // 组长已退出，但组里还有进程时组 ID 不会被复用；组已经空了就是 ESRCH。组在两次探测之间清空、组 ID 又被
+      // 复用的窗口不超过 100 毫秒（要在这期间 PID 回卷），可以忽略
       const signalGroup = (sig: NodeJS.Signals | 0): boolean => {
         try {
           if (child.pid === undefined) return false;
@@ -149,10 +153,17 @@ function main(): void {
         finish();
         return;
       }
-      setTimeout(() => {
-        if (signalGroup(0)) signalGroup('SIGKILL');
-        finish();
-      }, 2000);
+      const deadline = Date.now() + 2000;
+      const poll = setInterval(() => {
+        if (!signalGroup(0)) {
+          clearInterval(poll);
+          finish();
+        } else if (Date.now() >= deadline) {
+          clearInterval(poll);
+          signalGroup('SIGKILL');
+          finish();
+        }
+      }, 100);
     });
   });
   rl.on('close', stop);

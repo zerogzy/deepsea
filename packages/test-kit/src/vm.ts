@@ -150,7 +150,10 @@ export interface VmAgent {
    * 但这条报告送不回来，exited 保持 false：false 不保证中转端还活着，要确认时用 vmExec 查 pid。
    */
   readonly exited: boolean;
-  /** 结束 VM 里的中转端（SIGTERM，5 秒后 SIGKILL）和隧道，等它们退出。可重复调用。 */
+  /**
+   * 结束 VM 里的中转端（SIGTERM，5 秒后按进程组 SIGKILL；退出后再清它的进程组，最多 2 秒，见 e2e-vm-agent.ts）
+   * 和隧道，等它们退出。可重复调用。
+   */
   stop(): Promise<void>;
 }
 

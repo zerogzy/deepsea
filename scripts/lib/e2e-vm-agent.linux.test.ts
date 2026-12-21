@@ -153,7 +153,7 @@ test('中转端响应 SIGTERM 退出、留下子进程时，子进程也被结�
 }, 30_000);
 
 // 10.4 第 3 轮安全审查 S2：清组时先给 SIGTERM，让 claude 有机会把登录状态写完
-test('中转端退出后清组时，留下的子进程先收到 SIGTERM', async () => {
+test('中转端退出后清组时，留下的子进程先收到 SIGTERM；组一空就收尾，不等满 2 秒', async () => {
   const root = makeTempDir('e2evmterm');
   const marker = path.join(root, 'got-term');
   const script = `trap 'echo term > "${marker}"; exit 0' TERM; while :; do sleep 0.1; done`;
@@ -162,10 +162,48 @@ test('中转端退出后清组时，留下的子进程先收到 SIGTERM', async 
   try {
     await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
     const [, child] = fake.pids();
+    const t0 = Date.now();
     r.child.stdin!.end();
     await r.exited;
+    // 假中转端和子进程收到 SIGTERM 都立即退出，正常是几百毫秒；等满 2 秒说明没有在组空时提前收尾
+    expect(Date.now() - t0).toBeLessThan(1800);
     await expect.poll(() => isProcessAlive(child!), { timeout: 2000 }).toBe(false);
     expect(existsSync(marker)).toBe(true);
+  } finally {
+    killLeftovers(fake.pids());
+  }
+}, 30_000);
+
+// 10.4 第 4 轮 R1：清组时子进程不响应 SIGTERM，2 秒后补 SIGKILL
+test('中转端退出后留下的子进程不响应 SIGTERM 时，2 秒后被 SIGKILL', async () => {
+  const root = makeTempDir('e2evmkill');
+  const script = `trap '' TERM; while :; do sleep 0.1; done`;
+  const fake = fakeAgent(root, { ignoreTerm: false, detachedChild: false, child: ['bash', ['-c', script]] });
+  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main });
+  try {
+    await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
+    const [, child] = fake.pids();
+    r.child.stdin!.end();
+    expect(await r.exited).toBe(0);
+    await expect.poll(() => isProcessAlive(child!), { timeout: 2000 }).toBe(false);
+  } finally {
+    killLeftovers(fake.pids());
+  }
+}, 30_000);
+
+// 10.4 第 4 轮 R3：清组期间收到 stop，中转端的意外退出仍以 1 结束
+test('中转端自己意外退出后，清组期间再收到 stop，辅助脚本仍以 1 退出', async () => {
+  const root = makeTempDir('e2evmcrash');
+  const script = `trap '' TERM; while :; do sleep 0.1; done`;
+  const fake = fakeAgent(root, { ignoreTerm: false, detachedChild: false, child: ['bash', ['-c', script]] });
+  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main });
+  try {
+    await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
+    const [agentPid] = fake.pids();
+    process.kill(agentPid!, 'SIGKILL'); // 模拟中转端崩溃；子进程忽略 SIGTERM，清组要等满 2 秒
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    r.child.stdin!.end();
+    expect(await r.exited).toBe(1);
   } finally {
     killLeftovers(fake.pids());
   }
