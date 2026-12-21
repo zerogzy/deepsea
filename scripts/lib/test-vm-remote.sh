@@ -8,7 +8,8 @@
 #   3. 依赖清单（package.json、锁文件、工作区配置）变了或没装过依赖，才 pnpm install；
 #   4. 跑 Linux 专有测试，退出码原样返回。
 #
-# MOOR_VM_ROOT 只供本脚本自己的测试指定临时目录，默认 ~/moor-vm。
+# MOOR_VM_ROOT 指定目录，默认 ~/moor-vm（本脚本自己的测试用临时目录；端到端测试用 ~/moor-e2e，和 test:vm 分开）。
+# MOOR_VM_SYNC_ONLY=1 时只做 1–3，不跑测试（端到端测试同步代码用，见 packages/test-kit/src/vm.ts）。
 set -euo pipefail
 
 root="${MOOR_VM_ROOT:-$HOME/moor-vm}"
@@ -37,4 +38,7 @@ if [ ! -d node_modules ] || [ ! -f "$stamp_file" ] || [ "$(cat "$stamp_file")" !
   printf '%s\n' "$stamp" > "$stamp_file"
 fi
 
+if [ "${MOOR_VM_SYNC_ONLY:-}" = 1 ]; then
+  exit 0
+fi
 pnpm test:linux 9>&-

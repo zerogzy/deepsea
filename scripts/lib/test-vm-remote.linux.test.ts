@@ -91,6 +91,13 @@ test('第一次同步：解出文件、装依赖、跑 Linux 专有测试', () =
   expect(pnpmCalls()).toEqual(['install --frozen-lockfile', 'test:linux']);
 });
 
+test('MOOR_VM_SYNC_ONLY=1：同步、装依赖，不跑测试，退出码 0', () => {
+  const r = runRemote(makeTar(v1), 1, { MOOR_VM_SYNC_ONLY: '1' });
+  expect(r.status, r.stderr).toBe(0);
+  expect(readFileSync(path.join(work, 'a.ts'), 'utf8')).toBe('a');
+  expect(pnpmCalls()).toEqual(['install --frozen-lockfile']);
+});
+
 test('依赖清单没变：不再装依赖；宿主机删掉的文件在 VM 里也删掉，node_modules 保留', () => {
   expect(runRemote(makeTar(v1)).status).toBe(0);
   const v2 = { 'package.json': v1['package.json'], 'pnpm-lock.yaml': 'v1', 'a.ts': 'a2' };
