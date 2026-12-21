@@ -59,9 +59,9 @@
 
 ## 9. client-core 和命令行客户端（cli-client）
 
-- [ ] 9.1 派子代理按 `specs/cli-client` 写场景测试，放在 `packages/cli/test/scenarios/cli-client/`，以子进程方式运行 CLI，连 test-kit 启动的管理端、中转端和模拟 claude；验证：测试能运行并失败
-- [ ] 9.2 实现 client-core：连接和退避重连（鉴权失败不重连）、带超时的 RPC、订阅和最后序号、重新订阅、`STREAM_GAP` 回调，`maxPayload` 和解码上限设为 `FORWARDED_FRAME_MAX_BYTES`，发出的帧不超过 `MAX_FRAME_BYTES`；验证：client-core 单元测试通过，其中包括：收到非法帧和二进制消息时丢弃、连接保持；收到超大帧时关闭连接；用 `parseResult` 和 `parseStreamGapData` 校验 result 和 data，不合格的不进回调
-- [ ] 9.3 实现命令行客户端：`chat`、`exec`、`sessions` 三个子命令，token 只从环境变量或文件读取，Ctrl+C 的中断和退出，显示去重；验证：cli-client 全部场景测试通过
+- [x] 9.1 派子代理按 `specs/cli-client` 写场景测试，放在 `packages/cli/test/scenarios/cli-client/`，以子进程方式运行 CLI，连 test-kit 启动的管理端、中转端和模拟 claude；验证：测试能运行并失败
+- [x] 9.2 实现 client-core：连接和退避重连（鉴权失败不重连）、带超时的 RPC、订阅和最后序号、重新订阅、`STREAM_GAP` 回调，`maxPayload` 和解码上限设为 `FORWARDED_FRAME_MAX_BYTES`，发出的帧不超过 `MAX_FRAME_BYTES`；验证：client-core 单元测试通过，其中包括：收到非法帧和二进制消息时丢弃、连接保持；收到超大帧时关闭连接；用 `parseResult` 和 `parseStreamGapData` 校验 result 和 data，不合格的不进回调
+- [x] 9.3 实现命令行客户端：`chat`、`exec`、`sessions` 三个子命令，token 只从环境变量或文件读取，Ctrl+C 的中断和退出，显示去重；验证：cli-client 全部场景测试通过
 
 ## 10. 全量测试和端到端验收
 

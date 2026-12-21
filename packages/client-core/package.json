@@ -8,6 +8,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@moor/protocol": "workspace:*"
+    "@moor/protocol": "workspace:*",
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2"
   }
 }
