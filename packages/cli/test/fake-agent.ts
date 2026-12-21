@@ -41,11 +41,11 @@ export const msgs = {
 };
 
 /**
- * 接上已有会话的 chat：回 session.list（sid 的状态为 state）和订阅请求，返回推事件的函数。
+ * 接上已有会话的 chat：回 session.list（sid 的状态为 state、最新序号为 lastSeq）和订阅请求，返回推事件的函数。
  */
-export async function attach(agent: TestConnection, sid: string, state: 'idle' | 'running'): Promise<(msg: object) => void> {
+export async function attach(agent: TestConnection, sid: string, state: 'idle' | 'running', lastSeq = 0): Promise<(msg: object) => void> {
   const list = await request(agent, 'session.list');
-  reply(agent, list, { sessions: [{ sid, state, lastSeq: 0 }] });
+  reply(agent, list, { sessions: [{ sid, state, lastSeq }] });
   const sub = await request(agent, 'session.subscribe');
   reply(agent, sub, {});
   let seq = 0;

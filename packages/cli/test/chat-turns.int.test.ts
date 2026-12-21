@@ -65,3 +65,21 @@ test('接上时最后一轮已经结束（历史里以 result 收尾）：输入
   const send = await request(agent, 'session.send');
   expect(send.params.message.message.content).toBe('now');
 });
+
+// 统一审查第 2 轮功能-4：接上时正在回复、这一轮还没有事件，而历史里有之前的轮次。
+test('接上时会话正在回复，历史里有已结束的轮次：回放出的旧 result 不结束当前轮次', async () => {
+  const { agent, args, env } = await fakeAgentEnv(cleanups);
+  const cli = runCli(['chat', '--session', 's1', ...args], env, cleanups);
+  const push = await attach(agent, 's1', 'running', 5);
+  push(msgs.start('m0'));
+  push(msgs.delta('old'));
+  push(msgs.assistant('m0', 'old'));
+  push(msgs.stop());
+  push(msgs.result()); // seq 5：之前那一轮的 result
+  await cli.waitStdout((o) => o.includes('[end]'), 5000, 'history replayed');
+  cli.writeLine('next');
+  await expect(request(agent, 'session.send', 500)).rejects.toThrow();
+  push(msgs.result()); // seq 6：当前这一轮结束
+  const send = await request(agent, 'session.send');
+  expect(send.params.message.message.content).toBe('next');
+});

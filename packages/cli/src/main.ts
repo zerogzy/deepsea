@@ -34,8 +34,8 @@
 //   退出码 0 退出，不关闭会话。会话还没开好、订阅还没就绪时按 Ctrl+C 同样按空闲处理，以 0 退出。
 // - "回复进行中"按事件流判断，不按本地发出的条数（会话可能由别的连接发起、或接上时正在回复）：
 //   本连接发出消息、或收到 stream_event / assistant / user 事件后为进行中；读到 result 或会话结束事件后不再
-//   进行中。带 --session 接上时，session.list 里这个会话为 running 也算进行中。下一行输入等进行中的轮次
-//   结束后才发出。
+//   进行中。带 --session 接上时，session.list 里这个会话为 running 也算进行中，这时回放历史里序号不大于
+//   list 给的 lastSeq 的 result 属于之前的轮次，不结束它。下一行输入等进行中的轮次结束后才发出。
 // - 标准输入结束（EOF）：等当前轮次结束后以 0 退出，不关闭会话。
 // - 断线、STREAM_GAP、中转端离线和恢复按上面的提示输出，订阅由 client-core 自动接续，显示不重复、不缺失
 //   （STREAM_GAP 丢失的部分除外）。
@@ -127,6 +127,8 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
     let sid: string;
     /** 有进行中的轮次（见文件头）。 */
     let turnActive = false;
+    /** 接上时会话正在回复：序号不大于它的 result 属于之前的轮次。 */
+    let runningAfterSeq = 0;
     let inputEnded = false;
     let ended = false;
     let finished = false;
@@ -190,11 +192,15 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
         // 接上时会话可能正在回复（还没有事件能看出来）
         const { sessions } = await client.call('session.list', {});
         if (finished) return;
-        if (sessions.some((s) => s.sid === sid && s.state === 'running')) turnActive = true;
+        const listed = sessions.find((s) => s.sid === sid);
+        if (listed?.state === 'running') {
+          turnActive = true;
+          runningAfterSeq = listed.lastSeq;
+        }
       }
       say(`session ${sid}`);
       const sub = client.subscribe(sid, 0, {
-        onEvent: (_seq, msg) => {
+        onEvent: (seq, msg) => {
           if (msg['type'] === 'moor_session_state' && msg['state'] === 'ended') {
             ended = true;
             turnActive = false;
@@ -204,7 +210,7 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
           }
           const type = msg['type'];
           if (type === 'stream_event' || type === 'assistant' || type === 'user') turnActive = true;
-          if (renderer.handle(msg).turnEnded) {
+          if (renderer.handle(msg).turnEnded && seq > runningAfterSeq) {
             turnActive = false;
             pump();
           }
