@@ -642,3 +642,43 @@ test('功能-A4：有过订阅者以后，不订阅的接上不重置无人值�
   expect(stateEvents(sent)).toEqual([{ type: 'moor_session_state', state: 'dormant', reason: 'unattended' }]);
   expect(settledOf(sent, req.msg.request_id).map((e) => e.msg.outcome)).toEqual(['cancelled']);
 });
+
+test('功能-A8：空闲回收进行中关闭：不发 dormant、不唤醒，结束原因为 closed，回收中积下的消息丢弃', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('resume-1')]);
+  const { mgr, sent, onInfo } = approvalManager(seq.spawn, { idleMs: 50, unattendedMs: 0 });
+  const { sid } = await mgr.open({});
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid, message: userMessage('first') } as never);
+  let closing: Promise<unknown> | undefined;
+  onInfo((event) => {
+    if (event !== 'session_reclaiming' || closing !== undefined) return;
+    mgr.send({ sid, message: userMessage('queued') } as never);
+    closing = mgr.close({ sid });
+  });
+  await waitUntil(() => closing !== undefined, 5000, 'reclaiming');
+  await closing;
+  expect(stateEvents(sent)).toEqual([{ type: 'moor_session_state', state: 'ended', reason: 'closed' }]);
+  expect(seq.spawns).toHaveLength(1);
+  expect(mgr.list().sessions.find((x) => x.sid === sid)!.state).toBe('ended');
+});
+
+test('功能-A8：无人值守回收进行中回答：请求已作废，回答返回 NO_SUCH_REQUEST，只有一条 cancelled', async () => {
+  const { mgr, sent, onInfo } = approvalManager(createReplaySpawn(loadRecording('perm-deny'), { timeScale: 0 }), { idleMs: 0, unattendedMs: 200 });
+  let answerErr: unknown = 'not called';
+  const { sid, req } = await openAndAsk(mgr, sent);
+  onInfo((event) => {
+    if (event !== 'session_reclaiming' || answerErr !== 'not called') return;
+    try {
+      mgr.answer({ sid, requestId: req.msg.request_id, response: { behavior: 'allow' } });
+      answerErr = undefined;
+    } catch (err) {
+      answerErr = err;
+    }
+  });
+  mgr.dropClient('c1');
+  await waitUntil(() => mgr.list().sessions.find((x) => x.sid === sid)!.state === 'dormant', 3000, 'dormant');
+  expect((answerErr as RpcFailure).error.code).toBe('NO_SUCH_REQUEST');
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c2');
+  await waitUntil(() => stateEvents(sent).length > 0, 3000, 'replayed');
+  expect(settledOf(sent, req.msg.request_id).map((e) => e.msg.outcome)).toEqual(['cancelled']);
+});
