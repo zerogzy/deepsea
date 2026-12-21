@@ -110,7 +110,7 @@ claude-remote 有五十多处功能靠 `remote.exec(shell)` 和 `remote.sftp()` 
 - `exec(command, stdin)`、`execStream`：以 claude 用户身份在 VM 里执行
 - `fs.list / stat / mkdir / rename / remove / read(分块) / write(分块) / realpath`
 
-安全性：VM 本来就是分给这个子账号的沙箱，Claude 在里面以 `bypassPermissions` 运行，exec 并不比 Claude 自己能做的事权限更大。前提是管理端严格按分配关系路由，一个使用端只能碰到分给自己的 VM。
+安全性：VM 本来就是分给这个子账号的沙箱，Claude 在里面默认以 `auto` 运行、可以切到 `bypassPermissions`，exec 并不比 Claude 自己能做的事权限更大。前提是管理端严格按分配关系路由，一个使用端只能碰到分给自己的 VM。
 
 ### 3.5 从 orca 摘取的代码（路径相对 `reference/orca`）
 

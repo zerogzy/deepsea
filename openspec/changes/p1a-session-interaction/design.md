@@ -42,7 +42,8 @@ claude-remote 实际怎样用控制通道，决定了本变更的范围：
   - 接上旧对话时，中转端把它作为 `resume` 选项交给 claude。
   
   SDK 文档写明，不带 `forkSession` 的 resume 会接着用原来的对话 ID，任务 1.3 在开发 VM 上确认。
-- **接上而不是另起进程**：`session.open` 带 `resume` 时，先在未结束（`idle`、`running`、`dormant`）的会话里找 `claudeSessionId` 相同的那个。找到就返回它的 `sid` 和 `attached: true`，不启动进程，也忽略这次带的其他参数。两个进程同时写同一个会话记录文件会把它写坏。已结束的会话不挡：关闭后再 resume 会得到一个新的 `sid`。`resume` 按小写比较和交给 claude（claude 生成的对话 ID 都是小写），免得大小写不同的同一个 ID 另起一个进程。查完会话记录之后再找一次，查记录期间另一个 `open` 可能已经开出了这个对话。
+- **接上而不是另起进程**：`session.open` 带 `resume` 时，先在未结束（`idle`、`running`、`dormant`）的会话里找 `claudeSessionId` 相同的那个。找到就返回它的 `sid` 和 `attached: true`，不启动进程，也忽略这次带的其他参数。两个进程同时写同一个会话记录文件会把它写坏。已结束的会话不挡：关闭后再 resume 会得到一个新的 `sid`。`resume` 按小写比较和交给 claude（claude 生成的对话 ID 都是小写），免得大小写不同的同一个 ID 另起一个进程。查完会话记录之后再找一次，查记录期间另一个 `open` 可能已经开出了这个对话。返回的 `claudeSessionId` 是 `resume` 的小写形式（用户确认，2026-12-22）。
+- **关闭中的会话也挡**：会话关闭后对外立即是 `ended`，但旧进程最多还要 `closeTimeoutMs` 才退出。这期间以它的 `claudeSessionId` 再 `open`，中转端先等旧进程退出，再查会话记录、再找一次、再启动，不会同时有两个进程（统一审查第 1 轮功能-A1）。
 - 备选：直接用 `claudeSessionId` 当 `sid`。不选，原因是中转端重启后，同一个 `sid` 会对应一条从 1 重新编号的事件序列。使用端手里的 `afterSeq` 可能小于新的最新序号，于是把新事件当成旧事件的接续，悄悄显示错乱。分开以后，重启后旧 `sid` 一律回 `NO_SUCH_SESSION`，使用端知道要重新打开。
 
 ### 2. claude 的会话记录写进磁盘
@@ -129,7 +130,8 @@ claude-remote 实际怎样用控制通道，决定了本变更的范围：
   - claude 进程退出；
   - 无人值守回收。
   
-  作废时 resolve 一个 `deny`，这时 SDK 已不再需要它。登记表保证每个请求只结束一次：先删登记、再发事件。所以后到的回答、重复的作废，都找不到它。
+  作废时 resolve 一个 `deny`。claude 撤回请求时 SDK 已不再需要它；关闭、claude 进程退出、无人值守回收时进程可能还活着，这几种作废的 `deny` 带 `interrupt: true`，让这一轮立即停下，免得 claude 把它当作用户拒绝了这次调用、在没人看着时换别的工具继续做（统一审查第 1 轮功能-A3，用户确认，2026-12-22）。
+- 合成的 `control_request` 发布时被换成 `moor_event_omitted`（`input` 超过深度或帧上限）：使用端看不到请求 ID、没法回答，中转端立即按上面的方式作废它，记一条不带参数的警告（统一审查第 1 轮安全-4）。登记表保证每个请求只结束一次：先删登记、再发事件。所以后到的回答、重复的作废，都找不到它。
 - 日志只记 `sid`、请求 ID、工具名和结果，不记 `input` 和回答内容，里面可能有命令和文件内容。
 - 备选：为允许、拒绝、回答提问、批准计划各设一个方法。不选：claude-remote 已经按 `PermissionResult` 构造回答，原样传更省事，也不会因为方法各管一部分而漏掉字段。
 
@@ -143,6 +145,7 @@ claude-remote 实际怎样用控制通道，决定了本变更的范围：
 | `session.stopTask({sid, taskId})` | `q.stopTask(taskId)` | `CONTROL_FAILED`，`reason: "no_process"` |
 
 - 超时用 `runClaudeControl`，默认 30 秒，可配置为 `controlTimeoutMs`，测试里调小。
+- 指令在途时会话被回收（`q.close()` 让在途请求失败）：按休眠处理，前三个只记下设置、回 `{}`，`stopTask` 回 `no_process`；只有会话已关闭或结束时才回 `SESSION_ENDED`（统一审查第 1 轮功能-A2）。
 - 错误映射：
   - 超时：`CONTROL_FAILED`，`data: {reason:"timeout"}`；
   - claude 拒绝（SDK 抛出其他错误）：`CONTROL_FAILED`，`data: {reason:"rejected"}`；
@@ -184,10 +187,10 @@ claude-remote 实际怎样用控制通道，决定了本变更的范围：
 在 `packages/cli/src/main.ts` 的文件头约定里补充，具体输出格式也写在那里，场景测试按它判断：
 - **参数**：`chat` 增加 `--resume <对话 ID>`、`--permission-mode <模式>`、`--effort <级别>`。
 - **会话提示**：开好或接上会话后，提示 `moor: session <sid> conversation <claudeSessionId>`，接上已有会话时末尾加 ` (attached)`。
-- **待回答的请求**：在标准错误打印，每个请求一段，按收到的顺序排队，下一行输入就是队首请求的回答：
-  - **审批**：`moor: allow <工具名>? [y/n] <参数的 JSON，超过 500 字符截短>`。输入 `y` 允许，`n` 拒绝，拒绝的 `message` 为 `denied by user`。
+- **待回答的请求**：在标准错误打印，每个请求一段，按收到的顺序排队。队首请求的提示打印之后输入的下一行就是它的回答；提示打印之前已经输入、还在排队的行仍作为普通消息，排在后面发送，免得用户没看到的请求被预先输入的内容回答（统一审查第 1 轮安全-1、功能-C4，用户确认，2026-12-22）：
+  - **审批**：先打印 `moor: allow <工具名>? [y/n]`，再完整打印参数的 JSON（缩进格式，每行缩进两格，免得某一行伪造成 `moor:` 提示）。不截短：用户要看全才能决定（统一审查第 1 轮安全-2，用户确认，2026-12-22）。输入 `y` 允许，`n` 拒绝，拒绝的 `message` 为 `denied by user`。
   - **计划**：先打印计划正文，再打印 `moor: approve plan? [y/n]`。输入 `y` 允许，`n` 拒绝，拒绝的 `message` 为 `plan rejected by user`。
-  - **提问**：逐题打印题目和编号后的选项。每题读一行：输入编号就选对应选项的 `label`，多选题用逗号分隔几个编号，其他内容当作自己写的回答。全部题目读完后，以 `{answers: {题目: 回答}}` 允许。
+  - **提问**：逐题打印题目和编号后的选项。每题读一行：输入编号就选对应选项的 `label`，多选题用逗号分隔几个编号，其他内容当作自己写的回答。全部题目读完后，以 `{...input, answers: {题目: 回答}}` 允许（`updatedInput` 替换原参数，不带原来的 `questions` 时 claude 拿不到题目）。
   - **在别处结束**：收到队首或队中请求的 `moor_request_settled` 时，提示 `moor: request <ID> settled elsewhere`，把它移出队列。
 - **控制指令行**：`:model <模型>`、`:effort <级别>`、`:mode <模式>`、`:stop <任务 ID>`。
   - 成功打印 `moor: ok`，失败打印 `moor: <错误码>`，客户端不退出；
@@ -254,7 +257,7 @@ claude-remote 实际怎样用控制通道，决定了本变更的范围：
 - [中断不触发待回答请求的 `signal`，请求一直挂着] → 任务 1.3 确认。如果不触发，改为在 `session.interrupt` 成功后作废这个会话主线程的待回答请求（没有 `agent_id` 的那些），先改设计再实现。
 - [休眠的会话一直留在内存里：每个会话的事件缓冲最多 1 万条，个数不设上限] → 本变更接受。可以参照"已结束的会话最多保留 16 个"，对休眠的会话设上限，释放后使用端用 `resume` 重新打开。和 `docs/architecture.md` 8.3 一起，在有多个使用端之后再定。
 - [中转端重启后休眠的会话全部丢失] → 使用端拿到 `NO_SUCH_SESSION` 后用 `claudeSessionId` 重新打开。会话记录在磁盘上，上下文不丢。
-- [回放只能核对回答是允许还是拒绝，核对不到 claude 对回答内容的反应] → 回答内容用 `inputs` 断言是否按原样交给了 SDK；claude 的反应由端到端测试确认。
+- [回放只能核对回答是允许还是拒绝，核对不到 claude 对回答内容的反应] → 回答内容用 `inputMessages` 断言是否按原样交给了 SDK；claude 的反应由端到端测试确认。
 - [计时相关的测试在慢机器上时好时坏] → 只断言下限，等待留足余量；时好时坏的按 `docs/review-and-testing.md` 当作失败处理，不加重试。
 - [无人值守的截止时间从最后一个订阅者离开时算，用户离开超过上限后才出现的请求会被立即回收] → 照搬 orca 的做法。用户回来后看到 `unattended` 的休眠事件，再发一条消息就能接着做。
 

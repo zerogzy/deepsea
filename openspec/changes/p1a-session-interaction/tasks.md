@@ -11,9 +11,9 @@
 
 ## 2. 回放扩展（不写场景测试：测试工具）
 
-- [x] 2.1 test-kit 的 `replay.ts` 实现 design.md 决策 11 的回放扩展：`createReplaySpawnSequence`、每次启动的 `spawns[i].args`、按启动参数替换会话 ID、核对审批回答的 `behavior`、按顺序记录 SDK 写入的 `inputs`；在 `recordings/faults/` 加"控制指令被拒绝"和"控制指令回应前延迟"两个故障脚本，依据写 `controls-reject` 里录到的拒绝格式；验证：单元测试用 1.4 的录制驱动真实的 SDK `query()`，确认这几件事：
+- [x] 2.1 test-kit 的 `replay.ts` 实现 design.md 决策 11 的回放扩展：`createReplaySpawnSequence`、每次启动的 `spawns[i].args`、按启动参数替换会话 ID、核对审批回答的 `behavior`、按顺序记录 SDK 写入的 `inputMessages`；在 `recordings/faults/` 加"控制指令被拒绝"和"控制指令回应前延迟"两个故障脚本，依据写 `controls-reject` 里录到的拒绝格式；验证：单元测试用 1.4 的录制驱动真实的 SDK `query()`，确认这几件事：
   - 用 `perm-allow` 回答允许能跑完；回答拒绝时回放记下错误、以 1 退出；
-  - `resume-1`、`resume-2` 按顺序两次启动，第二次的 `args` 含 `--resume <ID>`；
+  - `resume-1`、`resume-2` 按顺序两次启动，第二次的 `args` 含 `--resume=<ID>`（SDK 写成 `--name=<值>`）；
   - 事件里的 `session_id` 等于启动参数里的 ID；
   - 启动次数超出录制份数时以 1 退出；
   - 两个故障脚本分别让控制指令以 claude 拒绝和超时失败
@@ -55,7 +55,7 @@
 ## 5. 审批和提问（session-approval，含 agent-session、session-event-stream 里和审批有关的场景）
 
 - [x] 5.1 派子代理按 `specs/session-approval` 写场景测试，放在 `agent/test/scenarios/session-approval/`；一并写第 4 组放过来的两个 agent-session 场景，以及 `specs/session-event-stream` 新增的「合成的审批请求和 claude 的消息一样编号」，后者放在 `agent/test/scenarios/session-event-stream/`。
-  - 测试用 `perm-allow`、`perm-deny`、`perm-interrupt`、`ask-question`、`plan-approve` 录制，用回放的 `inputs` 断言交给 claude 的回答；
+  - 测试用 `perm-allow`、`perm-deny`、`perm-interrupt`、`ask-question`、`plan-approve` 录制，用回放的 `inputMessages` 断言交给 claude 的回答；
   - 日志场景用捕获输出的 logger。
   
   有两个场景放到第 6 组：「没人订阅满上限后休眠」里的作废通知，以及「同一会话的请求 ID 不重复」，两者都要休眠。验证：测试能运行，并且因为还没有实现而失败

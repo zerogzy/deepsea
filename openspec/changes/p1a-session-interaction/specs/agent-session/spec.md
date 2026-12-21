@@ -72,7 +72,7 @@
 
 ### Requirement: 接上一个旧对话
 
-`session.open` 带 `resume` 时，中转端 SHALL 先确认这个工作目录下有该 Claude 对话的会话记录，再启动一个接续这个对话的 claude 进程；返回的 `claudeSessionId` 等于 `resume`。找不到会话记录时 MUST 返回 `NO_SUCH_CONVERSATION`，不启动 claude 进程，错误信息里不出现路径。
+`session.open` 带 `resume` 时，中转端 SHALL 先确认这个工作目录下有该 Claude 对话的会话记录，再启动一个接续这个对话的 claude 进程；返回的 `claudeSessionId` 是 `resume` 的小写形式（`resume` 按小写比较）。找不到会话记录时 MUST 返回 `NO_SUCH_CONVERSATION`，不启动 claude 进程，错误信息里不出现路径。
 
 #### Scenario: 接上一个已关闭的对话
 - **WHEN** 会话 A 关闭以后，客户端用相同的 `cwd`、以 A 的 `claudeSessionId` 作为 `resume` 调用 `session.open`
