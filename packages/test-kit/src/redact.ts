@@ -46,7 +46,7 @@ const CAMEL_IDENTIFIER = /^(?=.*[A-Z])[a-z]{2,}(?:[A-Z][a-z]{2,}|[0-9]{1,2}[a-z]
 
 /**
  * 账号信息字段：值整个换掉，不管格式。键名比较时忽略大小写和下划线。
- * 不含 displayName：初始化响应的模型列表也用这个键，那是模型名；账号对象里没有这个字段。
+ * 不含 displayName：初始化响应的模型列表也用这个键，那是模型名。账号对象里的 displayName 见 isAccountObject。
  */
 const ACCOUNT_KEYS = new Set([
   'email',
@@ -97,6 +97,15 @@ const isSecretKey = (k: string): boolean => {
   return n === 'auth' || n === 'pass' || SECRET_KEY_SUFFIXES.some((suffix) => n.endsWith(suffix));
 };
 const isWholeValueKey = (k: string): boolean => ACCOUNT_KEYS.has(normalizeKey(k)) || isSecretKey(k);
+
+/**
+ * 账号对象（如 .claude.json 的 oauthAccount）：同一个对象里有 emailAddress 或 accountUuid。
+ * 这种对象里的 displayName 是账号的显示名，整个换掉；模型列表里的 displayName 不受影响（决策 15）。
+ */
+const isAccountObject = (o: object): boolean =>
+  Object.keys(o).some((k) => ['emailaddress', 'accountuuid'].includes(normalizeKey(k)));
+const isAccountDisplayName = (o: object, k: string): boolean =>
+  normalizeKey(k) === 'displayname' && isAccountObject(o);
 
 /**
  * 文本里的赋值形式：NAME=value、Name: value、"name": "value"，名字以秘密词（含复数、pwd、单独的 pass）结尾时把值换掉。
@@ -321,7 +330,10 @@ export class Redactor {
       const pairName = (v as JsonObject).name ?? (v as JsonObject).key;
       const pairKey = typeof pairName === 'string' && isWholeValueKey(pairName) ? pairName : undefined;
       for (const [k, e] of Object.entries(v)) {
-        out[this.formatRules(k)] = this.value(e, k === 'value' && pairKey !== undefined ? pairKey : k);
+        out[this.formatRules(k)] =
+          typeof e === 'string' && isAccountDisplayName(v, k)
+            ? 'redacted'
+            : this.value(e, k === 'value' && pairKey !== undefined ? pairKey : k);
       }
       return out;
     }
@@ -518,7 +530,7 @@ function isHarmlessAssignedValue(v: string): boolean {
 }
 
 /**
- * 扫描用的账号键名：邮箱、组织名、全名、账号名。不含 displayName：模型列表也用这个键，录制账号的显示名由第一层负责。
+ * 扫描用的账号键名：邮箱、组织名、全名、账号名。displayName 只在账号对象里才查（模型列表也用这个键），见 secretFieldValues。
  */
 const SCAN_ACCOUNT_KEY = /email|organization|org_?name|full_?name|account_?name/i;
 
@@ -540,9 +552,10 @@ function isHarmlessSecretValue(v: string): boolean {
  */
 function secretFieldValues(text: string): string[] {
   const found: string[] = [];
-  const walk = (v: unknown, key?: string): void => {
+  const walk = (v: unknown, key?: string, accountObject = false): void => {
     if (typeof v === 'string') {
-      if (key !== undefined && (SCAN_SECRET_KEY.test(key) || SCAN_ACCOUNT_KEY.test(key)) && !isHarmlessSecretValue(v)) {
+      const accountKey = key !== undefined && (SCAN_ACCOUNT_KEY.test(key) || (accountObject && /display_?name/i.test(key)));
+      if (key !== undefined && (SCAN_SECRET_KEY.test(key) || accountKey) && !isHarmlessSecretValue(v)) {
         found.push(v);
       }
       if (/^\s*[[{]/.test(v)) {
@@ -555,7 +568,11 @@ function secretFieldValues(text: string): string[] {
       return;
     }
     if (Array.isArray(v)) v.forEach((e) => walk(e, key));
-    else if (v !== null && typeof v === 'object') for (const [k, e] of Object.entries(v)) walk(e, k);
+    else if (v !== null && typeof v === 'object') {
+      // 扫描自己判断账号对象（键名里含 email 或 account），比脱敏的 isAccountObject 宽。
+      const account = Object.keys(v).some((k) => /email|account/i.test(k));
+      for (const [k, e] of Object.entries(v)) walk(e, k, account);
+    }
   };
   for (const l of text.split('\n')) {
     try {

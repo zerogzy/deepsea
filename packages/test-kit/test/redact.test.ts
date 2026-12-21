@@ -825,3 +825,26 @@ test('文字分片拼起来是 JSON 时按 JSON 处理，和最终消息里的�
   expect(JSON.parse(joined)).toEqual({ a: 'x\nAbcdefgh1234567', apiKey: 'redacted' });
   expect(joined).toBe(new Redactor().string(text));
 });
+
+describe('账号对象里的 displayName 整个换掉，模型列表里的不动（第 2 组第 5 轮安全-2）', () => {
+  // 工具结果里 cat 出来的 .claude.json。值都是编的。
+  const account = { accountUuid: SESSION, emailAddress: EMAIL, displayName: 'Zedediah Fakeperson', fullName: 'Zedediah Q Fakeperson' };
+  const models = [{ value: 'haiku', displayName: 'Haiku 5.5', description: 'Fast' }];
+
+  test.each([
+    ['压缩写法', JSON.stringify({ oauthAccount: account })],
+    ['缩进写法', JSON.stringify({ oauthAccount: account }, null, 2)],
+  ])('%s：扫描报出，脱敏后换掉，扫描为空', (_n, content) => {
+    const raw = rec('out', { type: 'user', message: { content: [{ type: 'tool_result', content }] } });
+    expect(findSecrets(raw)).toEqual(expect.arrayContaining(['Zedediah Fakeperson']));
+    const out = redactRecording(raw);
+    expect(out).not.toContain('Zedediah');
+    expect(findSecrets(out)).toEqual([]);
+  });
+
+  test('模型列表里的 displayName 保持不变，扫描也不报', () => {
+    const raw = rec('out', { type: 'control_response', response: { models } });
+    expect(redactRecording(raw)).toBe(`${raw}\n`);
+    expect(findSecrets(raw)).toEqual([]);
+  });
+});
