@@ -747,26 +747,28 @@ test('功能-A2-2：两个 resume 同时查会话记录，先查完的开出会�
       maxAlive = Math.max(maxAlive, procs.filter((x) => x.exitCode === null && x.signalCode === null).length);
     },
   });
-  let release: (() => void) | undefined;
+  // 前两次查记录各卡在一个闸门上，由测试按顺序放行；之后的立即返回
+  const gates: Array<() => void> = [];
   let finds = 0;
   const findConversation = async () => {
-    // 第二次查记录（第二个 open）卡住，由测试放行；其余的立即返回
-    if (++finds === 2) await new Promise<void>((r) => (release = r));
+    if (++finds <= 2) await new Promise<void>((r) => gates.push(r));
     return true;
   };
   const { mgr, sent } = approvalManager(seq.spawn, undefined, { closeTimeoutMs: 800, findConversation });
   const conversation = randomUUID();
   const opening1 = mgr.open({ resume: conversation });
+  await waitUntil(() => gates.length === 1, 5000, 'first find started');
   const opening2 = mgr.open({ resume: conversation });
+  await waitUntil(() => gates.length === 2, 5000, 'second find started');
+  gates[0]!();
   const a = await opening1;
   expect(a.attached).toBe(false);
-  await waitUntil(() => release !== undefined, 5000, 'second find started');
   await mgr.subscribe({ sid: a.sid, afterSeq: 0 }, 'c1');
   mgr.send({ sid: a.sid, message: userMessage('go') } as never);
   await waitUntil(() => sent.some((e) => e.msg?.type === 'stream_event'), 5000, 'turn running');
   // 第二个 open 还在查记录时，第一个开出的会话开始关闭（这一轮在进行，要等到超时）
   const closing = mgr.close({ sid: a.sid });
-  release!();
+  gates[1]!();
   const b = await opening2;
   expect(b.attached).toBe(false);
   expect(b.sid).not.toBe(a.sid);
