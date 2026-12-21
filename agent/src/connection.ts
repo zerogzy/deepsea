@@ -115,10 +115,10 @@ function toBytes(data: RawData): Uint8Array {
   return data;
 }
 
-/** 开始连接（立即发起第一次连接，之后自动重连）。url 不是 wss:// 时抛错。 */
 /** 发往管理端的积压上限（design.md 决策 9）。 */
 export const SEND_BUFFER_LIMIT_BYTES = 2 * MAX_FRAME_BYTES;
 
+/** 开始连接（立即发起第一次连接，之后自动重连）。url 不是 wss:// 时抛错。 */
 export function startAgentConnection(options: AgentConnectionOptions): AgentConnection {
   if (new URL(options.url).protocol !== 'wss:') throw new Error('manager url must use wss://');
   const backoff: BackoffOptions = { ...DEFAULT_BACKOFF, ...options.backoff };
