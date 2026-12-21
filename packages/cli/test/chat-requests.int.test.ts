@@ -9,6 +9,9 @@ afterEach(() => cleanups.run());
 
 const CSID = '00000000-0000-4000-8000-000000000001';
 const ALLOW = 'moor: allow Bash? [y/n]';
+/** 审批提示打印了几次（每次开头和末尾各一行，design.md 决策 10）。 */
+const prompts = (cli: { countStderr(line: string): number }): number => cli.countStderr(ALLOW) / 2;
+const EARLIER = /^moor: \d+ earlier line\(s\) will be sent as messages after this turn$/;
 const bash = (id: string, command = 'ls') => ({
   type: 'control_request',
   request_id: id,
@@ -47,7 +50,7 @@ test('功能-C1：控制指令进行中到达的请求，在指令返回后打�
   ev(bash('r1'));
   await sleep(300);
   // 前提：指令还没返回时不打印
-  expect(cli.countStderr(ALLOW)).toBe(0);
+  expect(prompts(cli)).toBe(0);
   reply(agent, sm, {});
   await cli.waitStderrLine(ALLOW, 5000);
   const lines = cli.stderrLines();
@@ -58,8 +61,10 @@ test('功能-C1：控制指令进行中到达的请求，在指令返回后打�
   reply(agent, ans, {});
   ev(settled('r1'));
   await sleep(300);
-  expect(cli.countStderr(ALLOW)).toBe(1);
+  expect(prompts(cli)).toBe(1);
   expect(cli.stderr).not.toContain('settled elsewhere');
+  // 提示之前没有排队的行，不打印说明
+  expect(cli.stderrLines().some((l) => EARLIER.test(l))).toBe(false);
 });
 
 test('功能-C2：回答没送到：提示失败，请求放回队首重新打印，下一行再答一次', async () => {
@@ -70,7 +75,7 @@ test('功能-C2：回答没送到：提示失败，请求放回队首重新打�
   const a1 = await request(agent, 'session.answer');
   agent.send({ ch: 'rpc', id: a1.id, error: { code: 'INTERNAL', message: 'boom' } });
   await cli.waitStderrLine(/^moor: answer failed: INTERNAL/, 5000);
-  await cli.waitStderrCount(ALLOW, 2, 5000);
+  await cli.waitStderrCount(ALLOW, 4, 5000);
   cli.writeLine('y');
   const a2 = await request(agent, 'session.answer');
   expect(a2.params).toMatchObject({ requestId: 'r1', response: { behavior: 'allow' } });
@@ -97,7 +102,7 @@ test('功能-C2：回答返回 NO_SUCH_REQUEST：提示在别处结束（只一�
   expect(send.params.message.message.content).toBe('next');
   await sleep(200);
   expect(cli.countStderr('moor: request r1 settled elsewhere')).toBe(1);
-  expect(cli.countStderr(ALLOW)).toBe(1);
+  expect(prompts(cli)).toBe(1);
 });
 
 test('功能-C4、安全-1：提示打印之前输入的行不算回答，这一轮结束后作为普通消息发出', async () => {
@@ -105,9 +110,14 @@ test('功能-C4、安全-1：提示打印之前输入的行不算回答，这一
   cli.writeLine('y');
   await sleep(300);
   // 前提：这一行输入时还没有请求
-  expect(cli.countStderr(ALLOW)).toBe(0);
+  expect(prompts(cli)).toBe(0);
   ev(bash('r1'));
   await cli.waitStderrLine(ALLOW, 5000);
+  // 告诉用户先输入的那行之后会作为消息发出，说明在提示之前，最后一行仍是真提示（安全2-1、2-3）
+  const lines = cli.stderrLines();
+  expect(lines.filter((l) => EARLIER.test(l))).toEqual(['moor: 1 earlier line(s) will be sent as messages after this turn']);
+  expect(lines.findIndex((l) => EARLIER.test(l))).toBeLessThan(lines.indexOf(ALLOW));
+  await cli.waitFor(() => cli.stderrLines().at(-1) === ALLOW && prompts(cli) === 1, 5000, 'trailing prompt line');
   expect(await noRequest(agent, 'session.answer')).toBe(false);
   cli.writeLine('n');
   const ans = await request(agent, 'session.answer');
@@ -127,7 +137,7 @@ test('功能-C5：几个请求按顺序逐个打印和回答；队中的请求�
   await cli.waitStderrLine(ALLOW, 5000);
   await sleep(200);
   // 只打印队首
-  expect(cli.countStderr(ALLOW)).toBe(1);
+  expect(prompts(cli)).toBe(1);
   expect(cli.stderr).toContain('"command": "one"');
   expect(cli.stderr).not.toContain('"command": "two"');
   ev(settled('r2'));
@@ -137,7 +147,7 @@ test('功能-C5：几个请求按顺序逐个打印和回答；队中的请求�
   expect(a1.params.requestId).toBe('r1');
   reply(agent, a1, {});
   ev(settled('r1'));
-  await cli.waitStderrCount(ALLOW, 2, 5000);
+  await cli.waitStderrCount(ALLOW, 4, 5000);
   expect(cli.stderr).toContain('"command": "three"');
   expect(cli.stderr).not.toContain('"command": "two"');
   cli.writeLine('n');
@@ -152,7 +162,7 @@ test('功能-C5：队首请求在别处结束：提示后打印下一个', async
   await cli.waitStderrLine(ALLOW, 5000);
   ev(settled('r1'));
   await cli.waitStderrLine('moor: request r1 settled elsewhere', 5000);
-  await cli.waitStderrCount(ALLOW, 2, 5000);
+  await cli.waitStderrCount(ALLOW, 4, 5000);
   cli.writeLine('y');
   const a = await request(agent, 'session.answer');
   expect(a.params.requestId).toBe('r2');
@@ -210,10 +220,10 @@ test('功能-C2-1：回答没送到、放回队首后又在别处结束：提示
   cli.writeLine('y');
   const a1 = await request(agent, 'session.answer');
   agent.send({ ch: 'rpc', id: a1.id, error: { code: 'INTERNAL', message: 'boom' } });
-  await cli.waitStderrCount(ALLOW, 2, 5000);
+  await cli.waitStderrCount(ALLOW, 4, 5000);
   ev(settled('r1'));
   await cli.waitStderrLine('moor: request r1 settled elsewhere', 5000);
-  await cli.waitStderrCount(ALLOW, 3, 5000);
+  await cli.waitStderrCount(ALLOW, 6, 5000);
   expect(cli.stderr).toContain('"command": "two"');
   cli.writeLine('n');
   const a2 = await request(agent, 'session.answer');
@@ -231,7 +241,7 @@ test('功能-C2-1、C2-3：回答在途时请求先在别处结束，回答随�
   agent.send({ ch: 'rpc', id: a1.id, error: { code: 'INTERNAL', message: 'boom' } });
   await cli.waitStderrLine('moor: request r1 settled elsewhere', 5000);
   await sleep(300);
-  expect(cli.countStderr(ALLOW)).toBe(1);
+  expect(prompts(cli)).toBe(1);
   expect(cli.countStderr('moor: request r1 settled elsewhere')).toBe(1);
   ev(msgs.result());
   await cli.waitEndMarks(1, 5000);

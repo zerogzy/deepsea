@@ -8,14 +8,19 @@
 // 别处回答或作废了的请求（moor_request_settled）移出队列。
 //
 // 显示的内容都来自 claude，可能被提示注入：写进 `moor:` 行的按 cleanLine 过滤；计划正文和参数 JSON 是多行的，
-// 每行缩进两格，免得某一行伪造成 `moor:` 提示。参数完整显示、不截短（用户要看全才能决定）；JSON 里 JSON.stringify
-// 不转义的 DEL、C1 和不可见的字符（sanitize.ts 的 INVISIBLE）写成 \uXXXX（p1a design.md 决策 10「显示内容的过滤」）。
+// 每行缩进两格，免得某一行伪造成 `moor:` 提示。参数完整显示、不截短（用户要看全才能决定），末尾再打一次审批提示，
+// 保证最后一行一定是真的；JSON 里 JSON.stringify 不转义的 DEL、C1 和不可见的字符（sanitize.ts 的 INVISIBLE），以及字符串里
+// 连续超过 8 个的空白字符写成 \uXXXX，免得借终端折行伪造顶格的提示（p1a design.md 决策 10）。
 import type { PermissionAnswer } from '@moor/protocol';
 import { INVISIBLE, cleanLine, cleanText } from './sanitize.ts';
 
 /** JSON.stringify 不转义的 DEL 和 C1 控制字符。 */
 // eslint-disable-next-line no-control-regex
 const DEL_C1 = /[\u007f-\u009f]/g;
+/** JSON 的字符串字面量（键和值）。 */
+const JSON_STRING = /"(?:[^"\\]|\\.)*"/g;
+/** 字符串里连续超过 8 个的空白字符。 */
+const LONG_SPACE = /\s{9,}/g;
 
 /** 写成 \uXXXX（补充平面的字符写成两个代理项）。 */
 function escape(text: string): string {
@@ -24,12 +29,13 @@ function escape(text: string): string {
   return out;
 }
 
-/** 参数的 JSON：缩进格式，不可见字符写成转义，结果仍能按 JSON 解析回原值。 */
+/** 参数的 JSON：缩进格式，不可见字符和字符串里的长串空白写成转义，结果仍能按 JSON 解析回原值。 */
 function inputJson(input: Record<string, unknown>): string {
   const json = JSON.stringify(input, null, 2) ?? '{}';
   return json
     .replace(DEL_C1, escape)
-    .replace(INVISIBLE, escape);
+    .replace(INVISIBLE, escape)
+    .replace(JSON_STRING, (str) => str.replace(LONG_SPACE, escape));
 }
 
 interface Question {
@@ -155,7 +161,8 @@ export class RequestQueue {
       const plan = cleanText(str(p.input['plan']));
       return [...plan.split('\n').map((l) => `  ${l}`), 'moor: approve plan? [y/n]'];
     }
-    return [`moor: allow ${cleanLine(p.tool)}? [y/n]`, ...inputJson(p.input).split('\n').map((l) => `  ${l}`)];
+    const ask = `moor: allow ${cleanLine(p.tool)}? [y/n]`;
+    return [ask, ...inputJson(p.input).split('\n').map((l) => `  ${l}`), ask];
   }
 
   /** 用一行输入回答队首请求。队列空时不该调用。 */

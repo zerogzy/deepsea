@@ -44,8 +44,10 @@
 //   list 给的 lastSeq 的 result 属于之前的轮次，不结束它。下一行输入等进行中的轮次结束后才发出。
 // - 待回答的请求（control_request，p1a design.md 决策 6、10，requests.ts）：在标准错误打印，每个请求一段，按收到的
 //   顺序排队。队首请求的提示打印之后输入的下一行就是它的回答（不等这一轮结束）；提示打印之前已经输入、还在排队的行
-//   仍是普通消息（或控制指令），排在后面处理。重问、下一题的提示同样算一次打印：
-//   - 审批：先打印 moor: allow <工具名>? [y/n]，再完整打印参数的 JSON（缩进格式，每行缩进两格）。y 允许，
+//   仍是普通消息（或控制指令），排在后面处理；有这样的行时，提示之前先打印
+//   moor: <N> earlier line(s) will be sent as messages after this turn。重问、下一题的提示同样算一次打印：
+//   - 审批：先打印 moor: allow <工具名>? [y/n]，再完整打印参数的 JSON（缩进格式，每行缩进两格），最后再打印一次
+//     moor: allow <工具名>? [y/n]。JSON 里的不可见字符和字符串里连续超过 8 个的空白写成 \uXXXX。y 允许，
 //     n 拒绝（message "denied by user"），其他输入提示 "moor: please answer y or n" 后重问；
 //   - 计划（ExitPlanMode）：先打印计划正文（每行缩进两格），再打印 moor: approve plan? [y/n]。y 允许，
 //     n 拒绝（message "plan rejected by user"）；
@@ -68,9 +70,9 @@
 //   （STREAM_GAP 丢失的部分除外）。
 //
 // 终端输出的过滤（design.md 决策 14，p1a design.md 决策 10「显示内容的过滤」，sanitize.ts）：服务端给的字符串
-//   （错误信息、结束原因、信号名、请求里的工具名、题目、选项）写进 `moor:` 提示行之前去掉所有控制字符（含换行）、
-//   双向控制、零宽和分隔符字符；回复文字和计划正文去掉 \n、\t 以外的控制字符和双向控制字符；审批参数的 JSON 里
-//   这些字符写成 \uXXXX（requests.ts）；exec 的远端输出原样输出。
+//   （错误信息、结束原因、信号名、请求里的工具名、题目、选项）写进 `moor:` 提示行之前去掉所有控制字符（含换行）
+//   和不可见的字符（格式字符、行段分隔符、默认可忽略的字符、韩文填充符）；回复文字和计划正文去掉 \n、\t 以外的
+//   控制字符和双向控制字符；审批参数的 JSON 里这些字符写成 \uXXXX（requests.ts）；exec 的远端输出原样输出。
 //
 // exec：把 -- 之后的参数用空格连接成一条命令，调 exec RPC。远端标准输出原样写到本地标准输出，
 //   远端标准错误原样写到本地标准错误；输出被截短时标准错误多一行 "moor: output truncated"。
@@ -226,7 +228,9 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
       const head = requests.headId;
       if (head === undefined || head === promptedId) return;
       promptedId = head;
-      showPrompt(requests.prompt());
+      // 提示之前输入、还在排队的行（都在这时之前读到）不算回答，告诉用户它们之后会发出（p1a design.md 决策 10）
+      const earlier = lines.length > 0 ? [`moor: ${lines.length} earlier line(s) will be sent as messages after this turn`] : [];
+      showPrompt([...earlier, ...requests.prompt()]);
     };
 
     /** 待回答的请求清空或换了队首后要重新打印。 */

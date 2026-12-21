@@ -3,9 +3,12 @@
 // p1a design.md 决策 6（审批和提问合成为 control_request 事件，session.answer 回答；allow 没给 updatedInput 时
 // 中转端填上原始 input）、决策 10（CLI 的提示和回答：
 //   审批先打印一行 "moor: allow <工具名>? [y/n]"，再完整打印参数的 JSON（缩进格式，每行前面再加两个空格，不截短），
+//   最后再打印一次 "moor: allow <工具名>? [y/n]"（统一审查第 2 轮安全2-1）；JSON 字符串里连续超过 8 个的空白写成 \uXXXX；
 //   y 允许，n 拒绝，拒绝的 message 为 "denied by user"；
 //   提问逐题打印题目和编号后的选项，输入编号选对应选项的 label，全部读完后以 {...input, answers: {题目: 回答}} 允许；
 //   队首请求的提示打印之后输入的下一行才是它的回答，提示打印之前已经输入、还在排队的行仍作为普通消息，排在后面发送；
+//   打印提示时有这样的行，提示之前先打印 "moor: <N> earlier line(s) will be sent as messages after this turn"
+//   （统一审查第 2 轮安全2-3）；
 //   在别处结束时提示 "moor: request <ID> settled elsewhere" 并移出队列）、决策 11（回放核对审批回答的 behavior，
 //   inputMessages 记下 SDK 写入的每一行）。
 // 接口 packages/cli/src/main.ts 文件头（提示写标准错误，标准输出只放回复文字和结束标记）。
@@ -14,9 +17,14 @@
 // - 会话以 default 权限模式打开（chat --permission-mode default，与录制 perm-allow / perm-deny / ask-question 一致）。
 // - 交给 claude 的回答从模拟 claude 的 inputMessages 里取（SDK 写入的 control_response），断言 behavior、
 //   updatedInput、message、answers。回放本身也核对 behavior 和录制相同，不同就以 1 退出。
-// - 审批提示：找到 "moor: allow <工具名>? [y/n]" 那一行，把紧跟着的、以两个空格开头的连续行去掉两格拼起来，
+// - 审批提示：一个请求的提示是一段：开头一行 "moor: allow <工具名>? [y/n]"，紧跟着以两个空格开头的连续行（参数的 JSON），
+//   JSON 之后紧跟着再一行同样的提示，这一行是这段的最后一行。把 JSON 那几行去掉两格拼起来，
 //   按 JSON 解析后和录制里请求的 input 比较（决策 10 规定缩进格式，但没规定缩进宽度以外的空白，这里不逐字比）。
-//   参数里特殊字符的转义（DEL、C1、双向控制、零宽、分隔符写成 \uXXXX）由单元测试覆盖，这里的录制参数里没有这些字符。
+//   同一个请求的提示段只打印一次：整个标准错误里这行提示恰好出现两次，一次在 JSON 之前，一次紧跟在 JSON 之后。
+//   参数里特殊字符的转义（DEL、C1、双向控制、零宽、分隔符、连续超过 8 个的空白写成 \uXXXX）由单元测试覆盖，
+//   这里的录制参数里没有这些字符。
+// - "moor: <N> earlier line(s) will be sent as messages after this turn"：「提示之前输入的行不算回答」两条断言
+//   它在提示之前出现、N 为 1；其余测试提示之前没有排队的行，断言标准错误里没有这行说明。
 // - 提问的显示格式决策 10 只写了"题目和编号后的选项"，这里只断言题目出现、选项带编号 1、2，按这个顺序。
 // - 本连接自己回答的请求不该提示"在别处结束"：批准、拒绝、提问三条断言标准错误里没有 "settled elsewhere"。
 //
@@ -37,6 +45,8 @@
 //   审批先输入 "n"，提示后输入 "y"（预先的 n 被当成回答的话，回放核对 behavior 时就会报错）。
 // - 和「请求在别处被回答」一样，录制里没有第二条用户消息：预先输入的那一行在这一轮结束后作为用户消息交给 claude，
 //   回放记下的唯一错误就是"录制结束后又收到一条 user"。断言它在审批回答之后、作为第二条用户消息写入。
+// - 打印提示时预先输入的那一行还在排队，所以提示之前要有 "moor: 1 earlier line(s) will be sent as messages after this turn"：
+//   审批断言它在提示段开头那一行之前，提问断言它在题目那一行之前。
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording, withFaults } from '../../../../test-kit/src/index.ts';
 import {
@@ -95,26 +105,53 @@ function approvalPromptShown(cli: Cli, tool: string): boolean {
 }
 
 /**
- * 等审批提示出现：一行 "moor: allow <工具>? [y/n]"，之后是参数的 JSON（缩进格式，每行前面再加两个空格）。
- * 返回参数部分去掉两格拼起来后解析出的值。等到参数的 JSON 完整写出（能解析）为止。
+ * 等审批提示段出现：开头一行 "moor: allow <工具>? [y/n]"，之后是参数的 JSON（缩进格式，每行前面再加两个空格），
+ * JSON 之后紧跟着再一行同样的提示，作为这段的最后一行。等到末尾那一行也完整写出为止。
+ * 断言这个请求的提示段只打印了一次（提示行总共两行：开头一行、末尾一行），返回参数部分去掉两格拼起来后解析出的值。
  */
 async function waitApprovalPrompt(cli: Cli, tool: string): Promise<unknown> {
   const header = ALLOW_HEADER(tool);
-  const parsed = (): ReturnType<typeof tryParse> => {
+  const complete = (): boolean => {
     const lines = completeStderrLines(cli);
     const at = lines.indexOf(header);
-    if (at < 0) return { ok: false };
-    return tryParse(indentedBlock(lines, at).join('\n'));
+    if (at < 0) return false;
+    const body = indentedBlock(lines, at);
+    return tryParse(body.join('\n')).ok && lines[at + 1 + body.length] === header;
   };
-  await cli.waitFor(() => parsed().ok, 5000, `approval prompt for ${tool} with its JSON arguments`);
+  await cli.waitFor(complete, 5000, `approval prompt for ${tool} with its JSON arguments and the closing prompt line`);
   const lines = completeStderrLines(cli);
-  expect(lines.filter((l) => l === header), 'approval prompt printed more than once').toHaveLength(1);
-  const body = indentedBlock(lines, lines.indexOf(header));
+  const at = lines.indexOf(header);
+  const body = indentedBlock(lines, at);
+  const trailerAt = at + 1 + body.length;
   // 缩进格式：参数是对象，不止一行，首尾是花括号
   expect(body.length, `arguments not printed as indented JSON\n${cli.describe()}`).toBeGreaterThan(1);
   expect(body[0]).toBe('{');
   expect(body[body.length - 1]).toBe('}');
+  // 末尾那一行紧跟在 JSON 之后，是这段的最后一行（之后不再有属于这段的缩进行）
+  expect(lines[trailerAt], `closing prompt line missing after the JSON\n${cli.describe()}`).toBe(header);
+  if (trailerAt + 1 < lines.length) expect(lines[trailerAt + 1]!.startsWith('  ')).toBe(false);
+  // 这个请求的提示段只打印了一次：提示行恰好两行，一行在 JSON 之前，一行紧跟在 JSON 之后
+  const headerAts = lines.flatMap((l, i) => (l === header ? [i] : []));
+  expect(headerAts, `approval prompt segment printed more than once\n${cli.describe()}`).toEqual([at, trailerAt]);
   return JSON.parse(body.join('\n'));
+}
+
+const EARLIER_NOTICE = (n: number): string => `moor: ${n} earlier line(s) will be sent as messages after this turn`;
+const EARLIER_NOTICE_PATTERN = /earlier line\(s\) will be sent as messages/;
+
+/** 断言标准错误里没有"预先输入的行之后发送"的说明（提示之前没有排队的行）。 */
+function expectNoEarlierNotice(cli: Cli): void {
+  expect(cli.stderr, `unexpected earlier-lines notice\n${cli.describe()}`).not.toMatch(EARLIER_NOTICE_PATTERN);
+}
+
+/** 断言 "moor: <n> earlier line(s) ..." 恰好出现一次，且在第一个满足 isPrompt 的标准错误行之前。 */
+function expectEarlierNoticeBefore(cli: Cli, n: number, isPrompt: (line: string) => boolean): void {
+  const lines = completeStderrLines(cli);
+  const noticeAts = lines.flatMap((l, i) => (l === EARLIER_NOTICE(n) ? [i] : []));
+  expect(noticeAts, `earlier-lines notice not printed exactly once\n${cli.describe()}`).toHaveLength(1);
+  const promptAt = lines.findIndex(isPrompt);
+  expect(promptAt, `prompt line not found\n${cli.describe()}`).toBeGreaterThanOrEqual(0);
+  expect(noticeAts[0]!, `earlier-lines notice not printed before the prompt\n${cli.describe()}`).toBeLessThan(promptAt);
 }
 
 describe('cli-client / 回答审批和提问 / 批准一次工具调用', () => {
@@ -148,6 +185,8 @@ describe('cli-client / 回答审批和提问 / 批准一次工具调用', () => 
     expect(userTexts(proc)).toHaveLength(1);
     // 本连接自己回答的请求，不提示在别处结束
     expect(cli.stderr).not.toContain(SETTLED_ELSEWHERE);
+    // 提示之前没有排队的行，不打印"之后发送"的说明
+    expectNoEarlierNotice(cli);
 
     cli.endInput();
     expect((await cli.waitExit(5000)).code).toBe(0);
@@ -179,6 +218,7 @@ describe('cli-client / 回答审批和提问 / 拒绝一次工具调用', () => 
     expect(answers[0].message).toBe('denied by user');
     expect(userTexts(proc)).toHaveLength(1);
     expect(cli.stderr).not.toContain(SETTLED_ELSEWHERE);
+    expectNoEarlierNotice(cli);
 
     cli.endInput();
     expect((await cli.waitExit(5000)).code).toBe(0);
@@ -224,6 +264,7 @@ describe('cli-client / 回答审批和提问 / 回答提问', () => {
     expect(answers[0].updatedInput?.answers).toEqual({ [q.question]: 'blue' });
     expect(userTexts(proc)).toHaveLength(1);
     expect(cli.stderr).not.toContain(SETTLED_ELSEWHERE);
+    expectNoEarlierNotice(cli);
 
     cli.endInput();
     expect((await cli.waitExit(5000)).code).toBe(0);
@@ -256,6 +297,8 @@ describe('cli-client / 回答审批和提问 / 请求在别处被回答', () => 
     expect(cli.stdout).toBe(turnOutput(text!));
     const proc = agent.claudes[0]!;
     expect(proc.errors).toEqual([]);
+    // 提示之前没有排队的行，不打印"之后发送"的说明
+    expectNoEarlierNotice(cli);
 
     // 接下来输入的一行作为普通消息发送，不再当作回答
     cli.writeLine('y');
@@ -309,6 +352,8 @@ describe('cli-client / 回答审批和提问 / 提示之前输入的行不算回
     // 题目和选项打印出来
     await cli.waitFor(() => cli.stderr.includes(q.question), 5000, 'question on stderr');
     await cli.waitFor(() => /\b2\b[^\n]*\bblue\b/.test(cli.stderr), 5000, 'numbered options on stderr');
+    // 预先输入的那一行还在排队：题目之前先说明它会在这一轮之后作为消息发送
+    expectEarlierNoticeBefore(cli, 1, (l) => l.includes(q.question));
     // 预先输入的那一行没有作为回答发给 claude
     expect(answersGiven(proc)).toHaveLength(0);
 
@@ -355,6 +400,8 @@ describe('cli-client / 回答审批和提问 / 提示之前输入的行不算回
     cli.writeLine('n');
 
     expect(await waitApprovalPrompt(cli, 'Bash')).toEqual(request.request.input);
+    // 预先输入的那一行还在排队：提示段开头那一行之前先说明它会在这一轮之后作为消息发送
+    expectEarlierNoticeBefore(cli, 1, (l) => l === ALLOW_HEADER('Bash'));
     // 预先输入的那一行没有作为回答发给 claude
     expect(answersGiven(proc)).toHaveLength(0);
 

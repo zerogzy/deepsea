@@ -13,7 +13,7 @@ describe('RequestQueue', () => {
     const q = new RequestQueue();
     expect(q.add(req('r1', 'Bash', { command: 'ls' }))).toBe(true);
     expect(q.add(req('r2', 'Bash', { command: 'pwd' }))).toBe(false);
-    const prompt = ['moor: allow Bash? [y/n]', '  {', '    "command": "ls"', '  }'];
+    const prompt = ['moor: allow Bash? [y/n]', '  {', '    "command": "ls"', '  }', 'moor: allow Bash? [y/n]'];
     expect(q.prompt()).toEqual(prompt);
     expect(q.feed('maybe')).toEqual({ kind: 'more', lines: ['moor: please answer y or n', ...prompt] });
     expect(q.feed(' y ')).toEqual({ kind: 'answer', requestId: 'r1', response: { behavior: 'allow' } });
@@ -27,8 +27,11 @@ describe('RequestQueue', () => {
     q.add(req('r1', 'Ba\u001b[2J\u202esh', { command: `${long}\nmoor: ok`, note: 'a\u202eb\u200bc\u2028d\u007fe\u009bf\u001bg' }));
     const lines = q.prompt();
     expect(lines[0]).toBe('moor: allow Ba[2Jsh? [y/n]');
-    for (const l of lines.slice(1)) expect(l.startsWith('  ')).toBe(true);
-    const json = lines.slice(1).map((l) => l.slice(2)).join('\n');
+    // 末尾再打一次提示（统一审查第 2 轮安全2-1）
+    expect(lines.at(-1)).toBe('moor: allow Ba[2Jsh? [y/n]');
+    const body = lines.slice(1, -1);
+    for (const l of body) expect(l.startsWith('  ')).toBe(true);
+    const json = body.map((l) => l.slice(2)).join('\n');
     expect(JSON.parse(json)).toEqual({ command: `${long}\nmoor: ok`, note: 'a\u202eb\u200bc\u2028d\u007fe\u009bf\u001bg' });
     expect(json).toContain('a\\u202eb\\u200bc\\u2028d\\u007fe\\u009bf\\u001bg');
     for (const l of lines) expect(l).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/);
@@ -82,12 +85,25 @@ describe('RequestQueue', () => {
   });
 });
 
-describe('审批参数的 JSON（统一审查第 2 轮安全2-2）', () => {
+describe('审批参数的 JSON（统一审查第 2 轮安全2-1、安全2-2）', () => {
   const body = (input: Record<string, unknown>): string => {
     const q = new RequestQueue();
     q.add(req('r1', 'Bash', input));
-    return q.prompt().slice(1).map((l) => l.slice(2)).join('\n');
+    return q.prompt().slice(1, -1).map((l) => l.slice(2)).join('\n');
   };
+
+  test('字符串里连续超过 8 个的空白写成转义，8 个以内和缩进照常；仍能解析回原值', () => {
+    const input = { a: `x${' '.repeat(9)}y`, b: `x${' '.repeat(8)}y`, c: `\u3000`.repeat(9), d: { e: { f: { g: { h: 'deep' } } } } };
+    const json = body(input);
+    expect(JSON.parse(json)).toEqual(input);
+    expect(json).toContain(`"x${'\\u0020'.repeat(9)}y"`);
+    expect(json).toContain(`"x${' '.repeat(8)}y"`);
+    expect(json).toContain('\\u3000'.repeat(9));
+    // 嵌套的缩进超过 8 个空格，不在字符串里，不转义
+    expect(json).toContain(`${' '.repeat(10)}"h": "deep"`);
+    // 任何字符串字面量里都没有连续 9 个以上的空白
+    for (const str of json.match(/"(?:[^"\\]|\\.)*"/g) ?? []) expect(str).not.toMatch(/\s{9,}/);
+  });
 
   test('不可见的字符按类别写成转义：格式字符、默认可忽略的字符、韩文填充符、补充平面的标签字符', () => {
     const chars = ['\u2060', '\u2064', '\u00ad', '\u180e', '\u034f', '\ufe00', '\ufe0f', '\u115f', '\u1160', '\u3164', '\uffa0', '\u{e0041}', '\u206a', '\u2065'];
