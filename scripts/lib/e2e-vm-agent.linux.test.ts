@@ -201,7 +201,9 @@ test('中转端自己意外退出后，清组期间再收到 stop，辅助脚本
     await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
     const [agentPid] = fake.pids();
     process.kill(agentPid!, 'SIGKILL'); // 模拟中转端崩溃；子进程忽略 SIGTERM，清组要等满 2 秒
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // 前提：辅助脚本已经处理了中转端的 exit。中转端只有辅助脚本会回收，kill(pid, 0) 不再成功就说明已经回收，
+    // libuv 在回收的同一轮里发 exit 事件，早于之后才到的标准输入结束
+    await expect.poll(() => isProcessAlive(agentPid!), { timeout: 5000 }).toBe(false);
     r.child.stdin!.end();
     expect(await r.exited).toBe(1);
   } finally {
