@@ -18,3 +18,5 @@ export { startTestGateway, TestConnection } from './gateway.ts';
 export type { CloseInfo, ConnectOptions, ConnectResult, ReceivedFrame, TestGateway, TestGatewayOptions } from './gateway.ts';
 export { startBadTlsServer, startTcpProxy } from './net.ts';
 export type { BadTlsServer, TcpProxy } from './net.ts';
+export { testShell } from './shell.ts';
+export type { TestShell } from './shell.ts';

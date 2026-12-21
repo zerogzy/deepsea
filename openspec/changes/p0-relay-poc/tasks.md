@@ -43,8 +43,8 @@
 
 ## 6. exec（agent-exec）
 
-- [ ] 6.1 派子代理按 `specs/agent-exec` 写场景测试，放在 `agent/test/scenarios/agent-exec/`，"超时后整组结束"写成 Linux 专有测试；验证：测试能运行并失败
-- [ ] 6.2 实现 exec：检查 cwd、用独立进程组启动、超时整组结束、输出上限和 UTF-8 解码，以及设计决策 10 的两处截短（解码后超过 8 MiB、整条响应超过帧上限）；验证：宿主机上的单项测试通过，`pnpm test:vm` 里的 Linux 专有测试通过
+- [x] 6.1 派子代理按 `specs/agent-exec` 写场景测试，放在 `agent/test/scenarios/agent-exec/`，"超时后整组结束"写成 Linux 专有测试；验证：测试能运行并失败
+- [x] 6.2 实现 exec：检查 cwd、用独立进程组启动、超时整组结束、输出上限和 UTF-8 解码，以及设计决策 10 的两处截短（解码后超过 8 MiB、整条响应超过帧上限）；验证：宿主机上的单项测试通过，`pnpm test:vm` 里的 Linux 专有测试通过
 
 ## 7. 模拟 claude 回放（不写场景测试）
 
