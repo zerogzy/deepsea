@@ -2,7 +2,7 @@
 // startVmAgent 启动的中转端用 VM 里真实的 claude 登录，开会话、发消息会消耗订阅额度。
 //
 // 拓扑：管理端（startTestGateway，监听宿主机 127.0.0.1 的随机端口）和 CLI 在宿主机；中转端在开发 VM。
-// 中转端经 `ssh -R 0:127.0.0.1:<网关端口>` 的反向隧道连到网关：VM 里的端口由 sshd 随机分配，宿主机不开新端口，
+// 中转端经 `ssh -R 127.0.0.1:0:127.0.0.1:<网关端口>` 的反向隧道连到网关：VM 里的端口由 sshd 随机分配，宿主机不开新端口，
 // 不改防火墙。中转端连的是 wss://localhost:<VM 里的端口>/agent，测试 CA 的证书含 localhost。
 //
 //   await syncToVm();                         // 把工作区同步到 VM 的 ~/moor-e2e/work 并装依赖（每个测试文件一次）
@@ -39,6 +39,13 @@ const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 /** 端到端测试在 VM 里用的目录，和 test:vm 的 ~/moor-vm 分开，免得互相删文件、抢锁。 */
 export const E2E_VM_WORK = '$HOME/moor-e2e/work';
 
+/**
+ * 同步（test-vm-remote.sh）对这个文件拿排他锁；VM 里的中转端运行期间（连同它启动的进程）持有共享锁。
+ * 这样另一次运行的 syncToVm 不会改写正在用的代码和依赖，而是以 75 失败。
+ */
+const E2E_VM_LOCK = '$HOME/moor-e2e/lock';
+const LOCK_BUSY = 75;
+
 function listFiles(): string[] {
   const r = spawnSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
     cwd: REPO_ROOT,
@@ -63,6 +70,9 @@ export async function syncToVm(): Promise<void> {
     spawnFn: (command, args, options) => spawnTracked(command, args, options),
   });
   const outcome = finalOutcome(tarCode, sshCode);
+  if (outcome.code === LOCK_BUSY) {
+    throw new Error('同步到开发 VM 失败：VM 的 ~/moor-e2e 正被另一次端到端测试使用（正在同步，或中转端还在运行），等它结束再跑');
+  }
   if (outcome.code !== 0) throw new Error(`同步到开发 VM 失败（退出码 ${outcome.code}）${outcome.message === undefined ? '' : `：${outcome.message}`}`);
 }
 
@@ -98,6 +108,21 @@ export function vmExec(command: string, timeoutMs = 60_000): Promise<VmExecResul
   });
 }
 
+/**
+ * `ss -ltnH 'sport = :<port>'` 的输出里，该端口的监听全部在回环地址（127.0.0.0/8、::1）上，并且至少有一条。
+ * 输出每行形如 `LISTEN 0 128 127.0.0.1:41234 0.0.0.0:*`，第 4 列是本地地址。
+ */
+export function isLoopbackOnlyListen(ssOutput: string, port: number): boolean {
+  const lines = ssOutput.split('\n').map((l) => l.trim()).filter((l) => l !== '');
+  if (lines.length === 0) return false;
+  return lines.every((line) => {
+    const local = line.split(/\s+/)[3];
+    if (local === undefined || !local.endsWith(`:${port}`)) return false;
+    const host = local.slice(0, -`:${port}`.length);
+    return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) || host === '[::1]';
+  });
+}
+
 export interface VmAgent {
   /** VM 里中转端进程的 PID。 */
   readonly pid: number;
@@ -105,7 +130,7 @@ export interface VmAgent {
   readonly tunnelPort: number;
   /** ssh 标准错误的每一行：中转端的 JSON 日志，以及 ssh 自己的提示。 */
   readonly logLines: string[];
-  /** 中转端已经退出时为 true。 */
+  /** VM 里的辅助脚本报告中转端已经退出（{"event":"exited"}）时为 true；只是 ssh 断了不算。 */
   readonly exited: boolean;
   /** 结束 VM 里的中转端（SIGTERM，5 秒后 SIGKILL）和隧道，等它们退出。可重复调用。 */
   stop(): Promise<void>;
@@ -133,9 +158,12 @@ export async function startVmAgent(gw: TestGateway, options: VmAgentOptions = {}
       '-o',
       'ExitOnForwardFailure=yes',
       '-R',
-      `0:127.0.0.1:${gw.port}`,
+      `127.0.0.1:0:127.0.0.1:${gw.port}`,
       VM_HOST,
-      remoteCommand(`cd "${E2E_VM_WORK}" && exec node scripts/lib/e2e-vm-agent.ts`),
+      remoteCommand(
+        `cd "${E2E_VM_WORK}" && { flock -s -n -E ${LOCK_BUSY} "${E2E_VM_LOCK}" node scripts/lib/e2e-vm-agent.ts; rc=$?; ` +
+          `if [ "$rc" = ${LOCK_BUSY} ]; then echo "~/moor-e2e 正在被同步，拿不到共享锁" >&2; fi; exit "$rc"; }`,
+      ),
     ],
     { stdio: ['pipe', 'pipe', 'pipe'] },
   );
@@ -221,6 +249,11 @@ export async function startVmAgent(gw: TestGateway, options: VmAgentOptions = {}
 
   try {
     await waitFor(() => tunnelPort !== undefined, '反向隧道建立');
+    // sshd 设了 GatewayPorts yes 时会无视上面的绑定地址监听所有网卡，VM 外的主机就能经隧道连到宿主机的网关：核对后再继续
+    const listen = await vmExec(`ss -ltnH 'sport = :${tunnelPort}'`, Math.max(1, deadline - Date.now()));
+    if (listen.code !== 0 || !isLoopbackOnlyListen(listen.stdout, tunnelPort!)) {
+      throw new Error(`反向隧道没有只监听在回环地址上（检查 VM 的 sshd 是否设了 GatewayPorts）：\n${listen.stdout}${listen.stderr}`);
+    }
     child.stdin!.write(`${JSON.stringify({ runId: getRunId(), port: tunnelPort, ca: gw.ca, token: gw.agentToken(agentId) })}\n`);
     await waitFor(() => pid !== undefined, '中转端启动');
     const online = gw.waitForLog('agent_online', (e) => e['agentId'] === agentId, Math.max(1, deadline - Date.now()));
@@ -234,7 +267,7 @@ export async function startVmAgent(gw: TestGateway, options: VmAgentOptions = {}
     tunnelPort: tunnelPort!,
     logLines,
     get exited() {
-      return agentExited || sshExited;
+      return agentExited;
     },
     stop,
   };
