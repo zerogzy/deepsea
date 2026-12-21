@@ -18,8 +18,26 @@ function sdkClaudeCodeVersion(): string {
 }
 const files = readdirSync(DIR).filter((f) => f.endsWith('.jsonl'));
 
-test('设计决策 15 要求的 4 个场景都有录制', () => {
-  expect(files).toEqual(expect.arrayContaining(['single.jsonl', 'two-turn.jsonl', 'interrupt.jsonl', 'bash.jsonl']));
+test('P0 design.md 决策 15 和 P1a design.md 决策 11 要求的场景都有录制', () => {
+  expect(files).toEqual(
+    expect.arrayContaining([
+      'single.jsonl',
+      'two-turn.jsonl',
+      'interrupt.jsonl',
+      'bash.jsonl',
+      'perm-allow.jsonl',
+      'perm-deny.jsonl',
+      'perm-interrupt.jsonl',
+      'ask-question.jsonl',
+      'plan-approve.jsonl',
+      'controls.jsonl',
+      'controls-reject.jsonl',
+      'background-stop.jsonl',
+      'resume-1.jsonl',
+      'resume-2.jsonl',
+      'auto-default.jsonl',
+    ]),
+  );
 });
 
 describe.each(files)('%s', (name) => {
