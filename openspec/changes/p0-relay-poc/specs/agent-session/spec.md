@@ -56,7 +56,7 @@
 
 ### Requirement: 关闭会话
 
-中转端 SHALL 提供 `session.close` RPC，结束该会话的 claude 进程。关闭后，事件流追加一条结束事件，再对该会话发消息或中断都返回 `SESSION_ENDED`。
+中转端 SHALL 提供 `session.close` RPC，结束该会话的 claude 进程。关闭后，事件流追加一条结束事件，再对该会话发消息或中断都返回 `SESSION_ENDED`（会话被释放之后除外，见「已结束的会话最多保留 16 个」）。
 
 #### Scenario: 关闭后再发消息
 - **WHEN** 客户端关闭一个会话后，又向它发送消息
@@ -70,9 +70,17 @@ claude 进程意外退出时，中转端 SHALL 把该会话标为已结束，在
 - **WHEN** 一个会话的 claude 进程在回复过程中意外退出
 - **THEN** 该会话的事件流出现 `{"type":"moor_session_state","state":"ended","reason":"<原因>"}`；再向它发消息返回 `SESSION_ENDED`；同一中转端上的其他会话照常工作
 
+### Requirement: 已结束的会话最多保留 16 个
+
+中转端 SHALL 最多保留 16 个已结束的会话（连同它们的事件缓冲）。再有会话结束、已结束的超过 16 个时，中转端 MUST 释放结束得最早的那个：释放后它不再出现在 `session.list` 里，对它的任何方法都返回 `NO_SUCH_SESSION`，它的订阅随之取消。进行中的会话 MUST 不受影响。
+
+#### Scenario: 第 17 个会话结束
+- **WHEN** 中转端上已有 16 个已结束的会话和 1 个空闲会话，客户端再关闭一个会话
+- **THEN** 最早结束的那个会话不再出现在 `session.list` 里，对它调用 `session.subscribe`、`session.send`、`session.interrupt`、`session.close` 都返回 `NO_SUCH_SESSION`；其余 16 个已结束的会话仍在列表里、能订阅补发；空闲会话仍为 `idle`
+
 ### Requirement: 列出会话
 
-中转端 SHALL 提供 `session.list` RPC，返回当前所有会话的 `sid`、状态（`idle`、`running`、`ended`）和最新事件序号。
+中转端 SHALL 提供 `session.list` RPC，返回当前所有会话的 `sid`、状态（`idle`、`running`、`ended`）和最新事件序号（已释放的会话不在其中）。
 
 #### Scenario: 列出会话
 - **WHEN** 中转端上有一个空闲会话和一个正在回复的会话，客户端调用 `session.list`
