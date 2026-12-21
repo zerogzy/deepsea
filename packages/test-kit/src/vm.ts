@@ -71,7 +71,10 @@ export async function syncToVm(): Promise<void> {
   });
   const outcome = finalOutcome(tarCode, sshCode);
   if (outcome.code === LOCK_BUSY) {
-    throw new Error('同步到开发 VM 失败：VM 的 ~/moor-e2e 正被另一次端到端测试使用（正在同步，或中转端还在运行），等它结束再跑');
+    throw new Error(
+      '同步到开发 VM 失败：VM 的 ~/moor-e2e 正被另一次端到端测试使用（正在同步，或中转端还在运行），等它结束再跑；' +
+        '在 VM 里 fuser -v ~/moor-e2e/lock 可以看是哪个进程持有锁',
+    );
   }
   if (outcome.code !== 0) throw new Error(`同步到开发 VM 失败（退出码 ${outcome.code}）${outcome.message === undefined ? '' : `：${outcome.message}`}`);
 }
@@ -109,6 +112,18 @@ export function vmExec(command: string, timeoutMs = 60_000): Promise<VmExecResul
 }
 
 /**
+ * 在 VM 里启动辅助脚本的 shell 命令。共享锁由 flock 进程自己持有（-o：拿锁的 fd 不传给辅助脚本、中转端和
+ * claude），锁的生命周期就是辅助脚本的生命周期；中转端的子孙进程留在后台也不会一直占着锁。
+ * work、lock 原样放进双引号，只传本文件的常量（测试里传自己的临时目录）。
+ */
+export function vmAgentCommand(work: string, lock: string): string {
+  return (
+    `cd "${work}" && { flock -s -n -o -E ${LOCK_BUSY} "${lock}" node scripts/lib/e2e-vm-agent.ts; rc=$?; ` +
+    `if [ "$rc" = ${LOCK_BUSY} ]; then echo "~/moor-e2e 正在被同步，拿不到共享锁" >&2; fi; exit "$rc"; }`
+  );
+}
+
+/**
  * `ss -ltnH 'sport = :<port>'` 的输出里，该端口的监听全部在回环地址（127.0.0.0/8、::1）上，并且至少有一条。
  * 输出每行形如 `LISTEN 0 128 127.0.0.1:41234 0.0.0.0:*`，第 4 列是本地地址。
  */
@@ -130,7 +145,10 @@ export interface VmAgent {
   readonly tunnelPort: number;
   /** ssh 标准错误的每一行：中转端的 JSON 日志，以及 ssh 自己的提示。 */
   readonly logLines: string[];
-  /** VM 里的辅助脚本报告中转端已经退出（{"event":"exited"}）时为 true；只是 ssh 断了不算。 */
+  /**
+   * VM 里的辅助脚本报告中转端已经退出（{"event":"exited"}）时为 true。ssh 意外断开时辅助脚本仍会结束中转端，
+   * 但这条报告送不回来，exited 保持 false：false 不保证中转端还活着，要确认时用 vmExec 查 pid。
+   */
   readonly exited: boolean;
   /** 结束 VM 里的中转端（SIGTERM，5 秒后 SIGKILL）和隧道，等它们退出。可重复调用。 */
   stop(): Promise<void>;
@@ -160,10 +178,7 @@ export async function startVmAgent(gw: TestGateway, options: VmAgentOptions = {}
       '-R',
       `127.0.0.1:0:127.0.0.1:${gw.port}`,
       VM_HOST,
-      remoteCommand(
-        `cd "${E2E_VM_WORK}" && { flock -s -n -E ${LOCK_BUSY} "${E2E_VM_LOCK}" node scripts/lib/e2e-vm-agent.ts; rc=$?; ` +
-          `if [ "$rc" = ${LOCK_BUSY} ]; then echo "~/moor-e2e 正在被同步，拿不到共享锁" >&2; fi; exit "$rc"; }`,
-      ),
+      remoteCommand(vmAgentCommand(E2E_VM_WORK, E2E_VM_LOCK)),
     ],
     { stdio: ['pipe', 'pipe', 'pipe'] },
   );
@@ -205,8 +220,10 @@ export async function startVmAgent(gw: TestGateway, options: VmAgentOptions = {}
     notify();
   });
   child.stdin!.on('error', () => {});
+  // 等 'close' 而不是 'exit'：要等 ssh 的标准输出读完（最后一行可能就是 exited 事件）。这里的管道没有转交给
+  // 别的进程，不会出现 docs/lessons.md 里 'close' 挂住的情况。
   const sshDone = new Promise<void>((resolve) =>
-    child.once('exit', () => {
+    child.once('close', () => {
       sshExited = true;
       notify();
       resolve();

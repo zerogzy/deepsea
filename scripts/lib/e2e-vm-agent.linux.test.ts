@@ -1,18 +1,30 @@
-// e2e-vm-agent.ts 的临时目录清理（10.4 安全审查 S2）：在 Linux 上直接跑辅助脚本，TMPDIR 指向测试自己的目录。
+// e2e-vm-agent.ts 的临时目录清理和进程收尾（10.4 审查）：在 Linux 上直接跑辅助脚本，TMPDIR 指向测试自己的目录。
 // 中转端连的端口上没有网关，它会一直重连；测试关掉标准输入让辅助脚本结束它。
+// 收尾的测试把中转端换成假的（MOOR_E2E_VM_AGENT_MAIN），假中转端把自己和子进程的 PID 写进文件。
+import { spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
-import { getRunId, isProcessAlive, makeTempDir, spawnTracked } from '../../packages/test-kit/src/index.ts';
+import { getRunId, isProcessAlive, makeTempDir, spawnTracked, vmAgentCommand } from '../../packages/test-kit/src/index.ts';
 
 const SCRIPT = fileURLToPath(new URL('./e2e-vm-agent.ts', import.meta.url));
+const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const FAKE_TOKEN = 'moor-fake-e2e-token-5c1f0a9d7e3b';
 const FAKE_CA = '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n';
 
-function run(tmpdir: string, extraEnv: Record<string, string> = {}): { child: ChildProcess; stdout: () => string; stderr: () => string; exited: Promise<number | null> } {
-  const child = spawnTracked(process.execPath, [SCRIPT], {
+interface Run {
+  child: ChildProcess;
+  stdout: () => string;
+  stderr: () => string;
+  exited: Promise<number | null>;
+}
+
+/** 默认直接跑辅助脚本；command 给定时用 bash -c 跑这条命令（startVmAgent 在 VM 里用的那条）。 */
+function run(tmpdir: string, extraEnv: Record<string, string> = {}, command?: string): Run {
+  const [file, args] = command === undefined ? [process.execPath, [SCRIPT]] : ['bash', ['-c', command]];
+  const child = spawnTracked(file, args, {
     env: { ...process.env, TMPDIR: tmpdir, ...extraEnv },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
@@ -65,39 +77,96 @@ test('临时目录建不起来时报错退出，不启动中转端，错误信�
   }
 }, 30_000);
 
-// 10.4 功能审查 F4：中转端不响应 SIGTERM 时，强杀要连同它启动的子进程（claude、exec 的 bash）一起结束
-test('中转端 5 秒内不退出时，按进程组强杀，它的子进程也不留下', async () => {
-  const root = makeTempDir('e2evmgrp');
-  const pidFile = path.join(root, 'grandchild.pid');
-  const fakeMain = path.join(root, 'fake-agent.mjs');
+/**
+ * 写一个假中转端：记下自己的 PID，按 childArgs 启动一个 sleep（detached 时另开会话，模拟 claude 的工具留下的后台进程），
+ * 记下它的 PID，然后一直运行。ignoreTerm 时不响应 SIGTERM。
+ */
+function fakeAgent(dir: string, opts: { ignoreTerm: boolean; detachedChild: boolean }): { main: string; pids: () => number[] } {
+  const pidFile = path.join(dir, 'fake.pids');
+  const main = path.join(dir, 'fake-agent.mjs');
   writeFileSync(
-    fakeMain,
+    main,
     [
       "import { spawn } from 'node:child_process';",
       "import { writeFileSync } from 'node:fs';",
-      "process.on('SIGTERM', () => {});",
-      "const c = spawn('sleep', ['300'], { stdio: 'ignore' });",
-      'writeFileSync(process.env.FAKE_PID_FILE, String(c.pid));',
+      opts.ignoreTerm ? "process.on('SIGTERM', () => {});" : '',
+      `const c = spawn('sleep', ['300'], { stdio: 'ignore', detached: ${opts.detachedChild} });`,
+      `writeFileSync(${JSON.stringify(pidFile)}, process.pid + ' ' + c.pid);`,
       'setInterval(() => {}, 1000);',
     ].join('\n'),
   );
-  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fakeMain, FAKE_PID_FILE: pidFile });
-  await expect.poll(() => r.stdout(), { timeout: 10_000 }).toContain('"event":"started"');
-  await expect.poll(() => existsSync(pidFile), { timeout: 10_000 }).toBe(true);
-  const agentPid = (JSON.parse(r.stdout().split('\n')[0]!) as { pid: number }).pid;
-  const grandchild = Number(readFileSync(pidFile, 'utf8'));
+  return {
+    main,
+    pids: () => (existsSync(pidFile) ? readFileSync(pidFile, 'utf8').split(' ').map(Number) : []),
+  };
+}
+
+/** 收尾：只结束假中转端启动的、还活着的进程（测试失败时才会有）。 */
+function killLeftovers(pids: number[]): void {
+  for (const pid of pids) {
+    if (!isProcessAlive(pid)) continue;
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // 刚好退出了
+    }
+  }
+}
+
+// 10.4 第 1 轮功能审查 F4：中转端不响应 SIGTERM 时，强杀要连同它启动的子进程（claude、exec 的 bash）一起结束
+test('中转端 5 秒内不退出时，按进程组强杀，它的子进程也不留下', async () => {
+  const root = makeTempDir('e2evmgrp');
+  const fake = fakeAgent(root, { ignoreTerm: true, detachedChild: false });
+  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main });
   try {
+    await expect.poll(() => r.stdout(), { timeout: 10_000 }).toContain('"event":"started"');
+    await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
+    const [agentPid, child] = fake.pids();
     r.child.stdin!.end();
     await r.exited;
     expect(r.stdout()).toContain('"event":"exited"');
-    expect(isProcessAlive(agentPid)).toBe(false);
-    await expect.poll(() => isProcessAlive(grandchild), { timeout: 2000 }).toBe(false);
+    expect(isProcessAlive(agentPid!)).toBe(false);
+    await expect.poll(() => isProcessAlive(child!), { timeout: 2000 }).toBe(false);
   } finally {
-    // 测试失败时不留下 sleep（只结束这个测试自己间接启动的进程）
-    try {
-      process.kill(grandchild, 'SIGKILL');
-    } catch {
-      // 已经不在了
-    }
+    killLeftovers(fake.pids());
+  }
+}, 30_000);
+
+// 10.4 第 2 轮安全审查 S2：中转端按时退出了，但它的子进程没跟着结束
+test('中转端响应 SIGTERM 退出、留下子进程时，子进程也被结束', async () => {
+  const root = makeTempDir('e2evmorph');
+  const fake = fakeAgent(root, { ignoreTerm: false, detachedChild: false });
+  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main });
+  try {
+    await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
+    const [, child] = fake.pids();
+    r.child.stdin!.end();
+    await r.exited;
+    await expect.poll(() => isProcessAlive(child!), { timeout: 2000 }).toBe(false);
+  } finally {
+    killLeftovers(fake.pids());
+  }
+}, 30_000);
+
+// 10.4 第 2 轮安全审查 S1：锁只由 flock 进程持有，中转端另开会话留下的后台进程不占着锁
+test('startVmAgent 的远程命令：运行期间持有共享锁；结束后留下的后台进程不占着锁', async () => {
+  const root = makeTempDir('e2evmlock');
+  const lock = path.join(root, 'lock');
+  const fake = fakeAgent(root, { ignoreTerm: false, detachedChild: true });
+  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main }, vmAgentCommand(REPO_ROOT, lock));
+  const tryExclusive = (): number | null => {
+    const c = spawnSync('flock', ['-x', '-n', lock, 'true']);
+    return c.status;
+  };
+  try {
+    await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
+    expect(tryExclusive()).not.toBe(0);
+    r.child.stdin!.end();
+    expect(await r.exited).toBe(0);
+    const [, background] = fake.pids();
+    expect(isProcessAlive(background!)).toBe(true); // 前提：另开会话的后台进程确实还在
+    expect(tryExclusive()).toBe(0);
+  } finally {
+    killLeftovers(fake.pids());
   }
 }, 30_000);

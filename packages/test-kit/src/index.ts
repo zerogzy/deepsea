@@ -24,5 +24,5 @@ export { createReplaySpawn, loadFaultScript, loadRecording, parseRecording, RECO
 export type { RecordLine, ReplayFault, ReplayOptions, ReplayScript } from './replay.ts';
 export { startTestAgent } from './agent.ts';
 export type { LogEntry, TestAgent, TestAgentOptions } from './agent.ts';
-export { E2E_VM_WORK, startVmAgent, syncToVm, vmExec } from './vm.ts';
+export { E2E_VM_WORK, isLoopbackOnlyListen, startVmAgent, syncToVm, vmAgentCommand, vmExec } from './vm.ts';
 export type { VmAgent, VmAgentOptions, VmExecResult } from './vm.ts';
