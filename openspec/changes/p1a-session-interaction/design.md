@@ -222,10 +222,11 @@ claude-remote 实际怎样用控制通道，决定了本变更的范围：
   
   和本设计不一致的，先改设计和规格，再继续（按 `CLAUDE.md`「设计变更」）。
 - **回放扩展**（test-kit 的 `replay.ts`）：
-  - `createReplaySpawnSequence(scripts)`：第 n 次启动用第 n 份录制。启动次数超出时记错误，并让这个假进程以 1 退出，测试会明确失败。返回的对象带 `spawns` 数组，记录每次启动的 `args`，测试据此断言 `--resume <ID>`、`--session-id <ID>`、`--permission-mode <模式>`、`--model <模型>`。
+  - `createReplaySpawnSequence(scripts)`：第 n 次启动用第 n 份录制。启动次数超出时记错误，并让这个假进程以 1 退出，测试会明确失败。返回的对象带 `spawns` 数组，记录每次启动的 `args`，测试据此断言 `--resume`、`--session-id`、`--permission-mode`、`--model` 的值。
   - 会话 ID 替换：录制里的会话 ID（脱敏后是占位 UUID），在吐出时换成这次启动参数里 `--session-id` 或 `--resume` 的值。这样中转端生成的 `claudeSessionId` 和事件里的 `session_id` 一致。
   - 审批回答核对：SDK 写入的 `control_response` 回答的是录制里的 `can_use_tool` 请求时，比对 `response.response.behavior` 和录制是否相同，不同就记错误、以 1 退出。
-  - `inputs`：按顺序记下 SDK 写入的每一行（解析后的对象），测试据此断言回答里的 `answers`、`updatedPermissions`，以及 `set_model` 的模型名。
+  - `inputMessages`：按顺序记下 SDK 写入的每一行（解析后的对象；P0 的 `inputs` 仍是原始行），测试据此断言回答里的 `answers`、`updatedPermissions`，以及 `set_model` 的模型名。
+  - 启动参数的形式：SDK 0.3.330 写成 `--session-id=<ID>`、`--resume=<ID>`、`--permission-mode=<模式>`、`--model=<模型>`，回放和测试按 `--name=<值>` 和 `--name <值>` 两种都认。
   - 故障脚本可以把 `control_response` 换成 `controls-reject` 里录到的拒绝格式，或者在它之前加延迟。依据写在脚本文件头。用于"claude 拒绝"和"超时"的场景。
 - **时长**：测试把 `reclaim.idleMs`、`reclaim.unattendedMs`、`controlTimeoutMs` 设成几十到几百毫秒，不用假时钟，因为 SDK 内部用真实计时器。断言只用下限（"不早于"），等待用足够长的超时，不对上限做紧的断言，免得时好时坏。
 - **会话记录查找**：场景测试注入 `findConversation`（决策 3）。
