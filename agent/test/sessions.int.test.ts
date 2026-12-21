@@ -2,6 +2,7 @@
 //
 // 经真实网关看不出中转端这一侧的订阅是否取消（网关自己也按订阅状态过滤事件），
 // 所以这里让中转端连一个最小的假管理端（真实 WSS，测试 CA），直接看中转端发出的事件帧。
+import { randomUUID } from 'node:crypto';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { afterEach, expect, test } from 'vitest';
@@ -735,4 +736,43 @@ test('功能-A2-1：回收途中收到 claude 的拒绝：照常报 CONTROL_FAIL
   mgr.send({ sid, message: userMessage('again') } as never);
   await waitUntil(() => seq.spawns.length === 2, 5000, 'woken');
   expect(seq.spawns[1]!.args.some((a) => a.startsWith('--model=sonnet'))).toBe(false);
+});
+
+test('功能-A2-2：两个 resume 同时查会话记录，先查完的开出会话后开始关闭：后查完的等旧进程退出才启动', async () => {
+  const procs: ReplayProcess[] = [];
+  let maxAlive = 0;
+  const seq = createReplaySpawnSequence([loadRecording('interrupt'), loadRecording('resume-2')], {
+    onSpawn: (p) => {
+      procs.push(p);
+      maxAlive = Math.max(maxAlive, procs.filter((x) => x.exitCode === null && x.signalCode === null).length);
+    },
+  });
+  let release: (() => void) | undefined;
+  let finds = 0;
+  const findConversation = async () => {
+    // 第二次查记录（第二个 open）卡住，由测试放行；其余的立即返回
+    if (++finds === 2) await new Promise<void>((r) => (release = r));
+    return true;
+  };
+  const { mgr, sent } = approvalManager(seq.spawn, undefined, { closeTimeoutMs: 800, findConversation });
+  const conversation = randomUUID();
+  const opening1 = mgr.open({ resume: conversation });
+  const opening2 = mgr.open({ resume: conversation });
+  const a = await opening1;
+  expect(a.attached).toBe(false);
+  await waitUntil(() => release !== undefined, 5000, 'second find started');
+  await mgr.subscribe({ sid: a.sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid: a.sid, message: userMessage('go') } as never);
+  await waitUntil(() => sent.some((e) => e.msg?.type === 'stream_event'), 5000, 'turn running');
+  // 第二个 open 还在查记录时，第一个开出的会话开始关闭（这一轮在进行，要等到超时）
+  const closing = mgr.close({ sid: a.sid });
+  release!();
+  const b = await opening2;
+  expect(b.attached).toBe(false);
+  expect(b.sid).not.toBe(a.sid);
+  await closing;
+  expect(seq.spawns).toHaveLength(2);
+  expect(maxAlive).toBe(1);
+  // 前提：复查确实发生了（第二个 open 等旧进程退出后又查了一次记录）
+  expect(finds).toBe(3);
 });
