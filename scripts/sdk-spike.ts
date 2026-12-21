@@ -630,24 +630,40 @@ async function runProcess(plan: ProcessPlan, base: { cwd: string; model: string;
   await session.close();
 }
 
-async function main(): Promise<void> {
-  const { values } = parseArgs({
-    options: {
-      scenario: { type: 'string' },
-      'record-dir': { type: 'string' },
-      claude: { type: 'string' },
-      model: { type: 'string', default: 'haiku' },
-    },
-    strict: true,
-    allowPositionals: false,
-  });
+const USAGE = `用法：node scripts/sdk-spike.ts --scenario <${SCENARIOS.join('|')}> --record-dir <目录> [--claude <路径>] [--model <模型>]`;
+
+function parseCli(): { scenario: Scenario; recordDir: string; claude: string | undefined; model: string } | undefined {
+  let values;
+  try {
+    ({ values } = parseArgs({
+      options: {
+        scenario: { type: 'string' },
+        'record-dir': { type: 'string' },
+        claude: { type: 'string' },
+        model: { type: 'string', default: 'haiku' },
+      },
+      strict: true,
+      allowPositionals: false,
+    }));
+  } catch {
+    // 不认识的选项、缺值、多余的位置参数：按用法错误处理（不回显参数）
+    return undefined;
+  }
   const scenario = values.scenario as Scenario | undefined;
   const recordDir = values['record-dir'];
-  if (!scenario || !SCENARIOS.includes(scenario) || !recordDir) {
-    console.error(`用法：node scripts/sdk-spike.ts --scenario <${SCENARIOS.join('|')}> --record-dir <目录> [--claude <路径>] [--model <模型>]`);
+  if (!scenario || !SCENARIOS.includes(scenario) || !recordDir) return undefined;
+  return { scenario, recordDir, claude: values.claude, model: values.model };
+}
+
+async function main(): Promise<void> {
+  const cli = parseCli();
+  if (cli === undefined) {
+    console.error(USAGE);
     process.exitCode = 2;
     return;
   }
+  const { scenario, recordDir } = cli;
+  const values = { claude: cli.claude, model: cli.model };
   const envError = checkEnvironment();
   if (envError !== undefined) {
     console.error(`sdk-spike: ${envError}`);
