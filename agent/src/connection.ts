@@ -14,7 +14,7 @@
 //   - 抛其他任何异常，或者 handlers 里没有这个方法：回 INTERNAL，message 固定，不带异常内容；
 //   - 响应编码后超过 MAX_FRAME_BYTES 时改回 INTERNAL。
 //   同一连接上的请求并发处理，响应按完成顺序发出。
-// - 收到 client_gone 时调用 onClientGone(cid)。
+// - 收到 client_gone 时调用 onClientGone(cid)，和请求按收到的顺序处理（都排进微任务）。
 // - sendEvent 发出带 cid 的会话事件；发出的帧不超过 MAX_FRAME_BYTES（超过的不发，返回 false）。
 import {
   FORWARDED_FRAME_MAX_BYTES,
@@ -173,11 +173,16 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
         const frame = decoded.frame;
         if (frame.ch === 'rpc') dispatch(sock, frame);
         else {
-          try {
-            options.onClientGone?.(frame.cid);
-          } catch (err) {
-            log.error('internal_error', { method: 'client_gone', errorName: errorName(err) });
-          }
+          // 和请求一样排进微任务：请求的处理函数在微任务里才执行，client_gone 若当场处理，
+          // 同一次读取里排在它前面的 session.subscribe 会在它之后才登记，留下取消不掉的订阅
+          const cid = frame.cid;
+          void Promise.resolve().then(() => {
+            try {
+              options.onClientGone?.(cid);
+            } catch (err) {
+              log.error('internal_error', { method: 'client_gone', errorName: errorName(err) });
+            }
+          });
         }
       }
     }

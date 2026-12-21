@@ -78,3 +78,40 @@ test('与管理端断开后取消全部订阅：重连后旧 cid 收不到事件
   await sleep(200);
   expect(mgr.frames.filter((f) => f.ch === 'session' && f.cid === 'c1')).toEqual([]);
 });
+
+// 审查意见（统一审查第 1 轮 功能-1）：管理端先转发 session.subscribe、紧接着发这个 cid 的 client_gone，
+// 两帧在同一次读取里到达时，订阅不能在 client_gone 之后才登记。
+test('subscribe 和 client_gone 在同一次读取里到达：订阅随即取消，之后的事件不再发给这个 cid', async () => {
+  const mgr = await startFakeManager();
+  const sh = testShell();
+  const agent = startAgent({
+    managerUrl: `wss://localhost:${mgr.port}/agent`,
+    ca: mgr.ca,
+    token: FAKE_AGENT_TOKEN,
+    shell: sh.path,
+    shellArgs: sh.args,
+    spawnClaudeCodeProcess: createReplaySpawn(loadRecording('single')),
+    backoff: { initialMs: 50, maxMs: 200, jitter: 0 },
+  });
+  cleanups.add(() => agent.close());
+  await waitUntil(() => mgr.conns.length === 1 && agent.connection.connected, 5000, 'connected');
+  const { sid } = await mgr.rpc('c1', 'session.open', {});
+  await mgr.rpc('c2', 'session.subscribe', { sid, afterSeq: 0 });
+
+  // 两帧放进同一次 TCP 写入
+  const ws = mgr.conns[0]! as WebSocket & { _socket: { cork(): void; uncork(): void } };
+  ws._socket.cork();
+  ws.send(JSON.stringify({ ch: 'rpc', id: 'gone-sub', cid: 'cGone', method: 'session.subscribe', params: { sid, afterSeq: 0 } }));
+  ws.send(JSON.stringify({ ch: 'ctl', type: 'client_gone', cid: 'cGone' }));
+  ws._socket.uncork();
+  await waitUntil(() => mgr.frames.some((f) => f.ch === 'rpc' && f.id === 'gone-sub'), 5000, 'subscribe response');
+
+  await mgr.rpc('c2', 'session.send', {
+    sid,
+    message: { type: 'user', message: { role: 'user', content: 'hi' }, parent_tool_use_id: null },
+  });
+  await waitUntil(() => mgr.frames.some((f) => f.ch === 'session' && f.cid === 'c2' && f.msg?.type === 'result'), 5000, 'result');
+  await sleep(200);
+  expect(mgr.frames.filter((f) => f.ch === 'session' && f.cid === 'cGone')).toEqual([]);
+});
+
