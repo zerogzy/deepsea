@@ -11,7 +11,7 @@ const CSID = '00000000-0000-4000-8000-000000000001';
 const ALLOW = 'moor: allow Bash? [y/n]';
 /** 审批提示打印了几次（每次开头和末尾各一行，design.md 决策 10）。 */
 const prompts = (cli: { countStderr(line: string): number }): number => cli.countStderr(ALLOW) / 2;
-const EARLIER = /^moor: \d+ earlier line\(s\) will be sent as messages after this turn$/;
+const EARLIER = /^moor: \d+ earlier line\(s\) will be handled after this request, not as its answer$/;
 const bash = (id: string, command = 'ls') => ({
   type: 'control_request',
   request_id: id,
@@ -115,7 +115,7 @@ test('功能-C4、安全-1：提示打印之前输入的行不算回答，这一
   await cli.waitStderrLine(ALLOW, 5000);
   // 告诉用户先输入的那行之后会作为消息发出，说明在提示之前，最后一行仍是真提示（安全2-1、2-3）
   const lines = cli.stderrLines();
-  expect(lines.filter((l) => EARLIER.test(l))).toEqual(['moor: 1 earlier line(s) will be sent as messages after this turn']);
+  expect(lines.filter((l) => EARLIER.test(l))).toEqual(['moor: 1 earlier line(s) will be handled after this request, not as its answer']);
   expect(lines.findIndex((l) => EARLIER.test(l))).toBeLessThan(lines.indexOf(ALLOW));
   await cli.waitFor(() => cli.stderrLines().at(-1) === ALLOW && prompts(cli) === 1, 5000, 'trailing prompt line');
   expect(await noRequest(agent, 'session.answer')).toBe(false);

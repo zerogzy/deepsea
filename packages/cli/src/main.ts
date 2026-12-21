@@ -44,10 +44,11 @@
 //   list 给的 lastSeq 的 result 属于之前的轮次，不结束它。下一行输入等进行中的轮次结束后才发出。
 // - 待回答的请求（control_request，p1a design.md 决策 6、10，requests.ts）：在标准错误打印，每个请求一段，按收到的
 //   顺序排队。队首请求的提示打印之后输入的下一行就是它的回答（不等这一轮结束）；提示打印之前已经输入、还在排队的行
-//   仍是普通消息（或控制指令），排在后面处理；有这样的行时，提示之前先打印
-//   moor: <N> earlier line(s) will be sent as messages after this turn。重问、下一题的提示同样算一次打印：
+//   仍是普通消息（或控制指令），排在后面处理；第一次打印队首请求的提示时有这样的行，先打印
+//   moor: <N> earlier line(s) will be handled after this request, not as its answer（重问、下一题不再打印）。
+//   重问、下一题的提示同样算一次打印，之后读到的行才是回答：
 //   - 审批：先打印 moor: allow <工具名>? [y/n]，再完整打印参数的 JSON（缩进格式，每行缩进两格），最后再打印一次
-//     moor: allow <工具名>? [y/n]。JSON 里的不可见字符和字符串里连续超过 8 个的空白写成 \uXXXX。y 允许，
+//     moor: allow <工具名>? [y/n]。JSON 里的不可见字符和字符串里连续超过 8 个的空白（含 U+2800、组合符号）写成 \uXXXX。y 允许，
 //     n 拒绝（message "denied by user"），其他输入提示 "moor: please answer y or n" 后重问；
 //   - 计划（ExitPlanMode）：先打印计划正文（每行缩进两格），再打印 moor: approve plan? [y/n]。y 允许，
 //     n 拒绝（message "plan rejected by user"）；
@@ -239,8 +240,8 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
       if (head === undefined || head === promptedId) return;
       promptedId = head;
       held.hold();
-      // 提示之前输入、还在排队的行（都在这时之前读到）不算回答，告诉用户它们之后会发出（p1a design.md 决策 10）
-      const earlier = lines.length > 0 ? [`moor: ${lines.length} earlier line(s) will be sent as messages after this turn`] : [];
+      // 提示之前输入、还在排队的行（都在这时之前读到）不算回答，告诉用户它们之后才处理（p1a design.md 决策 10）
+      const earlier = lines.length > 0 ? [`moor: ${lines.length} earlier line(s) will be handled after this request, not as its answer`] : [];
       showPrompt([...earlier, ...requests.prompt()]);
     };
 

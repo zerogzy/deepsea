@@ -7,7 +7,7 @@
 //   y 允许，n 拒绝，拒绝的 message 为 "denied by user"；
 //   提问逐题打印题目和编号后的选项，输入编号选对应选项的 label，全部读完后以 {...input, answers: {题目: 回答}} 允许；
 //   队首请求的提示打印之后输入的下一行才是它的回答，提示打印之前已经输入、还在排队的行仍作为普通消息，排在后面发送；
-//   打印提示时有这样的行，提示之前先打印 "moor: <N> earlier line(s) will be sent as messages after this turn"
+//   打印提示时有这样的行，提示之前先打印 "moor: <N> earlier line(s) will be handled after this request, not as its answer"
 //   （统一审查第 2 轮安全2-3）；
 //   在别处结束时提示 "moor: request <ID> settled elsewhere" 并移出队列）、决策 11（回放核对审批回答的 behavior，
 //   inputMessages 记下 SDK 写入的每一行）。
@@ -23,7 +23,7 @@
 //   同一个请求的提示段只打印一次：整个标准错误里这行提示恰好出现两次，一次在 JSON 之前，一次紧跟在 JSON 之后。
 //   参数里特殊字符的转义（DEL、C1、双向控制、零宽、分隔符、连续超过 8 个的空白写成 \uXXXX）由单元测试覆盖，
 //   这里的录制参数里没有这些字符。
-// - "moor: <N> earlier line(s) will be sent as messages after this turn"：「提示之前输入的行不算回答」两条断言
+// - "moor: <N> earlier line(s) will be handled after this request, not as its answer"：「提示之前输入的行不算回答」两条断言
 //   它在提示之前出现、N 为 1；其余测试提示之前没有排队的行，断言标准错误里没有这行说明。
 // - 提问的显示格式决策 10 只写了"题目和编号后的选项"，这里只断言题目出现、选项带编号 1、2，按这个顺序。
 // - 本连接自己回答的请求不该提示"在别处结束"：批准、拒绝、提问三条断言标准错误里没有 "settled elsewhere"。
@@ -45,7 +45,7 @@
 //   审批先输入 "n"，提示后输入 "y"（预先的 n 被当成回答的话，回放核对 behavior 时就会报错）。
 // - 和「请求在别处被回答」一样，录制里没有第二条用户消息：预先输入的那一行在这一轮结束后作为用户消息交给 claude，
 //   回放记下的唯一错误就是"录制结束后又收到一条 user"。断言它在审批回答之后、作为第二条用户消息写入。
-// - 打印提示时预先输入的那一行还在排队，所以提示之前要有 "moor: 1 earlier line(s) will be sent as messages after this turn"：
+// - 打印提示时预先输入的那一行还在排队，所以提示之前要有 "moor: 1 earlier line(s) will be handled after this request, not as its answer"：
 //   审批断言它在提示段开头那一行之前，提问断言它在题目那一行之前。
 //
 // 「等回答时的回复文字」（规格同一 Requirement 末句；决策 10「等回答时的输出」：队首请求的提示打印之后、到回答被接受
@@ -157,8 +157,8 @@ async function waitApprovalPrompt(cli: Cli, tool: string): Promise<unknown> {
   return JSON.parse(body.join('\n'));
 }
 
-const EARLIER_NOTICE = (n: number): string => `moor: ${n} earlier line(s) will be sent as messages after this turn`;
-const EARLIER_NOTICE_PATTERN = /earlier line\(s\) will be sent as messages/;
+const EARLIER_NOTICE = (n: number): string => `moor: ${n} earlier line(s) will be handled after this request, not as its answer`;
+const EARLIER_NOTICE_PATTERN = /earlier line\(s\) will be handled after this request/;
 
 /** 断言标准错误里没有"预先输入的行之后发送"的说明（提示之前没有排队的行）。 */
 function expectNoEarlierNotice(cli: Cli): void {

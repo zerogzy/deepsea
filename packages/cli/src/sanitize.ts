@@ -22,7 +22,7 @@ export function cleanLine(text: string): string {
   return text.replace(ALL_CONTROLS, '').replace(INVISIBLE, '');
 }
 
-/** 多行正文（回复文字、计划、参数）：去掉 `\n`、`\t` 以外的控制字符（含 `\r`、ESC）和双向控制字符。 */
+/** 多行正文（回复文字、计划）：去掉 `\n`、`\t` 以外的控制字符（含 `\r`、ESC）和双向控制字符。 */
 export function cleanText(text: string): string {
   return text.replace(CONTROLS_EXCEPT_NEWLINE_TAB, '').replace(BIDI, '');
 }
