@@ -127,6 +127,8 @@ export class SessionManager {
         permissionMode: 'bypassPermissions',
         allowDangerouslySkipPermissions: true,
         includePartialMessages: true,
+        // claude 不把对话写进 VM 的 ~/.claude/projects，免得 VM 再分配后留给下一个人（design.md 决策 8）
+        persistSession: false,
       },
     });
     const events = new SessionEvents(sid, this.opts.eventBufferSize, this.opts.sendEvent);

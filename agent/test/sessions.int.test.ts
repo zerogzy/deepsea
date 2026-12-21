@@ -148,3 +148,11 @@ test('已结束的会话最多保留 16 个，释放最早结束的；进行中�
   await subscribe(client, sids[1]!, 0);
   expect(agent.logs.some((l) => l.event === 'session_released' && l.fields?.['sid'] === sids[0])).toBe(true);
 });
+
+// design.md 决策 8：claude 不把对话写进 VM 的 ~/.claude/projects。
+test('启动 claude 时关闭会话记录（--no-session-persistence）', async () => {
+  const { agent, client } = await setup(cleanups, { claude: loadRecording('single') });
+  await openSession(client);
+  await waitUntil(() => agent.claudes.length === 1, 5000, 'claude spawned');
+  expect(agent.claudes[0]!.spawnOptions.args).toContain('--no-session-persistence');
+});
