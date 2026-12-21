@@ -15,6 +15,7 @@ import {
   isMoor,
   isResult,
   listSessions,
+  listed,
   ok,
   openSession,
   send,
@@ -68,7 +69,7 @@ describe('agent-session / 中断当前轮次 / 空闲时中断', () => {
 
     // 还没发过消息
     expect(await ok(client, 'session.interrupt', { sid })).toEqual({});
-    expect(await getSession(client, sid)).toEqual({ sid, state: 'idle', lastSeq: 0 });
+    expect(await getSession(client, sid)).toEqual(listed(sid, 'idle', 0));
 
     // 一轮结束之后
     await send(client, sid, 'ping');
@@ -106,7 +107,7 @@ describe('agent-session / 关闭会话 / 关闭后再发消息', () => {
     // 中断同样返回 SESSION_ENDED；再关一次回成功；列表里是已结束
     await fails(client, 'session.interrupt', { sid }, 'SESSION_ENDED');
     expect(await ok(client, 'session.close', { sid })).toEqual({});
-    expect(await getSession(client, sid)).toEqual({ sid, state: 'ended', lastSeq: lastBefore + 1 });
+    expect(await getSession(client, sid)).toEqual(listed(sid, 'ended', lastBefore + 1));
     expect(events(client, sid).filter(isMoor)).toHaveLength(1);
     expectNoReplayErrors(agent);
   });

@@ -20,12 +20,13 @@
 
 ## 3. 协议包（wire-protocol，新方法和类型）
 
-- [ ] 3.1 主代理写接口定义：在 `packages/protocol` 的 `METHODS`、`MethodSpec` 里加 design.md 决策 8 的新方法和 `session.open`、`session.list` 的新字段；`SessionState` 加 `dormant`；`SessionStateEvent` 加 `dormant` 和 reason；新增 `RequestSettledEvent`、`ControlRequestEvent`、权限模式和 effort 的取值常量、三个新错误码。新方法的参数和结果 schema 先写成拒绝一切的占位，不含实现；验证：`pnpm typecheck` 通过
-- [ ] 3.2 派子代理按 `specs/wire-protocol` 补充 `packages/protocol/test/scenarios/wire-protocol/` 的场景测试（「客户端认得新增的错误码」）；验证：测试能运行，并且因为还没有实现而失败
-- [ ] 3.3 实现新方法的参数和结果 schema（`session.answer` 的 `response` 按 design.md 决策 6 严格校验，`updatedPermissions` 用 `failFastArray`）、错误码，补单元测试；验证：
+- [x] 3.1 主代理写接口定义：在 `packages/protocol` 的 `METHODS`、`MethodSpec` 里加 design.md 决策 8 的新方法和 `session.open`、`session.list` 的新字段；`SessionState` 加 `dormant`；`SessionStateEvent` 加 `dormant` 和 reason；新增 `RequestSettledEvent`、`ControlRequestEvent`、权限模式和 effort 的取值常量、三个新错误码。新方法的参数和结果 schema 先写成拒绝一切的占位，不含实现；验证：`pnpm typecheck` 通过
+- [x] 3.2 派子代理按 `specs/wire-protocol` 补充 `packages/protocol/test/scenarios/wire-protocol/` 的场景测试（「客户端认得新增的错误码」）；验证：测试能运行，并且因为还没有实现而失败
+- [x] 3.3 实现新方法的参数和结果 schema（`session.answer` 的 `response` 按 design.md 决策 6 严格校验，`updatedPermissions` 用 `failFastArray`）、错误码，补单元测试；验证：
   - 单项测试（协议包相关的单元测试加 wire-protocol 场景测试）全部通过；
   - 单元测试覆盖每个新方法的合法参数，以及缺字段、取值不对、多余字段被去掉；
   - 用"帧上限内塞满非法元素的 `updatedPermissions`"测解码耗时，和 P0 的同类测试用一样的上限
+- [x] 3.4 （实施时补的：协议包改了 `session.open`、`session.list` 的结果形状和错误码列表以后，P0 场景测试里写死旧形状的断言都失败，要在本组一起改，本组的提交才能过单项测试）派子代理按 MODIFIED 的规格（wire-protocol「错误响应使用统一的错误码」、agent-session「开会话」「列出会话」）只改这些断言和公共辅助函数，不补新场景；主代理改自己写的单元测试和测试替身（`codec.test.ts`、`client.int.test.ts`、`packages/cli/test/fake-agent.ts`、`sanitize.int.test.ts`）里的旧形状；验证：协议包、agent、cli、client-core 的相关测试全部通过
 
 ## 4. 打开和接上会话（agent-session）
 

@@ -10,7 +10,7 @@ import type { WebSocket } from 'ws';
 import { generateCa, issueServerCert } from '../../../../manager/src/tls.ts';
 import { startTcpProxy, startTestGateway } from '../../../../packages/test-kit/src/index.ts';
 import { isResponse, isStatus, sendRpc, waitFrameAfter } from '../../../../manager/test/scenarios/helpers.ts';
-import { Cleanups, FakeSessions, LogCollector, startAgent, TIMING_SLACK_MS, waitUntil } from './helpers.ts';
+import { Cleanups, FakeSessions, fakeClaudeSessionId, LogCollector, startAgent, TIMING_SLACK_MS, waitUntil } from './helpers.ts';
 
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
@@ -133,7 +133,7 @@ describe('agent-connection / 用心跳发现失效的连接 / 网络中断但连
     expect(back).toEqual({ ch: 'ctl', type: 'agent_status', online: true });
     sendRpc(client, 'l1', 'session.list', {});
     const listed = await client.next(isResponse('l1'), 3000);
-    expect(listed.result).toEqual({ sessions: [{ sid: 'sess-hb', state: 'idle', lastSeq: 0 }] });
+    expect(listed.result).toEqual({ sessions: [{ sid: 'sess-hb', state: 'idle', lastSeq: 0, claudeSessionId: fakeClaudeSessionId('sess-hb'), pending: 0 }] });
   }, 15_000);
 });
 

@@ -42,6 +42,8 @@ export type EndReason = 'closed' | 'claude_exited';
 
 class Session {
   readonly sid: string;
+  /** Claude 自己的对话 ID。任务 4.3 之前只是生成出来报给使用端，还没有交给 claude。 */
+  readonly claudeSessionId = randomUUID();
   readonly events: SessionEvents;
   readonly queue: ClaudeUserMessageQueue;
   readonly q: Query;
@@ -155,7 +157,8 @@ export class SessionManager {
     );
     this.sessions.set(sid, session);
     log.info('session_opened', { sid });
-    return { sid };
+    // 占位：claudeSessionId 交给 claude、attached 在任务 4.3 实现
+    return { sid, claudeSessionId: session.claudeSessionId, attached: false };
   }
 
   private retireEnded(sid: string): void {
@@ -214,7 +217,14 @@ export class SessionManager {
 
   list(): ResultOf<'session.list'> {
     return {
-      sessions: [...this.sessions.values()].map((s) => ({ sid: s.sid, state: s.state, lastSeq: s.events.lastSeq })),
+      // 占位：pending 在任务 5.2 实现
+      sessions: [...this.sessions.values()].map((s) => ({
+        sid: s.sid,
+        state: s.state,
+        lastSeq: s.events.lastSeq,
+        claudeSessionId: s.claudeSessionId,
+        pending: 0,
+      })),
     };
   }
 

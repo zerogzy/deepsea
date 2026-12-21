@@ -16,6 +16,7 @@ import {
   expectConsecutive,
   expectNoReplayErrors,
   getSession,
+  listed,
   isDelta,
   isResult,
   CLIENT,
@@ -88,7 +89,7 @@ describe('agent-connection / 断线不影响会话运行 / 回复过程中断线
     expect(resumed.at(-1)!.msg.subtype).toBe('success');
     // 断线前后拼起来正好是这一轮 claude 的全部输出，不缺不重
     expect([...before, ...resumed].map((e) => e.msg)).toEqual(claudeMessages(proc));
-    expect(await getSession(client, sid)).toEqual({ sid, state: 'idle', lastSeq: resumed.at(-1)!.seq });
+    expect(await getSession(client, sid)).toEqual(listed(sid, 'idle', resumed.at(-1)!.seq));
     expect(agent.claudes).toHaveLength(1);
     expectNoReplayErrors(agent);
   }, 20_000);

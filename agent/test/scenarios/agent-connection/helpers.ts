@@ -77,6 +77,11 @@ export class LogCollector {
   }
 }
 
+/** P1a 起 session.open 和 session.list 的结果带 Claude 对话 ID；这里的假会话按 sid 编一个固定的。 */
+export function fakeClaudeSessionId(sid: string): string {
+  return `00000000-0000-4000-8000-${sid.replace(/\D/g, '').padStart(12, '0').slice(-12)}`;
+}
+
 /** 测试自己维护的会话表：session.open 往里加，session.list 列出。 */
 export class FakeSessions {
   readonly sessions = new Map<string, { state: SessionState; lastSeq: number }>();
@@ -87,10 +92,10 @@ export class FakeSessions {
       'session.open': () => {
         const sid = `sess-${++this.n}`;
         this.sessions.set(sid, { state: 'idle', lastSeq: 0 });
-        return { sid };
+        return { sid, claudeSessionId: fakeClaudeSessionId(sid), attached: false };
       },
       'session.list': () => ({
-        sessions: [...this.sessions].map(([sid, s]) => ({ sid, state: s.state, lastSeq: s.lastSeq })),
+        sessions: [...this.sessions].map(([sid, s]) => ({ sid, state: s.state, lastSeq: s.lastSeq, claudeSessionId: fakeClaudeSessionId(sid), pending: 0 })),
       }),
     };
   }

@@ -13,6 +13,7 @@ import {
   isMoor,
   isResult,
   listSessions,
+  listed,
   ok,
   openSession,
   send,
@@ -67,7 +68,7 @@ describe('agent-session / 已结束的会话最多保留 16 个 / 第 17 个会�
     const before = await listSessions(client);
     expect(before).toHaveLength(KEPT + 2);
     for (const sid of ended) {
-      expect(before.find((s) => s.sid === sid)).toEqual({ sid, state: 'ended', lastSeq: lastSeqOf.get(sid) });
+      expect(before.find((s) => s.sid === sid)).toEqual(listed(sid, 'ended', lastSeqOf.get(sid)!));
     }
     expect(before.find((s) => s.sid === idle)).toEqual(idleBefore);
     expect(before.find((s) => s.sid === last)).toEqual(lastTurn);
@@ -95,7 +96,7 @@ describe('agent-session / 已结束的会话最多保留 16 个 / 第 17 个会�
     const remaining = [...ended.slice(1), last];
     expect(remaining).toHaveLength(KEPT);
     for (const sid of remaining) {
-      expect(after.find((s) => s.sid === sid)).toEqual({ sid, state: 'ended', lastSeq: lastSeqOf.get(sid) });
+      expect(after.find((s) => s.sid === sid)).toEqual(listed(sid, 'ended', lastSeqOf.get(sid)!));
     }
     expect(after.filter((s) => s.state === 'ended')).toHaveLength(KEPT);
 

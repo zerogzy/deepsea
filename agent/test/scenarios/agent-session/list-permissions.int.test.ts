@@ -11,6 +11,7 @@ import {
   expectNoReplayErrors,
   isDelta,
   isResult,
+  listed,
   openSession,
   send,
   setup,
@@ -18,6 +19,7 @@ import {
   waitForEvent,
   waitForResults,
 } from '../session-helpers.ts';
+import type { ListedSession } from '../session-helpers.ts';
 
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
@@ -48,12 +50,12 @@ describe('agent-session / 列出会话 / 列出会话', () => {
           .filter((f) => f?.ch === 'session' && f.sid === sid)
           .map((f) => f.seq as number),
       );
-    const sessions = res.result.sessions as Array<{ sid: string; state: string; lastSeq: number }>;
+    const sessions = res.result.sessions as ListedSession[];
     expect(sessions).toHaveLength(2);
     expect(sessions).toEqual(
       expect.arrayContaining([
-        { sid: idle, state: 'idle', lastSeq: seen(idle) },
-        { sid: running, state: 'running', lastSeq: seen(running) },
+        listed(idle, 'idle', seen(idle)),
+        listed(running, 'running', seen(running)),
       ]),
     );
     expect(seen(idle)).toBeGreaterThan(0);

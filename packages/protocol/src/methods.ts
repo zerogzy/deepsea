@@ -1,4 +1,4 @@
-// P0 的 RPC 方法：参数和结果的类型。
+// RPC 方法：参数和结果的类型。P0 的方法见 p0-relay-poc，P1a 增加的见 p1a-session-interaction design.md 决策 8。
 
 /** 单帧大小上限（字节，按 UTF-8 计），默认 16 MiB。管理端接收用它；中转端和使用端接收转发帧用 FORWARDED_FRAME_MAX_BYTES。传输层（ws 的 maxPayload）必须和本端解码用的上限相同，否则超大消息在解码前已整条缓存进内存。 */
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -37,6 +37,12 @@ export const METHODS = [
   'session.list',
   'session.subscribe',
   'exec',
+  // P1a
+  'session.answer',
+  'session.setModel',
+  'session.setEffort',
+  'session.setPermissionMode',
+  'session.stopTask',
 ] as const;
 
 export type Method = (typeof METHODS)[number];
@@ -60,7 +66,45 @@ export interface UserMessage {
   [key: string]: unknown;
 }
 
-export type SessionState = 'idle' | 'running' | 'ended';
+/** 会话状态。dormant：claude 进程已被空闲回收，下一条消息时以 resume 接上（规格 session-idle-reclaim）。 */
+export type SessionState = 'idle' | 'running' | 'dormant' | 'ended';
+
+/** 权限模式的取值（规格 agent-session「按会话选择权限模式」）。session.open 不带时中转端显式用 'auto'。 */
+export const PERMISSION_MODES = ['default', 'acceptEdits', 'bypassPermissions', 'plan', 'dontAsk', 'auto'] as const;
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+export const DEFAULT_PERMISSION_MODE: PermissionMode = 'auto';
+
+/** effort 的取值（规格 session-control「切换 effort」）。 */
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type EffortLevel = (typeof EFFORT_LEVELS)[number];
+
+/** session.stopTask 的 taskId 最长多少个字符。 */
+export const MAX_TASK_ID_LENGTH = 256;
+
+/**
+ * 审批和提问的回答（规格 session-approval「回答请求」），格式和 claude stream-json 线上的审批回答相同。
+ * - allow：updatedInput 是对象，不给时中转端按原来的工具参数交给 claude；updatedPermissions 每项是带字符串 type 的对象，原样交给 claude；
+ * - deny：message 必填，interrupt 可选。
+ * 多余的字段在校验时去掉（updatedInput 和 updatedPermissions 每项内部的字段原样保留）。
+ */
+export type PermissionAnswer =
+  | {
+      behavior: 'allow';
+      updatedInput?: Record<string, unknown>;
+      updatedPermissions?: Array<{ type: string; [key: string]: unknown }>;
+    }
+  | { behavior: 'deny'; message: string; interrupt?: boolean };
+
+/** session.list 的一项。 */
+export interface SessionInfo {
+  sid: string;
+  state: SessionState;
+  lastSeq: number;
+  /** Claude 自己的对话 ID（UUID）。 */
+  claudeSessionId: string;
+  /** 待回答的审批和提问请求数。 */
+  pending: number;
+}
 
 export interface ExecResult {
   /** 被信号结束时为 null。 */
@@ -79,23 +123,35 @@ export interface ExecResult {
  * - afterSeq 是不小于 0 的整数；lastSeq 是不小于 0 的整数（会话还没有事件时为 0）；
  * - exec 的 command、cwd 和 session.open 的 cwd、model 是非空字符串，且不含 NUL 字符（stdin 不限）；
  * - timeoutMs 是 1 到 EXEC_MAX_TIMEOUT_MS 的整数；
- * - session.open 和 session.list 的 params 可以省略，省略等同于 {}。
+ * - session.open 和 session.list 的 params 可以省略，省略等同于 {}；
+ * - session.open 的 resume 是 UUID，permissionMode 取 PERMISSION_MODES，effort 取 EFFORT_LEVELS；
+ * - requestId 和 sid 一样是 ID（MAX_ID_LENGTH、ID_PATTERN）；setModel 的 model 和 open 的一样，不带表示恢复默认；
+ *   setEffort 的 effort 取 EFFORT_LEVELS 或 null（恢复默认）；taskId 是非空、不含 NUL、最长 MAX_TASK_ID_LENGTH 的字符串。
  * 参数对象里多余的字段在校验时被去掉（UserMessage 内部的字段除外，原样保留）。
  */
 export interface MethodSpec {
-  'session.open': { params: { cwd?: string; model?: string }; result: { sid: string } };
+  'session.open': {
+    params: { cwd?: string; model?: string; permissionMode?: PermissionMode; effort?: EffortLevel; resume?: string };
+    /** attached：resume 的对话已经有一个未结束的会话，返回的是那个会话（规格 agent-session「同一个对话同时只有一个会话」）。 */
+    result: { sid: string; claudeSessionId: string; attached: boolean };
+  };
   'session.send': { params: { sid: string; message: UserMessage }; result: Record<string, never> };
   'session.interrupt': { params: { sid: string }; result: Record<string, never> };
   'session.close': { params: { sid: string }; result: Record<string, never> };
   'session.list': {
     params: Record<string, never>;
-    result: { sessions: Array<{ sid: string; state: SessionState; lastSeq: number }> };
+    result: { sessions: SessionInfo[] };
   };
   'session.subscribe': { params: { sid: string; afterSeq: number }; result: Record<string, never> };
   exec: {
     params: { command: string; stdin?: string; cwd?: string; timeoutMs?: number };
     result: ExecResult;
   };
+  'session.answer': { params: { sid: string; requestId: string; response: PermissionAnswer }; result: Record<string, never> };
+  'session.setModel': { params: { sid: string; model?: string }; result: Record<string, never> };
+  'session.setEffort': { params: { sid: string; effort: EffortLevel | null }; result: Record<string, never> };
+  'session.setPermissionMode': { params: { sid: string; mode: PermissionMode }; result: Record<string, never> };
+  'session.stopTask': { params: { sid: string; taskId: string }; result: Record<string, never> };
 }
 
 export type ParamsOf<M extends Method> = MethodSpec[M]['params'];
@@ -120,9 +176,41 @@ export type EventOmittedEvent =
       reason: 'too_deep';
     };
 
-/** 中转端追加的会话状态事件（放在会话事件的 msg 里）。中转端自己的事件 type 都以 moor_ 开头。 */
-export interface SessionStateEvent {
-  type: 'moor_session_state';
-  state: 'ended';
-  reason: string;
+/** CONTROL_FAILED 错误的 data（规格 session-control）。 */
+export interface ControlFailedData {
+  /** timeout：claude 在期限内没有回应；rejected：claude 拒绝；no_process：会话已休眠，没有 claude 进程（stopTask）。 */
+  reason: 'timeout' | 'rejected' | 'no_process';
+}
+
+/**
+ * 中转端追加的会话状态事件（放在会话事件的 msg 里）。中转端自己的事件 type 都以 moor_ 开头
+ * （例外是按线上格式合成的 control_request）。
+ */
+export type SessionStateEvent =
+  | { type: 'moor_session_state'; state: 'ended'; reason: 'closed' | 'claude_exited' }
+  | { type: 'moor_session_state'; state: 'dormant'; reason: 'idle' | 'unattended' };
+
+/**
+ * 中转端按 claude stream-json 线上格式合成的审批请求事件（规格 session-approval）。
+ * request_id 由中转端生成（UUID，满足 ID_PATTERN）；permission_suggestions、decision_reason、blocked_path 只在 claude 给出时带。
+ */
+export interface ControlRequestEvent {
+  type: 'control_request';
+  request_id: string;
+  request: {
+    subtype: 'can_use_tool';
+    tool_name: string;
+    input: Record<string, unknown>;
+    tool_use_id: string;
+    permission_suggestions?: unknown[];
+    decision_reason?: string;
+    blocked_path?: string;
+  };
+}
+
+/** 审批请求被回答或作废时追加的事件，每个请求恰好一条。 */
+export interface RequestSettledEvent {
+  type: 'moor_request_settled';
+  request_id: string;
+  outcome: 'answered' | 'cancelled';
 }

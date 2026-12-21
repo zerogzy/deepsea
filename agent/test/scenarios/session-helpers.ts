@@ -4,7 +4,7 @@
 // + gw.connectClient 开的使用端连接。使用端发的 RPC 和收到的事件都经过网关转发。
 import { expect } from 'vitest';
 import { ID_PATTERN, MAX_ID_LENGTH } from '@moor/protocol';
-import type { Method } from '@moor/protocol';
+import type { Method, SessionInfo } from '@moor/protocol';
 import { startTestAgent, startTestGateway } from '../../../packages/test-kit/src/index.ts';
 import type {
   ReceivedFrame,
@@ -68,14 +68,40 @@ export function userMessage(text: string): Record<string, unknown> {
   return { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null };
 }
 
-/** 开一个会话，断言 sid 是合法的 ID，返回 sid。 */
-export async function openSession(client: TestConnection, params?: Record<string, unknown>): Promise<string> {
-  const result = await ok(client, 'session.open', params);
-  expect(result).toEqual({ sid: expect.any(String) });
-  const sid = result.sid as string;
+/** UUID 的格式（规格 agent-session「开会话」：claudeSessionId 是 UUID）。 */
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** openSession 开出的会话各自的 claudeSessionId，供之后和 session.list 的结果比对。 */
+const claudeSessionIds = new Map<string, string>();
+
+/**
+ * 断言 session.open 的结果是新会话的形状：sid 是合法的 ID，claudeSessionId 是 UUID，attached 为 false
+ * （规格 agent-session「开会话 / 开一个新会话」）。记下 claudeSessionId，返回 sid。
+ */
+export function expectNewSessionResult(result: unknown): string {
+  expect(result).toEqual({ sid: expect.any(String), claudeSessionId: expect.stringMatching(UUID_PATTERN), attached: false });
+  const { sid, claudeSessionId } = result as { sid: string; claudeSessionId: string };
   expect(sid).toMatch(ID_PATTERN);
   expect(sid.length).toBeLessThanOrEqual(MAX_ID_LENGTH);
+  claudeSessionIds.set(sid, claudeSessionId);
   return sid;
+}
+
+/** 开一个新会话，断言结果形状（见 expectNewSessionResult），返回 sid。 */
+export async function openSession(client: TestConnection, params?: Record<string, unknown>): Promise<string> {
+  return expectNewSessionResult(await ok(client, 'session.open', params));
+}
+
+/** 经 openSession 或 expectNewSessionResult 开出的会话的 claudeSessionId。 */
+export function claudeSessionIdOf(sid: string): string {
+  const id = claudeSessionIds.get(sid);
+  if (id === undefined) throw new Error(`session ${sid} was not opened through openSession`);
+  return id;
+}
+
+/** session.list 里这个会话应有的一项：claudeSessionId 取开会话时返回的，pending 默认 0。 */
+export function listed(sid: string, state: SessionInfo['state'], lastSeq: number, pending = 0): SessionInfo {
+  return { sid, state, lastSeq, claudeSessionId: claudeSessionIdOf(sid), pending };
 }
 
 export async function subscribe(client: TestConnection, sid: string, afterSeq: number): Promise<void> {
@@ -86,11 +112,7 @@ export async function send(client: TestConnection, sid: string, text = 'hello'):
   expect(await ok(client, 'session.send', { sid, message: userMessage(text) })).toEqual({});
 }
 
-export interface ListedSession {
-  sid: string;
-  state: 'idle' | 'running' | 'ended';
-  lastSeq: number;
-}
+export type ListedSession = SessionInfo;
 
 export async function listSessions(client: TestConnection): Promise<ListedSession[]> {
   const result = await ok(client, 'session.list', {});

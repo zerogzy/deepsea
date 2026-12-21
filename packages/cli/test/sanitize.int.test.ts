@@ -55,7 +55,7 @@ test('chat：回复文字只保留换行和制表符，结束原因过滤后写�
   const { agent, args, env: e } = await env();
   const cli = runCli(['chat', ...args], e, cleanups);
   const open = await request(agent, 'session.open');
-  agent.send({ ch: 'rpc', id: open.id, result: { sid: 's1' } });
+  agent.send({ ch: 'rpc', id: open.id, result: { sid: 's1', claudeSessionId: '00000000-0000-4000-8000-000000000001', attached: false } });
   const sub = await request(agent, 'session.subscribe');
   const cid = sub.cid;
   agent.send({ ch: 'rpc', id: sub.id, result: {} });

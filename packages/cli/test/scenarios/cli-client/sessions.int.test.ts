@@ -55,7 +55,9 @@ describe('cli-client / 列出会话 / 列出会话', () => {
     await ok(client, 'session.send', { sid: b, message: userMessage('b') });
     await waitUntil(() => events(client, b).some((e) => isTextDelta(e.msg)), 5000, 'B is replying');
 
-    const c = (await ok(client, 'session.open', {})).sid as string;
+    const cOpened = await ok(client, 'session.open', {});
+    const c = cOpened.sid as string;
+    expect(cOpened.claudeSessionId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
     const d = (await ok(client, 'session.open', {})).sid as string;
     await ok(client, 'session.close', { sid: d });
 
@@ -64,7 +66,7 @@ describe('cli-client / 列出会话 / 列出会话', () => {
     expect(state.get(a)?.state).toBe('idle');
     expect(state.get(a)?.lastSeq).toBe(events(client, a).at(-1)!.seq);
     expect(state.get(b)?.state).toBe('running');
-    expect(state.get(c)).toEqual({ sid: c, state: 'idle', lastSeq: 0 });
+    expect(state.get(c)).toEqual({ sid: c, state: 'idle', lastSeq: 0, claudeSessionId: cOpened.claudeSessionId, pending: 0 });
     expect(state.get(d)?.state).toBe('ended');
     expect(listed).toHaveLength(4);
 

@@ -10,6 +10,7 @@ import {
   claudeMessages,
   events,
   expectConsecutive,
+  expectNewSessionResult,
   expectNoReplayErrors,
   fails,
   getSession,
@@ -29,14 +30,13 @@ const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
 describe('agent-session / 开会话 / 开一个新会话', () => {
-  test('不带参数调用 session.open：返回 {sid}，会话为空闲，可以接收消息', async () => {
+  test('不带参数调用 session.open：返回 {sid, claudeSessionId, attached}，claudeSessionId 是 UUID，attached 为 false，会话为空闲，可以接收消息', async () => {
     const { agent, client } = await setup(cleanups, { claude: loadRecording('single') });
 
     // 不带 params 字段
     const res = await call(client, 'session.open');
     expect(res.error).toBeUndefined();
-    expect(res.result).toEqual({ sid: expect.any(String) });
-    const sid = res.result.sid as string;
+    const sid = expectNewSessionResult(res.result);
 
     const s = await getSession(client, sid);
     expect(s.state).toBe('idle');
