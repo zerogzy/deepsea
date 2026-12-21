@@ -2,6 +2,9 @@
 // 完整的 assistant 消息到来时，只显示它的文字里还没显示过的部分：增量没显示过（补发从消息中间开始、
 // 拿不到开头）就显示整段；缺口丢了后半段增量，就从已显示的地方接着补上。
 // 这样历史回放、断线补发和缺口都不会重复或缺字。
+// 写出之前去掉 \n、\t 以外的控制字符（design.md 决策 14「终端输出的过滤」）；去重按原文比较。
+
+import { cleanText } from './sanitize.ts';
 
 type Msg = Record<string, any>;
 
@@ -22,7 +25,8 @@ export class ReplyRenderer {
     this.write = write;
   }
 
-  private out(text: string): void {
+  private out(raw: string): void {
+    const text = cleanText(raw);
     if (text.length === 0) return;
     this.write(text);
     this.atLineStart = text.endsWith('\n');

@@ -36,6 +36,9 @@
 // - 断线、STREAM_GAP、中转端离线和恢复按上面的提示输出，订阅由 client-core 自动接续，显示不重复、不缺失
 //   （STREAM_GAP 丢失的部分除外）。
 //
+// 终端输出的过滤（design.md 决策 14，sanitize.ts）：服务端给的字符串（错误信息、结束原因、信号名）写进 `moor:`
+//   提示行之前去掉所有控制字符（含换行）；回复文字去掉 \n、\t 以外的控制字符；exec 的远端输出原样输出。
+//
 // exec：把 -- 之后的参数用空格连接成一条命令，调 exec RPC。远端标准输出原样写到本地标准输出，
 //   远端标准错误原样写到本地标准错误；输出被截短时标准错误多一行 "moor: output truncated"。
 //
@@ -48,6 +51,7 @@ import type { MoorClient } from '@moor/client-core';
 import { USAGE, UsageError, parseCliArgs, resolveConnection } from './args.ts';
 import type { Command, Connection } from './args.ts';
 import { ReplyRenderer } from './render.ts';
+import { cleanLine } from './sanitize.ts';
 
 const CONNECT_TIMEOUT_MS = 30_000;
 
@@ -57,7 +61,7 @@ function say(text: string): void {
 
 /** 失败的说明：只用错误码和固定文字，不带 token。 */
 function describe(err: unknown): string {
-  if (err instanceof RpcCallError) return `${err.code}: ${err.message}`;
+  if (err instanceof RpcCallError) return `${err.code}: ${cleanLine(err.message)}`;
   if (err instanceof ClientError) {
     return err.kind === 'auth_failed' ? 'authentication failed' : err.kind === 'timeout' ? 'request timed out' : err.kind;
   }
@@ -108,7 +112,7 @@ async function runExec(client: MoorClient, command: string): Promise<number> {
     return 1;
   }
   if (r.exitCode === null) {
-    say(`command terminated by ${r.signal ?? 'signal'}`);
+    say(`command terminated by ${r.signal === null ? 'signal' : cleanLine(r.signal)}`);
     return 1;
   }
   return r.exitCode;
@@ -180,7 +184,7 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
           if (msg['type'] === 'moor_session_state' && msg['state'] === 'ended') {
             ended = true;
             pendingTurns = 0;
-            say(`session ended (${typeof msg['reason'] === 'string' ? msg['reason'] : 'unknown'})`);
+            say(`session ended (${typeof msg['reason'] === 'string' ? cleanLine(msg['reason']) : 'unknown'})`);
             pump();
             return;
           }

@@ -89,3 +89,19 @@ describe('ReplyRenderer', () => {
     ).not.toThrow();
   });
 });
+
+describe('ReplyRenderer 终端输出的过滤（design.md 决策 14；统一审查第 1 轮安全-1，客户端）', () => {
+  const ESC_TEXT = 'a\u001b]52;c;cHdu\u0007b\r\n\tc\u009b2J';
+  test('增量和完整消息都去掉 \\n、\\t 以外的控制字符', () => {
+    expect(render([start('m1'), delta(ESC_TEXT), assistant('m1', ESC_TEXT), stop(), result()])).toBe('a]52;c;cHdub\n\tc2J\n[end]\n');
+    expect(render([assistant('m1', ESC_TEXT), result()])).toBe('a]52;c;cHdub\n\tc2J\n[end]\n');
+  });
+
+  test('去重按原文比较：增量里有控制字符时，完整消息也不重复显示', () => {
+    expect(render([start('m1'), delta('x\u001b['), delta('1m'), assistant('m1', 'x\u001b[1my'), stop(), result()])).toBe('x[1my\n[end]\n');
+  });
+
+  test('一段增量只有控制字符时不输出，也不影响结束标记前的换行判断', () => {
+    expect(render([start('m1'), delta('hi'), delta('\u001b'), assistant('m1', 'hi\u001b'), stop(), result()])).toBe('hi\n[end]\n');
+  });
+});
