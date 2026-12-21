@@ -9,7 +9,10 @@
 // - 启动 node agent/src/main.ts --config <配置>，中转端的日志（stderr）原样转发到本脚本的 stderr。
 //   启动后在标准输出写一行 {"event":"started","pid":<中转端 PID>}，中转端退出时写 {"event":"exited","code":...,"signal":...}。
 // - 标准输入结束（宿主机结束测试、或 ssh 断开）或收到 SIGTERM、SIGHUP 时，向中转端发 SIGTERM（它会关闭会话、
-//   结束 claude），5 秒后还在就 SIGKILL，然后删掉临时目录、退出。只结束自己启动的那个进程。
+//   结束 claude），5 秒后还在就向它的进程组发 SIGKILL（中转端以 detached 启动、自成一组，组里只有它和它启动的
+//   claude、exec 的 bash，不会留下孤儿），然后删掉临时目录、退出。只结束自己启动的那组进程。
+// - 宿主机的 ssh 被强杀后标准输出成了断开的管道，写入出错（EPIPE）时忽略，照常走上面的收尾。
+// - MOOR_E2E_VM_AGENT_MAIN 只供本脚本自己的测试换掉中转端入口。
 //   写文件或启动中转端失败时同样删掉临时目录再退出；本脚本被 SIGKILL 时留下的目录由下一次启动时清理。
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -30,6 +33,8 @@ function out(obj: Record<string, unknown>): void {
 
 function main(): void {
   process.exitCode = 1;
+  process.stdout.on('error', () => {});
+  process.stderr.on('error', () => {});
   const rl = createInterface({ input: process.stdin });
   let agent: ChildProcess | undefined;
   let dir: string | undefined;
@@ -48,7 +53,15 @@ function main(): void {
       return;
     }
     agent.kill('SIGTERM');
-    const timer = setTimeout(() => agent?.kill('SIGKILL'), 5000);
+    const pid = agent.pid;
+    const timer = setTimeout(() => {
+      // 中转端还没退出（exit 时会清掉这个定时器），它的进程组一定还在，按组强杀
+      try {
+        if (pid !== undefined) process.kill(-pid, 'SIGKILL');
+      } catch {
+        agent?.kill('SIGKILL');
+      }
+    }, 5000);
     agent.once('exit', () => clearTimeout(timer));
   };
   process.on('SIGTERM', stop);
@@ -95,8 +108,10 @@ function main(): void {
         }),
         { mode: 0o600 },
       );
-      agent = spawn(process.execPath, [path.join(REPO_ROOT, 'agent', 'src', 'main.ts'), '--config', configFile], {
+      const agentMain = process.env.MOOR_E2E_VM_AGENT_MAIN ?? path.join(REPO_ROOT, 'agent', 'src', 'main.ts');
+      agent = spawn(process.execPath, [agentMain, '--config', configFile], {
         cwd: os.homedir(),
+        detached: true,
         stdio: ['ignore', 'ignore', 'inherit'],
       });
     } catch (err) {
