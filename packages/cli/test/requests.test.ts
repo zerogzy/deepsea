@@ -81,3 +81,20 @@ describe('RequestQueue', () => {
     expect(q.size).toBe(1);
   });
 });
+
+describe('审批参数的 JSON（统一审查第 2 轮安全2-2）', () => {
+  const body = (input: Record<string, unknown>): string => {
+    const q = new RequestQueue();
+    q.add(req('r1', 'Bash', input));
+    return q.prompt().slice(1).map((l) => l.slice(2)).join('\n');
+  };
+
+  test('不可见的字符按类别写成转义：格式字符、默认可忽略的字符、韩文填充符、补充平面的标签字符', () => {
+    const chars = ['\u2060', '\u2064', '\u00ad', '\u180e', '\u034f', '\ufe00', '\ufe0f', '\u115f', '\u1160', '\u3164', '\uffa0', '\u{e0041}', '\u206a', '\u2065'];
+    const input = { s: chars.join('|') };
+    const json = body(input);
+    expect(JSON.parse(json)).toEqual(input);
+    expect(json).not.toMatch(/[\p{Cf}\p{Default_Ignorable_Code_Point}\u115f\u1160\u3164\uffa0]/u);
+    expect(json).toContain('\\udb40\\udc41');
+  });
+});

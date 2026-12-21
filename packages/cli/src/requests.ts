@@ -9,17 +9,27 @@
 //
 // 显示的内容都来自 claude，可能被提示注入：写进 `moor:` 行的按 cleanLine 过滤；计划正文和参数 JSON 是多行的，
 // 每行缩进两格，免得某一行伪造成 `moor:` 提示。参数完整显示、不截短（用户要看全才能决定）；JSON 里 JSON.stringify
-// 不转义的 DEL、C1、双向控制、零宽和分隔符字符写成 \uXXXX（p1a design.md 决策 10「显示内容的过滤」）。
+// 不转义的 DEL、C1 和不可见的字符（sanitize.ts 的 INVISIBLE）写成 \uXXXX（p1a design.md 决策 10「显示内容的过滤」）。
 import type { PermissionAnswer } from '@moor/protocol';
-import { cleanLine, cleanText } from './sanitize.ts';
+import { INVISIBLE, cleanLine, cleanText } from './sanitize.ts';
 
-/** JSON.stringify 不转义、但不能原样写到终端的字符。 */
-const UNSAFE_IN_JSON = /[\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g;
+/** JSON.stringify 不转义的 DEL 和 C1 控制字符。 */
+// eslint-disable-next-line no-control-regex
+const DEL_C1 = /[\u007f-\u009f]/g;
 
-/** 参数的 JSON：缩进格式，不可见字符写成转义。 */
+/** 写成 \uXXXX（补充平面的字符写成两个代理项）。 */
+function escape(text: string): string {
+  let out = '';
+  for (let i = 0; i < text.length; i++) out += `\\u${text.charCodeAt(i).toString(16).padStart(4, '0')}`;
+  return out;
+}
+
+/** 参数的 JSON：缩进格式，不可见字符写成转义，结果仍能按 JSON 解析回原值。 */
 function inputJson(input: Record<string, unknown>): string {
   const json = JSON.stringify(input, null, 2) ?? '{}';
-  return json.replace(UNSAFE_IN_JSON, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+  return json
+    .replace(DEL_C1, escape)
+    .replace(INVISIBLE, escape);
 }
 
 interface Question {

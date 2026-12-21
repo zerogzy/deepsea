@@ -16,11 +16,19 @@ describe('cleanLine', () => {
     for (const c of removed) expect(cleanLine(`a${String.fromCharCode(c)}b`)).toBe('ab');
     // 把参数倒过来显示的攻击
     expect(cleanLine('rm -rf /tmp/x \u202e/ fr- mr\u202c')).toBe('rm -rf /tmp/x / fr- mr');
-    // 范围边界外的字符保留
-    for (const c of [0x061b, 0x061d, 0x200a, 0x2010, 0x2027, 0x202f, 0x2065, 0x206a, 0xfefe]) {
+    // 范围边界外的字符保留（U+2065、U+206A 是默认可忽略的字符、格式字符，第 2 轮起也去掉，见下一条）
+    for (const c of [0x061b, 0x061d, 0x200a, 0x2010, 0x2027, 0x202f, 0xfefe]) {
       const s = `a${String.fromCharCode(c)}b`;
       expect(cleanLine(s)).toBe(s);
     }
+  });
+
+  test('按类别去掉其他不可见的字符：格式字符、默认可忽略的字符、韩文填充符、标签字符（统一审查第 2 轮安全2-2）', () => {
+    for (const c of ['\u2060', '\u2064', '\u00ad', '\u180e', '\u034f', '\ufe00', '\ufe0f', '\u115f', '\u1160', '\u3164', '\uffa0', '\u{e0041}', '\u{e007f}', '\u206a', '\u2065']) {
+      expect(cleanLine(`a${c}b`)).toBe('ab');
+    }
+    // 可见的韩文、全角空格保留
+    for (const s of ['a한b', 'a\u3000b', 'a\u1100b']) expect(cleanLine(s)).toBe(s);
   });
 
   test('普通文字、中文、emoji 和 U+00A0 之后的字符原样保留', () => {
