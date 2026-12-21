@@ -39,7 +39,8 @@ test('session.open 还没有响应时 Ctrl+C：以 0 退出，不是被信号结
 test('订阅还没就绪时 Ctrl+C：以 0 退出，不是被信号结束', async () => {
   const { agent, args, env } = await fakeAgentEnv(cleanups);
   const cli = runCli(['chat', ...args], env, cleanups);
-  reply(agent, await request(agent, 'session.open'), { sid: 's1' });
+  // P1a 起 session.open 的结果带 claudeSessionId 和 attached（p1a design.md 决策 8）
+  reply(agent, await request(agent, 'session.open'), { sid: 's1', claudeSessionId: '00000000-0000-4000-8000-000000000001', attached: false });
   await request(agent, 'session.subscribe');
   cli.child.kill('SIGINT');
   expect(await cli.waitExit(5000)).toEqual({ code: 0, signal: null });
