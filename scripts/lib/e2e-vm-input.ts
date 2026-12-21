@@ -9,7 +9,6 @@ export interface E2eVmInput {
   token: string;
 }
 
-
 export function parseE2eVmInput(line: string): E2eVmInput {
   let parsed: unknown;
   try {

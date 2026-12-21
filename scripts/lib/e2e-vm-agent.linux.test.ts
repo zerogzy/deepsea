@@ -81,7 +81,10 @@ test('临时目录建不起来时报错退出，不启动中转端，错误信�
  * 写一个假中转端：记下自己的 PID，按 childArgs 启动一个 sleep（detached 时另开会话，模拟 claude 的工具留下的后台进程），
  * 记下它的 PID，然后一直运行。ignoreTerm 时不响应 SIGTERM。
  */
-function fakeAgent(dir: string, opts: { ignoreTerm: boolean; detachedChild: boolean }): { main: string; pids: () => number[] } {
+function fakeAgent(
+  dir: string,
+  opts: { ignoreTerm: boolean; detachedChild: boolean; child?: [string, string[]] },
+): { main: string; pids: () => number[] } {
   const pidFile = path.join(dir, 'fake.pids');
   const main = path.join(dir, 'fake-agent.mjs');
   writeFileSync(
@@ -90,7 +93,8 @@ function fakeAgent(dir: string, opts: { ignoreTerm: boolean; detachedChild: bool
       "import { spawn } from 'node:child_process';",
       "import { writeFileSync } from 'node:fs';",
       opts.ignoreTerm ? "process.on('SIGTERM', () => {});" : '',
-      `const c = spawn('sleep', ['300'], { stdio: 'ignore', detached: ${opts.detachedChild} });`,
+      `const [cmd, args] = ${JSON.stringify(opts.child ?? ['sleep', ['300']])};`,
+      `const c = spawn(cmd, args, { stdio: 'ignore', detached: ${opts.detachedChild} });`,
       `writeFileSync(${JSON.stringify(pidFile)}, process.pid + ' ' + c.pid);`,
       'setInterval(() => {}, 1000);',
     ].join('\n'),
@@ -113,7 +117,7 @@ function killLeftovers(pids: number[]): void {
   }
 }
 
-// 10.4 第 1 轮功能审查 F4：中转端不响应 SIGTERM 时，强杀要连同它启动的子进程（claude、exec 的 bash）一起结束
+// 10.4 第 1 轮功能审查 F4：中转端不响应 SIGTERM 时，强杀要连同它进程组里的子进程（claude 等）一起结束
 test('中转端 5 秒内不退出时，按进程组强杀，它的子进程也不留下', async () => {
   const root = makeTempDir('e2evmgrp');
   const fake = fakeAgent(root, { ignoreTerm: true, detachedChild: false });
@@ -148,7 +152,28 @@ test('中转端响应 SIGTERM 退出、留下子进程时，子进程也被结�
   }
 }, 30_000);
 
-// 10.4 第 2 轮安全审查 S1：锁只由 flock 进程持有，中转端另开会话留下的后台进程不占着锁
+// 10.4 第 3 轮安全审查 S2：清组时先给 SIGTERM，让 claude 有机会把登录状态写完
+test('中转端退出后清组时，留下的子进程先收到 SIGTERM', async () => {
+  const root = makeTempDir('e2evmterm');
+  const marker = path.join(root, 'got-term');
+  const script = `trap 'echo term > "${marker}"; exit 0' TERM; while :; do sleep 0.1; done`;
+  const fake = fakeAgent(root, { ignoreTerm: false, detachedChild: false, child: ['bash', ['-c', script]] });
+  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main });
+  try {
+    await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
+    const [, child] = fake.pids();
+    r.child.stdin!.end();
+    await r.exited;
+    await expect.poll(() => isProcessAlive(child!), { timeout: 2000 }).toBe(false);
+    expect(existsSync(marker)).toBe(true);
+  } finally {
+    killLeftovers(fake.pids());
+  }
+}, 30_000);
+
+// 10.4 第 2 轮安全审查 S1：锁只由 flock 进程持有，中转端另开会话留下的后台进程不占着锁。
+// 注意：这条测试守的是"运行期间持有、结束后释放"，不守 flock 的 -o：Node 的 spawn 本来就不把额外的 fd 传给子进程，
+// 去掉 -o 这条仍会通过，-o 只是多一层保险。
 test('startVmAgent 的远程命令：运行期间持有共享锁；结束后留下的后台进程不占着锁', async () => {
   const root = makeTempDir('e2evmlock');
   const lock = path.join(root, 'lock');

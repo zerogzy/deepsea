@@ -40,7 +40,7 @@ const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 export const E2E_VM_WORK = '$HOME/moor-e2e/work';
 
 /**
- * 同步（test-vm-remote.sh）对这个文件拿排他锁；VM 里的中转端运行期间（连同它启动的进程）持有共享锁。
+ * 同步（test-vm-remote.sh）对这个文件拿排他锁；VM 里的辅助脚本运行期间由 flock 进程持有共享锁（见 vmAgentCommand）。
  * 这样另一次运行的 syncToVm 不会改写正在用的代码和依赖，而是以 75 失败。
  */
 const E2E_VM_LOCK = '$HOME/moor-e2e/lock';

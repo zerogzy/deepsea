@@ -9,9 +9,11 @@
 // - 启动 node agent/src/main.ts --config <配置>，中转端的日志（stderr）原样转发到本脚本的 stderr。
 //   启动后在标准输出写一行 {"event":"started","pid":<中转端 PID>}，中转端退出时写 {"event":"exited","code":...,"signal":...}。
 // - 标准输入结束（宿主机结束测试、或 ssh 断开）或收到 SIGTERM、SIGHUP 时，向中转端发 SIGTERM（它会关闭会话、
-//   结束 claude），5 秒后还在就向它的进程组发 SIGKILL（中转端以 detached 启动、自成一组，组里只有它和它启动的
-//   claude、exec 的 bash），然后删掉临时目录、退出。中转端无论因为什么退出，都再向这个组发一次 SIGKILL，
-//   清掉它没结束的子进程。只结束自己启动的那组进程；自己另开进程组或会话（setsid）的后代管不到。
+//   结束 claude），5 秒后还在就向它的进程组发 SIGKILL（中转端以 detached 启动、自成一组，组里是它和它启动的
+//   claude 等），然后删掉临时目录、退出。中转端无论因为什么退出，都再清一次这个组：先 SIGTERM，2 秒后还有进程
+//   再 SIGKILL（不直接 SIGKILL，免得 claude 写 VM 里的登录状态写到一半）。只结束自己启动的那组进程。
+//   管不到的：另开进程组或会话的后代，包括中转端 exec 起的 shell（Linux 上 exec 的命令自成进程组）；中转端退出时
+//   还没跑完的 exec 命令会留到它自己结束。
 // - 宿主机的 ssh 被强杀后标准输出成了断开的管道，写入出错（EPIPE）时忽略，照常走上面的收尾。
 // - MOOR_E2E_VM_AGENT_MAIN 只供本脚本自己的测试换掉中转端入口。
 //   写文件或启动中转端失败时同样删掉临时目录再退出；本脚本被 SIGKILL 时留下的目录由下一次启动时清理。
@@ -126,17 +128,31 @@ function main(): void {
     });
     child.once('spawn', () => out({ event: 'started', pid: child.pid }));
     child.once('exit', (code, signal) => {
+      const finish = (): void => {
+        out({ event: 'exited', code, signal });
+        cleanup();
+        process.exitCode = stopping ? 0 : 1;
+        rl.close();
+        process.stdin.destroy();
+      };
       // 组长已退出，但组里还有进程时组 ID 不会被复用；组已经空了就是 ESRCH
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
-      } catch {
-        // 组里没有进程了
+      const signalGroup = (sig: NodeJS.Signals | 0): boolean => {
+        try {
+          if (child.pid === undefined) return false;
+          process.kill(-child.pid, sig);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      if (!signalGroup('SIGTERM')) {
+        finish();
+        return;
       }
-      out({ event: 'exited', code, signal });
-      cleanup();
-      process.exitCode = stopping ? 0 : 1;
-      rl.close();
-      process.stdin.destroy();
+      setTimeout(() => {
+        if (signalGroup(0)) signalGroup('SIGKILL');
+        finish();
+      }, 2000);
     });
   });
   rl.on('close', stop);
