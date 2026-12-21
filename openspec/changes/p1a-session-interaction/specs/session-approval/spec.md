@@ -66,7 +66,7 @@ claude 请求批准一次工具调用时（包括提问工具 `AskUserQuestion` 
 
 ### Requirement: 请求结束时通知所有订阅者
 
-请求被回答或作废时，中转端 SHALL 在事件流里追加 `{"type":"moor_request_settled","request_id":<请求 ID>,"outcome":"answered"}` 或 `"outcome":"cancelled"`，每个请求恰好一条。作废的情况有：claude 撤回了请求（例如这一轮被中断）、会话被关闭、claude 进程退出、会话因无人值守被回收（见 session-idle-reclaim）。
+请求被回答或作废时，中转端 SHALL 在事件流里追加 `{"type":"moor_request_settled","request_id":<请求 ID>,"outcome":"answered"}` 或 `"outcome":"cancelled"`，每个请求恰好一条。作废的情况有：claude 撤回了请求（例如这一轮被中断）、会话被关闭、claude 进程退出、会话因无人值守被回收（见 session-idle-reclaim）、合成的请求事件超过事件的深度或大小上限而被换成 `moor_event_omitted`（使用端拿不到请求 ID，没法回答）。除 claude 撤回之外，作废时中转端 SHALL 让 claude 立即停下这一轮。会话关闭中或回收中（待回答的请求已经作废、正在等 claude 进程退出）claude 又发来的审批请求，中转端 SHALL 直接拒绝并让这一轮停下，不登记、不发事件。
 
 #### Scenario: 回答后通知
 - **WHEN** 两个使用端订阅同一个会话，其中一个回答了审批请求
@@ -83,6 +83,14 @@ claude 请求批准一次工具调用时（包括提问工具 `AskUserQuestion` 
 #### Scenario: claude 进程退出时作废
 - **WHEN** 会话有一个待回答的审批请求时，claude 进程意外退出
 - **THEN** 事件流先出现这个请求的 `moor_request_settled`（`outcome` 为 `cancelled`），再出现 `reason` 为 `claude_exited` 的结束事件
+
+#### Scenario: 请求事件超过上限时作废
+- **WHEN** claude 请求批准一次调用，参数嵌套得超过事件的深度上限
+- **THEN** 事件流里出现 `moor_event_omitted` 而没有这个请求的 `control_request`，接着出现 `outcome` 为 `cancelled` 的 `moor_request_settled`；`session.list` 里这个会话的 `pending` 为 0；claude 收到拒绝，这一轮停下
+
+#### Scenario: 关闭途中的新请求直接拒绝
+- **WHEN** 会话有一个待回答的审批请求时客户端调用 `session.close`，在 claude 进程退出之前 claude 又请求批准一次调用
+- **THEN** 第一个请求以 `cancelled` 作废；事件流里没有第二个请求的 `control_request`；claude 收到的两次回答都是拒绝，这一轮停下
 
 ### Requirement: 日志不记录请求的内容
 
