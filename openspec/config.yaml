@@ -18,24 +18,18 @@ context: |
 
   总体设计以 docs/architecture.md 为准。参考代码在 reference/（不提交，只读）：reference/orca、reference/claude-remote，均为 MIT，摘用时保留版权声明。
 
-# Per-artifact rules (optional)
-# Add custom rules for specific artifacts.
-# Example:
-#   rules:
-#     proposal:
-#       - Keep proposals under 500 words
-#       - Always state what is out of scope
-#     tasks:
-#       - Break tasks into chunks of max 2 hours
+# 测试和审查的规则在 docs/review-and-testing.md，写计划时按它把测试和审查排进 tasks.md。
+rules:
+  specs:
+    - 先读 docs/review-and-testing.md 的「写进 OpenSpec 计划的要求」。每个场景写明能观察到的结果，能直接写成测试。
+  design:
+    - 先读 docs/review-and-testing.md 的「写进 OpenSpec 计划的要求」。本变更需要新的测试手段（模拟对象、测试脚手架、测试层、录制场景）时写成设计决策。
+  tasks:
+    - 先读 docs/review-and-testing.md 的「写进 OpenSpec 计划的要求」，按它排场景测试、实现和单元测试、统一审查、全量测试、端到端测试和收尾任务。每个任务都写"验证："。
 
-# Per-operation guidance (optional)
-# Add advisory guidance for how apply and archive work should be conducted.
-# This is separate from artifact rules above.
-# Example:
-#   operations:
-#     apply:
-#       guidance:
-#         - Keep test summaries concise
-#     archive:
-#       guidance:
-#         - Summarize the archive outcome before finishing
+operations:
+  apply:
+    guidance:
+      - 按 tasks.md 的顺序逐组做。每组的场景测试、实现和单元测试在单项测试通过后一起提交，tasks.md 的勾选随这次提交，然后接着做下一组，不等审查。
+      - 开发中只跑单项测试。统一审查、全量测试和端到端测试按 tasks.md 最后一组的任务做。
+      - tasks.md 没写到的测试或审查情况，查 docs/review-and-testing.md。
