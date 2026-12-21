@@ -9,5 +9,11 @@
   },
   "peerDependencies": {
     "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2"
   }
 }
