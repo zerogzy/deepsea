@@ -858,3 +858,43 @@ test('短于 8 个字符的邮箱仍在第一层里（第 2 组第 5 轮安全-3
   expect(vals).toContain(shortEmail);
   expect(redactRecording(rec('out', { note: `id A@B.IOx` }), vals)).not.toMatch(/a@b\.io/i);
 });
+
+describe('没写完的 partial_json 里转义引号的值、没有收尾引号的值（第 2 组第 6 轮安全-1、安全-4）', () => {
+  const ev = (event: unknown) => rec('out', { type: 'stream_event', event, session_id: SESSION, parent_tool_use_id: null });
+  const raw = (json: string) =>
+    [
+      ev({ type: 'content_block_start', index: 0, content_block: { type: 'tool_use' } }),
+      ...(json.match(/[\s\S]{1,7}/g) ?? []).map((p) =>
+        ev({ type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: p } }),
+      ),
+    ].join('\n');
+  const joined = (out: string) =>
+    out
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(JSON.parse(l).line as string) as { event: { type: string; delta?: { partial_json: string } } })
+      .filter((l) => l.event.type === 'content_block_delta')
+      .map((l) => l.event.delta!.partial_json)
+      .join('');
+
+  // 都是中断时没写完的工具参数（不是合法 JSON），值都是编的。
+  test.each([
+    ['命令里转义引号带空格的口令', '{"command":"export DB_PASSWORD=\\"my secret pass\\" && ./run', ['my secret pass']],
+    ['写 .env 文件', '{"file_path":"/x/.env","content":"DB_PASSWORD=\\"hunter2 xyz\\"\\nAPI_TOKEN=\\"abc def ghi\\"\\n', ['hunter2 xyz', 'abc def ghi']],
+    ['嵌套的 JSON 文本', '{"content":"{\\"password\\": \\"hunter2!\\", \\"apiKey\\": \\"lorem ipsum key\\"}', ['hunter2!', 'lorem ipsum key']],
+    ['截断在秘密键的值中间', '{"user":"x","password":"my secr', ['my secr']],
+  ])('%s：值被换掉，扫描为空', (_n, json, secrets) => {
+    const r = raw(json);
+    const out = redactRecording(r);
+    const text = joined(out);
+    for (const secret of secrets) expect(text).not.toContain(secret);
+    expect(findSecrets(out)).toEqual([]);
+  });
+
+  test.each([
+    ['DB_PASSWORD=\\"my secret pass\\"', 'my secret pass'],
+    ['\\"apiKey\\": \\"lorem ipsum key\\"', 'lorem ipsum key'],
+  ])('扫描能报出转义引号里带空格的值：%s', (text, value) => {
+    expect(findSecrets(text)).toContain(value);
+  });
+});

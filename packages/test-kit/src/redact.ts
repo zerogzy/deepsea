@@ -110,11 +110,11 @@ const isAccountDisplayName = (o: object, k: string): boolean =>
 
 /**
  * 文本里的赋值形式：NAME=value、Name: value、"name": "value"，名字以秘密词（含复数、pwd、单独的 pass）结尾时把值换掉。
- * 值带引号时换掉引号里的全部（口令里可能有空格）。值是纯数字（max_tokens=4096）、已经是占位符、
+ * 值带引号时换掉引号里的全部（口令里可能有空格）；引号可以是转义过的 \"，也可以没有收尾（被截断）。值是纯数字（max_tokens=4096）、已经是占位符、
  * 或是 Bearer/Basic（由 BEARER 处理）时不动。
  */
 const SECRET_ASSIGNMENT =
-  /\b([A-Za-z0-9_-]*?(?:tokens?|api[_-]?keys?|secrets?|passw(?:or)?ds?|passphrase|passcode|(?<![A-Za-z])pwd|(?<![A-Za-z])pass|authorization|cookies?|credentials?|private[_-]?keys?|session[_-]?keys?|access[_-]?keys?|tickets?))(["']?\s*[:=]\s*)(?!["']?(?:Bearer|Basic)\b)("[^"\n]*"|'[^'\n]*'|[^\s"',;&]+)/gi;
+  /\b([A-Za-z0-9_-]*?(?:tokens?|api[_-]?keys?|secrets?|passw(?:or)?ds?|passphrase|passcode|(?<![A-Za-z])pwd|(?<![A-Za-z])pass|authorization|cookies?|credentials?|private[_-]?keys?|session[_-]?keys?|access[_-]?keys?|tickets?))(\\?["']?\s*[:=]\s*)(?!\\?["']?(?:Bearer|Basic)\b)(\\"(?:[^"\\\n]|\\[^"\n])*(?:\\"|$)|"[^"\n]*(?:"|$)|'[^'\n]*(?:'|$)|[^\s"'\\,;&]+)/gi;
 /**
  * Authorization、Cookie 这类请求头：不管认证方式是什么（Token、Digest、多个 cookie），值整个换掉，只留开头的认证方式名。
  * 值前面有引号（"authorization": "…"）时换到引号为止，否则换到行尾。
@@ -290,10 +290,12 @@ export class Redactor {
       .replace(BEARER, (_m, head: string) => `${head}REDACTED`)
       .replace(URL_CODE, (_m, head: string) => `${head}redacted`)
       .replace(SECRET_ASSIGNMENT, (m, name: string, sep: string, value: string) => {
-        const quote = /^["']/.test(value) ? value[0]! : '';
-        const inner = quote === '' ? value : value.slice(1, -1);
+        // 引号可能是转义过的 \"（没写完的 partial_json 里），也可能没有收尾（在字符串结尾被截断）。
+        const open = /^(?:\\"|["'])/.exec(value)?.[0] ?? '';
+        const close = open !== '' && value.length >= 2 * open.length && value.endsWith(open) ? open : '';
+        const inner = value.slice(open.length, value.length - close.length);
         if (inner === '' || /^[0-9]+$/.test(inner) || /^(?:redacted|REDACTED)/.test(inner)) return m;
-        return `${name}${sep}${quote}redacted${quote}`;
+        return `${name}${sep}${open}redacted${close}`;
       })
       .replace(EMAIL, (m) => this.mapped(this.emails, m.toLowerCase(), (n) => `redacted-email-${n}`))
       .replace(UUID, (m) =>
@@ -522,7 +524,7 @@ const SCAN_SECRET_KEY =
  * 和脱敏的 SECRET_ASSIGNMENT 分开写、范围更宽（名字包含即可、含 pwd、单独的 pass 和复数），脱敏漏了的写法这里仍能报出。
  */
 const SCAN_TEXT_ASSIGNMENT =
-  /([A-Za-z0-9_.-]*(?:passw|passcode|pwd|(?<![A-Za-z])pass(?![A-Za-z])|token|secret|auth|api[_-]?key|private[_-]?key|access[_-]?key|session[_-]?key|cookie|credential|ticket)[A-Za-z0-9_.-]*)\\?["']?[ \t]*[:=][ \t]*\\?["']?([^\s"'\\,;&]+)/gi;
+  /([A-Za-z0-9_.-]*(?:passw|passcode|pwd|(?<![A-Za-z])pass(?![A-Za-z])|token|secret|auth|api[_-]?key|private[_-]?key|access[_-]?key|session[_-]?key|cookie|credential|ticket)[A-Za-z0-9_.-]*)\\*["']?[ \t]*[:=][ \t]*(?:\\*["']((?:[^"'\\\n]|\\[^"'\\])*)|([^\s"'\\,;&]+))/gi;
 
 /** 文本赋值的值里可以不报的：占位符、布尔值和空值、JSON 的开头。 */
 function isHarmlessAssignedValue(v: string): boolean {
@@ -610,7 +612,11 @@ function scanText(text: string, accountValues: readonly string[]): string[] {
   }
   for (const m of text.matchAll(BASE64_RUN)) if (isBase64Secret(m[0])) found.push(m[0]);
   found.push(...secretFieldValues(text));
-  for (const m of text.matchAll(SCAN_TEXT_ASSIGNMENT)) if (!isHarmlessAssignedValue(m[2]!)) found.push(m[2]!);
+  for (const m of text.matchAll(SCAN_TEXT_ASSIGNMENT)) {
+    // 引号里的值取到下一个引号（含转义过的）为止，可以带空格；没有引号的取到空白为止。
+    const value = (m[2] ?? m[3] ?? '').trim();
+    if (!isHarmlessAssignedValue(value)) found.push(value);
+  }
   return found;
 }
 
