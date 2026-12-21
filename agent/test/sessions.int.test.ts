@@ -710,3 +710,29 @@ test('功能-A8：空闲回收进行中发控制指令：设置类只记设置�
   await waitUntil(() => seq.spawns.length === 2, 5000, 'woken');
   expect(seq.spawns[1]!.args).toContain('--model=sonnet');
 });
+
+test('功能-A2-1：回收途中收到 claude 的拒绝：照常报 CONTROL_FAILED rejected，不记设置', async () => {
+  // set_model 的拒绝回应（control-rejected 第 20 行）晚 600ms 到，期间空闲满 300ms 开始回收
+  const rejected = withFaults(loadFaultScript('control-rejected'), [{ kind: 'delay', beforeLine: 20, ms: 600 }]);
+  const seq = createReplaySpawnSequence([rejected, loadRecording('resume-2')]);
+  const { mgr, sent, onInfo } = approvalManager(seq.spawn, { idleMs: 300, unattendedMs: 0 }, { closeTimeoutMs: 2000 });
+  const { sid } = await mgr.open({});
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid, message: userMessage('hello') } as never);
+  await waitUntil(() => sent.some((e) => e.msg?.type === 'result'), 5000, 'result');
+  let reclaimingAt: number | undefined;
+  onInfo((event) => {
+    if (event === 'session_reclaiming') reclaimingAt ??= Date.now();
+  });
+  const err = await mgr.setModel({ sid, model: 'sonnet' }).then(
+    () => undefined,
+    (e: unknown) => e,
+  );
+  // 前提：拒绝到达时会话已经在回收
+  expect(reclaimingAt).toBeDefined();
+  expect((err as RpcFailure).error).toMatchObject({ code: 'CONTROL_FAILED', data: { reason: 'rejected' } });
+  await waitUntil(() => stateEvents(sent).length > 0, 5000, 'dormant');
+  mgr.send({ sid, message: userMessage('again') } as never);
+  await waitUntil(() => seq.spawns.length === 2, 5000, 'woken');
+  expect(seq.spawns[1]!.args.some((a) => a.startsWith('--model=sonnet'))).toBe(false);
+});
