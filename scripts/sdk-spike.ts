@@ -624,7 +624,17 @@ async function runProcess(plan: ProcessPlan, base: { cwd: string; model: string;
   };
   console.log(`[${plan.name}] permissionMode=${plan.permissionMode ?? '(不带)'} ${plan.resume !== undefined ? 'resume' : 'sessionId'}`);
   session = new Session(query({ prompt: queue, options }), queue);
-  await plan.run(session, claudeSessionId);
+  let finished = false;
+  try {
+    await plan.run(session, claudeSessionId);
+    finished = true;
+  } finally {
+    // 场景中途失败：结束队列并强制结束 claude 进程，不留在 VM 里
+    if (!finished) {
+      queue.end();
+      session.q.close();
+    }
+  }
   const init = session.initMessage();
   if (plan.resume === undefined) console.log(`[${plan.name}] init session_id 等于 sessionId：${init?.session_id === claudeSessionId}`);
   await session.close();
