@@ -898,3 +898,33 @@ describe('没写完的 partial_json 里转义引号的值、没有收尾引号�
     expect(findSecrets(text)).toContain(value);
   });
 });
+
+describe('不是 JSON 的文本里的 displayName 整个换掉（第 2 组第 6 轮安全-2）', () => {
+  // 工具结果里读出的 .claude.json，但整段不是能解析的 JSON。值都是编的，显示名故意很短。
+  const account = { accountUuid: SESSION, emailAddress: EMAIL, displayName: 'Zed Fakeperson' };
+  const pretty = JSON.stringify({ oauthAccount: account }, null, 2);
+  test.each([
+    ['Read 工具带行号的输出', pretty.split('\n').map((l, i) => `${String(i + 1).padStart(6)}\t${l}`).join('\n')],
+    ['head 截断', pretty.split('\n').slice(0, 5).join('\n')],
+    ['grep 的结果', '    "displayName": "Zed Fakeperson",'],
+    ['jq -r 的 key: value', 'displayName: Zed Fakeperson\nemailAddress: redacted'],
+    ['短显示名', '"displayName": "Zed"'],
+  ])('%s：扫描报出，脱敏后换掉，扫描为空', (_n, content) => {
+    const raw = rec('out', { type: 'user', message: { content: [{ type: 'tool_result', content }] } });
+    expect(findSecrets(raw).length).toBeGreaterThan(0);
+    const out = redactRecording(raw);
+    expect(out).not.toMatch(/Zed/);
+    expect(findSecrets(out)).toEqual([]);
+  });
+
+  test('JSON 里模型列表的 displayName 不受文本规则影响，扫描也不报', () => {
+    const raw = rec('out', { type: 'control_response', response: { models: [{ value: 'haiku', displayName: 'Haiku 5.5' }] } });
+    expect(redactRecording(raw)).toBe(`${raw}\n`);
+    expect(findSecrets(raw)).toEqual([]);
+  });
+
+  test('扫描判断账号对象比脱敏宽：只有 email 键的对象里的 displayName 也报（第 2 组第 6 轮功能-2）', () => {
+    const raw = rec('out', { profile: { email: 'redacted', displayName: 'Zed Personname' } });
+    expect(findSecrets(raw)).toContain('Zed Personname');
+  });
+});
