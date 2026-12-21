@@ -29,7 +29,7 @@
 // 等 result 期间出现的、不是这一步要回答的审批请求（claude 多调了一次工具）一律拒绝，免得这一轮卡到超时。
 // 「空闲回收后接上」放在 A 的最后：它要求前面各项之间没有满 IDLE_MS 的空闲（各步都是收到 result 后立即进行下一步）。
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, describe, expect, onTestFailed, test } from 'vitest';
 import { ID_PATTERN } from '@moor/protocol';
 import { startTestGateway, startVmAgent, syncToVm, vmExec } from '../../../test-kit/src/index.ts';
 import type { ReceivedFrame, TestConnection, TestGateway, VmAgent, VmAgentOptions } from '../../../test-kit/src/index.ts';
@@ -137,24 +137,28 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
   let conversationA: string | undefined;
   /** 会话 A 上已经有一项失败了。 */
   let brokenA: string | undefined;
+  /** 正在进行的是会话 A 上的第几项：上一项超时后还在轮询的 resultAfter 不再替这一项拒绝请求。 */
+  let currentStep = 0;
   /** 已经处理过（预期中的或者拒绝了的）审批请求。 */
   const handledRequests = new Set<string>();
 
-  /** 会话 A 上的一项：前面有一项失败时直接失败；自己失败时记下。 */
+  /** 会话 A 上的一项：前面有一项失败时直接失败；自己失败时记下（含 vitest 的测试超时，所以用 onTestFailed）。 */
   const stepA = (name: string, fn: () => Promise<void>) => async (): Promise<void> => {
+    currentStep++;
+    onTestFailed(() => {
+      brokenA ??= name;
+    });
     expect(brokenA, `an earlier step on session A failed (${brokenA}), skipping the rest of session A`).toBeUndefined();
-    try {
-      await fn();
-    } catch (err) {
-      brokenA = name;
-      throw err;
-    }
+    await fn();
   };
 
   /** 等 sid 序号大于 afterSeq 的 result；期间没处理过的审批请求都拒绝（claude 多调用的工具）。 */
   async function resultAfter(sid: string, afterSeq: number, what: string): Promise<Ev> {
+    const step = currentStep;
     const find = (): Ev | undefined => {
       for (const e of eventsOf(raw, sid)) {
+        // 这一项已经结束（超时）、下一项开始了：不替下一项拒绝它的请求
+        if (step !== currentStep) break;
         if (e.seq <= afterSeq || !isPermissionRequest(e.msg) || handledRequests.has(e.msg.request_id)) continue;
         handledRequests.add(e.msg.request_id);
         void call(raw, 'session.answer', {
