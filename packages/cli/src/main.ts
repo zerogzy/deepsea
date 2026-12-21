@@ -31,7 +31,7 @@
 //   工具调用等非文本内容不显示。
 // - 回复进行中收到 Ctrl+C（SIGINT）：调 session.interrupt，
 //   不退出，这一轮以 result 结束后照常输出 "[end]"，回到等待输入。没有进行中的轮次时收到 Ctrl+C：
-//   退出码 0 退出，不关闭会话。
+//   退出码 0 退出，不关闭会话。会话还没开好、订阅还没就绪时按 Ctrl+C 同样按空闲处理，以 0 退出。
 // - "回复进行中"按事件流判断，不按本地发出的条数（会话可能由别的连接发起、或接上时正在回复）：
 //   本连接发出消息、或收到 stream_event / assistant / user 事件后为进行中；读到 result 或会话结束事件后不再
 //   进行中。带 --session 接上时，session.list 里这个会话为 running 也算进行中。下一行输入等进行中的轮次
@@ -184,10 +184,12 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
     const start = async (): Promise<void> => {
       if (cmd.session === undefined) {
         sid = (await client.call('session.open', { ...(cmd.cwd === undefined ? {} : { cwd: cmd.cwd }), ...(cmd.model === undefined ? {} : { model: cmd.model }) })).sid;
+        if (finished) return;
       } else {
         sid = cmd.session;
         // 接上时会话可能正在回复（还没有事件能看出来）
         const { sessions } = await client.call('session.list', {});
+        if (finished) return;
         if (sessions.some((s) => s.sid === sid && s.state === 'running')) turnActive = true;
       }
       say(`session ${sid}`);
@@ -219,11 +221,13 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
         },
       });
       await sub.ready;
+      if (finished) return;
       started = true;
-      process.on('SIGINT', onSigint);
-      rl.on('SIGINT', onSigint);
       pump();
     };
+    // 一开始就接管 Ctrl+C：否则非终端输入时进程被信号直接结束，终端输入时 readline 只暂停读取、没有反应
+    process.on('SIGINT', onSigint);
+    rl.on('SIGINT', onSigint);
     // readline 一创建就开始读：先登记，会话就绪之前读到的行先排队
     rl.on('line', (line) => {
       if (line.trim() === '') return;
@@ -235,7 +239,11 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
       pump();
     });
     start().catch((err: unknown) => {
+      // 已经因为 Ctrl+C、鉴权失败等结束的，之后的失败不再上报
+      if (finished) return;
       finished = true;
+      process.off('SIGINT', onSigint);
+      offStatus();
       rl.close();
       process.stdin.destroy();
       reject(err);
