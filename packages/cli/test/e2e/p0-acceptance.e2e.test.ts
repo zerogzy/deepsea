@@ -141,6 +141,11 @@ describe('P0 端到端验收', () => {
     const cli = runCli(['chat', ...connArgs], env, cleanups);
     const sid = await cli.sessionId(120_000);
 
+    // 测试自己的原始连接先从头订阅：记下断线前送达的最大序号，用来证明断线确实落在回复中途
+    const pre = await gw.connectClient(CLIENT);
+    cleanups.add(async () => void (await pre.close()));
+    await ok(pre, 'session.subscribe', { sid, afterSeq: 0 }, RPC_TIMEOUT);
+
     // ---- 第 1 轮：发消息，回复显示到一半时管理端重启 ----
     cli.writeLine(PROMPT_LONG);
     // 边生成边显示：已经有文字，这一轮还没结束
@@ -151,6 +156,17 @@ describe('P0 端到端验收', () => {
     await gw.restart(3000);
 
     await cli.waitStderrLine(DISCONNECTED, 30_000);
+    // 断线时 CLI 已显示的内容：这一轮还没结束
+    const atDisconnect = cli.stdout;
+    expect(atDisconnect, 'turn 1 not finished on the CLI when it disconnected').not.toContain(END_MARK);
+
+    // 断线前原始连接收到的事件：最大序号 n0，且这一轮的 result 还没送达
+    await pre.closed;
+    const preEvents = pre.frames.filter((f) => isSessionFrame(f, sid)).map((f) => ({ seq: f.seq as number, msg: f.msg }));
+    expect(preEvents.length, 'events delivered before the disconnect').toBeGreaterThan(0);
+    expect(preEvents.some((e) => e.msg?.type === 'result'), 'turn 1 result must not be delivered before the disconnect').toBe(false);
+    const n0 = Math.max(...preEvents.map((e) => e.seq));
+
     await cli.waitStderrLine(RECONNECTED, 60_000);
     // 中转端按退避重新连上
     await waitUntil(
@@ -158,6 +174,15 @@ describe('P0 端到端验收', () => {
       60_000,
       'agent back online after gateway restart',
     );
+    // 断线期间会话又产生了事件（没有送达过任何使用端）
+    {
+      const c = await gw.connectClient(CLIENT);
+      cleanups.add(async () => void (await c.close()));
+      const s = (await listSessions(c)).find((x) => x.sid === sid);
+      expect(s, 'session survives gateway restart').toBeDefined();
+      expect(s!.lastSeq, `events produced after the last delivered seq ${n0}`).toBeGreaterThan(n0);
+      await c.close();
+    }
     await cli.waitStdout((s) => countEndMarks(s) === 1, 180_000, 'end mark of turn 1 after reconnect');
     const lines = cli.stderrLines();
     expect(lines.indexOf(DISCONNECTED)).toBeLessThan(lines.indexOf(RECONNECTED));
@@ -209,8 +234,17 @@ describe('P0 端到端验收', () => {
     const text3 = deltaText(t3);
     expect(text1).not.toBe('');
     expect(cli.stdout.startsWith(turnOutput(text1) + text2), cli.describe()).toBe(true);
+    // 断线后 CLI 接着显示了剩下的文字（断线时显示的是这一轮的前一部分）
+    expect(text1.startsWith(atDisconnect), 'text shown before the disconnect is a prefix of turn 1').toBe(true);
+    expect(text1.length).toBeGreaterThan(atDisconnect.length);
 
-    // 中断：这一轮没有数完（被中断时远没到 300）
+    // 断线不影响会话运行：claude 完成了这一轮（正常结束，数到了 200）
+    expect(t1[t1.length - 1]!.msg.subtype).toBe('success');
+    expect((text1.match(/\d+/g) ?? []).map(Number)).toEqual(Array.from({ length: 200 }, (_, i) => i + 1));
+
+    // 中断：这一轮被中断结束（不是正常结束），也没有数完
+    // （真实录制 packages/test-kit/recordings/interrupt.jsonl 里被中断的一轮 subtype 为 error_during_execution）
+    expect(t2[t2.length - 1]!.msg.subtype).not.toBe('success');
     expect(text2).not.toMatch(/(^|\D)300(\D|$)/);
 
     // 中断后的下一轮正常结束
