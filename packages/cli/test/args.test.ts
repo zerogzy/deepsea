@@ -6,6 +6,7 @@ import { makeTempDir } from '../../test-kit/src/index.ts';
 import { UsageError, parseCliArgs, resolveConnection } from '../src/args.ts';
 
 const FAKE_TOKEN = 'fake-cli-token-1234567890';
+const PEM = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
 
 function usage(fn: () => unknown): string {
   try {
@@ -53,7 +54,7 @@ describe('parseCliArgs', () => {
 describe('resolveConnection', () => {
   function files() {
     const dir = makeTempDir('cliargs');
-    writeFileSync(path.join(dir, 'ca.crt'), 'PEM');
+    writeFileSync(path.join(dir, 'ca.crt'), PEM);
     writeFileSync(path.join(dir, 'token'), `${FAKE_TOKEN}\n`);
     return dir;
   }
@@ -61,9 +62,9 @@ describe('resolveConnection', () => {
   test('token 来自 MOOR_TOKEN 或 --token-file（文件优先）；地址和 CA 来自参数或环境变量', () => {
     const dir = files();
     const env = { MOOR_URL: 'wss://h:1/client', MOOR_CA: path.join(dir, 'ca.crt'), MOOR_TOKEN: 'env-token' };
-    expect(resolveConnection(parseCliArgs(['sessions']), env)).toEqual({ url: 'wss://h:1/client', ca: 'PEM', token: 'env-token' });
+    expect(resolveConnection(parseCliArgs(['sessions']), env)).toEqual({ url: 'wss://h:1/client', ca: PEM, token: 'env-token' });
     const args = parseCliArgs(['sessions', '--token-file', path.join(dir, 'token'), '--url', 'wss://x:2/client']);
-    expect(resolveConnection(args, env)).toEqual({ url: 'wss://x:2/client', ca: 'PEM', token: FAKE_TOKEN });
+    expect(resolveConnection(args, env)).toEqual({ url: 'wss://x:2/client', ca: PEM, token: FAKE_TOKEN });
   });
 
   test('缺 token：先于其他检查报出', () => {
@@ -88,5 +89,13 @@ describe('resolveConnection', () => {
     usage(() => resolveConnection(parseCliArgs(['sessions']), { MOOR_TOKEN: FAKE_TOKEN, MOOR_URL: 'ws://h/client', MOOR_CA: ca }));
     usage(() => resolveConnection(parseCliArgs(['sessions']), { MOOR_TOKEN: FAKE_TOKEN, MOOR_URL: 'wss://h/client' }));
     usage(() => resolveConnection(parseCliArgs(['sessions']), { MOOR_TOKEN: FAKE_TOKEN, MOOR_URL: 'wss://h/client', MOOR_CA: path.join(dir, 'nope') }));
+  });
+
+  test('CA 文件为空或不是 PEM 证书：报错（Node 遇到空的 ca 会退回系统根证书）', () => {
+    const dir = files();
+    for (const content of ['', '\n', 'not a cert']) {
+      writeFileSync(path.join(dir, 'bad.crt'), content);
+      usage(() => resolveConnection(parseCliArgs(['sessions']), { MOOR_TOKEN: FAKE_TOKEN, MOOR_URL: 'wss://h/client', MOOR_CA: path.join(dir, 'bad.crt') }));
+    }
   });
 });

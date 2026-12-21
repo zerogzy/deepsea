@@ -113,5 +113,7 @@ export function resolveConnection(args: ParsedArgs, env: NodeJS.ProcessEnv): Con
   const caFile = args.caFile ?? env['MOOR_CA'];
   if (caFile === undefined || caFile === '') throw new UsageError('missing --ca (or MOOR_CA)');
   const ca = readFile(caFile, 'ca');
+  // 空文件或截断的文件：Node 会退回系统根证书（design.md 决策 14），所以必须报错
+  if (!ca.includes('-----BEGIN CERTIFICATE-----')) throw new UsageError('ca file is not a PEM certificate');
   return { url, ca, token };
 }

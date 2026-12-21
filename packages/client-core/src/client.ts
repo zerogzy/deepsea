@@ -139,9 +139,11 @@ interface Sub {
   settle(error?: Error): void;
 }
 
-/** 创建客户端并立即开始连接。url 不是 wss:// 时抛错。 */
+/** 创建客户端并立即开始连接。url 不是 wss://、ca 不含 PEM 证书时抛错。 */
 export function createClient(options: ClientOptions): MoorClient {
   if (new URL(options.url).protocol !== 'wss:') throw new Error('url must use wss://');
+  // ca 为空时 Node 退回系统根证书，等于信任所有公网证书（design.md 决策 14）
+  if (!options.ca.includes('-----BEGIN CERTIFICATE-----')) throw new Error('ca must be a PEM certificate');
   const backoff: BackoffOptions = { ...DEFAULT_BACKOFF, ...options.backoff };
   const hb = { ...DEFAULT_CLIENT_HEARTBEAT, ...options.heartbeat };
   const rpcTimeoutMs = options.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS;

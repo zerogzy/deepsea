@@ -11,6 +11,7 @@ import { ClientError, RpcCallError, createClient } from '../src/client.ts';
 import type { ClientStatus, MoorClient } from '../src/client.ts';
 
 const FAKE_TOKEN = 'fake-client-token-0000000000000000';
+const PEM = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
 
 const cleanups: Array<() => Promise<void> | void> = [];
 afterEach(async () => {
@@ -126,7 +127,13 @@ describe('连接', () => {
   });
 
   test('只接受 wss 地址', () => {
-    expect(() => createClient({ url: 'ws://localhost:1/client', ca: '', token: FAKE_TOKEN })).toThrow();
+    expect(() => createClient({ url: 'ws://localhost:1/client', ca: PEM, token: FAKE_TOKEN })).toThrow();
+  });
+
+  test('ca 不含 PEM 证书时拒绝（为空时 Node 会退回系统根证书）', () => {
+    for (const ca of ['', '\n', 'garbage']) {
+      expect(() => createClient({ url: 'wss://localhost:1/client', ca, token: FAKE_TOKEN })).toThrow(/PEM/);
+    }
   });
 
   test('鉴权失败（401）：发 auth_failed，waitConnected 失败，不重连', async () => {
