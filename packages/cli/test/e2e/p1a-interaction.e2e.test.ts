@@ -24,7 +24,9 @@
 // 和 claude 的不确定行为有关的地方（它是否真的调用 Bash、AskUserQuestion，问几道题），提示词写得明确，
 // 断言只看协议层：出现 control_request、tool_name、回答后的 moor_request_settled 和 result，不断言回复的文字。
 //
-// 测试之间有先后依赖：前四项依次在同一个会话 A 上做（省额度），前面的失败后面的会跟着失败。
+// 测试之间有先后依赖：前四项依次在同一个会话 A 上做（省额度）。A 上前面的一项失败后，后面的直接失败并说明原因，
+// 不再耗额度、也不用等超时（统一审查第 1 轮功能-C8）。
+// 等 result 期间出现的、不是这一步要回答的审批请求（claude 多调了一次工具）一律拒绝，免得这一轮卡到超时。
 // 「空闲回收后接上」放在 A 的最后：它要求前面各项之间没有满 IDLE_MS 的空闲（各步都是收到 result 后立即进行下一步）。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -63,8 +65,14 @@ const AGENT_OPTIONS: VmAgentOptions = { reclaim: { idleMs: IDLE_MS } };
 /** 切模型的目标。用 haiku：之后的两条消息最省额度。 */
 const NEW_MODEL = 'haiku';
 
+/**
+ * Bash 这一步建的目录（VM 上，moor-test- 前缀，收尾删除）。用会改文件系统的命令：只读的命令 claude 在 default 模式下
+ * 可能不经审批直接执行，那样测试会因为等不到请求而失败（统一审查第 1 轮功能-C3）。
+ */
+const BASH_DIR = `/tmp/moor-test-${randomUUID().slice(0, 8)}-e2ebash`;
 const PROMPT_BASH =
-  '请用 Bash 工具执行这一条命令：echo moor-e2e-bash 。只调用一次 Bash，不要使用其他任何工具。命令执行完后只回复 OK 两个字母。';
+  `请用 Bash 工具执行这一条命令：mkdir -p ${BASH_DIR} && echo moor-e2e-bash 。只调用一次 Bash，不要使用其他任何工具。` +
+  '命令执行完后只回复 OK 两个字母。';
 const PROMPT_ASK =
   '请调用 AskUserQuestion 工具问我一个单选问题：题目是“选哪个字母？”，两个选项 A 和 B。只问这一道题，不要使用其他任何工具。' +
   '得到回答后只回复我选的那个字母，不要输出其他内容。';
@@ -127,6 +135,39 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
   // 会话 A，由第一个用到它的测试打开
   let sidA: string | undefined;
   let conversationA: string | undefined;
+  /** 会话 A 上已经有一项失败了。 */
+  let brokenA: string | undefined;
+  /** 已经处理过（预期中的或者拒绝了的）审批请求。 */
+  const handledRequests = new Set<string>();
+
+  /** 会话 A 上的一项：前面有一项失败时直接失败；自己失败时记下。 */
+  const stepA = (name: string, fn: () => Promise<void>) => async (): Promise<void> => {
+    expect(brokenA, `an earlier step on session A failed (${brokenA}), skipping the rest of session A`).toBeUndefined();
+    try {
+      await fn();
+    } catch (err) {
+      brokenA = name;
+      throw err;
+    }
+  };
+
+  /** 等 sid 序号大于 afterSeq 的 result；期间没处理过的审批请求都拒绝（claude 多调用的工具）。 */
+  async function resultAfter(sid: string, afterSeq: number, what: string): Promise<Ev> {
+    const find = (): Ev | undefined => {
+      for (const e of eventsOf(raw, sid)) {
+        if (e.seq <= afterSeq || !isPermissionRequest(e.msg) || handledRequests.has(e.msg.request_id)) continue;
+        handledRequests.add(e.msg.request_id);
+        void call(raw, 'session.answer', {
+          sid,
+          requestId: e.msg.request_id,
+          response: { behavior: 'deny', message: 'not expected by the e2e test' },
+        }, RPC_TIMEOUT).catch(() => {});
+      }
+      return eventsOf(raw, sid).find((e) => e.seq > afterSeq && isResult(e.msg));
+    };
+    await waitUntil(() => find() !== undefined, TURN_TIMEOUT, what);
+    return find()!;
+  }
 
   beforeAll(async () => {
     await syncToVm();
@@ -142,6 +183,8 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
     cleanups.add(async () => {
       for (const sid of openSids) await call(raw, 'session.close', { sid }, RPC_TIMEOUT).catch(() => {});
     });
+    // Bash 这一步建的目录
+    cleanups.add(async () => void (await vmExec(`rm -rf ${BASH_DIR}`).catch(() => {})));
   }, 900_000);
 
   afterAll(() => cleanups.run(), 120_000);
@@ -150,7 +193,7 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
   async function turn(sid: string, prompt: string, what: string): Promise<Ev[]> {
     const base = lastSeqOf(raw, sid);
     expect(await ok(raw, 'session.send', { sid, message: userMessage(prompt) }, RPC_TIMEOUT)).toEqual({});
-    const result = await nextEvent(raw, sid, base, isResult, TURN_TIMEOUT, `result of ${what}`);
+    const result = await resultAfter(sid, base, `result of ${what}`);
     return eventsOf(raw, sid).filter((e) => e.seq > base && e.seq <= result.seq);
   }
 
@@ -188,7 +231,7 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
   // session-approval / 请求结束时通知所有订阅者 / 回答后通知
   // agent-session / 按会话选择权限模式 / 默认模式下执行命令要先批准
   // agent-session / 列出会话 / 有待回答的请求
-  test('default 模式下允许一次 Bash：出现 Bash 的 control_request，允许后出现工具结果，这一轮以 result 正常结束', async () => {
+  test('default 模式下允许一次 Bash：出现 Bash 的 control_request，允许后出现工具结果，这一轮以 result 正常结束', stepA('Bash', async () => {
     const sid = await sessionA();
     const base = lastSeqOf(raw, sid);
     expect(await ok(raw, 'session.send', { sid, message: userMessage(PROMPT_BASH) }, RPC_TIMEOUT)).toEqual({});
@@ -198,6 +241,7 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
     expect(typeof req.msg.request.input?.command).toBe('string');
     expect(req.msg.request_id).toMatch(ID_PATTERN);
     const requestId = req.msg.request_id as string;
+    handledRequests.add(requestId);
     const toolUseId = req.msg.request.tool_use_id as string;
     expect(typeof toolUseId).toBe('string');
 
@@ -209,8 +253,10 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
     const settled = await nextEvent(raw, sid, req.seq, isSettled(requestId), RPC_TIMEOUT, 'request settled');
     expect(settled.msg.outcome).toBe('answered');
 
-    const result = await nextEvent(raw, sid, req.seq, isResult, TURN_TIMEOUT, 'result after the answer');
+    const result = await resultAfter(sid, req.seq, 'result after the answer');
     expect(result.msg.subtype).toBe('success');
+    // 命令确实执行了
+    expect((await vmExec(`test -d ${BASH_DIR}`)).code, `${BASH_DIR} created by the allowed Bash call`).toBe(0);
     // 允许之后，事件流里有这次工具调用的结果，排在 result 之前
     const toolResult = eventsOf(raw, sid).find((e) => e.seq > req.seq && hasToolResult(e.msg, toolUseId));
     expect(toolResult, 'tool result after the answer').toBeDefined();
@@ -219,16 +265,17 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
     expect(eventsOf(raw, sid).filter((e) => isSettled(requestId)(e.msg))).toHaveLength(1);
 
     expect(await findListed(raw, sid)).toMatchObject({ state: 'idle', pending: 0 });
-  }, 600_000);
+  }), 600_000);
 
   // session-approval / 审批和提问请求合成为事件 / 提问
   // session-approval / 回答请求 / 回答提问
-  test('回答一次 AskUserQuestion：出现 AskUserQuestion 的 control_request，以 answers 允许后这一轮以 result 正常结束', async () => {
+  test('回答一次 AskUserQuestion：出现 AskUserQuestion 的 control_request，以 answers 允许后这一轮以 result 正常结束', stepA('AskUserQuestion', async () => {
     const sid = await sessionA();
     const base = lastSeqOf(raw, sid);
     expect(await ok(raw, 'session.send', { sid, message: userMessage(PROMPT_ASK) }, RPC_TIMEOUT)).toEqual({});
 
     const req = await nextEvent(raw, sid, base, isPermissionRequest, TURN_TIMEOUT, 'AskUserQuestion request');
+    handledRequests.add(req.msg.request_id);
     expect(req.msg.request.tool_name).toBe('AskUserQuestion');
     const input = req.msg.request.input as Record<string, any>;
     expect(Array.isArray(input.questions)).toBe(true);
@@ -248,14 +295,14 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
     const settled = await nextEvent(raw, sid, req.seq, isSettled(requestId), RPC_TIMEOUT, 'question settled');
     expect(settled.msg.outcome).toBe('answered');
 
-    const result = await nextEvent(raw, sid, req.seq, isResult, TURN_TIMEOUT, 'result after answering the question');
+    const result = await resultAfter(sid, req.seq, 'result after answering the question');
     expect(result.msg.subtype).toBe('success');
     expect(await findListed(raw, sid)).toMatchObject({ state: 'idle', pending: 0 });
-  }, 600_000);
+  }), 600_000);
 
   // session-control / 切换模型 / 切换模型
   // session-control / 控制指令的结果和错误（claude 确认后返回 {}）
-  test('切模型：session.setModel 返回 {}，之后的回复正常结束，回复的消息来自新模型', async () => {
+  test('切模型：session.setModel 返回 {}，之后的回复正常结束，回复的消息来自新模型', stepA('setModel', async () => {
     const sid = await sessionA();
     expect(await ok(raw, 'session.setModel', { sid, model: NEW_MODEL }, RPC_TIMEOUT)).toEqual({});
     const evs = await turn(sid, PROMPT_SHORT, 'turn after setModel');
@@ -264,13 +311,13 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
     const assistants = evs.filter((e) => e.msg.type === 'assistant');
     expect(assistants.length).toBeGreaterThan(0);
     for (const a of assistants) expect(String(a.msg.message?.model)).toMatch(/haiku/i);
-  }, 600_000);
+  }), 600_000);
 
   // session-idle-reclaim / 空闲的会话安静一段时间后休眠 / 空闲满时长后休眠、有订阅者照样休眠
   // session-idle-reclaim / 休眠的会话收到消息时自动接上 / 休眠后发消息
   // session-control / 休眠时的设置保留到下次接上（接上时沿用休眠前的模型）
   // agent-session / 多轮对话复用同一个 claude 进程（休眠后的下一条消息才启动新进程，初始化消息再出现一次）
-  test('空闲回收后接上：空闲满 idleMs 后出现 dormant 事件、状态为 dormant；再发一条消息，以 resume 接上并正常回复', async () => {
+  test('空闲回收后接上：空闲满 idleMs 后出现 dormant 事件、状态为 dormant；再发一条消息，以 resume 接上并正常回复', stepA('idle reclaim', async () => {
     const sid = await sessionA();
     const base = lastSeqOf(raw, sid);
 
@@ -295,11 +342,11 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
     const seqs = eventsOf(raw, sid).map((e) => e.seq);
     expect(seqs).toEqual(Array.from({ length: seqs.length }, (_, i) => i + 1));
     expect(await findListed(raw, sid)).toMatchObject({ state: 'idle', pending: 0 });
-  }, 600_000);
+  }), 600_000);
 
   // agent-session / 关闭会话（结束事件）
   // agent-session / 接上一个旧对话 / 接上一个已关闭的对话（经 CLI 的 chat --resume）
-  test('agent-session / 接上一个旧对话 / 接上一个已关闭的对话：关闭 A 后 chat --resume 它的 claudeSessionId，新 sid、同一个对话，回复正常', async () => {
+  test('agent-session / 接上一个旧对话 / 接上一个已关闭的对话：关闭 A 后 chat --resume 它的 claudeSessionId，新 sid、同一个对话，回复正常', stepA('resume after close', async () => {
     const sid = await sessionA();
     const conversation = conversationA!;
     const base = lastSeqOf(raw, sid);
@@ -330,5 +377,5 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
     cli.endInput();
     expect(await cli.waitExit(30_000), cli.describe()).toEqual({ code: 0, signal: null });
     expect(await findListed(raw, prompt.sid)).toMatchObject({ state: 'idle', claudeSessionId: conversation });
-  }, 600_000);
+  }), 600_000);
 });
