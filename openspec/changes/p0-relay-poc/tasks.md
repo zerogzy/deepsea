@@ -52,7 +52,7 @@
 
 ## 8. 中转端会话和事件流（agent-session、session-event-stream）
 
-- [ ] 8.1 摘用 orca 的用户消息队列和中断超时处理，按 `CLAUDE.md` 标注来源，新建 `THIRD_PARTY_NOTICES`；验证：队列 push、fail、end 的单元测试通过
+- [x] 8.1 摘用 orca 的用户消息队列和中断超时处理，按 `CLAUDE.md` 标注来源，新建 `THIRD_PARTY_NOTICES`；验证：队列 push、fail、end 的单元测试通过
 - [ ] 8.2 派子代理按 `specs/agent-session` 和 `specs/session-event-stream` 写场景测试，分别放在 `agent/test/scenarios/` 下对应的目录；验证：测试能运行并失败
 - [ ] 8.3 实现事件编号、超限消息换成 `moor_event_omitted` 占位事件、内存环形缓冲、`session.subscribe` 的补发和实时推送、`STREAM_GAP`、多个订阅、收到 `client_gone` 后取消订阅；验证：环形缓冲和订阅的单元测试通过
 - [ ] 8.4 实现 `session.open`、`send`、`interrupt`、`close`、`list`，状态转换，claude 进程退出的处理，跳过审批模式；验证：agent-session 和 session-event-stream 全部场景测试通过
