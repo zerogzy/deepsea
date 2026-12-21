@@ -238,7 +238,7 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
         - `.credentials.json` 里键名含 token、secret、client、uuid 的字符串；
         - `.claude.json` 的 `oauthAccount` 里的 accountUuid、emailAddress、organizationUuid、organizationName；
         - 顶层的 userID 和 machineID。
-      - 只用 8 个字符以上的值（邮箱不受这个限制），按子串找，不分大小写；邮箱另找 URL 编码的写法。更短的值不用（用户决定，2026-12-21）：按整词替换短值会撞上 `user`、`max`、VM 用户名这类协议字段、模型名和路径，悄悄改坏回放。所以显示名和全名不进第一层，由第二层按键名替换：fullName 是账号键名；displayName 模型列表也用，只在账号对象里（同一个对象里有 emailAddress 或 accountUuid）才整个换掉，扫描也按同样的规则查。
+      - 只用 8 个字符以上的值（邮箱不受这个限制），按子串找，不分大小写；邮箱另找 URL 编码的写法。更短的值不用（用户决定，2026-12-21）：按整词替换短值会撞上 `user`、`max`、VM 用户名这类协议字段、模型名和路径，悄悄改坏回放。所以显示名和全名不进第一层，由第二层按键名替换：fullName 是账号键名；displayName 模型列表也用，在 JSON 里只在账号对象里（同一个对象里有 emailAddress 或 accountUuid）才整个换掉；扫描判断账号对象比脱敏宽（对象里有键名含 email 或 account 的键就算）。不是 JSON 的文本里（如 Read 工具带行号的输出、grep 的结果），`displayName: …`、`"displayName": "…"` 这种写法的值一律换掉，扫描也认这种写法。文本里的赋值写法还要认转义过的引号（`\"…\"`，没写完的 partial_json 里就是这样）和没有收尾引号的值。
       - 第一层只替换值，不替换键名。
       - 替换后的占位符和第二层一致：UUID 换成占位 UUID，邮箱换成 redacted-email-n，其余换成 REDACTED_n。
     - 流式分片：claude 的流式输出把一段文字拆成很多 `content_block_delta`，每片十几个字符，单看哪一片都认不出秘密。
@@ -249,6 +249,7 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
     - 扫描：
       - 脱敏端写出之前，用真实值和第二层规则扫描输出，包括拼起来的分片。还有残留就不写输出，只报条数和行号，不报内容。
       - 宿主机上的单元测试拿不到真实值，只跑第二层规则，同样会把分片拼起来扫。
+      - 流式分片的内容以拼起来的整段为准，不再单独扫每一片：脱敏已经不逐片处理，单看一片时，切开的驼峰词会被误报成 token，让正常的录制脱敏不了。
       - 第二层的扫描规则有一部分独立于脱敏规则（已知前缀、更宽的键名、文本赋值），脱敏的规则漏了，扫描不会因为规则相同而一起漏。
   - 账号的配置也不进仓库（用户决定，2026-12-21）：初始化消息里从 claude.ai 同步来的命令、技能、插件、连接器和子代理列表（键 `commands`、`skills`、`plugins`、`mcp_servers`、`agents`、`slash_commands`）清空成空数组，`tools` 里来自账号连接器的 `mcp__` 开头的工具去掉；用量百分比（`utilization`）换成 0，登录凭据的过期时间（`credential_expires_at`）换成固定值。回放不依赖这些内容，7.1 用 SDK 实际回放时确认。
 - **回放**：
