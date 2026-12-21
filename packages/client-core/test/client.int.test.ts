@@ -147,6 +147,19 @@ describe('连接', () => {
     await expect(c.call('session.list', {})).rejects.toMatchObject({ kind: 'closed' });
   });
 
+  // design.md 决策 11：并发连接超限的握手回 429，client-core 当作普通的连接失败照常退避重连（统一审查第 2 轮功能-6）
+  test('握手回 429：不算鉴权失败，按退避重连，名额空出后连上', async () => {
+    const s = await startServer();
+    s.reject = 429;
+    const { c, statuses } = client(s);
+    await waitUntil(() => s.handshakes.length >= 3, 5000, 'retries after 429');
+    expect(statuses.some((x) => x.type === 'auth_failed')).toBe(false);
+    expect(statuses.some((x) => x.type === 'reconnect_scheduled')).toBe(true);
+    s.reject = undefined;
+    await c.waitConnected(5000);
+    expect(statuses.some((x) => x.type === 'auth_failed')).toBe(false);
+  });
+
   test('断开后按退避重连，状态里 reconnect 为 true', async () => {
     const s = await startServer();
     const { c, statuses } = client(s);
