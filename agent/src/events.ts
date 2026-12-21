@@ -147,7 +147,7 @@ export class SessionEvents {
   /**
    * afterSeq 大于最新序号抛 BAD_REQUEST；早于保留范围抛 STREAM_GAP（data 为 {oldestSeq}）。这两项检查和
    * "补发中"的登记都是同步的。返回的 Promise 在补发完成、转为实时订阅者时完成；补发中被淘汰时以
-   * STREAM_GAP 失败；被取消时正常完成。
+   * STREAM_GAP 失败；被取消时正常完成（会话被释放时以 NO_SUCH_SESSION 失败，见 unsubscribe）。
    */
   subscribe(cid: string, afterSeq: number): Promise<void> {
     if (afterSeq > this.ring.lastSeq) throw new RpcFailure(rpcError('BAD_REQUEST', 'afterSeq is beyond the latest event'));
