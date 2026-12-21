@@ -16,6 +16,8 @@
 //   同一连接上的请求并发处理，响应按完成顺序发出。
 // - 收到 client_gone 时调用 onClientGone(cid)，和请求按收到的顺序处理（都排进微任务）。
 // - sendEvent 发出带 cid 的会话事件；发出的帧不超过 MAX_FRAME_BYTES（超过的不发，返回 false）。
+// - 发送积压（design.md 决策 9「资源的最小防护」）：发帧前 bufferedAmount 加上这一帧超过 SEND_BUFFER_LIMIT_BYTES
+//   时不发，terminate 这条连接（日志 send_buffer_full），之后照常退避重连。
 import {
   FORWARDED_FRAME_MAX_BYTES,
   MAX_FRAME_BYTES,
@@ -112,6 +114,9 @@ function toBytes(data: RawData): Uint8Array {
 }
 
 /** 开始连接（立即发起第一次连接，之后自动重连）。url 不是 wss:// 时抛错。 */
+/** 发往管理端的积压上限（design.md 决策 9）。 */
+export const SEND_BUFFER_LIMIT_BYTES = 2 * MAX_FRAME_BYTES;
+
 export function startAgentConnection(options: AgentConnectionOptions): AgentConnection {
   if (new URL(options.url).protocol !== 'wss:') throw new Error('manager url must use wss://');
   const backoff: BackoffOptions = { ...DEFAULT_BACKOFF, ...options.backoff };
@@ -123,6 +128,17 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
   let attempt = 0;
   let retryTimer: NodeJS.Timeout | undefined;
 
+  /** 发出一帧；积压超限时不发并断开连接，返回 false。 */
+  const transmit = (sock: WebSocket, text: string): boolean => {
+    if (sock.bufferedAmount + Buffer.byteLength(text, 'utf8') > SEND_BUFFER_LIMIT_BYTES) {
+      log.warn('send_buffer_full', { bufferedBytes: sock.bufferedAmount });
+      sock.terminate();
+      return false;
+    }
+    sock.send(text);
+    return true;
+  };
+
   const send = (sock: WebSocket, frame: RpcResponse): void => {
     if (sock.readyState !== WebSocket.OPEN) return; // 请求所在的连接已断开，管理端也已忘了这个 id
     let text = encodeFrame(frame);
@@ -130,7 +146,7 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
       log.warn('frame_too_large', { what: 'response' });
       text = encodeFrame(errorFrame(frame.id, internalError()));
     }
-    sock.send(text);
+    transmit(sock, text);
   };
 
   const dispatch = (sock: WebSocket, req: AgentRpcRequest): void => {
@@ -284,8 +300,7 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
         log.warn('frame_too_large', { what: 'event' });
         return false;
       }
-      sock.send(text);
-      return true;
+      return transmit(sock, text);
     },
     async close() {
       stopped = true;

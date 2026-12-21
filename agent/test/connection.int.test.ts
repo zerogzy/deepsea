@@ -6,7 +6,7 @@ import { MAX_FRAME_BYTES, rpcError } from '@moor/protocol';
 import { afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import { generateCa, issueServerCert } from '../../manager/src/tls.ts';
-import { RpcFailure, startAgentConnection } from '../src/connection.ts';
+import { RpcFailure, SEND_BUFFER_LIMIT_BYTES, startAgentConnection } from '../src/connection.ts';
 import type { AgentConnection, AgentConnectionOptions } from '../src/connection.ts';
 
 let ca: { certPem: string; keyPem: string };
@@ -250,5 +250,64 @@ describe('client_gone 和事件', () => {
     await conn.close();
     await new Promise((r) => setTimeout(r, 300));
     expect(mgr.headers).toHaveLength(1);
+  });
+});
+
+describe('发送积压（design.md 决策 9 资源的最小防护）', () => {
+  // 管理端停止读取：TLS socket 暂停后内核缓冲写满，中转端的积压只能留在自己内存里。
+  const stopReading = (ws: WebSocket) => (ws as unknown as { _socket: { pause(): void } })._socket.pause();
+  const PAD = 'x'.repeat(1024 * 1024);
+
+  test('管理端不读数据时，积压超过 2 × MAX_FRAME_BYTES 就断开，不再增长；之后重连', async () => {
+    expect(SEND_BUFFER_LIMIT_BYTES).toBe(2 * MAX_FRAME_BYTES);
+    const { mgr, ws, conn, logs } = await setup();
+    await expect.poll(() => conn.connected).toBe(true);
+    stopReading(ws);
+    let sent = 0;
+    let refused = false;
+    // 积压上限 32 MiB，内核缓冲远小于 64 MiB：发不到 96 条就会被拒。
+    for (let i = 0; i < 96; i++) {
+      if (!conn.sendEvent({ ch: 'session', sid: 's', seq: i + 1, msg: { pad: PAD }, cid: 'c1' })) {
+        refused = true;
+        break;
+      }
+      sent++;
+    }
+    expect(refused).toBe(true);
+    expect(sent).toBeGreaterThanOrEqual(31);
+    expect(logs.some((l) => l.event === 'send_buffer_full' && l.level === 'warn')).toBe(true);
+    // 日志字段里没有帧内容
+    expect(JSON.stringify(logs)).not.toContain('xxxx');
+    // 断开后一律不发，随后照常重连
+    expect(conn.sendEvent({ ch: 'session', sid: 's', seq: 999, msg: {}, cid: 'c1' })).toBe(false);
+    const second = await mgr.nextSocket();
+    expect(logs.some((l) => l.event === 'disconnected')).toBe(true);
+    await expect.poll(() => conn.connected).toBe(true);
+    // 新连接上正常收发
+    expect(conn.sendEvent({ ch: 'session', sid: 's', seq: 1000, msg: { a: 1 }, cid: 'c1' })).toBe(true);
+    expect((await nextFrame(second)).seq).toBe(1000);
+  });
+
+  test('响应同样受积压上限约束', async () => {
+    const big = { pad: PAD };
+    const { mgr, ws, conn, logs } = await setup({ handlers: { 'session.list': () => big as never } });
+    await expect.poll(() => conn.connected).toBe(true);
+    stopReading(ws);
+    for (let i = 0; i < 96; i++) ws.send(req(`r${i}`, 'session.list'));
+    await expect.poll(() => logs.some((l) => l.event === 'send_buffer_full'), { timeout: 5000 }).toBe(true);
+    await mgr.nextSocket();
+    await expect.poll(() => conn.connected).toBe(true);
+  });
+
+  test('管理端正常读取时，连续发出远超上限总量的事件不会断开', async () => {
+    const { ws, conn, logs } = await setup();
+    await expect.poll(() => conn.connected).toBe(true);
+    let received = 0;
+    ws.on('message', () => received++);
+    for (let round = 0; round < 8; round++) {
+      for (let i = 0; i < 16; i++) expect(conn.sendEvent({ ch: 'session', sid: 's', seq: round * 16 + i + 1, msg: { pad: PAD }, cid: 'c1' })).toBe(true);
+      await expect.poll(() => received, { timeout: 10000 }).toBe((round + 1) * 16);
+    }
+    expect(logs.some((l) => l.event === 'send_buffer_full')).toBe(false);
   });
 });
