@@ -22,6 +22,8 @@
 // - 重新订阅：重连成功、或收到 {agent_status, online:true} 时，所有未关闭的订阅自动以 afterSeq = lastSeq 再订阅一次。
 // - session.subscribe 回 STREAM_GAP 时：data 用 parseStreamGapData 校验，先调 onGap(oldestSeq)，
 //   把 lastSeq 置为 oldestSeq - 1，再以它订阅。data 不合格按其他错误处理。
+//   例外：等响应期间已经收到了 oldestSeq - 1 及之后的事件（同一订阅有两个请求在途时会出现），
+//   其实没有丢事件：不调 onGap、不调低 lastSeq，以当前的 lastSeq 再订阅。
 // - 其他错误（含 NO_SUCH_SESSION、AGENT_OFFLINE、disconnected）交给 onError，订阅保持登记，下次重连或上线时再试。
 // - 同一个 sid 可以有多个订阅，各自独立。
 import {
@@ -225,12 +227,14 @@ export function createClient(options: ClientOptions): MoorClient {
         if (err instanceof RpcCallError && err.code === 'STREAM_GAP') {
           const gap = parseStreamGapData(err.data);
           if (gap.ok) {
-            try {
-              sub.handlers.onGap?.(gap.data.oldestSeq);
-            } catch {
-              // 回调的异常不影响订阅
+            if (sub.lastSeq < gap.data.oldestSeq - 1) {
+              try {
+                sub.handlers.onGap?.(gap.data.oldestSeq);
+              } catch {
+                // 回调的异常不影响订阅
+              }
+              sub.lastSeq = gap.data.oldestSeq - 1;
             }
-            sub.lastSeq = gap.data.oldestSeq - 1;
             doSubscribe(sub);
             return;
           }

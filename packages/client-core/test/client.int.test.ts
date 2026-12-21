@@ -358,6 +358,29 @@ describe('订阅', () => {
     expect(s.frames[0]!.map((f) => f.params.afterSeq)).toEqual([3, 9]);
   });
 
+  test('STREAM_GAP 到达前已经收到了缺口之后的事件：不报缺口、不调低 lastSeq，以当前 lastSeq 再订阅', async () => {
+    const s = await startServer();
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    let first = true;
+    s.reply = (req, ws) => {
+      if (req.method !== 'session.subscribe') return undefined;
+      if (!first) return { ch: 'rpc', id: req.id, result: {} };
+      first = false;
+      // 响应之前事件已经送到（例如另一个在途的订阅请求补发的）
+      for (let seq = 1; seq <= 5; seq++) ws.send(ev('s1', seq));
+      return { ch: 'rpc', id: req.id, error: { code: 'STREAM_GAP', message: 'gap', data: { oldestSeq: 3 } } };
+    };
+    const got: number[] = [];
+    const gaps: number[] = [];
+    const sub = c.subscribe('s1', 0, { onEvent: (seq) => got.push(seq), onGap: (o) => gaps.push(o) });
+    await sub.ready;
+    expect(gaps).toEqual([]);
+    expect(sub.lastSeq).toBe(5);
+    expect(s.frames[0]!.map((f) => f.params.afterSeq)).toEqual([0, 5]);
+    expect(got).toEqual([1, 2, 3, 4, 5]);
+  });
+
   test('STREAM_GAP 的 data 不合格：按其他错误处理，不回调 onGap', async () => {
     const s = await startServer();
     const { c } = client(s);
