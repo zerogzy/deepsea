@@ -59,6 +59,9 @@
 //   - 回答没送到（其他失败）：提示 moor: answer failed: <原因>，请求放回队首，重新打印提示，从头重答；回答在途时请求
 //     已经在别处结束的，再提示 moor: request <ID> settled elsewhere，不重答；
 //   - 补发历史期间只排队，不打印；订阅就绪后打印还待回答的队首请求。
+//   - 等回答时的输出（held.ts）：队首请求的提示打印之后，到回答被接受、请求在别处结束、会话休眠或结束、客户端退出之前，
+//     回复文字先存着不写出，之后一次写出（在下一个提示之前），免得顶格输出的回复文字伪造出最后一行提示；存着的超过
+//     256 KiB 时只留开头和末尾各一半，中间提示 moor: <N> characters of output omitted while waiting for an answer。
 // - 控制指令行（p1a design.md 决策 7、10）：:model [<模型>]（不带表示恢复默认）、:effort [<级别>]（不带表示恢复默认）、
 //   :mode <模式>、:stop <任务 ID>，调对应的 RPC，不发给 claude，不等这一轮结束。成功打印 moor: ok，
 //   失败打印 moor: <错误码>，不退出；不认识的指令提示后忽略。以 :: 开头的行去掉一个冒号后当作普通消息发送。
@@ -85,6 +88,7 @@ import { ClientError, RpcCallError, createClient } from '@moor/client-core';
 import type { MoorClient } from '@moor/client-core';
 import { USAGE, UsageError, parseCliArgs, resolveConnection } from './args.ts';
 import type { Command, Connection } from './args.ts';
+import { HeldOutput } from './held.ts';
 import { ReplyRenderer } from './render.ts';
 import { RequestQueue } from './requests.ts';
 import { cleanLine } from './sanitize.ts';
@@ -199,7 +203,12 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
     const answeredHere = new Set<string>();
     /** 一条控制指令或回答正在进行：下一行等它返回再处理。 */
     let busy = false;
-    const renderer = new ReplyRenderer((t) => process.stdout.write(t));
+    /** 队首请求的提示打印之后到它了结之前，回复文字先存着（见文件头）。 */
+    const held = new HeldOutput(
+      (t) => process.stdout.write(t),
+      (n) => say(`${n} characters of output omitted while waiting for an answer`),
+    );
+    const renderer = new ReplyRenderer((t) => held.out(t));
     const rl = createInterface({ input: process.stdin, terminal: process.stdin.isTTY === true });
     // 会话期间 token 失效（鉴权失败不重连）：没法继续了
     const offStatus = client.onStatus((s) => {
@@ -213,6 +222,7 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
       offStatus();
       rl.close();
       process.stdin.destroy();
+      held.release();
       resolve(code);
     };
 
@@ -228,14 +238,16 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
       const head = requests.headId;
       if (head === undefined || head === promptedId) return;
       promptedId = head;
+      held.hold();
       // 提示之前输入、还在排队的行（都在这时之前读到）不算回答，告诉用户它们之后会发出（p1a design.md 决策 10）
       const earlier = lines.length > 0 ? [`moor: ${lines.length} earlier line(s) will be sent as messages after this turn`] : [];
       showPrompt([...earlier, ...requests.prompt()]);
     };
 
-    /** 待回答的请求清空或换了队首后要重新打印。 */
+    /** 待回答的请求清空或换了队首后要重新打印；打印过的提示了结了，存着的回复文字写出。 */
     const resetPrompt = (): void => {
       promptedId = undefined;
+      held.release();
     };
 
     const pump = (): void => {

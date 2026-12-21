@@ -1,4 +1,4 @@
-// chat 的待回答请求和其他输入交错时的行为（p1a design.md 决策 10，main.ts 文件头；统一审查第 1 轮功能-C1、C2、C4、C5）。
+// chat 的待回答请求和其他输入交错时的行为（p1a design.md 决策 10，main.ts 文件头；统一审查第 1 轮功能-C1、C2、C4、C5；第 3 轮安全3-1）。
 // 用假中转端精确控制事件和 RPC 回应的先后。
 import { afterEach, expect, test } from 'vitest';
 import { fakeAgentEnv, msgs, reply, request } from './fake-agent.ts';
@@ -247,4 +247,17 @@ test('功能-C2-1、C2-3：回答在途时请求先在别处结束，回答随�
   await cli.waitEndMarks(1, 5000);
   cli.writeLine('next');
   expect((await request(agent, 'session.send')).params.message.message.content).toBe('next');
+});
+
+test('安全3-1：提示等回答时输入结束：客户端退出之前写出存着的回复文字', async () => {
+  const { cli, ev } = await started();
+  ev(bash('r1'));
+  await cli.waitStderrCount(ALLOW, 2, 5000);
+  ev(msgs.delta('held-text\n'));
+  await sleep(300);
+  // 前提：提示等回答时回复文字没有写出
+  expect(cli.stdout).not.toContain('held-text');
+  cli.endInput();
+  expect(await cli.waitExit(5000)).toEqual({ code: 0, signal: null });
+  expect(cli.stdout).toContain('held-text\n');
 });

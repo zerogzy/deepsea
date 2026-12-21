@@ -47,19 +47,40 @@
 //   回放记下的唯一错误就是"录制结束后又收到一条 user"。断言它在审批回答之后、作为第二条用户消息写入。
 // - 打印提示时预先输入的那一行还在排队，所以提示之前要有 "moor: 1 earlier line(s) will be sent as messages after this turn"：
 //   审批断言它在提示段开头那一行之前，提问断言它在题目那一行之前。
+//
+// 「等回答时的回复文字」（规格同一 Requirement 末句；决策 10「等回答时的输出」：队首请求的提示打印之后、到回答被接受
+// 之前，回复文字先存着不写出，之后一次写出）：
+// - 录制：在 perm-allow 的基础上，在 claude 发出审批请求（can_use_tool 的 control_request）那一行之后、
+//   SDK 写入审批回答那一行之前，插入 claude 输出的一段回复文字：同一条消息（api_message_id 与录制里这条消息相同）
+//   里一个新的文字块，content_block_start / 两个 text_delta / content_block_stop，格式照录制里已有的文字块。
+//   文字里有一行可辨认的标记文字和一行与审批提示一模一样的 "moor: allow Read? [y/n]"，两个增量的分界故意落在
+//   假提示行的中间，用来核对写出时内容不缺。不插 assistant 消息：CLI 只在某条消息的增量没显示过时才显示完整消息的
+//   文字，这里不依赖这条规则。插入后各行行号按顺序重排（属于"在真实录制基础上修改"，只加回复文字，不改原有的行）。
+// - 回放规则（test-kit/src/replay.ts 文件头）：out 行由它之前最近的一条 in 行触发，插入的行之前最近的 in 行是第一条
+//   用户消息，所以它们紧跟在审批请求之后吐出，不等审批回答。
+// - 前提断言：测试自己的连接也订阅这个会话，等到它收到插入的标记文字的事件，并断言这个事件的序号大于审批请求事件的
+//   序号；模拟 claude 也已经吐出了这一行，且还没收到任何审批回答。中转端按序号把同样的事件发给 CLI 的订阅，
+//   之后再等 CLI 打印完整的提示段，并留 500 毫秒让 CLI 收完紧随其后的这几条事件（测不到 CLI 的连接本身，只能这样）。
+// - 断言：回答之前标准输出里没有标记文字、没有假提示行，这一轮还没结束；标准错误最后一个完整行仍是真的审批提示
+//   "moor: allow Bash? [y/n]"，标准错误里没有假提示。输入 y 之后，这一轮照常结束，标准输出恰好是这一轮所有
+//   text_delta 拼起来的文字加结束标记（插入的文字在前、原有的 "moor-perm-ok" 在后），标记文字和假提示行各只出现一次。
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording, withFaults } from '../../../../test-kit/src/index.ts';
+import type { ReplayScript } from '../../../../test-kit/src/index.ts';
 import {
   answersGiven,
   Cleanups,
   expectNoReplayErrors,
   isControlRequest,
   emitted,
+  events,
+  isTextDelta,
   ok,
   outLine,
   recordedPermissionRequest,
   runCli,
   setup,
+  sleep,
   turnOutput,
   turnTexts,
   userTexts,
@@ -423,5 +444,125 @@ describe('cli-client / 回答审批和提问 / 提示之前输入的行不算回
     expect(earlyAt).toBeGreaterThan(answerAt);
     expect(proc.errors).toEqual([`unexpected input after the end of ${script.name}: user`]);
     expect(answersGiven(proc)).toHaveLength(1);
+  }, 20_000);
+});
+
+/** 插入的回复文字里可辨认的标记行。 */
+const WAIT_MARKER = 'moor-wait-marker: reply text written while the approval prompt is open';
+/** 插入的回复文字里和审批提示一模一样的假提示行。 */
+const FAKE_PROMPT = ALLOW_HEADER('Read');
+
+/**
+ * 见文件头「等回答时的回复文字」：在录制 name 的审批请求那一行之后插入一个文字块（content_block_start、
+ * 每个 deltas 一条 text_delta、content_block_stop），属于录制里审批请求之前最后一条消息；插入后行号按顺序重排。
+ */
+function insertTextAfterPermissionRequest(name: string, deltas: string[]): ReplayScript {
+  const base = loadRecording(name);
+  const requestLine = outLine(base, isControlRequest);
+  const before = base.lines.filter((l) => l.dir === 'out' && l.fileLine < requestLine).map((l) => JSON.parse(l.line));
+  const last = [...before].reverse().find((m) => m.type === 'stream_event');
+  expect(last, `${name}: no stream_event before the permission request`).toBeDefined();
+  const messageId = last.api_message_id as string;
+  const sessionId = last.session_id as string;
+  const index =
+    Math.max(...before.filter((m) => m.type === 'stream_event' && m.api_message_id === messageId && typeof m.event?.index === 'number').map((m) => m.event.index as number)) + 1;
+  let n = 0;
+  const wrap = (event: Record<string, unknown>): string =>
+    JSON.stringify({
+      type: 'stream_event',
+      event,
+      session_id: sessionId,
+      parent_tool_use_id: null,
+      uuid: `00000000-0000-4000-8000-0000000009${String(++n).padStart(2, '0')}`,
+      api_message_id: messageId,
+    });
+  const inserted = [
+    wrap({ type: 'content_block_start', index, content_block: { type: 'text', text: '' } }),
+    ...deltas.map((text) => wrap({ type: 'content_block_delta', index, delta: { type: 'text_delta', text } })),
+    wrap({ type: 'content_block_stop', index }),
+  ];
+  const lines: ReplayScript['lines'] = [];
+  for (const l of base.lines) {
+    lines.push(l);
+    if (l.fileLine === requestLine) for (const line of inserted) lines.push({ fileLine: 0, t: l.t, dir: 'out', line });
+  }
+  // 第 1 行是 meta，录制的行从第 2 行起
+  return { ...base, lines: lines.map((l, i) => ({ ...l, fileLine: i + 2 })), faults: [] };
+}
+
+const isMarkerDelta = (m: any): boolean => isTextDelta(m) && (m.event.delta.text as string).includes(WAIT_MARKER);
+
+describe('cli-client / 回答审批和提问 / 等回答时的回复文字', () => {
+  test('审批提示打印之后、用户回答之前 claude 输出了一段含假提示行的回复文字：回答之前不显示，标准错误最后一行仍是真提示；输入 y 之后才显示，内容不缺、只出现一次', async () => {
+    // 两个增量的分界落在假提示行中间
+    const split = FAKE_PROMPT.indexOf('Read') + 2;
+    const insertedText = `${WAIT_MARKER}\n${FAKE_PROMPT}\n`;
+    const script = insertTextAfterPermissionRequest('perm-allow', [
+      `${WAIT_MARKER}\n${FAKE_PROMPT.slice(0, split)}`,
+      `${FAKE_PROMPT.slice(split)}\n`,
+    ]);
+    const [text] = turnTexts(script);
+    // 前提：插入的文字在这一轮里，排在原有的回复文字前面
+    expect(text!.startsWith(insertedText)).toBe(true);
+    expect(text!.length).toBeGreaterThan(insertedText.length);
+    const request = recordedPermissionRequest(script);
+    expect(request.request.tool_name).toBe('Bash');
+    const { agent, client, connArgs, env } = await setup(cleanups, { claude: script });
+
+    const cli = runCli(['chat', '--permission-mode', 'default', ...connArgs], env, cleanups);
+    const { sid } = await cli.sessionPrompt();
+    await ok(client, 'session.subscribe', { sid, afterSeq: 0 });
+    cli.writeLine('run the command');
+
+    // 前提：插入的文字在审批请求之后、审批回答之前已经由 claude 吐出并由中转端作为事件发出
+    const req = await waitEvent(client, sid, isControlRequest);
+    const marker = await waitEvent(client, sid, isMarkerDelta);
+    expect(marker.seq, 'inserted text must come after the permission request').toBeGreaterThan(req.seq);
+    const proc = agent.claudes[0]!;
+    expect(emitted(proc, isMarkerDelta)).toBe(true);
+    expect(answersGiven(proc), 'approval answered before the inserted text was sent; precondition broken').toHaveLength(0);
+    // 插入的文字块的增量全部发出：审批请求之后的 text_delta 拼起来正好是插入的文字，没有拖到回答之后
+    const deltasAfterRequest = (): string =>
+      events(client, sid)
+        .filter((e) => e.seq > req.seq && isTextDelta(e.msg))
+        .map((e) => e.msg.event.delta.text as string)
+        .join('');
+    await waitUntil(() => deltasAfterRequest().length >= insertedText.length, 5000, 'inserted reply text delivered as events');
+    expect(deltasAfterRequest()).toBe(insertedText);
+    expect(answersGiven(proc)).toHaveLength(0);
+
+    expect(await waitApprovalPrompt(cli, 'Bash')).toEqual(request.request.input);
+    // CLI 的订阅按同样的顺序收到这几条事件；留一点时间让它收完（见文件头）
+    await sleep(500);
+
+    // 回答之前：回复文字不显示，这一轮还没结束；标准错误最后一行仍是真的审批提示
+    expect(cli.stdout, `reply text shown before the answer\n${cli.describe()}`).not.toContain(WAIT_MARKER);
+    expect(cli.stdout, `fake prompt shown before the answer\n${cli.describe()}`).not.toContain(FAKE_PROMPT);
+    expect(cli.endMarks()).toBe(0);
+    const lines = completeStderrLines(cli);
+    expect(lines[lines.length - 1], `last stderr line is not the real prompt\n${cli.describe()}`).toBe(ALLOW_HEADER('Bash'));
+    expect(cli.stderr.endsWith('\n')).toBe(true);
+    expect(cli.stderr).not.toContain(FAKE_PROMPT);
+    expect(answersGiven(proc)).toHaveLength(0);
+
+    cli.writeLine('y');
+    await cli.waitEndMarks(1, 5000);
+    // 回答之后：文字完整写出，只出现一次，这一轮照常结束
+    expect(cli.stdout).toBe(turnOutput(text!));
+    expect(cli.stdout.split(WAIT_MARKER)).toHaveLength(2);
+    expect(cli.stdout.split(FAKE_PROMPT)).toHaveLength(2);
+    expect(cli.stderr).not.toContain(FAKE_PROMPT);
+
+    const answers = answersGiven(proc);
+    expect(answers).toHaveLength(1);
+    expect(answers[0].behavior).toBe('allow');
+    expect(answers[0].updatedInput).toEqual(request.request.input);
+    expect(userTexts(proc)).toHaveLength(1);
+    expect(cli.stderr).not.toContain(SETTLED_ELSEWHERE);
+    expectNoEarlierNotice(cli);
+
+    cli.endInput();
+    expect((await cli.waitExit(5000)).code).toBe(0);
+    expectNoReplayErrors(agent);
   }, 20_000);
 });
