@@ -3,8 +3,8 @@
 // 中转端拿 trustedCa 作为 ca 去连出示问题证书的 TLS 服务器；证书校验失败时不得发出任何字节（含 token）。
 import { afterEach, describe, expect, test } from 'vitest';
 import { startBadTlsServer } from '../../../../packages/test-kit/src/index.ts';
-import { backoffDelay } from '../../../src/backoff.ts';
-import type { BackoffOptions } from '../../../src/backoff.ts';
+import { backoffDelay } from '@moor/protocol';
+import type { BackoffOptions } from '@moor/protocol';
 import { Cleanups, gaps, LogCollector, startAgent, TIMING_SLACK_MS } from './helpers.ts';
 
 const cleanups = new Cleanups();

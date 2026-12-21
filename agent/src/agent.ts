@@ -31,7 +31,7 @@
 // 中转端入口（main.ts）不支持录制：录制只在开发 VM 上用 scripts/sdk-spike.ts 进行，
 // 正式运行的中转端不会因为某个环境变量就把对话原文写到磁盘上（review.md 第 2 组第 1 轮的待办）。
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
-import type { BackoffOptions } from './backoff.ts';
+import type { BackoffOptions } from '@moor/protocol';
 import { startAgentConnection } from './connection.ts';
 import type { AgentConnection, AgentLogger } from './connection.ts';
 import { runExec } from './exec.ts';

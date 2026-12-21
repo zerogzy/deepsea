@@ -28,8 +28,8 @@ import {
 import type { AgentRpcRequest, AgentSessionEvent, Method, ParamsOf, ResultOf, RpcError, RpcResponse } from '@moor/protocol';
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
-import { DEFAULT_BACKOFF, backoffDelay } from './backoff.ts';
-import type { BackoffOptions } from './backoff.ts';
+import { DEFAULT_BACKOFF, backoffDelay } from '@moor/protocol';
+import type { BackoffOptions } from '@moor/protocol';
 
 /** 处理方法时预料之中的失败（会话不存在、cwd 不存在等），原样回给请求方。 */
 export class RpcFailure extends Error {
