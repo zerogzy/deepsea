@@ -238,7 +238,7 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
         - `.credentials.json` 里键名含 token、secret、client、uuid 的字符串；
         - `.claude.json` 的 `oauthAccount` 里的 accountUuid、emailAddress、organizationUuid、organizationName；
         - 顶层的 userID 和 machineID。
-      - 只用 8 个字符以上的值（邮箱不受这个限制），按子串找，不分大小写；邮箱另找 URL 编码的写法。更短的值不用（用户决定，2026-12-21）：按整词替换短值会撞上 `user`、`max`、VM 用户名这类协议字段、模型名和路径，悄悄改坏回放。所以显示名和全名不进第一层，由第二层按键名替换：fullName 是账号键名；displayName 模型列表也用，在 JSON 里只在账号对象里（同一个对象里有 emailAddress 或 accountUuid）才整个换掉；扫描判断账号对象比脱敏宽（对象里有键名含 email 或 account 的键就算）。不是 JSON 的文本里（如 Read 工具带行号的输出、grep 的结果），`displayName: …`、`"displayName": "…"` 这种写法的值一律换掉，扫描也认这种写法。文本里的赋值写法还要认转义过的引号（`\"…\"`，没写完的 partial_json 里就是这样）和没有收尾引号的值。
+      - 只用 8 个字符以上的值（邮箱不受这个限制），按子串找，不分大小写；邮箱另找 URL 编码的写法。更短的值不用（用户决定，2026-12-21）：按整词替换短值会撞上 `user`、`max`、VM 用户名这类协议字段、模型名和路径，悄悄改坏回放。所以显示名和全名不进第一层，由第二层按键名替换：fullName 是账号键名；displayName 模型列表也用，在 JSON 里只在账号对象里（同一个对象里有 emailAddress 或 accountUuid）才整个换掉；扫描判断账号对象比脱敏宽（对象里有键名含 email 或 account 的键就算）。不是 JSON 的文本里（如 Read 工具带行号的输出、grep 的结果），`displayName: …`、`"displayName": "…"` 这种写法的值一律换掉（不带引号时换到行尾），fullName、organizationName、accountName 同样处理，扫描也认这种写法。文本里的赋值写法还要认转义过的引号（`\"…\"`，没写完的 partial_json 里就是这样）和没有收尾引号的值。
       - 第一层只替换值，不替换键名。
       - 替换后的占位符和第二层一致：UUID 换成占位 UUID，邮箱换成 redacted-email-n，其余换成 REDACTED_n。
     - 流式分片：claude 的流式输出把一段文字拆成很多 `content_block_delta`，每片十几个字符，单看哪一片都认不出秘密。
