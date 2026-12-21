@@ -738,6 +738,34 @@ test('功能-A2-1：回收途中收到 claude 的拒绝：照常报 CONTROL_FAIL
   expect(seq.spawns[1]!.args.some((a) => a.startsWith('--model=sonnet'))).toBe(false);
 });
 
+test('功能-A3-2：回收途中控制指令超时（没等到回答）：按休眠处理，回 {}，设置记下、接上时带上', async () => {
+  // apply_flag_settings 的回应被延迟 3 秒；空闲满 100ms 开始回收，控制指令 300ms 超时，2 秒后才强制结束旧进程
+  const delayed = loadFaultScript('control-delayed');
+  const seq = createReplaySpawnSequence([delayed, loadRecording('resume-2')]);
+  const { mgr, sent, onInfo } = approvalManager(seq.spawn, { idleMs: 100, unattendedMs: 0 }, { closeTimeoutMs: 2000, controlTimeoutMs: 300 });
+  const { sid } = await mgr.open({});
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid, message: userMessage('hello') } as never);
+  await waitUntil(() => sent.some((e) => e.msg?.type === 'result'), 5000, 'result');
+  let reclaimingAt: number | undefined;
+  onInfo((event) => {
+    if (event === 'session_reclaiming') reclaimingAt ??= Date.now();
+  });
+  // 录制里先是 set_model（立即回应），再是被延迟的 apply_flag_settings
+  await mgr.setModel({ sid, model: 'sonnet' });
+  const t0 = Date.now();
+  expect(await mgr.setEffort({ sid, effort: 'low' })).toEqual({});
+  // 前提：超时时会话已经在回收，而且是超时让它返回的，不是强制结束旧进程（query 关闭）
+  expect(reclaimingAt).toBeDefined();
+  expect(Date.now() - t0).toBeLessThan(1500);
+  await waitUntil(() => stateEvents(sent).length > 0, 5000, 'dormant');
+  expect(stateEvents(sent)).toEqual([{ type: 'moor_session_state', state: 'dormant', reason: 'idle' }]);
+  mgr.send({ sid, message: userMessage('again') } as never);
+  await waitUntil(() => seq.spawns.length === 2, 5000, 'woken');
+  expect(seq.spawns[1]!.args).toContain('--effort=low');
+  expect(seq.spawns[1]!.args).toContain('--model=sonnet');
+});
+
 test('功能-A2-2：两个 resume 同时查会话记录，先查完的开出会话后开始关闭：后查完的等旧进程退出才启动', async () => {
   const procs: ReplayProcess[] = [];
   let maxAlive = 0;
