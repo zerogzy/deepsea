@@ -159,6 +159,8 @@ class Session {
   lastActivity = Date.now();
   /** 没有订阅者的起始时刻。 */
   noSubscriberSince = Date.now();
+  /** 有过订阅者：之后无人值守的起点只取最后一个订阅者离开的时刻（design.md 决策 4）。 */
+  everSubscribed = false;
   timer: NodeJS.Timeout | undefined;
   /**
    * claude 的会话记录里已经有这个对话：接上旧对话的，或者发过消息的。还没有时唤醒不能用 resume
@@ -245,7 +247,8 @@ export class SessionManager {
 
   /** 接上已有的会话（休眠的也不启动进程）。 */
   private attach(s: Session): ResultOf<'session.open'> {
-    if (s.events.subscriberCount === 0) {
+    // 从来没有订阅者时，起点取打开或被接上的时刻
+    if (!s.everSubscribed) {
       s.noSubscriberSince = Date.now();
       this.schedule(s);
     }
@@ -292,7 +295,8 @@ export class SessionManager {
     const events = new SessionEvents(sid, this.opts.eventBufferSize, this.opts.sendEvent, this.opts.sendBacklog);
     const s = new Session(sid, claudeSessionId, settings, events);
     events.onSubscribersChanged = (n) => {
-      if (n === 0) s.noSubscriberSince = Date.now();
+      if (n > 0) s.everSubscribed = true;
+      else s.noSubscriberSince = Date.now();
       this.schedule(s);
     };
     s.conversationStarted = resume !== undefined;
@@ -438,7 +442,7 @@ export class SessionManager {
       run.queue.push(m).catch(() => {});
       s.conversationStarted = true;
     }
-    if (s.events.subscriberCount === 0) s.noSubscriberSince = Date.now();
+    if (!s.everSubscribed) s.noSubscriberSince = Date.now();
     this.opts.logger.info('session_woken', { sid: s.sid });
     this.schedule(s);
   }

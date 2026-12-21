@@ -316,6 +316,15 @@ function approvalManager(
   return { mgr, sent, logs, onInfo: (f: (event: unknown) => void) => (onInfo = f) };
 }
 
+async function openAndAskWithId(mgr: SessionManager, sent: any[]) {
+  const { sid, claudeSessionId } = await mgr.open({ permissionMode: 'default' });
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid, message: { type: 'user', message: { role: 'user', content: 'run it' } } } as never);
+  let req: any;
+  await waitUntil(() => (req = sent.find((e) => e.msg?.type === 'control_request')) !== undefined, 5000, 'control_request');
+  return { sid, req, claudeSessionId };
+}
+
 async function openAndAsk(mgr: SessionManager, sent: any[]) {
   const { sid } = await mgr.open({ permissionMode: 'default' });
   await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
@@ -610,4 +619,26 @@ test('安全-4：合成的审批请求超过深度上限、被换成 moor_event_
   const a = procs[0]!.inputMessages.find((m: any) => m?.type === 'control_response') as any;
   expect(a.response.response).toMatchObject({ behavior: 'deny', interrupt: true });
   expect(JSON.stringify(logs)).toContain('approval_request_omitted');
+});
+
+test('功能-A4：有过订阅者以后，不订阅的接上不重置无人值守的起点', async () => {
+  const { mgr, sent } = approvalManager(createReplaySpawn(loadRecording('perm-deny'), { timeScale: 0 }), { idleMs: 0, unattendedMs: 400 }, {
+    findConversation: async () => true,
+  });
+  const { sid, req, claudeSessionId } = await openAndAskWithId(mgr, sent);
+  const leftAt = Date.now();
+  mgr.dropClient('c1');
+  await sleep(250);
+  // 不订阅的接上：起点仍是最后一个订阅者离开的时刻
+  expect((await mgr.open({ resume: claudeSessionId })).attached).toBe(true);
+  // 没有订阅者，事件收不到，看会话列表
+  const listed = () => mgr.list().sessions.find((x) => x.sid === sid)!;
+  await waitUntil(() => listed().state === 'dormant', 3000, 'dormant');
+  // 接上时重置的话，最早要到 250 + 400 之后才回收
+  expect(Date.now() - leftAt).toBeLessThan(250 + 400);
+  expect(listed().pending).toBe(0);
+  await mgr.subscribe({ sid, afterSeq: req.seq }, 'c2');
+  await waitUntil(() => stateEvents(sent).length > 0, 3000, 'replayed');
+  expect(stateEvents(sent)).toEqual([{ type: 'moor_session_state', state: 'dormant', reason: 'unattended' }]);
+  expect(settledOf(sent, req.msg.request_id).map((e) => e.msg.outcome)).toEqual(['cancelled']);
 });
