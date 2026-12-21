@@ -1,0 +1,17 @@
+{
+  "name": "@moor/client-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "客户端连接、RPC、订阅和重连补发",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@moor/protocol": "workspace:*",
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2"
+  }
+}

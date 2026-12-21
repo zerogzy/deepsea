@@ -1,0 +1,5 @@
+{
+  "recording": "single",
+  "basis": "真实的 stream-json 消息远达不到 64 层嵌套（design.md 决策 7），无法录制。在 single 录制第 11 行的 assistant 消息上加一个嵌套 68 层的字段，其余内容不变，用来测试 session-event-stream 的 too_deep 占位事件（design.md 决策 9）。",
+  "faults": [{ "kind": "replace", "line": 11, "with": "too_deep" }]
+}

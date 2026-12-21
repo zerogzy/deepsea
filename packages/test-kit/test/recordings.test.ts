@@ -1,0 +1,51 @@
+// 已提交的录制文件都经过脱敏（design.md 决策 15）：扫描查不到邮箱、非占位 UUID 和形似 token 的字符串，
+// 再脱敏一遍内容不变（说明账号配置列表等也已按规则处理过），格式是录制旁路写出的格式。
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, test } from 'vitest';
+import { findSecrets, redactRecording } from '../src/redact.ts';
+
+const DIR = fileURLToPath(new URL('../recordings/', import.meta.url));
+
+/** 当前安装的 SDK 绑定的 claude 版本（SDK 的 package.json 里的 claudeCodeVersion）。 */
+function sdkClaudeCodeVersion(): string {
+  const entry = fileURLToPath(import.meta.resolve('@anthropic-ai/claude-agent-sdk'));
+  const pkg = JSON.parse(readFileSync(path.join(path.dirname(entry), 'package.json'), 'utf8')) as {
+    claudeCodeVersion: string;
+  };
+  return pkg.claudeCodeVersion;
+}
+const files = readdirSync(DIR).filter((f) => f.endsWith('.jsonl'));
+
+test('设计决策 15 要求的 4 个场景都有录制', () => {
+  expect(files).toEqual(expect.arrayContaining(['single.jsonl', 'two-turn.jsonl', 'interrupt.jsonl', 'bash.jsonl']));
+});
+
+describe.each(files)('%s', (name) => {
+  const text = readFileSync(path.join(DIR, name), 'utf8');
+
+  test('查不到邮箱和 token 形式的字符串', () => {
+    expect(findSecrets(text)).toEqual([]);
+  });
+
+  test('没有账号连接器的工具名（mcp__ 开头）', () => {
+    expect(text).not.toMatch(/mcp__/);
+  });
+
+  test('再脱敏一遍内容不变', () => {
+    expect(redactRecording(text)).toBe(text);
+  });
+
+  test('录制时的 claude 版本和当前 SDK 绑定的版本一致（升级 SDK 后要重新录制）', () => {
+    const versions = [...text.matchAll(/\\"claude_code_version\\":\\"([^\\"]+)\\"/g)].map((m) => m[1]);
+    expect(versions.length).toBeGreaterThan(0);
+    expect(new Set(versions)).toEqual(new Set([sdkClaudeCodeVersion()]));
+  });
+
+  test('第一条是 meta，最后一条是退出记录', () => {
+    const recs = text.trim().split('\n').map((l) => JSON.parse(l) as { kind?: string });
+    expect(recs[0]?.kind).toBe('meta');
+    expect(recs.at(-1)?.kind).toBe('exit');
+  });
+});

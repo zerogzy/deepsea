@@ -1,0 +1,5 @@
+{
+  "recording": "single",
+  "basis": "claude 输出编码后超过 16 MiB 帧上限的单条消息（如工具读出超大文件）在录制里难以稳定复现，且会消耗大量额度。在 single 录制第 11 行的 assistant 消息上加一个 16 MiB 的字段，其余内容不变，用来测试 session-event-stream 的 too_large 占位事件（design.md 决策 9）。",
+  "faults": [{ "kind": "replace", "line": 11, "with": "too_large" }]
+}

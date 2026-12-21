@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.base.json",
+  "include": [
+    "agent/**/*.ts",
+    "manager/**/*.ts",
+    "packages/*/**/*.ts",
+    "scripts/**/*.ts",
+    "*.ts"
+  ],
+  "exclude": ["**/node_modules/**", "reference/**", ".dev/**"]
+}

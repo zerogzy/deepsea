@@ -1,0 +1,14 @@
+{
+  "name": "@moor/cli",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Moor 命令行客户端",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@moor/client-core": "workspace:*",
+    "@moor/protocol": "workspace:*"
+  }
+}

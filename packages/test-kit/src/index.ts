@@ -1,0 +1,28 @@
+// 测试脚手架、模拟 claude、录制回放。
+export { getRunId, getRunPid, initRun, newRunId, RUN_ID_ENV, RUN_PID_ENV } from './run.ts';
+export {
+  cleanupStaleTempDirs,
+  isProcessAlive,
+  makeTempDir,
+  PID_FILE,
+  removeRunTempDirs,
+  TEMP_PREFIX,
+} from './temp.ts';
+export type { CleanupOptions, CleanupResult, MakeTempDirOptions } from './temp.ts';
+export { killTrackedChildren, killTrackedChildrenSync, spawnTracked, trackChild, trackedChildren } from './processes.ts';
+export type { TrackOptions } from './processes.ts';
+export { createRecordingSpawn, LineSplitter } from './recording.ts';
+export type { ClaudeSpawnOptions, RecordDirection, RecordingSpawnOptions } from './recording.ts';
+export { findSecrets, redactRecording, Redactor } from './redact.ts';
+export { startTestGateway, TestConnection } from './gateway.ts';
+export type { CloseInfo, ConnectOptions, ConnectResult, ReceivedFrame, TestGateway, TestGatewayOptions } from './gateway.ts';
+export { startBadTlsServer, startTcpProxy } from './net.ts';
+export type { BadTlsServer, TcpProxy } from './net.ts';
+export { testShell } from './shell.ts';
+export type { TestShell } from './shell.ts';
+export { createReplaySpawn, loadFaultScript, loadRecording, parseRecording, RECORDINGS_DIR, ReplayProcess, withFaults } from './replay.ts';
+export type { RecordLine, ReplayFault, ReplayOptions, ReplayScript } from './replay.ts';
+export { startTestAgent } from './agent.ts';
+export type { LogEntry, TestAgent, TestAgentOptions } from './agent.ts';
+export { E2E_VM_WORK, isLoopbackOnlyListen, startVmAgent, syncToVm, vmAgentCommand, vmExec } from './vm.ts';
+export type { VmAgent, VmAgentOptions, VmExecResult } from './vm.ts';

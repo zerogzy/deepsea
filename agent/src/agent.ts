@@ -1,0 +1,118 @@
+// 中转端整体（规格 agent-session、session-event-stream、agent-exec，design.md 决策 8、9、10）：
+// 一条到管理端的连接（connection.ts）、一组会话（sessions.ts）、exec（exec.ts）。
+//
+// 会话：
+// - session.open：检查 cwd（不存在或不是目录回 BAD_REQUEST，不启动 claude）；未给 cwd 时用 HOME。
+//   生成全局唯一的 sid（UUID），启动一次 query()：prompt 是用户消息队列，options 带 cwd、model、
+//   permissionMode 'bypassPermissions' 加 allowDangerouslySkipPermissions、includePartialMessages、
+//   pathToClaudeCodeExecutable，以及测试时注入的 spawnClaudeCodeProcess。新会话为 idle。
+// - session.send：sid 不存在回 NO_SUCH_SESSION，已结束回 SESSION_ENDED；消息进队列后回 {}，会话为 running。
+//   读到 result 消息回到 idle。同一会话的所有轮次用同一个 claude 进程。
+// - session.interrupt：running 时调用 query 的 interrupt()，最多等 interruptTimeoutMs；idle 时直接回 {}，状态不变。
+//   不存在回 NO_SUCH_SESSION，已结束回 SESSION_ENDED。
+// - session.close：结束队列，等 claude 退出最多 closeTimeoutMs，超时强制结束；追加结束事件
+//   {type:'moor_session_state',state:'ended',reason:'closed'}，之后 send、interrupt 回 SESSION_ENDED。
+//   对已结束的会话再 close 回 {}。
+// - claude 进程意外退出（读循环结束或抛错，且没有调用过 close）：会话为 ended，追加结束事件，
+//   reason 为 'claude_exited'；其他会话不受影响。
+// - session.list：所有会话（含保留着的已结束会话，最多 16 个，见 sessions.ts）的 sid、state、lastSeq（还没有事件时为 0）。
+// 事件：
+// - claude 的每条消息按顺序编号（每个会话从 1 开始），放进每个会话一个的环形缓冲（eventBufferSize 条，默认 10000），
+//   再推给这个会话的订阅者。放进缓冲之前：msg 嵌套超过 MAX_JSON_DEPTH - 1 层的换成
+//   {type:'moor_event_omitted',reason:'too_deep'}；编码成事件帧（cid 按最长 ID 估）超过 MAX_FRAME_BYTES 的换成
+//   {type:'moor_event_omitted',reason:'too_large',bytes:<原消息编码后的字节数>}。
+// - session.subscribe(sid, afterSeq)：afterSeq 大于最新序号回 BAD_REQUEST；早于保留范围（afterSeq < 最早序号 - 1）
+//   回 STREAM_GAP，data 为 {oldestSeq}。否则按发送积压分批补发 afterSeq 之后的事件，追上后把这条连接（cid）
+//   登记为实时订阅者，再回响应（events.ts，design.md 决策 9）；同一 cid 重复订阅以最后一次为准。
+// - 收到 client_gone(cid) 时取消该 cid 的全部订阅；与管理端的连接断开时取消全部订阅
+//   （管理端重启后 cid 会被重新分配，旧订阅不能留到新连接上）。
+// exec：交给 runExec，shell 和 shellArgs 来自选项。
+//
+// 中转端入口（main.ts）不支持录制：录制只在开发 VM 上用 scripts/sdk-spike.ts 进行，
+// 正式运行的中转端不会因为某个环境变量就把对话原文写到磁盘上（review.md 第 2 组第 1 轮的待办）。
+import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import type { BackoffOptions } from '@moor/protocol';
+import { startAgentConnection } from './connection.ts';
+import type { AgentConnection, AgentLogger } from './connection.ts';
+import { runExec } from './exec.ts';
+import { SessionManager } from './sessions.ts';
+
+export interface AgentOptions {
+  /** wss://.../agent */
+  managerUrl: string;
+  ca: string;
+  token: string;
+  /** exec 用的 shell。 */
+  shell: string;
+  /** exec 的 shell 参数，默认 ['-lc']。 */
+  shellArgs?: string[];
+  /** claude 可执行文件；不给时由 SDK 自己查找。 */
+  claudePath?: string;
+  /** 测试时注入的模拟 claude（test-kit 的 createReplaySpawn）。 */
+  spawnClaudeCodeProcess?: (options: SpawnOptions) => SpawnedProcess;
+  eventBufferSize?: number;
+  /** 中断的超时，默认 30000。 */
+  interruptTimeoutMs?: number;
+  /** 关闭时等 claude 退出的时间，默认 5000。 */
+  closeTimeoutMs?: number;
+  heartbeat?: { intervalMs?: number; timeoutMs?: number };
+  backoff?: Partial<BackoffOptions>;
+  logger?: AgentLogger;
+}
+
+export interface Agent {
+  readonly connection: AgentConnection;
+  /** 关闭所有会话和到管理端的连接。 */
+  close(): Promise<void>;
+}
+
+const NOOP_LOGGER: AgentLogger = { info: () => {}, warn: () => {}, error: () => {} };
+
+export function startAgent(options: AgentOptions): Agent {
+  const logger = options.logger ?? NOOP_LOGGER;
+  let connection: AgentConnection | undefined;
+  const sessions = new SessionManager({
+    ...(options.claudePath === undefined ? {} : { claudePath: options.claudePath }),
+    ...(options.spawnClaudeCodeProcess === undefined ? {} : { spawnClaudeCodeProcess: options.spawnClaudeCodeProcess }),
+    eventBufferSize: options.eventBufferSize ?? 10_000,
+    interruptTimeoutMs: options.interruptTimeoutMs ?? 30_000,
+    closeTimeoutMs: options.closeTimeoutMs ?? 5_000,
+    sendEvent: (event) => {
+      connection?.sendEvent(event);
+    },
+    sendBacklog: () => connection?.bufferedAmount ?? 0,
+    logger,
+  });
+  const shellArgs = options.shellArgs ?? ['-lc'];
+  connection = startAgentConnection({
+    url: options.managerUrl,
+    ca: options.ca,
+    token: options.token,
+    handlers: {
+      'session.open': (p) => sessions.open(p ?? {}),
+      'session.send': (p) => sessions.send(p),
+      'session.interrupt': (p) => sessions.interrupt(p),
+      'session.close': (p) => sessions.close(p),
+      'session.list': () => sessions.list(),
+      'session.subscribe': (p, ctx) => sessions.subscribe(p, ctx.cid),
+      exec: (p) => runExec(p, { shell: options.shell, shellArgs }),
+    },
+    onClientGone: (cid) => sessions.dropClient(cid),
+    onDisconnected: () => sessions.dropAllSubscriptions(),
+    ...(options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat }),
+    ...(options.backoff === undefined ? {} : { backoff: options.backoff }),
+    logger,
+  });
+  const conn = connection;
+  let closing: Promise<void> | undefined;
+  return {
+    connection: conn,
+    close() {
+      closing ??= (async () => {
+        await sessions.closeAll();
+        await conn.close();
+      })();
+      return closing;
+    },
+  };
+}

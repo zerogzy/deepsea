@@ -1,0 +1,5 @@
+{
+  "recording": "single",
+  "basis": "claude 进程意外退出（被 OOM 结束、崩溃）在真实环境难以按时机触发。在 single 录制第 11 行（完整的 assistant 消息）之前让进程以退出码 1 退出，此前的流式增量已经吐出，模拟回复中途崩溃。退出码 1 取自任务 2.5 实测中 stdin 结束时 claude 的退出码。",
+  "faults": [{ "kind": "exit", "beforeLine": 11, "code": 1 }]
+}

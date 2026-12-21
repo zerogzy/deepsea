@@ -1,0 +1,19 @@
+{
+  "name": "@moor/test-kit",
+  "version": "0.0.0",
+  "private": true,
+  "description": "测试脚手架、模拟 claude、录制回放",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "peerDependencies": {
+    "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "ws": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/ws": "8.18.2"
+  }
+}

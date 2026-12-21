@@ -1,0 +1,60 @@
+// 中转端启动入口：node agent/src/main.ts --config <agent.json>
+// 日志写到 stderr，每行一条 JSON（time、level、event 加字段；字段里没有 token 和对话内容）。
+// 收到 SIGINT、SIGTERM 时关闭全部会话和连接后退出。
+// 不支持录制：录制只在开发 VM 上用 scripts/sdk-spike.ts 进行（见 agent.ts 文件头）。
+import { startAgent } from './agent.ts';
+import { AgentConfigError, loadAgentConfig } from './config.ts';
+import type { AgentConfig } from './config.ts';
+import type { AgentLogger } from './connection.ts';
+
+const USAGE = '用法：node agent/src/main.ts --config <agent.json>';
+
+function write(level: string, event: string, fields?: Record<string, unknown>): void {
+  process.stderr.write(`${JSON.stringify({ ...fields, time: new Date().toISOString(), level, event })}\n`);
+}
+
+const logger: AgentLogger = {
+  info: (event, fields) => write('info', event, fields),
+  warn: (event, fields) => write('warn', event, fields),
+  error: (event, fields) => write('error', event, fields),
+};
+
+function main(): void {
+  process.exitCode = 1;
+  const args = process.argv.slice(2);
+  if (args.length !== 2 || args[0] !== '--config') {
+    console.error(USAGE);
+    process.exitCode = 2;
+    return;
+  }
+  let config: AgentConfig;
+  try {
+    config = loadAgentConfig(args[1]!);
+  } catch (err) {
+    // AgentConfigError 的信息只有字段路径或文件的角色，不含值
+    console.error(err instanceof AgentConfigError ? err.message : '读取配置失败');
+    process.exitCode = 2;
+    return;
+  }
+  const agent = startAgent({
+    managerUrl: config.managerUrl,
+    ca: config.ca,
+    token: config.token,
+    shell: config.shell,
+    ...(config.claudePath === undefined ? {} : { claudePath: config.claudePath }),
+    eventBufferSize: config.eventBufferSize,
+    heartbeat: config.heartbeat,
+    logger,
+  });
+  process.exitCode = 0;
+  let stopping = false;
+  const stop = (): void => {
+    if (stopping) return;
+    stopping = true;
+    void agent.close().then(() => logger.info('agent_stopped'));
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+}
+
+setImmediate(main);
