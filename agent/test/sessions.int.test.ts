@@ -564,3 +564,50 @@ test('功能-A2：打断在途时会话被无人值守回收：按休眠处理�
   expect(Date.now() - t0).toBeLessThan(2500);
   await waitUntil(() => mgr.list().sessions.find((x) => x.sid === sid)!.state === 'dormant', 3000, 'dormant');
 });
+
+test('功能-A3：关闭时作废的请求，交给 claude 的 deny 带 interrupt；claude 撤回时的作废不带', async () => {
+  const procs: ReplayProcess[] = [];
+  const { mgr, sent } = approvalManager(createReplaySpawn(loadRecording('perm-deny'), { timeScale: 0, onSpawn: (p) => procs.push(p) }));
+  const { sid, req } = await openAndAsk(mgr, sent);
+  await mgr.close({ sid });
+  expect(settledOf(sent, req.msg.request_id).map((e) => e.msg.outcome)).toEqual(['cancelled']);
+  const answers = procs[0]!.inputMessages.filter((m: any) => m?.type === 'control_response');
+  expect(answers).toHaveLength(1);
+  expect((answers[0] as any).response.response).toMatchObject({ behavior: 'deny', interrupt: true });
+
+  const procs2: ReplayProcess[] = [];
+  const m2 = approvalManager(createReplaySpawn(loadRecording('perm-interrupt'), { timeScale: 0, onSpawn: (p) => procs2.push(p) }));
+  const r2 = await openAndAsk(m2.mgr, m2.sent);
+  await m2.mgr.interrupt({ sid: r2.sid });
+  await waitUntil(() => settledOf(m2.sent, r2.req.msg.request_id).length === 1, 5000, 'cancelled by signal');
+  await waitUntil(() => procs2[0]!.inputMessages.some((m: any) => m?.type === 'control_response'), 5000, 'answer');
+  const a2 = procs2[0]!.inputMessages.filter((m: any) => m?.type === 'control_response');
+  expect((a2[0] as any).response.response.interrupt).toBeUndefined();
+});
+
+test('安全-4：合成的审批请求超过深度上限、被换成 moor_event_omitted 时立即作废，deny 带 interrupt', async () => {
+  const script = loadRecording('perm-deny');
+  // 把录制里 can_use_tool 的 input 换成嵌套很深的对象
+  let deep: unknown = 'x';
+  for (let i = 0; i < 80; i++) deep = { d: deep };
+  const lines = script.lines.map((l) => {
+    if (l.dir !== 'out' || !l.line.includes('"can_use_tool"')) return l;
+    const o = JSON.parse(l.line);
+    o.request.input = { command: 'echo hi', nested: deep };
+    return { ...l, line: JSON.stringify(o) };
+  });
+  const procs: ReplayProcess[] = [];
+  const { mgr, sent, logs } = approvalManager(createReplaySpawn({ ...script, lines }, { timeScale: 0, onSpawn: (p) => procs.push(p) }));
+  const { sid } = await mgr.open({ permissionMode: 'default' });
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid, message: userMessage('run it') } as never);
+  await waitUntil(() => sent.some((e) => e.msg?.type === 'moor_request_settled'), 5000, 'settled');
+  expect(sent.some((e) => e.msg?.type === 'control_request')).toBe(false);
+  expect(sent.some((e) => e.msg?.type === 'moor_event_omitted')).toBe(true);
+  expect(sent.find((e) => e.msg?.type === 'moor_request_settled').msg.outcome).toBe('cancelled');
+  expect(mgr.list().sessions.find((x) => x.sid === sid)!.pending).toBe(0);
+  await waitUntil(() => procs[0]!.inputMessages.some((m: any) => m?.type === 'control_response'), 5000, 'answer');
+  const a = procs[0]!.inputMessages.find((m: any) => m?.type === 'control_response') as any;
+  expect(a.response.response).toMatchObject({ behavior: 'deny', interrupt: true });
+  expect(JSON.stringify(logs)).toContain('approval_request_omitted');
+});

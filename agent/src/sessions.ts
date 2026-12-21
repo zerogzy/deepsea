@@ -116,6 +116,11 @@ interface PendingRequest {
 
 /** 作废时交给 SDK 的回答；这时 SDK 已经不需要它，内容无所谓。 */
 const CANCELLED: PermissionResult = { behavior: 'deny', message: 'request cancelled' };
+/**
+ * 关闭、claude 退出、无人值守回收、请求发不出去时作废用的回答：进程可能还活着，带 interrupt 让这一轮立即停下，
+ * 免得 claude 当作用户拒绝了这次调用、在没人看着时换别的工具继续做（design.md 决策 6）。
+ */
+const CANCELLED_INTERRUPT: PermissionResult = { behavior: 'deny', message: 'request cancelled', interrupt: true };
 
 /** 一个 claude 进程：一个用户消息队列、一次 query()、一个读循环（design.md 决策 4：会话休眠后不再有进程）。 */
 class ClaudeRun {
@@ -376,13 +381,13 @@ export class SessionManager {
     }
   }
 
-  /** 发布一条事件；发布算一次活动。 */
-  private publish(s: Session, m: EventMsg): number {
+  /** 发布一条事件；发布算一次活动。返回事件是否被换成了 moor_event_omitted。 */
+  private publish(s: Session, m: EventMsg): boolean {
     const msg = toEventMsg(m);
     const seq = s.events.publish(msg);
     if (msg !== m) this.opts.logger.warn('event_omitted', { sid: s.sid, seq, reason: msg['reason'] });
     this.touch(s);
-    return seq;
+    return msg !== m;
   }
 
   private touch(s: Session): void {
@@ -540,8 +545,14 @@ export class SessionManager {
         ...(opts.blockedPath === undefined ? {} : { blocked_path: opts.blockedPath }),
       },
     };
-    this.publish(s, event as unknown as EventMsg);
+    const omitted = this.publish(s, event as unknown as EventMsg);
     this.opts.logger.info('approval_requested', { sid: s.sid, requestId, tool: toolName });
+    if (omitted) {
+      // 使用端看不到请求 ID、没法回答：立即作废（design.md 决策 6）
+      this.opts.logger.warn('approval_request_omitted', { sid: s.sid, requestId, tool: toolName });
+      this.settle(s, requestId, 'cancelled', CANCELLED_INTERRUPT);
+      return;
+    }
     if (opts.signal.aborted) onAbort();
     else opts.signal.addEventListener('abort', onAbort, { once: true });
   }
@@ -567,7 +578,7 @@ export class SessionManager {
   }
 
   private cancelAll(s: Session): void {
-    for (const requestId of [...s.pending.keys()]) this.settle(s, requestId, 'cancelled', CANCELLED);
+    for (const requestId of [...s.pending.keys()]) this.settle(s, requestId, 'cancelled', CANCELLED_INTERRUPT);
   }
 
   answer(params: ParamsOf<'session.answer'>): ResultOf<'session.answer'> {
