@@ -1,4 +1,9 @@
-// 中转端会话（规格 agent-session，design.md 决策 8）。行为说明见 agent.ts 文件头。
+// 中转端会话（规格 agent-session；p0-relay-poc design.md 决策 8，p1a-session-interaction design.md 决策 1–3）。
+// 行为说明见 agent.ts 文件头。
+//
+// 会话 ID（sid）由中转端随机生成；Claude 对话 ID（claudeSessionId）是 claude 自己的对话 ID：
+// 新对话由中转端生成 UUID，以 sessionId 选项交给 claude；接上旧对话时就是 resume 的值，以 resume 选项交给 claude。
+// 同一个 claudeSessionId 同时最多一个未结束的会话（两个进程同时写同一个会话记录会把它写坏）。
 //
 // 每个会话：一个用户消息队列、一次 query()、一个读循环。读循环把 SDK 吐出的每条消息交给 SessionEvents
 // 编号、存缓冲、推给订阅者。会话状态：
@@ -10,10 +15,11 @@
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import os from 'node:os';
-import { query } from '@anthropic-ai/claude-agent-sdk';
+import path from 'node:path';
+import { getSessionInfo, query } from '@anthropic-ai/claude-agent-sdk';
 import type { Query, SDKUserMessage, SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
-import { rpcError } from '@moor/protocol';
-import type { AgentSessionEvent, ParamsOf, ResultOf, SessionState, SessionStateEvent } from '@moor/protocol';
+import { DEFAULT_PERMISSION_MODE, rpcError } from '@moor/protocol';
+import type { AgentSessionEvent, EffortLevel, ParamsOf, PermissionMode, ResultOf, SessionState, SessionStateEvent } from '@moor/protocol';
 import type { AgentLogger } from './connection.ts';
 import { RpcFailure } from './connection.ts';
 import { SessionEvents, toEventMsg } from './events.ts';
@@ -22,12 +28,41 @@ import { isClaudeQueryClosed, runClaudeControl } from './sdk/control.ts';
 import { createClaudeUserMessageQueue } from './sdk/user-message-queue.ts';
 import type { ClaudeUserMessageQueue } from './sdk/user-message-queue.ts';
 
+/**
+ * 查这个工作目录下有没有这个 Claude 对话的会话记录（design.md 决策 3）。默认用 SDK 的 getSessionInfo；
+ * 宿主机上的场景测试注入只认得录制里那几个对话 ID 的假实现。
+ */
+export type FindConversation = (claudeSessionId: string, cwd: string) => Promise<boolean>;
+
+/** 默认的 FindConversation：SDK 的 getSessionInfo 在这个工作目录的会话记录里找（任务 9.1 的端到端测试覆盖）。 */
+export const findConversationWithSdk: FindConversation = async (claudeSessionId, cwd) =>
+  (await getSessionInfo(claudeSessionId, { dir: cwd })) !== undefined;
+
+/** 回收时长（design.md 决策 9），单位毫秒，0 表示永不按这条规则回收。 */
+export interface ReclaimOptions {
+  /** 什么都没在做时，距最后一次活动多久回收。 */
+  idleMs: number;
+  /** 只在等回答、没人订阅时，从没有订阅者起多久回收。 */
+  unattendedMs: number;
+}
+
+export const DEFAULT_RECLAIM: ReclaimOptions = { idleMs: 30 * 60_000, unattendedMs: 24 * 60 * 60_000 };
+
+/** 控制指令（setModel 等）等 claude 回应的默认期限（design.md 决策 7）。 */
+export const DEFAULT_CONTROL_TIMEOUT_MS = 30_000;
+
 export interface SessionManagerOptions {
   claudePath?: string;
   spawnClaudeCodeProcess?: (options: SpawnOptions) => SpawnedProcess;
   eventBufferSize: number;
   interruptTimeoutMs: number;
   closeTimeoutMs: number;
+  /** 控制指令的期限，见 DEFAULT_CONTROL_TIMEOUT_MS。 */
+  controlTimeoutMs: number;
+  /** 回收时长，见 DEFAULT_RECLAIM。 */
+  reclaim: ReclaimOptions;
+  /** 不给时用 SDK 的 getSessionInfo（见 FindConversation）。 */
+  findConversation?: FindConversation;
   /** 发一条事件帧；没连上时由调用方丢弃。 */
   sendEvent: (event: AgentSessionEvent) => void;
   /** 到管理端连接的发送积压字节数，补发按它分批（design.md 决策 9）。必填，免得漏接后补发退回同步写出。 */
@@ -40,10 +75,19 @@ export const MAX_ENDED_SESSIONS = 16;
 
 export type EndReason = 'closed' | 'claude_exited';
 
+/** 会话当前的设置：下次启动 claude 时带上（design.md 决策 5）。 */
+interface SessionSettings {
+  cwd: string;
+  model: string | undefined;
+  effort: EffortLevel | undefined;
+  permissionMode: PermissionMode;
+}
+
 class Session {
   readonly sid: string;
-  /** Claude 自己的对话 ID。任务 4.3 之前只是生成出来报给使用端，还没有交给 claude。 */
-  readonly claudeSessionId = randomUUID();
+  /** Claude 自己的对话 ID。 */
+  readonly claudeSessionId: string;
+  readonly settings: SessionSettings;
   readonly events: SessionEvents;
   readonly queue: ClaudeUserMessageQueue;
   readonly q: Query;
@@ -53,8 +97,19 @@ class Session {
   /** 读循环结束时 resolve。 */
   readonly done: Promise<void>;
 
-  constructor(sid: string, events: SessionEvents, queue: ClaudeUserMessageQueue, q: Query, onMessage: (m: EventMsg) => void, onEnd: (s: Session) => void) {
+  constructor(
+    sid: string,
+    claudeSessionId: string,
+    settings: SessionSettings,
+    events: SessionEvents,
+    queue: ClaudeUserMessageQueue,
+    q: Query,
+    onMessage: (m: EventMsg) => void,
+    onEnd: (s: Session) => void,
+  ) {
     this.sid = sid;
+    this.claudeSessionId = claudeSessionId;
+    this.settings = settings;
     this.events = events;
     this.queue = queue;
     this.q = q;
@@ -91,9 +146,17 @@ export class SessionManager {
   /** 已结束会话的 sid，按结束先后排列。 */
   private readonly endedOrder: string[] = [];
   private readonly opts: SessionManagerOptions;
+  private readonly findConversation: FindConversation;
 
   constructor(options: SessionManagerOptions) {
     this.opts = options;
+    this.findConversation = options.findConversation ?? findConversationWithSdk;
+  }
+
+  /** 未结束（idle、running、dormant）的、Claude 对话 ID 相同的会话。 */
+  private liveByConversation(claudeSessionId: string): Session | undefined {
+    for (const s of this.sessions.values()) if (s.claudeSessionId === claudeSessionId && s.state !== 'ended') return s;
+    return undefined;
   }
 
   private get(sid: string): Session {
@@ -109,7 +172,20 @@ export class SessionManager {
   }
 
   async open(params: ParamsOf<'session.open'>): Promise<ResultOf<'session.open'>> {
-    const cwd = params.cwd ?? os.homedir();
+    const resume = params.resume?.toLowerCase();
+    if (resume === undefined) return this.openNew(params, randomUUID(), undefined);
+    // 接上而不是另起进程（design.md 决策 1）：这个对话已经有未结束的会话，就返回那个会话，忽略这次带的其他参数
+    const live = this.liveByConversation(resume);
+    if (live !== undefined) return { sid: live.sid, claudeSessionId: resume, attached: true };
+    return this.openNew(params, resume, resume);
+  }
+
+  private async openNew(
+    params: ParamsOf<'session.open'>,
+    claudeSessionId: string,
+    resume: string | undefined,
+  ): Promise<ResultOf<'session.open'>> {
+    const cwd = path.resolve(params.cwd ?? os.homedir());
     let isDir = false;
     try {
       isDir = (await stat(cwd)).isDirectory();
@@ -118,27 +194,48 @@ export class SessionManager {
     }
     // 错误信息不带路径
     if (!isDir) throw new RpcFailure(rpcError('BAD_REQUEST', 'cwd is not an existing directory'));
+    // resume 之前先查会话记录（design.md 决策 3）；错误信息不带路径和对话 ID
+    if (resume !== undefined && !(await this.findConversation(resume, cwd))) {
+      throw new RpcFailure(rpcError('NO_SUCH_CONVERSATION', 'no such conversation in this working directory'));
+    }
+    // 查记录期间另一个 open 可能已经开出了这个对话的会话。从这里到 this.sessions.set 之间没有 await，
+    // 所以同一个对话的几个 open 里只有先查完的那个会启动 claude。
+    if (resume !== undefined) {
+      const live = this.liveByConversation(resume);
+      if (live !== undefined) return { sid: live.sid, claudeSessionId: resume, attached: true };
+    }
+    const settings: SessionSettings = {
+      cwd,
+      model: params.model,
+      effort: params.effort,
+      // 不带时显式传 auto：SDK 在没有这个选项时不一定用 auto（design.md 决策 8，任务 1.3 实测）
+      permissionMode: params.permissionMode ?? DEFAULT_PERMISSION_MODE,
+    };
     const sid = randomUUID();
     const queue = createClaudeUserMessageQueue();
     const q = query({
       prompt: queue.messages,
       options: {
         cwd,
-        ...(params.model === undefined ? {} : { model: params.model }),
+        ...(settings.model === undefined ? {} : { model: settings.model }),
+        ...(settings.effort === undefined ? {} : { effort: settings.effort }),
         ...(this.opts.claudePath === undefined ? {} : { pathToClaudeCodeExecutable: this.opts.claudePath }),
         ...(this.opts.spawnClaudeCodeProcess === undefined ? {} : { spawnClaudeCodeProcess: this.opts.spawnClaudeCodeProcess }),
-        // P0 不经过工具审批（规格 agent-session「P0 会话不经过工具审批」）；SDK 要求两者同时给
-        permissionMode: 'bypassPermissions',
+        // 新对话用 sessionId 指定对话 ID，接上用 resume（design.md 决策 1）
+        ...(resume === undefined ? { sessionId: claudeSessionId } : { resume }),
+        permissionMode: settings.permissionMode,
+        // 带上它以后才能切到 bypassPermissions；跳过审批由 claude 按权限模式自己处理（design.md 决策 6）
         allowDangerouslySkipPermissions: true,
         includePartialMessages: true,
-        // claude 不把对话写进 VM 的 ~/.claude/projects，免得 VM 再分配后留给下一个人（design.md 决策 8）
-        persistSession: false,
+        // 会话记录写进磁盘（SDK 默认）：resume 和使用端的历史都靠它（design.md 决策 2）
       },
     });
     const events = new SessionEvents(sid, this.opts.eventBufferSize, this.opts.sendEvent, this.opts.sendBacklog);
     const log = this.opts.logger;
     const session = new Session(
       sid,
+      claudeSessionId,
+      settings,
       events,
       queue,
       q,
@@ -156,9 +253,8 @@ export class SessionManager {
       },
     );
     this.sessions.set(sid, session);
-    log.info('session_opened', { sid });
-    // 占位：claudeSessionId 交给 claude、attached 在任务 4.3 实现
-    return { sid, claudeSessionId: session.claudeSessionId, attached: false };
+    log.info('session_opened', { sid, resumed: resume !== undefined });
+    return { sid, claudeSessionId, attached: false };
   }
 
   private retireEnded(sid: string): void {

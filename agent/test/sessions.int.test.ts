@@ -8,12 +8,13 @@ import { afterEach, expect, test } from 'vitest';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import { generateCa, issueServerCert } from '../../manager/src/tls.ts';
-import { createReplaySpawn, loadRecording, testShell } from '../../packages/test-kit/src/index.ts';
+import path from 'node:path';
+import { createReplaySpawn, createReplaySpawnSequence, loadRecording, makeTempDir, testShell } from '../../packages/test-kit/src/index.ts';
 import { startAgent } from '../src/agent.ts';
 import { RpcFailure } from '../src/connection.ts';
 import { REPLAY_PAUSE_BYTES } from '../src/events.ts';
 import { MAX_ENDED_SESSIONS, SessionManager } from '../src/sessions.ts';
-import { Cleanups, fails, listSessions, ok, openSession, setup, sleep, subscribe, waitUntil } from './scenarios/session-helpers.ts';
+import { call, Cleanups, fails, listSessions, ok, openSession, setup, sleep, subscribe, waitUntil } from './scenarios/session-helpers.ts';
 
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
@@ -151,12 +152,68 @@ test('已结束的会话最多保留 16 个，释放最早结束的；进行中�
   expect(agent.logs.some((l) => l.event === 'session_released' && l.fields?.['sid'] === sids[0])).toBe(true);
 });
 
-// design.md 决策 8：claude 不把对话写进 VM 的 ~/.claude/projects。
-test('启动 claude 时关闭会话记录（--no-session-persistence）', async () => {
+// p1a design.md 决策 2：会话记录写进磁盘，resume 靠它（P0 决策 8 关掉它的理由不再成立）。
+test('启动 claude 时不关闭会话记录（没有 --no-session-persistence）', async () => {
   const { agent, client } = await setup(cleanups, { claude: loadRecording('single') });
   await openSession(client);
   await waitUntil(() => agent.claudes.length === 1, 5000, 'claude spawned');
-  expect(agent.claudes[0]!.spawnOptions.args).toContain('--no-session-persistence');
+  expect(agent.claudes[0]!.spawnOptions.args).not.toContain('--no-session-persistence');
+});
+
+// p1a 任务 4.3：NO_SUCH_CONVERSATION 的 message 里不含工作目录的路径，也不含对话 ID。
+test('resume 一个没有会话记录的对话：NO_SUCH_CONVERSATION，message 不含路径和对话 ID，不启动 claude', async () => {
+  const cwd = makeTempDir('no-conv');
+  const seen: Array<[string, string]> = [];
+  const { agent, client } = await setup(cleanups, {
+    claude: loadRecording('single'),
+    findConversation: async (id, dir) => {
+      seen.push([id, dir]);
+      return false;
+    },
+  });
+  const id = '0bc7bd41-0935-4050-906d-a5142bbae68e';
+  const err = await fails(client, 'session.open', { cwd, resume: id }, 'NO_SUCH_CONVERSATION');
+  expect(err.message).not.toContain(cwd);
+  expect(err.message).not.toContain(path.basename(cwd));
+  expect(err.message).not.toContain(id);
+  expect(seen).toEqual([[id, path.resolve(cwd)]]);
+  expect(agent.claudes).toHaveLength(0);
+});
+
+// p1a 任务 4.3：大小写不同的同一个对话 ID 也接上已有会话，不另起进程。
+test('resume 的对话 ID 大小写不同时同样接上已有会话', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('single')]);
+  const { client } = await setup(cleanups, { claude: seq, findConversation: async () => true });
+  const opened = await ok(client, 'session.open', {});
+  const again = await ok(client, 'session.open', { resume: (opened.claudeSessionId as string).toUpperCase() });
+  expect(again).toEqual({ sid: opened.sid, claudeSessionId: opened.claudeSessionId, attached: true });
+  expect(seq.spawns).toHaveLength(1);
+});
+
+// p1a 任务 4.3：两个 open 同时 resume 同一个对话，只开出一个会话。
+test('同时以同一个 resume 打开两次：第二次接上第一次开出的会话，只启动一个 claude', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('single')]);
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const { client } = await setup(cleanups, {
+    claude: seq,
+    findConversation: async () => {
+      await gate;
+      return true;
+    },
+  });
+  const id = '0bc7bd41-0935-4050-906d-a5142bbae68e';
+  const first = call(client, 'session.open', { resume: id });
+  const second = call(client, 'session.open', { resume: id });
+  await sleep(100);
+  release();
+  const [a, b] = await Promise.all([first, second]);
+  expect(a.error).toBeUndefined();
+  expect(b.error).toBeUndefined();
+  const results = [a.result, b.result].sort((x, y) => Number(x.attached) - Number(y.attached));
+  expect(results[0]).toEqual({ sid: expect.any(String), claudeSessionId: id, attached: false });
+  expect(results[1]).toEqual({ sid: results[0].sid, claudeSessionId: id, attached: true });
+  expect(seq.spawns).toHaveLength(1);
 });
 
 // 统一审查第 3 轮功能-2：补发停着等积压时会话被释放，这个订阅请求回 NO_SUCH_SESSION，不回成功。
@@ -169,6 +226,8 @@ test('补发中的会话被释放：订阅请求以 NO_SUCH_SESSION 失败', asy
     eventBufferSize: 100,
     interruptTimeoutMs: 5000,
     closeTimeoutMs: 5000,
+    controlTimeoutMs: 5000,
+    reclaim: { idleMs: 0, unattendedMs: 0 },
     sendEvent: (e) => sent.push(e),
     sendBacklog: () => backlog,
     logger: { info: noop, warn: noop, error: noop },

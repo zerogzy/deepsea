@@ -16,6 +16,8 @@ import type {
   TestGatewayOptions,
 } from '../../../packages/test-kit/src/index.ts';
 import { isEvent, isResponse, sendRpc } from '../../../manager/test/scenarios/helpers.ts';
+// 只取类型（接口定义），不依赖实现。
+import type { FindConversation } from '../../src/sessions.ts';
 import { Cleanups, waitUntil } from './agent-connection/helpers.ts';
 
 export { Cleanups, waitUntil };
@@ -202,6 +204,31 @@ export function claudeMessages(proc: ReplayProcess): any[] {
 /** 断言模拟 claude 没有回放错误（输入都对得上录制）。 */
 export function expectNoReplayErrors(agent: TestAgent): void {
   for (const p of agent.claudes) expect(p.errors).toEqual([]);
+}
+
+/** 这条连接上收到的、sid 的 claude 初始化消息（type 为 system、subtype 为 init）。 */
+export function initEvents(conn: TestConnection, sid: string, from = 0): Ev[] {
+  return events(conn, sid, from).filter((e) => e.msg?.type === 'system' && e.msg?.subtype === 'init');
+}
+
+/** 假的查会话记录：只认 known 里的对话 ID（不管 cwd），记下每次调用的参数。 */
+export interface FakeFindConversation {
+  find: FindConversation;
+  /** 认得的对话 ID，测试可以随时往里加。 */
+  known: Set<string>;
+  calls: Array<{ claudeSessionId: string; cwd: string }>;
+}
+
+export function fakeFindConversation(known: Iterable<string> = []): FakeFindConversation {
+  const fake: FakeFindConversation = {
+    known: new Set(known),
+    calls: [],
+    find: async (claudeSessionId, cwd) => {
+      fake.calls.push({ claudeSessionId, cwd });
+      return fake.known.has(claudeSessionId);
+    },
+  };
+  return fake;
 }
 
 /** 进程是否已退出（有退出码或信号）。 */

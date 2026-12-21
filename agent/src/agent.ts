@@ -2,10 +2,15 @@
 // 一条到管理端的连接（connection.ts）、一组会话（sessions.ts）、exec（exec.ts）。
 //
 // 会话：
-// - session.open：检查 cwd（不存在或不是目录回 BAD_REQUEST，不启动 claude）；未给 cwd 时用 HOME。
-//   生成全局唯一的 sid（UUID），启动一次 query()：prompt 是用户消息队列，options 带 cwd、model、
-//   permissionMode 'bypassPermissions' 加 allowDangerouslySkipPermissions、includePartialMessages、
-//   pathToClaudeCodeExecutable，以及测试时注入的 spawnClaudeCodeProcess。新会话为 idle。
+// - session.open（p1a design.md 决策 1–3、8）：
+//   - 带 resume 时，先找 Claude 对话 ID 相同的未结束会话（查完会话记录后再找一次），找到就返回它的 sid 和 attached: true，
+//     不启动进程，忽略其他参数；resume 按小写比较；
+//   - 检查 cwd（不存在或不是目录回 BAD_REQUEST，不启动 claude）；未给 cwd 时用 HOME；
+//   - 带 resume 时用 findConversation(resume, cwd) 查会话记录，没有回 NO_SUCH_CONVERSATION（不带路径），不启动 claude；
+//   - 生成全局唯一的 sid（UUID），启动一次 query()：prompt 是用户消息队列，options 带 cwd、model、effort、
+//     新对话的 sessionId（中转端生成的 UUID）或接上的 resume、permissionMode（不带时显式 'auto'）加
+//     allowDangerouslySkipPermissions、includePartialMessages、pathToClaudeCodeExecutable，以及测试时注入的
+//     spawnClaudeCodeProcess；会话记录写进磁盘（SDK 默认）。新会话为 idle，返回 {sid, claudeSessionId, attached: false}。
 // - session.send：sid 不存在回 NO_SUCH_SESSION，已结束回 SESSION_ENDED；消息进队列后回 {}，会话为 running。
 //   读到 result 消息回到 idle。同一会话的所有轮次用同一个 claude 进程。
 // - session.interrupt：running 时调用 query 的 interrupt()，最多等 interruptTimeoutMs；idle 时直接回 {}，状态不变。
@@ -15,7 +20,8 @@
 //   对已结束的会话再 close 回 {}。
 // - claude 进程意外退出（读循环结束或抛错，且没有调用过 close）：会话为 ended，追加结束事件，
 //   reason 为 'claude_exited'；其他会话不受影响。
-// - session.list：所有会话（含保留着的已结束会话，最多 16 个，见 sessions.ts）的 sid、state、lastSeq（还没有事件时为 0）。
+// - session.list：所有会话（含保留着的已结束会话，最多 16 个，见 sessions.ts）的 sid、state、lastSeq（还没有事件时为 0）、
+//   claudeSessionId、pending。
 // 事件：
 // - claude 的每条消息按顺序编号（每个会话从 1 开始），放进每个会话一个的环形缓冲（eventBufferSize 条，默认 10000），
 //   再推给这个会话的订阅者。放进缓冲之前：msg 嵌套超过 MAX_JSON_DEPTH - 1 层的换成
@@ -35,7 +41,8 @@ import type { BackoffOptions } from '@moor/protocol';
 import { startAgentConnection } from './connection.ts';
 import type { AgentConnection, AgentLogger } from './connection.ts';
 import { runExec } from './exec.ts';
-import { SessionManager } from './sessions.ts';
+import { DEFAULT_CONTROL_TIMEOUT_MS, DEFAULT_RECLAIM, SessionManager } from './sessions.ts';
+import type { FindConversation, ReclaimOptions } from './sessions.ts';
 
 export interface AgentOptions {
   /** wss://.../agent */
@@ -55,6 +62,12 @@ export interface AgentOptions {
   interruptTimeoutMs?: number;
   /** 关闭时等 claude 退出的时间，默认 5000。 */
   closeTimeoutMs?: number;
+  /** 控制指令等 claude 回应的期限，默认 30000（design.md 决策 7）。 */
+  controlTimeoutMs?: number;
+  /** 回收时长，省略的项取默认值（30 分钟、24 小时，design.md 决策 9）。 */
+  reclaim?: Partial<ReclaimOptions>;
+  /** 查会话记录；测试时注入，默认用 SDK（design.md 决策 3）。 */
+  findConversation?: FindConversation;
   heartbeat?: { intervalMs?: number; timeoutMs?: number };
   backoff?: Partial<BackoffOptions>;
   logger?: AgentLogger;
@@ -77,6 +90,9 @@ export function startAgent(options: AgentOptions): Agent {
     eventBufferSize: options.eventBufferSize ?? 10_000,
     interruptTimeoutMs: options.interruptTimeoutMs ?? 30_000,
     closeTimeoutMs: options.closeTimeoutMs ?? 5_000,
+    controlTimeoutMs: options.controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS,
+    reclaim: { ...DEFAULT_RECLAIM, ...options.reclaim },
+    ...(options.findConversation === undefined ? {} : { findConversation: options.findConversation }),
     sendEvent: (event) => {
       connection?.sendEvent(event);
     },

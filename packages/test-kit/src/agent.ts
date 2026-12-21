@@ -7,26 +7,36 @@
 //   ...
 //   await agent.close();
 //
-// claude 可以是一个脚本（每个会话都用它），也可以是一组脚本（按开会话的顺序依次用，用完后重复最后一个）。
+// claude 可以是一个脚本（每个会话都用它），也可以是一组脚本（按开会话的顺序依次用，用完后重复最后一个），
+// 还可以是 createReplaySpawnSequence 的结果（第 n 次启动 claude 用第 n 份，超出时以 1 退出；
+// 它的 spawns 记下每次启动的参数，P1a 的测试据此断言 --resume、--session-id、--permission-mode、--model）。
+// 注意一组脚本按"开会话"计数，休眠后接上（再启动一次 claude）也算一次启动：要区分启动次数的测试用 sequence。
 import { startAgent } from '../../../agent/src/agent.ts';
 import type { Agent } from '../../../agent/src/agent.ts';
 import type { AgentLogger } from '../../../agent/src/connection.ts';
 import type { TestGateway } from './gateway.ts';
 import type { TcpProxy } from './net.ts';
 import { createReplaySpawn } from './replay.ts';
-import type { ReplayProcess, ReplayScript } from './replay.ts';
+import type { ReplayProcess, ReplayScript, ReplaySpawnSequence } from './replay.ts';
+import type { FindConversation, ReclaimOptions } from '../../../agent/src/sessions.ts';
 import { testShell } from './shell.ts';
 
 export interface TestAgentOptions {
   /** 以哪台中转端的身份连接，默认 'agent-a'。 */
   agentId?: string;
-  /** 模拟 claude 的脚本。 */
-  claude: ReplayScript | ReplayScript[];
+  /** 模拟 claude 的脚本，见文件头。 */
+  claude: ReplayScript | ReplayScript[] | ReplaySpawnSequence;
   /** 回放的时间比例，默认 0（不按录制节奏等待）。 */
   timeScale?: number;
   eventBufferSize?: number;
   interruptTimeoutMs?: number;
   closeTimeoutMs?: number;
+  /** 控制指令的期限（中转端默认 30000）。 */
+  controlTimeoutMs?: number;
+  /** 回收时长（中转端默认 30 分钟、24 小时）。 */
+  reclaim?: Partial<ReclaimOptions>;
+  /** 查会话记录的假实现（宿主机上没有真实的会话记录）。 */
+  findConversation?: FindConversation;
   heartbeat?: { intervalMs?: number; timeoutMs?: number };
   /** 默认 { initialMs: 50, maxMs: 200, jitter: 0 }，让重连在测试里很快。 */
   backoff?: { initialMs?: number; maxMs?: number; jitter?: number };
@@ -53,8 +63,9 @@ export interface TestAgent {
 
 export async function startTestAgent(gw: TestGateway, options: TestAgentOptions): Promise<TestAgent> {
   const agentId = options.agentId ?? 'agent-a';
-  const scripts = Array.isArray(options.claude) ? options.claude : [options.claude];
-  if (scripts.length === 0) throw new Error('at least one script is required');
+  const sequence = 'spawn' in options.claude ? options.claude : undefined;
+  const scripts = sequence !== undefined ? [] : Array.isArray(options.claude) ? options.claude : [options.claude as ReplayScript];
+  if (sequence === undefined && scripts.length === 0) throw new Error('at least one script is required');
   const claudes: ReplayProcess[] = [];
   const logs: LogEntry[] = [];
   const logger: AgentLogger = {
@@ -63,6 +74,11 @@ export async function startTestAgent(gw: TestGateway, options: TestAgentOptions)
     error: (event, fields) => logs.push({ level: 'error', event, ...(fields === undefined ? {} : { fields }) }),
   };
   const spawn = (spawnOptions: Parameters<ReturnType<typeof createReplaySpawn>>[0]) => {
+    if (sequence !== undefined) {
+      const proc = sequence.spawn(spawnOptions) as ReplayProcess;
+      claudes.push(proc);
+      return proc;
+    }
     const script = scripts[Math.min(claudes.length, scripts.length - 1)]!;
     return createReplaySpawn(script, { timeScale: options.timeScale ?? 0, onSpawn: (p) => claudes.push(p) })(spawnOptions);
   };
@@ -80,6 +96,9 @@ export async function startTestAgent(gw: TestGateway, options: TestAgentOptions)
     ...(options.eventBufferSize === undefined ? {} : { eventBufferSize: options.eventBufferSize }),
     ...(options.interruptTimeoutMs === undefined ? {} : { interruptTimeoutMs: options.interruptTimeoutMs }),
     ...(options.closeTimeoutMs === undefined ? {} : { closeTimeoutMs: options.closeTimeoutMs }),
+    ...(options.controlTimeoutMs === undefined ? {} : { controlTimeoutMs: options.controlTimeoutMs }),
+    ...(options.reclaim === undefined ? {} : { reclaim: options.reclaim }),
+    ...(options.findConversation === undefined ? {} : { findConversation: options.findConversation }),
     ...(options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat }),
   });
   const waitConnected = async (timeoutMs = 5000): Promise<void> => {

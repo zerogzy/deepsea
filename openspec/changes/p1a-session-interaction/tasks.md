@@ -30,8 +30,8 @@
 
 ## 4. 打开和接上会话（agent-session）
 
-- [ ] 4.1 主代理写接口定义：`SessionManagerOptions` 和 `AgentOptions` 加 `findConversation`、`reclaim`、`controlTimeoutMs`；test-kit 的中转端脚手架（`src/agent.ts`）透传这些选项，并能接收 `createReplaySpawnSequence` 的结果；验证：`pnpm typecheck` 通过
-- [ ] 4.2 派子代理按 `specs/agent-session` 修改和补充 `agent/test/scenarios/agent-session/` 的场景测试：
+- [x] 4.1 主代理写接口定义：`SessionManagerOptions` 和 `AgentOptions` 加 `findConversation`、`reclaim`、`controlTimeoutMs`；test-kit 的中转端脚手架（`src/agent.ts`）透传这些选项，并能接收 `createReplaySpawnSequence` 的结果；验证：`pnpm typecheck` 通过
+- [x] 4.2 派子代理按 `specs/agent-session` 修改和补充 `agent/test/scenarios/agent-session/` 的场景测试：
   - 按 MODIFIED 修改「开会话」「多轮对话复用同一个 claude 进程」「中断当前轮次」「关闭会话」「列出会话」的测试；
   - 删掉 REMOVED「P0 会话不经过工具审批」的测试；
   - 新增「接上一个旧对话」「同一个对话同时只有一个会话」「按会话选择权限模式」的测试。
@@ -41,7 +41,7 @@
   - 放到第 6 组：「休眠时中断」「关闭休眠的会话」「列出会话」里的 `dormant`、「打开一个已休眠的对话」。
   
   验证：测试能运行，并且因为还没有实现而失败
-- [ ] 4.3 实现 design.md 决策 1、2、3：
+- [x] 4.3 实现 design.md 决策 1、2、3：
   - `sid` 和 `claudeSessionId` 分开，新对话用 `sessionId`、接上用 `resume`；
   - 去掉 `persistSession: false`；
   - `findConversation` 默认用 SDK 的 `getSessionInfo`；
