@@ -1,6 +1,6 @@
 // 待回答请求的队列和回答解析（tasks 8.2，p1a design.md 决策 10）。
 import { describe, expect, test } from 'vitest';
-import { MAX_INPUT_PREVIEW, RequestQueue } from '../src/requests.ts';
+import { RequestQueue } from '../src/requests.ts';
 
 const req = (id: string, tool: string, input: Record<string, unknown>) => ({
   type: 'control_request',
@@ -13,20 +13,25 @@ describe('RequestQueue', () => {
     const q = new RequestQueue();
     expect(q.add(req('r1', 'Bash', { command: 'ls' }))).toBe(true);
     expect(q.add(req('r2', 'Bash', { command: 'pwd' }))).toBe(false);
-    expect(q.prompt()).toEqual(['moor: allow Bash? [y/n] {"command":"ls"}']);
-    expect(q.feed('maybe')).toEqual({ kind: 'more', lines: ['moor: please answer y or n', 'moor: allow Bash? [y/n] {"command":"ls"}'] });
+    const prompt = ['moor: allow Bash? [y/n]', '  {', '    "command": "ls"', '  }'];
+    expect(q.prompt()).toEqual(prompt);
+    expect(q.feed('maybe')).toEqual({ kind: 'more', lines: ['moor: please answer y or n', ...prompt] });
     expect(q.feed(' y ')).toEqual({ kind: 'answer', requestId: 'r1', response: { behavior: 'allow' } });
     expect(q.feed('n')).toEqual({ kind: 'answer', requestId: 'r2', response: { behavior: 'deny', message: 'denied by user' } });
     expect(q.size).toBe(0);
   });
 
-  test('参数的 JSON 超过 500 字符截短；工具名和参数里的控制字符去掉', () => {
+  test('参数完整显示、不截短，每行缩进两格；工具名里的控制字符去掉，参数里的写成转义（统一审查第 1 轮安全-2、安全-3）', () => {
     const q = new RequestQueue();
-    q.add(req('r1', 'Ba\u001b[2Jsh', { command: 'x'.repeat(1000) }));
-    const [line] = q.prompt();
-    expect(line).not.toContain('\u001b');
-    expect(line!.startsWith('moor: allow Ba[2Jsh? [y/n] ')).toBe(true);
-    expect(line!.length).toBeLessThanOrEqual('moor: allow Ba[2Jsh? [y/n] '.length + MAX_INPUT_PREVIEW + 3);
+    const long = 'x'.repeat(5000);
+    q.add(req('r1', 'Ba\u001b[2J\u202esh', { command: `${long}\nmoor: ok`, note: 'a\u202eb\u200bc\u2028d\u007fe\u009bf\u001bg' }));
+    const lines = q.prompt();
+    expect(lines[0]).toBe('moor: allow Ba[2Jsh? [y/n]');
+    for (const l of lines.slice(1)) expect(l.startsWith('  ')).toBe(true);
+    const json = lines.slice(1).map((l) => l.slice(2)).join('\n');
+    expect(JSON.parse(json)).toEqual({ command: `${long}\nmoor: ok`, note: 'a\u202eb\u200bc\u2028d\u007fe\u009bf\u001bg' });
+    expect(json).toContain('a\\u202eb\\u200bc\\u2028d\\u007fe\\u009bf\\u001bg');
+    for (const l of lines) expect(l).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/);
   });
 
   test('计划：正文每行缩进两格，不能伪造 moor: 行；n 的 message 是 plan rejected by user', () => {

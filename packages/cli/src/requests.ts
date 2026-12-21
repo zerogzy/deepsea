@@ -7,13 +7,20 @@
 //   其他内容当作自己写的回答；全部题目读完后以 {...input, answers: {题目: 回答}} 允许。
 // 别处回答或作废了的请求（moor_request_settled）移出队列。
 //
-// 显示的内容都来自 claude，可能被提示注入：写进 `moor:` 行的去掉全部控制字符；计划正文是多行的，
-// 每行缩进两格，免得某一行伪造成 `moor:` 提示。
+// 显示的内容都来自 claude，可能被提示注入：写进 `moor:` 行的按 cleanLine 过滤；计划正文和参数 JSON 是多行的，
+// 每行缩进两格，免得某一行伪造成 `moor:` 提示。参数完整显示、不截短（用户要看全才能决定）；JSON 里 JSON.stringify
+// 不转义的 DEL、C1、双向控制、零宽和分隔符字符写成 \uXXXX（p1a design.md 决策 10「显示内容的过滤」）。
 import type { PermissionAnswer } from '@moor/protocol';
 import { cleanLine, cleanText } from './sanitize.ts';
 
-/** 审批提示里参数 JSON 的最大长度。 */
-export const MAX_INPUT_PREVIEW = 500;
+/** JSON.stringify 不转义、但不能原样写到终端的字符。 */
+const UNSAFE_IN_JSON = /[\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/g;
+
+/** 参数的 JSON：缩进格式，不可见字符写成转义。 */
+function inputJson(input: Record<string, unknown>): string {
+  const json = JSON.stringify(input, null, 2) ?? '{}';
+  return json.replace(UNSAFE_IN_JSON, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
 
 interface Question {
   question: string;
@@ -113,9 +120,7 @@ export class RequestQueue {
       const plan = cleanText(str(p.input['plan']));
       return [...plan.split('\n').map((l) => `  ${l}`), 'moor: approve plan? [y/n]'];
     }
-    let json = JSON.stringify(p.input) ?? '{}';
-    if (json.length > MAX_INPUT_PREVIEW) json = `${json.slice(0, MAX_INPUT_PREVIEW)}...`;
-    return [`moor: allow ${cleanLine(p.tool)}? [y/n] ${cleanLine(json)}`];
+    return [`moor: allow ${cleanLine(p.tool)}? [y/n]`, ...inputJson(p.input).split('\n').map((l) => `  ${l}`)];
   }
 
   /** 用一行输入回答队首请求。队列空时不该调用。 */

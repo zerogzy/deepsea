@@ -2,7 +2,8 @@
 // 依据：openspec/changes/p1a-session-interaction/specs/cli-client/spec.md（ADDED「回答审批和提问」）；
 // p1a design.md 决策 6（审批和提问合成为 control_request 事件，session.answer 回答；allow 没给 updatedInput 时
 // 中转端填上原始 input）、决策 10（CLI 的提示和回答：
-//   审批 "moor: allow <工具名>? [y/n] <参数的 JSON，超过 500 字符截短>"，y 允许，n 拒绝，拒绝的 message 为 "denied by user"；
+//   审批先打印一行 "moor: allow <工具名>? [y/n]"，再完整打印参数的 JSON（缩进格式，每行前面再加两个空格，不截短），
+//   y 允许，n 拒绝，拒绝的 message 为 "denied by user"；
 //   提问逐题打印题目和编号后的选项，输入编号选对应选项的 label，全部读完后以 {answers: {题目: 回答}} 允许；
 //   在别处结束时提示 "moor: request <ID> settled elsewhere" 并移出队列）、决策 11（回放核对审批回答的 behavior，
 //   inputMessages 记下 SDK 写入的每一行）。
@@ -12,8 +13,11 @@
 // - 会话以 default 权限模式打开（chat --permission-mode default，与录制 perm-allow / perm-deny / ask-question 一致）。
 // - 交给 claude 的回答从模拟 claude 的 inputMessages 里取（SDK 写入的 control_response），断言 behavior、
 //   updatedInput、message、answers。回放本身也核对 behavior 和录制相同，不同就以 1 退出。
-// - 审批提示的参数部分按 JSON 解析后和录制里请求的 input 比较（决策 10 没规定 JSON 的空白，这里不比空白）。
+// - 审批提示：找到 "moor: allow <工具名>? [y/n]" 那一行，把紧跟着的、以两个空格开头的连续行去掉两格拼起来，
+//   按 JSON 解析后和录制里请求的 input 比较（决策 10 规定缩进格式，但没规定缩进宽度以外的空白，这里不逐字比）。
+//   参数里特殊字符的转义（DEL、C1、双向控制、零宽、分隔符写成 \uXXXX）由单元测试覆盖，这里的录制参数里没有这些字符。
 // - 提问的显示格式决策 10 只写了"题目和编号后的选项"，这里只断言题目出现、选项带编号 1、2，按这个顺序。
+// - 本连接自己回答的请求不该提示"在别处结束"：批准、拒绝、提问三条断言标准错误里没有 "settled elsewhere"。
 //
 // 「请求在别处被回答」和录制的对应：perm-allow 录制只有 initialize → user → answer:allow，没有第二条用户消息。
 // 规格要求"之后输入的一行作为普通消息发送"，这一行交给 claude 时回放必然报"录制结束后的输入"并以 1 退出。
@@ -44,15 +48,60 @@ import type { Cli } from './helpers.ts';
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
-const ALLOW_PREFIX = (tool: string): string => `moor: allow ${tool}? [y/n] `;
+const ALLOW_HEADER = (tool: string): string => `moor: allow ${tool}? [y/n]`;
+const SETTLED_ELSEWHERE = 'settled elsewhere';
 
-/** 等审批提示出现，返回提示里参数部分解析出的 JSON。 */
+/**
+ * 标准错误里已经完整写出（以换行结尾）的行，不去掉空行，保持相邻关系。
+ * 参数 JSON 的行必须紧跟在提示行后面，所以这里不用 stderrLines()（它会去掉空行）。
+ */
+function completeStderrLines(cli: Cli): string[] {
+  const end = cli.stderr.lastIndexOf('\n');
+  if (end < 0) return [];
+  return cli.stderr.slice(0, end).split('\n').map((l) => l.replace(/\r$/, ''));
+}
+
+/** 第 index 行提示之后、以两个空格开头的连续行，去掉两格。 */
+function indentedBlock(lines: string[], index: number): string[] {
+  const body: string[] = [];
+  for (let i = index + 1; i < lines.length && lines[i]!.startsWith('  '); i++) body.push(lines[i]!.slice(2));
+  return body;
+}
+
+function tryParse(text: string): { ok: true; value: unknown } | { ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(text) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+/** 标准错误里是否已经出现这个工具的审批提示行。 */
+function approvalPromptShown(cli: Cli, tool: string): boolean {
+  return cli.stderrLines().some((l) => l === ALLOW_HEADER(tool));
+}
+
+/**
+ * 等审批提示出现：一行 "moor: allow <工具>? [y/n]"，之后是参数的 JSON（缩进格式，每行前面再加两个空格）。
+ * 返回参数部分去掉两格拼起来后解析出的值。等到参数的 JSON 完整写出（能解析）为止。
+ */
 async function waitApprovalPrompt(cli: Cli, tool: string): Promise<unknown> {
-  const prefix = ALLOW_PREFIX(tool);
-  await cli.waitFor(() => cli.stderrLines().some((l) => l.startsWith(prefix)), 5000, `approval prompt for ${tool}`);
-  const lines = cli.stderrLines().filter((l) => l.startsWith(prefix));
-  expect(lines, 'approval prompt printed more than once').toHaveLength(1);
-  return JSON.parse(lines[0]!.slice(prefix.length));
+  const header = ALLOW_HEADER(tool);
+  const parsed = (): ReturnType<typeof tryParse> => {
+    const lines = completeStderrLines(cli);
+    const at = lines.indexOf(header);
+    if (at < 0) return { ok: false };
+    return tryParse(indentedBlock(lines, at).join('\n'));
+  };
+  await cli.waitFor(() => parsed().ok, 5000, `approval prompt for ${tool} with its JSON arguments`);
+  const lines = completeStderrLines(cli);
+  expect(lines.filter((l) => l === header), 'approval prompt printed more than once').toHaveLength(1);
+  const body = indentedBlock(lines, lines.indexOf(header));
+  // 缩进格式：参数是对象，不止一行，首尾是花括号
+  expect(body.length, `arguments not printed as indented JSON\n${cli.describe()}`).toBeGreaterThan(1);
+  expect(body[0]).toBe('{');
+  expect(body[body.length - 1]).toBe('}');
+  return JSON.parse(body.join('\n'));
 }
 
 describe('cli-client / 回答审批和提问 / 批准一次工具调用', () => {
@@ -70,7 +119,7 @@ describe('cli-client / 回答审批和提问 / 批准一次工具调用', () => 
     // 标准错误打印请求的内容和回答方式
     expect(await waitApprovalPrompt(cli, 'Bash')).toEqual(request.request.input);
     // 提示不进标准输出，这一轮还没结束
-    expect(cli.stdout).not.toContain(ALLOW_PREFIX('Bash'));
+    expect(cli.stdout).not.toContain(ALLOW_HEADER('Bash'));
     expect(cli.endMarks()).toBe(0);
 
     cli.writeLine('y');
@@ -84,6 +133,8 @@ describe('cli-client / 回答审批和提问 / 批准一次工具调用', () => 
     expect(answers[0].behavior).toBe('allow');
     expect(answers[0].updatedInput).toEqual(request.request.input);
     expect(userTexts(proc)).toHaveLength(1);
+    // 本连接自己回答的请求，不提示在别处结束
+    expect(cli.stderr).not.toContain(SETTLED_ELSEWHERE);
 
     cli.endInput();
     expect((await cli.waitExit(5000)).code).toBe(0);
@@ -114,6 +165,7 @@ describe('cli-client / 回答审批和提问 / 拒绝一次工具调用', () => 
     expect(answers[0].behavior).toBe('deny');
     expect(answers[0].message).toBe('denied by user');
     expect(userTexts(proc)).toHaveLength(1);
+    expect(cli.stderr).not.toContain(SETTLED_ELSEWHERE);
 
     cli.endInput();
     expect((await cli.waitExit(5000)).code).toBe(0);
@@ -158,6 +210,7 @@ describe('cli-client / 回答审批和提问 / 回答提问', () => {
     expect(answers[0].behavior).toBe('allow');
     expect(answers[0].updatedInput?.answers).toEqual({ [q.question]: 'blue' });
     expect(userTexts(proc)).toHaveLength(1);
+    expect(cli.stderr).not.toContain(SETTLED_ELSEWHERE);
 
     cli.endInput();
     expect((await cli.waitExit(5000)).code).toBe(0);

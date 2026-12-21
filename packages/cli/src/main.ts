@@ -44,8 +44,8 @@
 //   list 给的 lastSeq 的 result 属于之前的轮次，不结束它。下一行输入等进行中的轮次结束后才发出。
 // - 待回答的请求（control_request，p1a design.md 决策 6、10，requests.ts）：在标准错误打印，每个请求一段，按收到的
 //   顺序排队，下一行输入就是队首请求的回答（不等这一轮结束）：
-//   - 审批：moor: allow <工具名>? [y/n] <参数的 JSON，超过 500 字符截短>。y 允许，n 拒绝（message "denied by user"），
-//     其他输入提示 "moor: please answer y or n" 后重问；
+//   - 审批：先打印 moor: allow <工具名>? [y/n]，再完整打印参数的 JSON（缩进格式，每行缩进两格）。y 允许，
+//     n 拒绝（message "denied by user"），其他输入提示 "moor: please answer y or n" 后重问；
 //   - 计划（ExitPlanMode）：先打印计划正文（每行缩进两格），再打印 moor: approve plan? [y/n]。y 允许，
 //     n 拒绝（message "plan rejected by user"）；
 //   - 提问（AskUserQuestion）：逐题打印 "moor: <题目>"（多选题后面加 " (numbers separated by commas)"）和
