@@ -778,3 +778,29 @@ test('功能-A2-2：两个 resume 同时查会话记录，先查完的开出会�
   // 前提：复查确实发生了（第二个 open 等旧进程退出后又查了一次记录）
   expect(finds).toBe(3);
 });
+
+test('功能-A2-3：有过订阅者、休眠后不订阅地发消息唤醒：起点仍是订阅者离开的时刻，新请求一到就按无人值守回收', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('single'), loadRecording('perm-deny')]);
+  const { mgr, sent, onInfo } = approvalManager(seq.spawn, { idleMs: 100, unattendedMs: 800 });
+  const at: Record<string, number> = {};
+  onInfo((event) => {
+    if (typeof event === 'string') at[event] = Date.now();
+  });
+  const { sid } = await mgr.open({ permissionMode: 'default' });
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid, message: userMessage('first') } as never);
+  await waitUntil(() => sent.some((e) => e.msg?.type === 'result'), 3000, 'result');
+  const leftAt = Date.now();
+  mgr.dropClient('c1');
+  const listed = () => mgr.list().sessions.find((x) => x.sid === sid)!;
+  await waitUntil(() => listed().state === 'dormant', 2000, 'idle dormant');
+  // 等过了"离开时刻 + 等待上限"
+  await sleep(Math.max(0, leftAt + 900 - Date.now()));
+  delete at['session_reclaiming'];
+  mgr.send({ sid, message: userMessage('run it') } as never);
+  await waitUntil(() => at['approval_requested'] !== undefined && listed().state === 'dormant', 3000, 'unattended dormant after wake');
+  expect(seq.spawns).toHaveLength(2);
+  // 唤醒时重置起点的话，要到请求出现后约 800ms 才回收
+  expect(at['session_reclaiming']! - at['approval_requested']!).toBeLessThan(400);
+  expect(listed().pending).toBe(0);
+});
