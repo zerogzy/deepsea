@@ -1,6 +1,6 @@
 // 开发环境初始化（design.md 决策 11、12）：在 .dev/ 下生成开发 CA、管理端证书、各端 token 和只存哈希的 manager.json。
 // 这些文件都是凭据或含凭据，.dev/ 在 .gitignore 里；明文 token 只写进各自的 token 文件，不打印。
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { generateCa, issueServerCert } from '../../manager/src/tls.ts';
 import { generateToken, hashToken } from '../../manager/src/tokens.ts';
@@ -68,8 +68,11 @@ export async function devInit(options: DevInitOptions): Promise<string[]> {
   for (const f of DEV_INIT_FILES) {
     const [text, opts] = contents[f];
     const target = path.join(dir, f);
-    writeFileSync(target, text, opts);
-    // writeFileSync 的 mode 只在新建文件时生效；--force 覆盖已有文件时要再收紧一次权限
+    // --force 时先删掉旧文件再独占新建（wx）：mode 只在新建时生效，覆盖权限宽松的旧文件会有一段时间
+    // 新秘密可被别人读到；旧文件是链接时也不会写到链接指向的地方
+    rmSync(target, { force: true });
+    writeFileSync(target, text, { ...opts, flag: 'wx' });
+    // 新建时的 mode 受 umask 影响，再明确设一次
     if (opts.mode !== undefined) chmodSync(target, opts.mode);
   }
   return targets;
