@@ -38,8 +38,8 @@
 
 ## 5. 中转端连接（agent-connection）
 
-- [ ] 5.1 派子代理按 `specs/agent-connection` 写场景测试，放在 `agent/test/scenarios/agent-connection/`（"中转端不开放端口"放在第 9 组的端到端测试里）；验证：测试能运行并失败
-- [ ] 5.2 实现中转端配置读取（管理端地址、CA、token 文件、claude 路径、shell）、WSS 连接和 CA 校验、退避重连、心跳、RPC 方法分发（`maxPayload` 和解码上限设为 `FORWARDED_FRAME_MAX_BYTES`，发出的帧不超过 `MAX_FRAME_BYTES`；方法处理抛出的未预料异常回 `INTERNAL`，不带异常内容）；验证：退避算法的单元测试和 agent-connection 场景测试通过，另有单元测试确认非法帧后连接保持、处理方法抛出带路径和堆栈的异常时响应是 `INTERNAL` 且不含这些内容
+- [x] 5.1 派子代理按 `specs/agent-connection` 写场景测试，放在 `agent/test/scenarios/agent-connection/`（"中转端不开放端口"放在第 9 组的端到端测试里）；验证：测试能运行并失败
+- [x] 5.2 实现中转端配置读取（管理端地址、CA、token 文件、claude 路径、shell）、WSS 连接和 CA 校验、退避重连、心跳、RPC 方法分发（`maxPayload` 和解码上限设为 `FORWARDED_FRAME_MAX_BYTES`，发出的帧不超过 `MAX_FRAME_BYTES`；方法处理抛出的未预料异常回 `INTERNAL`，不带异常内容）；验证：退避算法的单元测试和 agent-connection 场景测试通过，另有单元测试确认非法帧后连接保持、处理方法抛出带路径和堆栈的异常时响应是 `INTERNAL` 且不含这些内容
 
 ## 6. exec（agent-exec）
 

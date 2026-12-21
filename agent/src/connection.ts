@@ -1,0 +1,299 @@
+// 中转端到管理端的连接（规格 agent-connection，design.md 决策 6、7、13）。
+//
+// - 中转端主动连 `<managerUrl>`（wss://.../agent），握手时带 `Authorization: Bearer <token>`。
+//   只信任配置的 CA（ws 的 ca 选项），按地址里的主机名或 IP 校验证书；证书校验失败时 TLS 握手就失败，
+//   HTTP 升级请求（含 token）根本不会发出。不监听任何端口。
+// - 连接失败或断开后按 backoff.ts 的规则重连；连上后失败次数清零。鉴权失败（HTTP 401）也照常退避重试，
+//   日志记一条 auth_rejected，不记 token。
+// - 心跳：每 intervalMs 发 ping，timeoutMs 内没收到管理端的任何数据（含 ping、pong）就判定连接失效，
+//   断开后按退避重连。
+// - 收到的帧用 decodeAtAgent 解码，上限 FORWARDED_FRAME_MAX_BYTES（ws 的 maxPayload 也是它）：
+//   非法帧丢弃，连接保持；带合法 id 的非法请求回 BAD_REQUEST / UNKNOWN_METHOD；超大帧由 ws 关闭连接后重连。
+// - 合法请求按 method 交给 handlers 里对应的函数，结果作为响应发回同一个 id：
+//   - 函数抛 RpcFailure：回它携带的错误（错误码、message、data 原样）；
+//   - 抛其他任何异常，或者 handlers 里没有这个方法：回 INTERNAL，message 固定，不带异常内容；
+//   - 响应编码后超过 MAX_FRAME_BYTES 时改回 INTERNAL。
+//   同一连接上的请求并发处理，响应按完成顺序发出。
+// - 收到 client_gone 时调用 onClientGone(cid)。
+// - sendEvent 发出带 cid 的会话事件；发出的帧不超过 MAX_FRAME_BYTES（超过的不发，返回 false）。
+import {
+  FORWARDED_FRAME_MAX_BYTES,
+  MAX_FRAME_BYTES,
+  decodeAtAgent,
+  encodeFrame,
+  errorFrame,
+  internalError,
+  resultFrame,
+} from '@moor/protocol';
+import type { AgentRpcRequest, AgentSessionEvent, Method, ParamsOf, ResultOf, RpcError, RpcResponse } from '@moor/protocol';
+import { WebSocket } from 'ws';
+import type { RawData } from 'ws';
+import { DEFAULT_BACKOFF, backoffDelay } from './backoff.ts';
+import type { BackoffOptions } from './backoff.ts';
+
+/** 处理方法时预料之中的失败（会话不存在、cwd 不存在等），原样回给请求方。 */
+export class RpcFailure extends Error {
+  readonly error: RpcError;
+  constructor(error: RpcError) {
+    super(error.message);
+    this.name = 'RpcFailure';
+    this.error = error;
+  }
+}
+
+export interface RequestContext {
+  /** 发起请求的使用端连接（管理端分配的连接 ID）。 */
+  cid: string;
+}
+
+export type MethodHandlers = {
+  [M in Method]: (params: ParamsOf<M>, ctx: RequestContext) => Promise<ResultOf<M>> | ResultOf<M>;
+};
+
+/** 日志：一条事件名加字段。字段里不得放 token 等凭据。 */
+export interface AgentLogger {
+  info(event: string, fields?: Record<string, unknown>): void;
+  warn(event: string, fields?: Record<string, unknown>): void;
+  error(event: string, fields?: Record<string, unknown>): void;
+}
+
+export interface AgentConnectionOptions {
+  /** 管理端的中转端接入地址，wss://<主机>:<端口>/agent。只接受 wss。 */
+  url: string;
+  /** 信任的 CA 证书 PEM。 */
+  ca: string;
+  /** 接入 token（明文，只用于握手头）。 */
+  token: string;
+  handlers: Partial<MethodHandlers>;
+  onClientGone?: (cid: string) => void;
+  /** 每次连上（握手成功）时调用。 */
+  onConnected?: () => void;
+  /** 每次连接断开时调用。 */
+  onDisconnected?: () => void;
+  heartbeat?: { intervalMs?: number; timeoutMs?: number };
+  backoff?: Partial<BackoffOptions>;
+  logger?: AgentLogger;
+}
+
+/**
+ * 中转端写的日志事件（场景测试按 event 名查找）：
+ *   connected      连上管理端
+ *   disconnected   连接断开：code（关闭码，没有时为 null）
+ *   connect_failed 连接失败（含 TLS 校验失败）：reason（错误码，如 UNABLE_TO_VERIFY_LEAF_SIGNATURE）
+ *   auth_rejected  握手被拒绝：status（HTTP 状态码）
+ *   heartbeat_timeout 心跳超时
+ *   reconnect_scheduled 安排重连：delayMs、attempt
+ *   frame_dropped  丢弃的帧：reason
+ *   internal_error 处理方法时的未预料异常：method、errorName（不记 message 和堆栈）
+ */
+export interface AgentConnection {
+  /** 当前是否已连上。 */
+  readonly connected: boolean;
+  /** 发一条会话事件；没连上或编码后超过 MAX_FRAME_BYTES 时不发，返回 false。 */
+  sendEvent(event: AgentSessionEvent): boolean;
+  /** 停止重连，关闭当前连接。 */
+  close(): Promise<void>;
+}
+
+export const DEFAULT_AGENT_HEARTBEAT = { intervalMs: 15_000, timeoutMs: 30_000 };
+
+const NOOP_LOGGER: AgentLogger = { info: () => {}, warn: () => {}, error: () => {} };
+
+/** 只取异常的类型名，不取 message 和堆栈（里面可能有路径、凭据）。 */
+function errorName(err: unknown): string {
+  const name = err instanceof Error ? err.name : typeof err;
+  return /^[A-Za-z0-9_]{1,64}$/.test(name) ? name : 'Error';
+}
+
+function toBytes(data: RawData): Uint8Array {
+  if (Array.isArray(data)) return Buffer.concat(data);
+  if (data instanceof ArrayBuffer) return new Uint8Array(data);
+  return data;
+}
+
+/** 开始连接（立即发起第一次连接，之后自动重连）。url 不是 wss:// 时抛错。 */
+export function startAgentConnection(options: AgentConnectionOptions): AgentConnection {
+  if (new URL(options.url).protocol !== 'wss:') throw new Error('manager url must use wss://');
+  const backoff: BackoffOptions = { ...DEFAULT_BACKOFF, ...options.backoff };
+  const hb = { ...DEFAULT_AGENT_HEARTBEAT, ...options.heartbeat };
+  const log = options.logger ?? NOOP_LOGGER;
+  let ws: WebSocket | undefined;
+  let connected = false;
+  let stopped = false;
+  let attempt = 0;
+  let retryTimer: NodeJS.Timeout | undefined;
+
+  const send = (sock: WebSocket, frame: RpcResponse): void => {
+    if (sock.readyState !== WebSocket.OPEN) return; // 请求所在的连接已断开，管理端也已忘了这个 id
+    let text = encodeFrame(frame);
+    if (Buffer.byteLength(text, 'utf8') > MAX_FRAME_BYTES) {
+      log.warn('frame_too_large', { what: 'response' });
+      text = encodeFrame(errorFrame(frame.id, internalError()));
+    }
+    sock.send(text);
+  };
+
+  const dispatch = (sock: WebSocket, req: AgentRpcRequest): void => {
+    const handler = options.handlers[req.method] as
+      | ((params: unknown, ctx: RequestContext) => Promise<unknown> | unknown)
+      | undefined;
+    Promise.resolve()
+      .then(() => {
+        if (handler === undefined) throw new Error('no handler');
+        return handler(req.params, { cid: req.cid });
+      })
+      .then((result) => resultFrame(req.id, result))
+      .then(
+        (frame) => send(sock, frame),
+        (err: unknown) => {
+          if (err instanceof RpcFailure) {
+            send(sock, errorFrame(req.id, err.error));
+            return;
+          }
+          log.error('internal_error', { method: req.method, errorName: errorName(err) });
+          send(sock, errorFrame(req.id, internalError()));
+        },
+      );
+  };
+
+  const onMessage = (sock: WebSocket, data: RawData, isBinary: boolean): void => {
+    const decoded = decodeAtAgent({ data: toBytes(data), binary: isBinary }, { maxBytes: FORWARDED_FRAME_MAX_BYTES });
+    switch (decoded.kind) {
+      case 'close':
+        log.warn('frame_dropped', { reason: decoded.reason });
+        sock.close(1009, 'frame too large');
+        return;
+      case 'drop':
+        log.warn('frame_dropped', { reason: decoded.reason });
+        return;
+      case 'reply':
+        send(sock, errorFrame(decoded.id, decoded.error));
+        return;
+      case 'ok': {
+        const frame = decoded.frame;
+        if (frame.ch === 'rpc') dispatch(sock, frame);
+        else {
+          try {
+            options.onClientGone?.(frame.cid);
+          } catch (err) {
+            log.error('internal_error', { method: 'client_gone', errorName: errorName(err) });
+          }
+        }
+      }
+    }
+  };
+
+  const scheduleReconnect = (): void => {
+    if (stopped || retryTimer !== undefined) return;
+    const delayMs = backoffDelay(attempt, backoff);
+    attempt++;
+    log.info('reconnect_scheduled', { delayMs, attempt });
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      connect();
+    }, delayMs);
+  };
+
+  function connect(): void {
+    if (stopped) return;
+    // 只信任配置的 CA；证书校验失败时 TLS 握手就失败，带 token 的升级请求不会发出
+    const sock = new WebSocket(options.url, {
+      ca: options.ca,
+      headers: { authorization: `Bearer ${options.token}` },
+      maxPayload: FORWARDED_FRAME_MAX_BYTES,
+      perMessageDeflate: false,
+      handshakeTimeout: hb.timeoutMs,
+      followRedirects: false,
+    });
+    ws = sock;
+    let opened = false;
+    let lastSeen = Date.now();
+    let hbTimer: NodeJS.Timeout | undefined;
+    const seen = (): void => {
+      lastSeen = Date.now();
+    };
+
+    sock.on('open', () => {
+      opened = true;
+      connected = true;
+      attempt = 0;
+      seen();
+      log.info('connected');
+      hbTimer = setInterval(() => {
+        if (Date.now() - lastSeen > hb.timeoutMs) {
+          log.warn('heartbeat_timeout');
+          sock.terminate();
+          return;
+        }
+        if (sock.readyState === WebSocket.OPEN) sock.ping();
+      }, hb.intervalMs);
+      try {
+        options.onConnected?.();
+      } catch (err) {
+        log.error('internal_error', { method: 'onConnected', errorName: errorName(err) });
+      }
+    });
+    sock.on('unexpected-response', (req, res) => {
+      // 握手被拒绝（如 401）。只记状态码，不记请求头
+      log.warn('auth_rejected', { status: res.statusCode ?? 0 });
+      res.resume();
+      req.destroy();
+      sock.terminate();
+    });
+    sock.on('error', (err: NodeJS.ErrnoException) => {
+      if (!opened) log.warn('connect_failed', { reason: typeof err.code === 'string' ? err.code : 'error' });
+    });
+    sock.on('ping', seen);
+    sock.on('pong', seen);
+    sock.on('message', (data: RawData, isBinary: boolean) => {
+      seen();
+      onMessage(sock, data, isBinary);
+    });
+    sock.on('close', (code: number) => {
+      if (hbTimer !== undefined) clearInterval(hbTimer);
+      if (ws === sock) ws = undefined;
+      if (opened) {
+        connected = false;
+        log.info('disconnected', { code: code || null });
+        try {
+          options.onDisconnected?.();
+        } catch (err) {
+          log.error('internal_error', { method: 'onDisconnected', errorName: errorName(err) });
+        }
+      }
+      scheduleReconnect();
+    });
+  }
+
+  connect();
+
+  return {
+    get connected() {
+      return connected;
+    },
+    sendEvent(event: AgentSessionEvent): boolean {
+      const sock = ws;
+      if (!connected || sock === undefined || sock.readyState !== WebSocket.OPEN) return false;
+      const text = encodeFrame(event);
+      if (Buffer.byteLength(text, 'utf8') > MAX_FRAME_BYTES) {
+        log.warn('frame_too_large', { what: 'event' });
+        return false;
+      }
+      sock.send(text);
+      return true;
+    },
+    async close() {
+      stopped = true;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      retryTimer = undefined;
+      const sock = ws;
+      if (sock === undefined || sock.readyState === WebSocket.CLOSED) return;
+      const closed = new Promise<void>((r) => sock.once('close', () => r()));
+      if (sock.readyState === WebSocket.OPEN) sock.close(1000, 'agent stopping');
+      const timer = setTimeout(() => sock.terminate(), 1000);
+      if (sock.readyState === WebSocket.CONNECTING) sock.terminate();
+      await closed;
+      clearTimeout(timer);
+    },
+  };
+}
