@@ -291,7 +291,11 @@ function coalescingSpawn(script: ReturnType<typeof loadRecording>, procs: Replay
   };
 }
 
-function approvalManager(spawn: (o: SpawnOptions) => SpawnedProcess, reclaim = { idleMs: 0, unattendedMs: 0 }) {
+function approvalManager(
+  spawn: (o: SpawnOptions) => SpawnedProcess,
+  reclaim = { idleMs: 0, unattendedMs: 0 },
+  extra: Partial<ConstructorParameters<typeof SessionManager>[0]> = {},
+) {
   const sent: any[] = [];
   const logs: unknown[] = [];
   const log = (...a: unknown[]) => logs.push(a);
@@ -305,6 +309,7 @@ function approvalManager(spawn: (o: SpawnOptions) => SpawnedProcess, reclaim = {
     sendEvent: (e) => sent.push(e),
     sendBacklog: () => 0,
     logger: { info: (...a: unknown[]) => (log(...a), onInfo?.(a[0])), warn: log, error: log },
+    ...extra,
   });
   cleanups.add(() => mgr.closeAll());
   let onInfo: ((event: unknown) => void) | undefined;
@@ -497,4 +502,30 @@ test('claude 拒绝控制指令：CONTROL_FAILED 的 message 是固定文字，�
   expect(e.message).not.toContain('not found');
   expect(JSON.stringify(logs)).not.toContain('not found');
   expect(procs[0]!.errors).toEqual([]);
+});
+
+// ---- 统一审查第 1 轮 ----
+
+test('功能-A1：关闭进行中、旧进程还没退出时以同一对话 resume：等旧进程退出后才启动新进程', async () => {
+  const procs: ReplayProcess[] = [];
+  let maxAlive = 0;
+  const seq = createReplaySpawnSequence([loadRecording('interrupt'), loadRecording('resume-2')], {
+    onSpawn: (p) => {
+      procs.push(p);
+      maxAlive = Math.max(maxAlive, procs.filter((x) => x.exitCode === null && x.signalCode === null).length);
+    },
+  });
+  const { mgr, sent } = approvalManager(seq.spawn, undefined, { closeTimeoutMs: 800, findConversation: async () => true });
+  const a = await mgr.open({});
+  await mgr.subscribe({ sid: a.sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid: a.sid, message: userMessage('go') } as never);
+  // 前提：这一轮正在进行，关闭要等到超时才结束旧进程
+  await waitUntil(() => sent.some((e) => e.msg?.type === 'stream_event'), 5000, 'turn running');
+  const closing = mgr.close({ sid: a.sid });
+  const b = await mgr.open({ resume: a.claudeSessionId });
+  expect(b.attached).toBe(false);
+  expect(b.sid).not.toBe(a.sid);
+  await closing;
+  expect(seq.spawns).toHaveLength(2);
+  expect(maxAlive).toBe(1);
 });

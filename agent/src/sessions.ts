@@ -223,6 +223,21 @@ export class SessionManager {
     return this.openNew(params, resume, resume);
   }
 
+  /** 已经关闭（对外是 ended）、旧进程还没退出的、Claude 对话 ID 相同的会话。 */
+  private closingByConversation(claudeSessionId: string): Session | undefined {
+    for (const s of this.sessions.values()) {
+      if (s.claudeSessionId === claudeSessionId && s.state === 'ended' && s.run !== undefined) return s;
+    }
+    return undefined;
+  }
+
+  /** 等这个对话关闭中的旧进程都退出（design.md 决策 1：关闭中的会话也挡）。 */
+  private async closingDone(claudeSessionId: string): Promise<void> {
+    for (let c = this.closingByConversation(claudeSessionId); c !== undefined; c = this.closingByConversation(claudeSessionId)) {
+      await c.run!.done;
+    }
+  }
+
   /** 接上已有的会话（休眠的也不启动进程）。 */
   private attach(s: Session): ResultOf<'session.open'> {
     if (s.events.subscriberCount === 0) {
@@ -246,15 +261,20 @@ export class SessionManager {
     }
     // 错误信息不带路径
     if (!isDir) throw new RpcFailure(rpcError('BAD_REQUEST', 'cwd is not an existing directory'));
-    // resume 之前先查会话记录（design.md 决策 3）；错误信息不带路径和对话 ID
-    if (resume !== undefined && !(await this.findConversation(resume, cwd))) {
-      throw new RpcFailure(rpcError('NO_SUCH_CONVERSATION', 'no such conversation in this working directory'));
-    }
-    // 查记录期间另一个 open 可能已经开出了这个对话的会话。从这里到 this.sessions.set 之间没有 await，
-    // 所以同一个对话的几个 open 里只有先查完的那个会启动 claude。
     if (resume !== undefined) {
-      const live = this.liveByConversation(resume);
-      if (live !== undefined) return this.attach(live);
+      for (;;) {
+        // 这个对话还有关闭中的旧进程：等它退出，免得两个进程同时写会话记录（design.md 决策 1）
+        await this.closingDone(resume);
+        // resume 之前先查会话记录（design.md 决策 3）；错误信息不带路径和对话 ID
+        if (!(await this.findConversation(resume, cwd))) {
+          throw new RpcFailure(rpcError('NO_SUCH_CONVERSATION', 'no such conversation in this working directory'));
+        }
+        // 查记录期间另一个 open 可能已经开出了这个对话的会话，或者又有一个开始关闭。从这里到 this.sessions.set
+        // 之间没有 await，所以同一个对话的几个 open 里只有先查完的那个会启动 claude。
+        const live = this.liveByConversation(resume);
+        if (live !== undefined) return this.attach(live);
+        if (this.closingByConversation(resume) === undefined) break;
+      }
     }
     const settings: SessionSettings = {
       cwd,
