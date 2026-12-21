@@ -44,6 +44,7 @@ function main(): void {
     ...(config.claudePath === undefined ? {} : { claudePath: config.claudePath }),
     eventBufferSize: config.eventBufferSize,
     heartbeat: config.heartbeat,
+    reclaim: config.reclaim,
     logger,
   });
   process.exitCode = 0;
