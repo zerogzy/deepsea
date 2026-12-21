@@ -54,12 +54,12 @@
 
 ## 5. 审批和提问（session-approval，含 agent-session、session-event-stream 里和审批有关的场景）
 
-- [ ] 5.1 派子代理按 `specs/session-approval` 写场景测试，放在 `agent/test/scenarios/session-approval/`；一并写第 4 组放过来的两个 agent-session 场景，以及 `specs/session-event-stream` 新增的「合成的审批请求和 claude 的消息一样编号」，后者放在 `agent/test/scenarios/session-event-stream/`。
+- [x] 5.1 派子代理按 `specs/session-approval` 写场景测试，放在 `agent/test/scenarios/session-approval/`；一并写第 4 组放过来的两个 agent-session 场景，以及 `specs/session-event-stream` 新增的「合成的审批请求和 claude 的消息一样编号」，后者放在 `agent/test/scenarios/session-event-stream/`。
   - 测试用 `perm-allow`、`perm-deny`、`perm-interrupt`、`ask-question`、`plan-approve` 录制，用回放的 `inputs` 断言交给 claude 的回答；
   - 日志场景用捕获输出的 logger。
   
   有两个场景放到第 6 组：「没人订阅满上限后休眠」里的作废通知，以及「同一会话的请求 ID 不重复」，两者都要休眠。验证：测试能运行，并且因为还没有实现而失败
-- [ ] 5.2 实现 design.md 决策 6：
+- [x] 5.2 实现 design.md 决策 6：
   - `canUseTool` 登记待回答的请求，合成 `control_request` 事件；
   - `session.answer` 构造 `PermissionResult`，`allow` 没给 `updatedInput` 时补上原参数；
   - 请求在 `signal` 触发、关闭、claude 退出时作废；

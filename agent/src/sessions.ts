@@ -12,19 +12,35 @@
 //     否则记 'claude_exited'（design.md 决策 8：关闭时读循环抛错也按正常关闭处理）。
 // 已结束的会话最多保留 MAX_ENDED_SESSIONS 个（design.md 决策 9「资源的最小防护」）：再有会话结束时，
 // 释放结束得最早的那个（连同事件缓冲和订阅），之后它不在 session.list 里，所有方法回 NO_SUCH_SESSION。
+//
+// 审批和提问（design.md 决策 6）：canUseTool 被调用时登记一个待回答的请求，发布合成的 control_request 事件；
+// session.answer 回答它。请求在 claude 撤回（signal）、会话关闭、claude 退出时作废。每个请求只结束一次：
+// 先从登记表删掉、再发 moor_request_settled，后到的回答和重复的作废都找不到它。作废发生在结束事件之前。
+// 日志只记 sid、请求 ID、工具名和结果，不记工具参数和回答内容。
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { getSessionInfo, query } from '@anthropic-ai/claude-agent-sdk';
-import type { Query, SDKUserMessage, SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, PermissionResult, Query, SDKUserMessage, SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { DEFAULT_PERMISSION_MODE, rpcError } from '@moor/protocol';
-import type { AgentSessionEvent, EffortLevel, ParamsOf, PermissionMode, ResultOf, SessionState, SessionStateEvent } from '@moor/protocol';
+import type {
+  AgentSessionEvent,
+  ControlRequestEvent,
+  EffortLevel,
+  ParamsOf,
+  PermissionMode,
+  RequestSettledEvent,
+  ResultOf,
+  SessionState,
+  SessionStateEvent,
+} from '@moor/protocol';
 import type { AgentLogger } from './connection.ts';
 import { RpcFailure } from './connection.ts';
 import { SessionEvents, toEventMsg } from './events.ts';
 import type { EventMsg } from './events.ts';
 import { isClaudeQueryClosed, runClaudeControl } from './sdk/control.ts';
+import { DeliveryOrder } from './sdk/delivery-order.ts';
 import { createClaudeUserMessageQueue } from './sdk/user-message-queue.ts';
 import type { ClaudeUserMessageQueue } from './sdk/user-message-queue.ts';
 
@@ -83,6 +99,19 @@ interface SessionSettings {
   permissionMode: PermissionMode;
 }
 
+/** 一个待回答的请求（design.md 决策 6）。 */
+interface PendingRequest {
+  toolName: string;
+  /** 原始参数：allow 没给 updatedInput 时原样交回。 */
+  input: Record<string, unknown>;
+  resolve: (r: PermissionResult) => void;
+  /** 去掉 signal 上的监听。 */
+  detach: () => void;
+}
+
+/** 作废时交给 SDK 的回答；这时 SDK 已经不需要它，内容无所谓。 */
+const CANCELLED: PermissionResult = { behavior: 'deny', message: 'request cancelled' };
+
 class Session {
   readonly sid: string;
   /** Claude 自己的对话 ID。 */
@@ -91,6 +120,9 @@ class Session {
   readonly events: SessionEvents;
   readonly queue: ClaudeUserMessageQueue;
   readonly q: Query;
+  /** 待回答的请求，按请求 ID。 */
+  readonly pending = new Map<string, PendingRequest>();
+  readonly delivery: DeliveryOrder;
   pendingTurns = 0;
   ended = false;
   closeRequested = false;
@@ -113,15 +145,20 @@ class Session {
     this.events = events;
     this.queue = queue;
     this.q = q;
+    const delivery = new DeliveryOrder(q);
+    this.delivery = delivery;
     this.done = (async () => {
       try {
         for await (const m of q) {
           onMessage(m as unknown as EventMsg);
           if (m.type === 'result' && this.pendingTurns > 0) this.pendingTurns--;
+          delivery.consumedOne();
         }
       } catch {
         // 读循环抛错就是 claude 进程退出（或关闭时的错误 result），原因由 closeRequested 定
       } finally {
+        // 还没发布的审批请求先发布，随后在 onEnd 里和其他请求一起作废
+        delivery.flush();
         this.ended = true;
         this.pendingTurns = 0;
         queue.fail(new Error('claude session ended'));
@@ -213,6 +250,17 @@ export class SessionManager {
     };
     const sid = randomUUID();
     const queue = createClaudeUserMessageQueue();
+    // 读循环在 query() 返回之后才开始，canUseTool 被调用时 session 已经赋值
+    let session: Session | undefined;
+    const canUseTool: CanUseTool = (toolName, input, opts) =>
+      new Promise<PermissionResult>((resolve) => {
+        if (session === undefined) {
+          resolve(CANCELLED);
+          return;
+        }
+        const s = session;
+        s.delivery.afterQueued(() => this.publishRequest(s, toolName, input, opts, resolve));
+      });
     const q = query({
       prompt: queue.messages,
       options: {
@@ -224,6 +272,7 @@ export class SessionManager {
         // 新对话用 sessionId 指定对话 ID，接上用 resume（design.md 决策 1）
         ...(resume === undefined ? { sessionId: claudeSessionId } : { resume }),
         permissionMode: settings.permissionMode,
+        canUseTool,
         // 带上它以后才能切到 bypassPermissions；跳过审批由 claude 按权限模式自己处理（design.md 决策 6）
         allowDangerouslySkipPermissions: true,
         includePartialMessages: true,
@@ -232,7 +281,7 @@ export class SessionManager {
     });
     const events = new SessionEvents(sid, this.opts.eventBufferSize, this.opts.sendEvent, this.opts.sendBacklog);
     const log = this.opts.logger;
-    const session = new Session(
+    session = new Session(
       sid,
       claudeSessionId,
       settings,
@@ -245,6 +294,9 @@ export class SessionManager {
         if (msg !== m) log.warn('event_omitted', { sid, seq, reason: msg['reason'] });
       },
       (s) => {
+        // 待回答的请求先作废，settled 排在结束事件之前。SDK 0.3.330 在进程退出时会先触发各请求的 signal，
+        // 走不到这里；这里是兜底，保证不依赖 SDK 的这个行为，每个请求也都会结束
+        this.cancelAll(s);
         const reason: EndReason = s.closeRequested ? 'closed' : 'claude_exited';
         const ended: SessionStateEvent = { type: 'moor_session_state', state: 'ended', reason };
         events.publish(ended as unknown as EventMsg);
@@ -252,9 +304,96 @@ export class SessionManager {
         this.retireEnded(sid);
       },
     );
+    if (!session.delivery.available) log.warn('approval_order_unavailable', { sid });
     this.sessions.set(sid, session);
     log.info('session_opened', { sid, resumed: resume !== undefined });
     return { sid, claudeSessionId, attached: false };
+  }
+
+  /** 登记并发布一个审批请求（design.md 决策 6）。 */
+  private publishRequest(
+    s: Session,
+    toolName: string,
+    input: Record<string, unknown>,
+    opts: Parameters<CanUseTool>[2],
+    resolve: (r: PermissionResult) => void,
+  ): void {
+    if (s.ended) {
+      resolve(CANCELLED);
+      return;
+    }
+    // 不用 SDK 给的 ID：中转端要保证格式，而且同一会话的几个进程之间不能重复
+    const requestId = randomUUID();
+    const onAbort = (): void => {
+      this.settle(s, requestId, 'cancelled', CANCELLED);
+    };
+    s.pending.set(requestId, {
+      toolName,
+      input,
+      resolve,
+      detach: () => opts.signal.removeEventListener('abort', onAbort),
+    });
+    const event: ControlRequestEvent = {
+      type: 'control_request',
+      request_id: requestId,
+      request: {
+        subtype: 'can_use_tool',
+        tool_name: toolName,
+        input,
+        tool_use_id: opts.toolUseID,
+        ...(opts.suggestions === undefined ? {} : { permission_suggestions: opts.suggestions }),
+        ...(opts.decisionReason === undefined ? {} : { decision_reason: opts.decisionReason }),
+        ...(opts.blockedPath === undefined ? {} : { blocked_path: opts.blockedPath }),
+      },
+    };
+    s.events.publish(event as unknown as EventMsg);
+    this.opts.logger.info('approval_requested', { sid: s.sid, requestId, tool: toolName });
+    if (opts.signal.aborted) onAbort();
+    else opts.signal.addEventListener('abort', onAbort, { once: true });
+  }
+
+  /** 结束一个请求。已经结束过（不在登记表里）返回 false，什么也不做。 */
+  private settle(s: Session, requestId: string, outcome: RequestSettledEvent['outcome'], result: PermissionResult): boolean {
+    const p = s.pending.get(requestId);
+    if (p === undefined) return false;
+    // 先删登记、再发事件：后到的回答和重复的作废都找不到它
+    s.pending.delete(requestId);
+    p.detach();
+    p.resolve(result);
+    const event: RequestSettledEvent = { type: 'moor_request_settled', request_id: requestId, outcome };
+    s.events.publish(event as unknown as EventMsg);
+    this.opts.logger.info('approval_settled', {
+      sid: s.sid,
+      requestId,
+      tool: p.toolName,
+      outcome,
+      ...(outcome === 'answered' ? { behavior: result.behavior } : {}),
+    });
+    return true;
+  }
+
+  private cancelAll(s: Session): void {
+    for (const requestId of [...s.pending.keys()]) this.settle(s, requestId, 'cancelled', CANCELLED);
+  }
+
+  answer(params: ParamsOf<'session.answer'>): ResultOf<'session.answer'> {
+    const s = this.get(params.sid);
+    const p = s.pending.get(params.requestId);
+    if (p === undefined) throw new RpcFailure(rpcError('NO_SUCH_REQUEST', 'no such request'));
+    const r = params.response;
+    const result: PermissionResult =
+      r.behavior === 'allow'
+        ? {
+            behavior: 'allow',
+            // 没给 updatedInput 时交回原参数（design.md 决策 6）
+            updatedInput: r.updatedInput ?? p.input,
+            ...(r.updatedPermissions === undefined
+              ? {}
+              : { updatedPermissions: r.updatedPermissions as unknown as NonNullable<Extract<PermissionResult, { behavior: 'allow' }>['updatedPermissions']> }),
+          }
+        : { behavior: 'deny', message: r.message, ...(r.interrupt === undefined ? {} : { interrupt: r.interrupt }) };
+    this.settle(s, params.requestId, 'answered', result);
+    return {};
   }
 
   private retireEnded(sid: string): void {
@@ -297,6 +436,8 @@ export class SessionManager {
 
   private async closeSession(s: Session): Promise<void> {
     if (!s.ended) s.closeRequested = true;
+    // 关闭时作废待回答的请求（design.md 决策 6），settled 排在结束事件之前
+    this.cancelAll(s);
     s.queue.end();
     let timer: NodeJS.Timeout | undefined;
     const timedOut = await Promise.race([
@@ -313,13 +454,12 @@ export class SessionManager {
 
   list(): ResultOf<'session.list'> {
     return {
-      // 占位：pending 在任务 5.2 实现
       sessions: [...this.sessions.values()].map((s) => ({
         sid: s.sid,
         state: s.state,
         lastSeq: s.events.lastSeq,
         claudeSessionId: s.claudeSessionId,
-        pending: 0,
+        pending: s.pending.size,
       })),
     };
   }

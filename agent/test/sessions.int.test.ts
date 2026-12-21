@@ -9,7 +9,10 @@ import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import { generateCa, issueServerCert } from '../../manager/src/tls.ts';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
+import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { createReplaySpawn, createReplaySpawnSequence, loadRecording, makeTempDir, testShell } from '../../packages/test-kit/src/index.ts';
+import type { ReplayProcess } from '../../packages/test-kit/src/index.ts';
 import { startAgent } from '../src/agent.ts';
 import { RpcFailure } from '../src/connection.ts';
 import { REPLAY_PAUSE_BYTES } from '../src/events.ts';
@@ -252,4 +255,153 @@ test('补发中的会话被释放：订阅请求以 NO_SUCH_SESSION 失败', asy
   expect(err).toBeInstanceOf(RpcFailure);
   expect((err as RpcFailure).error.code).toBe('NO_SUCH_SESSION');
   expect(mgr.list().sessions.some((s) => s.sid === sids[0])).toBe(false);
+});
+
+// ---- 审批和提问（tasks 5.2，design.md 决策 6）----
+
+/** 把模拟 claude 的输出攒起来一次写出：前面的消息和 control_request 落在同一块里，SDK 读到 control_request 时它们还排在内部队列里。 */
+function coalescingSpawn(script: ReturnType<typeof loadRecording>, procs: ReplayProcess[]) {
+  const inner = createReplaySpawn(script, { timeScale: 0, onSpawn: (p) => procs.push(p) });
+  return (spawnOptions: SpawnOptions): SpawnedProcess => {
+    const proc = inner(spawnOptions);
+    const out = new PassThrough();
+    let buf: Buffer[] = [];
+    let timer: NodeJS.Timeout | undefined;
+    const flush = () => {
+      timer = undefined;
+      if (buf.length > 0) out.write(Buffer.concat(buf));
+      buf = [];
+    };
+    proc.stdout.on('data', (c: Buffer) => {
+      buf.push(c);
+      timer ??= setTimeout(flush, 30);
+    });
+    proc.stdout.on('end', () => {
+      if (timer !== undefined) clearTimeout(timer);
+      flush();
+      out.end();
+    });
+    return new Proxy(proc, {
+      get(t, k) {
+        if (k === 'stdout') return out;
+        const v = Reflect.get(t, k);
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+  };
+}
+
+function approvalManager(spawn: (o: SpawnOptions) => SpawnedProcess) {
+  const sent: any[] = [];
+  const logs: unknown[] = [];
+  const log = (...a: unknown[]) => logs.push(a);
+  const mgr = new SessionManager({
+    spawnClaudeCodeProcess: spawn,
+    eventBufferSize: 1000,
+    interruptTimeoutMs: 5000,
+    closeTimeoutMs: 5000,
+    controlTimeoutMs: 5000,
+    reclaim: { idleMs: 0, unattendedMs: 0 },
+    sendEvent: (e) => sent.push(e),
+    sendBacklog: () => 0,
+    logger: { info: log, warn: log, error: log },
+  });
+  cleanups.add(() => mgr.closeAll());
+  return { mgr, sent, logs };
+}
+
+async function openAndAsk(mgr: SessionManager, sent: any[]) {
+  const { sid } = await mgr.open({ permissionMode: 'default' });
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid, message: { type: 'user', message: { role: 'user', content: 'run it' } } } as never);
+  let req: any;
+  await waitUntil(() => (req = sent.find((e) => e.msg?.type === 'control_request')) !== undefined, 5000, 'control_request');
+  return { sid, req };
+}
+
+const settledOf = (sent: any[], requestId: string) =>
+  sent.filter((e) => e.msg?.type === 'moor_request_settled' && e.msg.request_id === requestId);
+
+test('审批请求排在它之前的 claude 消息后面：claude 的输出整块到达时也一样', async () => {
+  const procs: ReplayProcess[] = [];
+  const { mgr, sent, logs } = approvalManager(coalescingSpawn(loadRecording('perm-allow'), procs));
+  const { req } = await openAndAsk(mgr, sent);
+  const proc = procs[0]!;
+  const idx = proc.outputs.findIndex((l) => {
+    const o = JSON.parse(l);
+    return o.type === 'control_request' && o.request?.subtype === 'can_use_tool';
+  });
+  const before = proc.outputs
+    .slice(0, idx)
+    .map((l) => JSON.parse(l))
+    .filter((o) => o.type !== 'control_response' && o.sdk_host_only !== true);
+  // 前提：前面确实有好几条消息，而且和请求是同一块写出的
+  expect(before.length).toBeGreaterThan(3);
+  const published = sent.filter((e) => e.seq < req.seq).map((e) => e.msg);
+  expect(published).toEqual(before);
+  expect(req.seq).toBe(before.length + 1);
+  // 真实 SDK 上找得到排序依赖的内部字段（升级 SDK 后变了，这里会失败）
+  expect(JSON.stringify(logs)).not.toContain('approval_order_unavailable');
+});
+
+test('回答在先、关闭在后：只有回答生效，只发一条 settled', async () => {
+  const procs: ReplayProcess[] = [];
+  const { mgr, sent } = approvalManager(createReplaySpawn(loadRecording('perm-allow'), { timeScale: 0, onSpawn: (p) => procs.push(p) }));
+  const { sid, req } = await openAndAsk(mgr, sent);
+  const id = req.msg.request_id;
+  expect(mgr.answer({ sid, requestId: id, response: { behavior: 'allow' } })).toEqual({});
+  await mgr.close({ sid });
+  expect(settledOf(sent, id).map((e) => e.msg.outcome)).toEqual(['answered']);
+  const answers = procs[0]!.inputMessages.filter((m: any) => m?.type === 'control_response');
+  expect(answers).toHaveLength(1);
+  expect((answers[0] as any).response.response.behavior).toBe('allow');
+});
+
+test('关闭在先、回答在后：回答返回 NO_SUCH_REQUEST，只发一条 cancelled，settled 排在结束事件之前', async () => {
+  const { mgr, sent } = approvalManager(createReplaySpawn(loadRecording('perm-allow'), { timeScale: 0 }));
+  const { sid, req } = await openAndAsk(mgr, sent);
+  const id = req.msg.request_id;
+  const closing = mgr.close({ sid });
+  let err: unknown;
+  try {
+    mgr.answer({ sid, requestId: id, response: { behavior: 'allow' } });
+  } catch (e) {
+    err = e;
+  }
+  expect(err).toBeInstanceOf(RpcFailure);
+  expect((err as RpcFailure).error.code).toBe('NO_SUCH_REQUEST');
+  await closing;
+  const settled = settledOf(sent, id);
+  expect(settled.map((e) => e.msg.outcome)).toEqual(['cancelled']);
+  const ended = sent.find((e) => e.msg?.type === 'moor_session_state');
+  expect(settled[0].seq).toBeLessThan(ended.seq);
+  expect(mgr.list().sessions.find((s) => s.sid === sid)!.pending).toBe(0);
+});
+
+test('同一个请求回答两次：第二次 NO_SUCH_REQUEST，只发一条 settled', async () => {
+  const { mgr, sent } = approvalManager(createReplaySpawn(loadRecording('perm-allow'), { timeScale: 0 }));
+  const { sid, req } = await openAndAsk(mgr, sent);
+  const id = req.msg.request_id;
+  expect(mgr.list().sessions.find((s) => s.sid === sid)!.pending).toBe(1);
+  mgr.answer({ sid, requestId: id, response: { behavior: 'allow' } });
+  expect(() => mgr.answer({ sid, requestId: id, response: { behavior: 'deny', message: 'no' } })).toThrow(RpcFailure);
+  expect(settledOf(sent, id)).toHaveLength(1);
+  expect(mgr.list().sessions.find((s) => s.sid === sid)!.pending).toBe(0);
+});
+
+test('日志里没有工具参数和回答内容，只有 sid、请求 ID、工具名和结果', async () => {
+  const script = loadRecording('perm-deny');
+  const { mgr, sent, logs } = approvalManager(createReplaySpawn(script, { timeScale: 0 }));
+  const { sid, req } = await openAndAsk(mgr, sent);
+  const id = req.msg.request_id;
+  const command = String(req.msg.request.input.command);
+  expect(command.length).toBeGreaterThan(0);
+  mgr.answer({ sid, requestId: id, response: { behavior: 'deny', message: 'moor-secret-marker-in-answer' } });
+  await waitUntil(() => sent.some((e) => e.msg?.type === 'result'), 5000, 'result');
+  const text = JSON.stringify(logs);
+  expect(text).not.toContain(command);
+  expect(text).not.toContain('moor-secret-marker-in-answer');
+  const lines = logs.map((l) => JSON.stringify(l)).filter((l) => l.includes(id));
+  expect(lines.length).toBe(2);
+  for (const l of lines) expect(l).toContain('Bash');
 });

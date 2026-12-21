@@ -109,6 +109,7 @@ export function startAgent(options: AgentOptions): Agent {
       'session.send': (p) => sessions.send(p),
       'session.interrupt': (p) => sessions.interrupt(p),
       'session.close': (p) => sessions.close(p),
+      'session.answer': (p) => sessions.answer(p),
       'session.list': () => sessions.list(),
       'session.subscribe': (p, ctx) => sessions.subscribe(p, ctx.cid),
       exec: (p) => runExec(p, { shell: options.shell, shellArgs }),

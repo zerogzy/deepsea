@@ -239,3 +239,61 @@ export function exited(proc: ReplayProcess): boolean {
 export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
+
+// ---- 审批和提问（规格 session-approval；接口 @moor/protocol 的 ControlRequestEvent、RequestSettledEvent、PermissionAnswer） ----
+
+/** 中转端合成的审批请求事件。 */
+export const isControlRequest = (e: Ev): boolean => e.msg?.type === 'control_request' && e.msg?.request?.subtype === 'can_use_tool';
+
+/** 请求结束事件；给了 requestId 时只认这个请求的。 */
+export function isSettled(requestId?: string): (e: Ev) => boolean {
+  return (e) => e.msg?.type === 'moor_request_settled' && (requestId === undefined || e.msg?.request_id === requestId);
+}
+
+/** 等下标 from 之后出现一条审批请求事件，返回它。默认只等 3 秒，比 vitest 的单个测试超时短，没等到时报出是哪一步。 */
+export async function waitForControlRequest(conn: TestConnection, sid: string, options: { from?: number; timeoutMs?: number } = {}): Promise<Ev> {
+  return waitForEvent(conn, sid, isControlRequest, { timeoutMs: 3000, ...options });
+}
+
+/** 调用 session.answer，返回原始响应（由调用方断言成功或错误码）。 */
+export async function answer(client: TestConnection, sid: string, requestId: string, response: unknown): Promise<ReceivedFrame> {
+  return call(client, 'session.answer', { sid, requestId, response });
+}
+
+/**
+ * SDK 交给模拟 claude 的审批回答（inputMessages 里 type 为 control_response 的行），按写入顺序。
+ * 每项是 { requestId: 线上的 request_id, response: 回答本身（behavior、updatedInput、updatedPermissions、message、interrupt…） }。
+ */
+export function answersGiven(proc: ReplayProcess): Array<{ requestId: unknown; response: any }> {
+  return proc.inputMessages
+    .filter((m) => m?.type === 'control_response')
+    .map((m) => ({ requestId: m!.response?.request_id, response: m!.response?.response }));
+}
+
+/** 等模拟 claude 收到至少 n 条审批回答。 */
+export async function waitForAnswers(proc: ReplayProcess, n: number, timeoutMs = 5000): Promise<void> {
+  await waitUntil(() => answersGiven(proc).length >= n, timeoutMs, `${n} answers delivered to claude`);
+}
+
+/** claude 的工具结果消息（type 为 user、content 里有这个工具调用 ID 的 tool_result）。 */
+export function isToolResult(toolUseId: string): (e: Ev) => boolean {
+  return (e) =>
+    e.msg?.type === 'user' &&
+    Array.isArray(e.msg?.message?.content) &&
+    e.msg.message.content.some((c: any) => c?.type === 'tool_result' && c?.tool_use_id === toolUseId);
+}
+
+/** 录制里 claude 发出的第一条 can_use_tool 审批请求（线上格式，解析成对象）。 */
+export function recordedPermissionRequest(script: { lines: Array<{ dir: string; line: string }> }): any {
+  for (const l of script.lines) {
+    if (l.dir !== 'out') continue;
+    let o: any;
+    try {
+      o = JSON.parse(l.line);
+    } catch {
+      continue;
+    }
+    if (o?.type === 'control_request' && o?.request?.subtype === 'can_use_tool') return o;
+  }
+  throw new Error('recording has no can_use_tool request');
+}
