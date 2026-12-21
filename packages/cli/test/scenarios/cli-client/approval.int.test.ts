@@ -5,6 +5,7 @@
 //   审批先打印一行 "moor: allow <工具名>? [y/n]"，再完整打印参数的 JSON（缩进格式，每行前面再加两个空格，不截短），
 //   y 允许，n 拒绝，拒绝的 message 为 "denied by user"；
 //   提问逐题打印题目和编号后的选项，输入编号选对应选项的 label，全部读完后以 {answers: {题目: 回答}} 允许；
+//   队首请求的提示打印之后输入的下一行才是它的回答，提示打印之前已经输入、还在排队的行仍作为普通消息，排在后面发送；
 //   在别处结束时提示 "moor: request <ID> settled elsewhere" 并移出队列）、决策 11（回放核对审批回答的 behavior，
 //   inputMessages 记下 SDK 写入的每一行）。
 // 接口 packages/cli/src/main.ts 文件头（提示写标准错误，标准输出只放回复文字和结束标记）。
@@ -26,14 +27,26 @@
 //   (2) 之后输入的那一行（故意用 "y"，如果被当成回答就会去调 session.answer）作为一条用户消息交给了 claude，
 //       回放记下的唯一错误正是"录制结束后又收到一条 user"——证明它是普通消息，不是回答；
 //   (3) claude 只收到过一次审批回答（别处的那一次），CLI 没有再回答。
+//
+// 「提示之前输入的行不算回答」：
+// - 时序：用 withFaults 在录制里 claude 发出审批请求（can_use_tool 的 control_request）那一行之前等 1000 毫秒
+//   （真实环境里用户抢在请求到达前输入的时机难以控制，属于"在真实录制基础上修改"，只加延迟，不改内容）。
+//   发出第一条消息后，等模拟 claude 收到它、且还没吐出审批请求，并断言标准错误里还没有提示（前提断言），
+//   这时写入预先输入的那一行，它一定在提示打印之前。
+// - 预先输入的内容故意选成"如果被当作回答，结果和提示之后的回答不同"：提问题先输入 "1"（red），提示后输入 "2"（blue）；
+//   审批先输入 "n"，提示后输入 "y"（预先的 n 被当成回答的话，回放核对 behavior 时就会报错）。
+// - 和「请求在别处被回答」一样，录制里没有第二条用户消息：预先输入的那一行在这一轮结束后作为用户消息交给 claude，
+//   回放记下的唯一错误就是"录制结束后又收到一条 user"。断言它在审批回答之后、作为第二条用户消息写入。
 import { afterEach, describe, expect, test } from 'vitest';
-import { loadRecording } from '../../../../test-kit/src/index.ts';
+import { loadRecording, withFaults } from '../../../../test-kit/src/index.ts';
 import {
   answersGiven,
   Cleanups,
   expectNoReplayErrors,
   isControlRequest,
+  emitted,
   ok,
+  outLine,
   recordedPermissionRequest,
   runCli,
   setup,
@@ -251,6 +264,117 @@ describe('cli-client / 回答审批和提问 / 请求在别处被回答', () => 
     // 见文件头：录制里没有第二条用户消息，回放记下的唯一错误就是这条消息本身
     expect(proc.errors).toEqual([`unexpected input after the end of ${script.name}: user`]);
     // claude 只收到过别处的那一次回答
+    expect(answersGiven(proc)).toHaveLength(1);
+  }, 20_000);
+});
+
+/** 录制里审批请求（can_use_tool 的 control_request）那一行之前等 ms 毫秒，见文件头「提示之前输入的行不算回答」。 */
+function delayPermissionRequest(name: string, ms: number) {
+  const base = loadRecording(name);
+  const requestLine = outLine(base, isControlRequest);
+  return withFaults(base, [{ kind: 'delay', beforeLine: requestLine, ms }]);
+}
+
+/** SDK 写入模拟 claude 的各行里，第一个满足条件的下标。 */
+function inputIndex(proc: { inputMessages: any[] }, pred: (m: any) => boolean, nth = 0): number {
+  let seen = 0;
+  for (let i = 0; i < proc.inputMessages.length; i++) {
+    if (pred(proc.inputMessages[i]) && seen++ === nth) return i;
+  }
+  return -1;
+}
+
+describe('cli-client / 回答审批和提问 / 提示之前输入的行不算回答', () => {
+  test('一轮进行中先输入一行文字，之后 AskUserQuestion 提问：这行不作为回答；打印题目后读到的下一行才是回答，先输入的那行在这一轮结束后作为普通消息发送', async () => {
+    const script = delayPermissionRequest('ask-question', 1000);
+    const [text] = turnTexts(script);
+    const request = recordedPermissionRequest(script);
+    expect(request.request.tool_name).toBe('AskUserQuestion');
+    const q = (request.request.input.questions as Array<{ question: string; options: Array<{ label: string }> }>)[0]!;
+    expect(q.options.map((o) => o.label)).toEqual(['red', 'blue']);
+    const { agent, connArgs, env } = await setup(cleanups, { claude: script });
+
+    const cli = runCli(['chat', '--permission-mode', 'default', ...connArgs], env, cleanups);
+    await cli.sessionPrompt();
+    cli.writeLine('ask me');
+
+    // 前提：claude 已经收到第一条消息，这一轮在进行中；审批请求还没发出，标准错误里也还没有题目
+    await waitUntil(() => agent.claudes.length > 0 && userTexts(agent.claudes[0]!).length === 1, 5000, 'first message delivered to claude');
+    const proc = agent.claudes[0]!;
+    expect(emitted(proc, isControlRequest), 'question was sent before the early line; timing precondition broken').toBe(false);
+    expect(cli.stderr).not.toContain(q.question);
+    // 预先输入 "1"：如果被当作回答，选的是 red
+    cli.writeLine('1');
+
+    // 题目和选项打印出来
+    await cli.waitFor(() => cli.stderr.includes(q.question), 5000, 'question on stderr');
+    await cli.waitFor(() => /\b2\b[^\n]*\bblue\b/.test(cli.stderr), 5000, 'numbered options on stderr');
+    // 预先输入的那一行没有作为回答发给 claude
+    expect(answersGiven(proc)).toHaveLength(0);
+
+    // 打印题目后输入的这一行才是回答
+    cli.writeLine('2');
+    await cli.waitEndMarks(1, 5000);
+    expect(cli.stdout).toBe(turnOutput(text!));
+
+    const answers = answersGiven(proc);
+    expect(answers).toHaveLength(1);
+    expect(answers[0].behavior).toBe('allow');
+    expect(answers[0].updatedInput?.answers).toEqual({ [q.question]: 'blue' });
+    expect(cli.stderr).not.toContain(SETTLED_ELSEWHERE);
+
+    // 先输入的那行在这一轮结束后作为普通消息发送：第二条用户消息，写在审批回答之后
+    await waitUntil(() => userTexts(proc).length >= 2, 5000, 'early line delivered to claude as a user message');
+    expect(userTexts(proc)).toEqual(['ask me', '1']);
+    const answerAt = inputIndex(proc, (m) => m?.type === 'control_response');
+    const earlyAt = inputIndex(proc, (m) => m?.type === 'user', 1);
+    expect(answerAt).toBeGreaterThanOrEqual(0);
+    expect(earlyAt).toBeGreaterThan(answerAt);
+    // 见文件头：录制里没有第二条用户消息，回放记下的唯一错误就是这条消息本身
+    expect(proc.errors).toEqual([`unexpected input after the end of ${script.name}: user`]);
+    expect(answersGiven(proc)).toHaveLength(1);
+  }, 20_000);
+
+  test('审批请求到达前先输入 n：不作为回答；提示打印后输入的 y 才是回答（允许），先输入的 n 在这一轮结束后作为普通消息发送', async () => {
+    const script = delayPermissionRequest('perm-allow', 1000);
+    const [text] = turnTexts(script);
+    const request = recordedPermissionRequest(script);
+    expect(request.request.tool_name).toBe('Bash');
+    const { agent, connArgs, env } = await setup(cleanups, { claude: script });
+
+    const cli = runCli(['chat', '--permission-mode', 'default', ...connArgs], env, cleanups);
+    await cli.sessionPrompt();
+    cli.writeLine('run the command');
+
+    // 前提：claude 已经收到第一条消息；审批请求还没发出，标准错误里还没有审批提示
+    await waitUntil(() => agent.claudes.length > 0 && userTexts(agent.claudes[0]!).length === 1, 5000, 'first message delivered to claude');
+    const proc = agent.claudes[0]!;
+    expect(emitted(proc, isControlRequest), 'approval request was sent before the early line; timing precondition broken').toBe(false);
+    expect(approvalPromptShown(cli, 'Bash')).toBe(false);
+    // 预先输入 "n"：如果被当作回答就是拒绝，和录制的 allow 不同，回放会报错
+    cli.writeLine('n');
+
+    expect(await waitApprovalPrompt(cli, 'Bash')).toEqual(request.request.input);
+    // 预先输入的那一行没有作为回答发给 claude
+    expect(answersGiven(proc)).toHaveLength(0);
+
+    cli.writeLine('y');
+    await cli.waitEndMarks(1, 5000);
+    expect(cli.stdout).toBe(turnOutput(text!));
+
+    const answers = answersGiven(proc);
+    expect(answers).toHaveLength(1);
+    expect(answers[0].behavior).toBe('allow');
+    expect(answers[0].updatedInput).toEqual(request.request.input);
+    expect(cli.stderr).not.toContain(SETTLED_ELSEWHERE);
+
+    await waitUntil(() => userTexts(proc).length >= 2, 5000, 'early line delivered to claude as a user message');
+    expect(userTexts(proc)).toEqual(['run the command', 'n']);
+    const answerAt = inputIndex(proc, (m) => m?.type === 'control_response');
+    const earlyAt = inputIndex(proc, (m) => m?.type === 'user', 1);
+    expect(answerAt).toBeGreaterThanOrEqual(0);
+    expect(earlyAt).toBeGreaterThan(answerAt);
+    expect(proc.errors).toEqual([`unexpected input after the end of ${script.name}: user`]);
     expect(answersGiven(proc)).toHaveLength(1);
   }, 20_000);
 });

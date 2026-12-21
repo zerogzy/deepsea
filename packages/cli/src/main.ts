@@ -43,7 +43,8 @@
 //   进行中。带 --session 接上时，session.list 里这个会话为 running 也算进行中，这时回放历史里序号不大于
 //   list 给的 lastSeq 的 result 属于之前的轮次，不结束它。下一行输入等进行中的轮次结束后才发出。
 // - 待回答的请求（control_request，p1a design.md 决策 6、10，requests.ts）：在标准错误打印，每个请求一段，按收到的
-//   顺序排队，下一行输入就是队首请求的回答（不等这一轮结束）：
+//   顺序排队。队首请求的提示打印之后输入的下一行就是它的回答（不等这一轮结束）；提示打印之前已经输入、还在排队的行
+//   仍是普通消息（或控制指令），排在后面处理。重问、下一题的提示同样算一次打印：
 //   - 审批：先打印 moor: allow <工具名>? [y/n]，再完整打印参数的 JSON（缩进格式，每行缩进两格）。y 允许，
 //     n 拒绝（message "denied by user"），其他输入提示 "moor: please answer y or n" 后重问；
 //   - 计划（ExitPlanMode）：先打印计划正文（每行缩进两格），再打印 moor: approve plan? [y/n]。y 允许，
@@ -52,7 +53,8 @@
 //     "moor:   <编号>. <label> - <description>"。每题读一行：编号选对应选项的 label，多选题用逗号分隔几个编号
 //     （回答是几个 label 以 ", " 连接），其他内容当作自己写的回答。全部读完后以 {...input, answers: {题目: 回答}} 允许；
 //   - 在别处结束：收到队首或队中请求的 moor_request_settled（不是本连接回答的）时提示
-//     moor: request <ID> settled elsewhere，把它移出队列；
+//     moor: request <ID> settled elsewhere，把它移出队列；回答返回 NO_SUCH_REQUEST 时同样提示；
+//   - 回答没送到（其他失败）：提示 moor: answer failed: <原因>，请求放回队首，重新打印提示，从头重答；
 //   - 补发历史期间只排队，不打印；订阅就绪后打印还待回答的队首请求。
 // - 控制指令行（p1a design.md 决策 7、10）：:model [<模型>]（不带表示恢复默认）、:effort [<级别>]（不带表示恢复默认）、
 //   :mode <模式>、:stop <任务 ID>，调对应的 RPC，不发给 claude，不等这一轮结束。成功打印 moor: ok，
@@ -179,7 +181,12 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
     let finished = false;
     /** 会话已开、订阅已就绪，可以发消息了。 */
     let started = false;
-    const lines: string[] = [];
+    /** 读到的输入行，n 为第几行（从 0 起）。 */
+    const lines: { n: number; text: string }[] = [];
+    let lineCount = 0;
+    /** 已经打印了提示的队首请求，以及打印时已经读到几行：编号不小于它的行才是回答（见文件头）。 */
+    let promptedId: string | undefined;
+    let promptedAt = 0;
     /** 待回答的请求；队首请求的回答就是下一行输入（见文件头）。 */
     const requests = new RequestQueue();
     /** 本连接回答过的请求：收到它的 settled 时不提示"在别处结束"。 */
@@ -203,39 +210,71 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
       resolve(code);
     };
 
+    /** 打印一段提示，之后读到的行才算回答。 */
+    const showPrompt = (ls: string[]): void => {
+      for (const l of ls) process.stderr.write(`${l}\n`);
+      promptedAt = lineCount;
+    };
+
+    /** 队首请求的提示还没打印过就打印。只由 pump 调用，所以补发历史期间、回答或控制指令进行中不打印。 */
     const printPrompt = (): void => {
-      for (const l of requests.prompt()) process.stderr.write(`${l}\n`);
+      if (!started || busy || finished) return;
+      const head = requests.headId;
+      if (head === undefined || head === promptedId) return;
+      promptedId = head;
+      showPrompt(requests.prompt());
+    };
+
+    /** 待回答的请求清空或换了队首后要重新打印。 */
+    const resetPrompt = (): void => {
+      promptedId = undefined;
     };
 
     const pump = (): void => {
       if (finished || !started || busy) return;
-      // 有待回答的请求时，下一行是它的回答，不等这一轮结束
+      // 有待回答的请求时，提示之后的下一行是它的回答，不等这一轮结束
       if (requests.size > 0 && !ended) {
-        const line = lines.shift();
-        if (line === undefined) {
+        printPrompt();
+        const i = lines.findIndex((l) => l.n >= promptedAt);
+        if (i < 0) {
           // 输入已经结束，请求再也等不到回答：退出，不关闭会话（请求留给别的使用端）
           if (inputEnded) finish(0);
           return;
         }
-        const r = requests.feed(line);
+        const [line] = lines.splice(i, 1);
+        const r = requests.feed(line!.text);
         if (r.kind === 'more') {
-          for (const l of r.lines) process.stderr.write(`${l}\n`);
+          showPrompt(r.lines);
           pump();
           return;
         }
-        answeredHere.add(r.requestId);
+        resetPrompt();
+        const requestId = r.requestId;
+        answeredHere.add(requestId);
         busy = true;
         client
-          .call('session.answer', { sid, requestId: r.requestId, response: r.response })
-          .catch((err: unknown) => say(`answer failed: ${describe(err)}`))
+          .call('session.answer', { sid, requestId, response: r.response })
+          .then(
+            () => requests.answered(requestId),
+            (err: unknown) => {
+              answeredHere.delete(requestId);
+              if (err instanceof RpcCallError && err.code === 'NO_SUCH_REQUEST') {
+                // 回答到达之前请求已经在别处结束
+                requests.remove(requestId);
+                say(`request ${cleanLine(requestId)} settled elsewhere`);
+                return;
+              }
+              say(`answer failed: ${describe(err)}`);
+              requests.restore(requestId);
+            },
+          )
           .finally(() => {
             busy = false;
-            printPrompt();
             pump();
           });
         return;
       }
-      const next = lines[0];
+      const next = lines[0]?.text;
       // 控制指令不发给 claude，也不等这一轮结束；`::` 开头的去掉一个冒号当作普通消息
       if (next !== undefined && next.startsWith(':') && !next.startsWith('::') && !ended) {
         lines.shift();
@@ -253,12 +292,13 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
           )
           .finally(() => {
             busy = false;
+            // 控制指令进行中来的请求由 pump 打印
             pump();
           });
         return;
       }
       if (turnActive) return;
-      const raw = lines.shift();
+      const raw = lines.shift()?.text;
       if (raw === undefined) {
         if (inputEnded) finish(0);
         return;
@@ -326,7 +366,7 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
         onEvent: (seq, msg) => {
           if (msg['type'] === 'control_request') {
             // 补发历史期间只排队，订阅就绪后再打印还待回答的那个
-            if (requests.add(msg) && !busy && started) printPrompt();
+            requests.add(msg);
             pump();
             return;
           }
@@ -336,13 +376,17 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
             const { removed, wasHead } = requests.remove(id);
             if (answeredHere.delete(id) || !removed || !started) return;
             say(`request ${cleanLine(id)} settled elsewhere`);
-            if (wasHead) printPrompt();
+            if (wasHead) {
+              resetPrompt();
+              pump();
+            }
             return;
           }
           if (msg['type'] === 'moor_session_state' && msg['state'] === 'dormant') {
             // 无人值守的休眠会结束进行中的轮次（没有 result）；之后的消息照常发，由中转端接上
             turnActive = false;
             requests.clear();
+            resetPrompt();
             say(`session dormant (${typeof msg['reason'] === 'string' ? cleanLine(msg['reason']) : 'unknown'})`);
             pump();
             return;
@@ -351,6 +395,7 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
             ended = true;
             turnActive = false;
             requests.clear();
+            resetPrompt();
             say(`session ended (${typeof msg['reason'] === 'string' ? cleanLine(msg['reason']) : 'unknown'})`);
             pump();
             return;
@@ -378,7 +423,6 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
       await sub.ready;
       if (finished) return;
       started = true;
-      printPrompt();
       pump();
     };
     // 一开始就接管 Ctrl+C：否则非终端输入时进程被信号直接结束，终端输入时 readline 只暂停读取、没有反应
@@ -387,7 +431,7 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
     // readline 一创建就开始读：先登记，会话就绪之前读到的行先排队
     rl.on('line', (line) => {
       if (line.trim() === '') return;
-      lines.push(line);
+      lines.push({ n: lineCount++, text: line });
       pump();
     });
     rl.on('close', () => {

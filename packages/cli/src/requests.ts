@@ -71,13 +71,36 @@ function parseQuestions(input: Record<string, unknown>): Question[] | undefined 
 
 export class RequestQueue {
   private readonly queue: Pending[] = [];
+  /** 已经答完、回答还在发送的请求：发送失败时放回队首重答。 */
+  private readonly inflight = new Map<string, Pending>();
 
   get size(): number {
     return this.queue.length;
   }
 
   has(requestId: string): boolean {
-    return this.queue.some((p) => p.id === requestId);
+    return this.queue.some((p) => p.id === requestId) || this.inflight.has(requestId);
+  }
+
+  /** 队首请求的 ID。 */
+  get headId(): string | undefined {
+    return this.queue[0]?.id;
+  }
+
+  /** 回答已经送到。 */
+  answered(requestId: string): void {
+    this.inflight.delete(requestId);
+  }
+
+  /** 回答没送到：放回队首，从头重答。请求已经在别处结束（被 remove）时返回 false。 */
+  restore(requestId: string): boolean {
+    const p = this.inflight.get(requestId);
+    if (p === undefined) return false;
+    this.inflight.delete(requestId);
+    p.answers = {};
+    p.index = 0;
+    this.queue.unshift(p);
+    return true;
   }
 
   /** 收到一个 control_request 事件。格式不对的忽略，返回 false。新请求排到队首时返回 true（该打印它了）。 */
@@ -101,6 +124,7 @@ export class RequestQueue {
 
   /** 请求在别处结束：移出队列。返回 {removed, wasHead}。 */
   remove(requestId: string): { removed: boolean; wasHead: boolean } {
+    this.inflight.delete(requestId);
     const i = this.queue.findIndex((p) => p.id === requestId);
     if (i < 0) return { removed: false, wasHead: false };
     this.queue.splice(i, 1);
@@ -109,6 +133,7 @@ export class RequestQueue {
 
   clear(): void {
     this.queue.length = 0;
+    this.inflight.clear();
   }
 
   /** 队首请求现在要打印的内容（每项一行，不带 "moor: " 的由调用方原样写）。队列空时为空数组。 */
@@ -130,6 +155,7 @@ export class RequestQueue {
     if (p.questions === undefined) {
       if (text !== 'y' && text !== 'n') return { kind: 'more', lines: ['moor: please answer y or n', ...this.prompt()] };
       this.queue.shift();
+      this.inflight.set(p.id, p);
       if (text === 'y') return { kind: 'answer', requestId: p.id, response: { behavior: 'allow' } };
       const message = p.tool === 'ExitPlanMode' ? 'plan rejected by user' : 'denied by user';
       return { kind: 'answer', requestId: p.id, response: { behavior: 'deny', message } };
@@ -139,6 +165,7 @@ export class RequestQueue {
     p.index++;
     if (p.index < p.questions.length) return { kind: 'more', lines: this.prompt() };
     this.queue.shift();
+    this.inflight.set(p.id, p);
     return { kind: 'answer', requestId: p.id, response: { behavior: 'allow', updatedInput: { ...p.input, answers: p.answers } } };
   }
 }
