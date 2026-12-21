@@ -15,7 +15,7 @@
 //   对已结束的会话再 close 回 {}。
 // - claude 进程意外退出（读循环结束或抛错，且没有调用过 close）：会话为 ended，追加结束事件，
 //   reason 为 'claude_exited'；其他会话不受影响。
-// - session.list：所有会话（含已结束的）的 sid、state、lastSeq（还没有事件时为 0）。
+// - session.list：所有会话（含保留着的已结束会话，最多 16 个，见 sessions.ts）的 sid、state、lastSeq（还没有事件时为 0）。
 // 事件：
 // - claude 的每条消息按顺序编号（每个会话从 1 开始），放进每个会话一个的环形缓冲（eventBufferSize 条，默认 10000），
 //   再推给这个会话的订阅者。放进缓冲之前：msg 嵌套超过 MAX_JSON_DEPTH - 1 层的换成

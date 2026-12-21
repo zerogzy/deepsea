@@ -5,6 +5,8 @@
 //   - pendingTurns > 0 为 running：send 加 1，读到 result 减 1（中断那一轮也以 result 结束）；
 //   - 读循环结束（正常或抛错）后为 ended，追加结束事件。原因按谁先发起：调用过 close 的记 'closed'，
 //     否则记 'claude_exited'（design.md 决策 8：关闭时读循环抛错也按正常关闭处理）。
+// 已结束的会话最多保留 MAX_ENDED_SESSIONS 个（design.md 决策 9「资源的最小防护」）：再有会话结束时，
+// 释放结束得最早的那个（连同事件缓冲和订阅），之后它不在 session.list 里，所有方法回 NO_SUCH_SESSION。
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import os from 'node:os';
@@ -30,6 +32,9 @@ export interface SessionManagerOptions {
   sendEvent: (event: AgentSessionEvent) => void;
   logger: AgentLogger;
 }
+
+/** 保留的已结束会话个数上限（design.md 决策 9）。 */
+export const MAX_ENDED_SESSIONS = 16;
 
 export type EndReason = 'closed' | 'claude_exited';
 
@@ -79,6 +84,8 @@ class Session {
 
 export class SessionManager {
   private readonly sessions = new Map<string, Session>();
+  /** 已结束会话的 sid，按结束先后排列。 */
+  private readonly endedOrder: string[] = [];
   private readonly opts: SessionManagerOptions;
 
   constructor(options: SessionManagerOptions) {
@@ -139,11 +146,22 @@ export class SessionManager {
         const ended: SessionStateEvent = { type: 'moor_session_state', state: 'ended', reason };
         events.publish(ended as unknown as EventMsg);
         log.info('session_ended', { sid, reason });
+        this.retireEnded(sid);
       },
     );
     this.sessions.set(sid, session);
     log.info('session_opened', { sid });
     return { sid };
+  }
+
+  private retireEnded(sid: string): void {
+    this.endedOrder.push(sid);
+    while (this.endedOrder.length > MAX_ENDED_SESSIONS) {
+      const old = this.endedOrder.shift()!;
+      this.sessions.get(old)?.events.unsubscribeAll();
+      this.sessions.delete(old);
+      this.opts.logger.info('session_released', { sid: old });
+    }
   }
 
   send(params: ParamsOf<'session.send'>): ResultOf<'session.send'> {

@@ -10,7 +10,8 @@ import type { WebSocket } from 'ws';
 import { generateCa, issueServerCert } from '../../manager/src/tls.ts';
 import { createReplaySpawn, loadRecording, testShell } from '../../packages/test-kit/src/index.ts';
 import { startAgent } from '../src/agent.ts';
-import { Cleanups, sleep, waitUntil } from './scenarios/session-helpers.ts';
+import { MAX_ENDED_SESSIONS } from '../src/sessions.ts';
+import { Cleanups, fails, listSessions, ok, openSession, setup, sleep, subscribe, waitUntil } from './scenarios/session-helpers.ts';
 
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
@@ -115,3 +116,35 @@ test('subscribe 和 client_gone 在同一次读取里到达：订阅随即取消
   expect(mgr.frames.filter((f) => f.ch === 'session' && f.cid === 'cGone')).toEqual([]);
 });
 
+// design.md 决策 9「资源的最小防护」：已结束的会话最多保留 16 个，再有会话结束时释放结束得最早的那个。
+test('已结束的会话最多保留 16 个，释放最早结束的；进行中的会话不受影响', async () => {
+  expect(MAX_ENDED_SESSIONS).toBe(16);
+  const { agent, client } = await setup(cleanups, { claude: loadRecording('single') });
+  const live = await openSession(client);
+  const sids: string[] = [];
+  for (let i = 0; i <= MAX_ENDED_SESSIONS; i++) sids.push(await openSession(client));
+
+  // 前 16 个依次关闭：都还在
+  for (const sid of sids.slice(0, MAX_ENDED_SESSIONS)) await ok(client, 'session.close', { sid });
+  let listed = await listSessions(client);
+  expect(listed.map((s) => s.sid).sort()).toEqual([live, ...sids].sort());
+  await subscribe(client, sids[0]!, 0);
+
+  // 第 17 个结束：最早结束的 sids[0] 被释放，其余的保留
+  await ok(client, 'session.close', { sid: sids[MAX_ENDED_SESSIONS]! });
+  listed = await listSessions(client);
+  expect(listed.map((s) => s.sid).sort()).toEqual([live, ...sids.slice(1)].sort());
+  expect(listed.find((s) => s.sid === live)!.state).toBe('idle');
+  for (const method of ['session.subscribe', 'session.send', 'session.interrupt', 'session.close'] as const) {
+    const params =
+      method === 'session.subscribe'
+        ? { sid: sids[0], afterSeq: 0 }
+        : method === 'session.send'
+          ? { sid: sids[0], message: { type: 'user', message: { role: 'user', content: 'hi' }, parent_tool_use_id: null } }
+          : { sid: sids[0] };
+    await fails(client, method, params, 'NO_SUCH_SESSION');
+  }
+  // 第二个结束的仍能订阅和补发
+  await subscribe(client, sids[1]!, 0);
+  expect(agent.logs.some((l) => l.event === 'session_released' && l.fields?.['sid'] === sids[0])).toBe(true);
+});
