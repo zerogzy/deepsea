@@ -74,7 +74,7 @@
 
 ## 6. 空闲回收（session-idle-reclaim，含 agent-session、session-approval 里和休眠有关的场景）
 
-- [ ] 6.1 派子代理按 `specs/session-idle-reclaim` 写场景测试，放在 `agent/test/scenarios/session-idle-reclaim/`；一并写第 4、5 组放过来的场景，放进各自能力的场景目录。测试手段：
+- [x] 6.1 派子代理按 `specs/session-idle-reclaim` 写场景测试，放在 `agent/test/scenarios/session-idle-reclaim/`；一并写第 4、5 组放过来的场景，放进各自能力的场景目录。测试手段：
   - 时长用几十到几百毫秒的配置，只断言下限；
   - 接上用 `resume-1`、`resume-2` 的启动序列；
   - 待回答状态用 `perm-allow` 停在审批请求上；
@@ -84,7 +84,7 @@
   
   验证：测试能运行，并且因为还没有实现而失败
 - [x] 6.2 实现配置项 `reclaim`：`agent/src/config.ts` 的校验，传到 `AgentOptions`；验证：配置的单元测试覆盖负数、小数、超过 2147483647 时报错，报错信息只写字段路径，省略时取默认值
-- [ ] 6.3 实现 design.md 决策 4、5：
+- [x] 6.3 实现 design.md 决策 4、5：
   - 活动时间和空闲计时器；
   - 后台任务集合，只看 `background_tasks_changed`，`ambient` 不算，进程重新启动时清空；
   - `SessionEvents` 在订阅者数变化时回调；
@@ -97,6 +97,7 @@
   - session-idle-reclaim 的全部场景测试通过，第 4、5 组放到本组的场景也全部通过；
   - 单元测试确认，回收进行中收到消息时，同一时刻最多只有一个 claude 进程；
   - 单元测试确认，回收的读循环结束不被当作 `claude_exited`
+  - 「有活动时重新计时」和「有后台任务时不休眠」的后半段（任务结束后再安静满 T）要用 `session.setModel`、`session.stopTask`，测试放在 `session-idle-reclaim/idle-controls.int.test.ts`，随第 7 组提交、在 7.2 验证
 
 ## 7. 控制指令（session-control）
 

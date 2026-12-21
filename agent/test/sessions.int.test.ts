@@ -291,7 +291,7 @@ function coalescingSpawn(script: ReturnType<typeof loadRecording>, procs: Replay
   };
 }
 
-function approvalManager(spawn: (o: SpawnOptions) => SpawnedProcess) {
+function approvalManager(spawn: (o: SpawnOptions) => SpawnedProcess, reclaim = { idleMs: 0, unattendedMs: 0 }) {
   const sent: any[] = [];
   const logs: unknown[] = [];
   const log = (...a: unknown[]) => logs.push(a);
@@ -301,13 +301,14 @@ function approvalManager(spawn: (o: SpawnOptions) => SpawnedProcess) {
     interruptTimeoutMs: 5000,
     closeTimeoutMs: 5000,
     controlTimeoutMs: 5000,
-    reclaim: { idleMs: 0, unattendedMs: 0 },
+    reclaim,
     sendEvent: (e) => sent.push(e),
     sendBacklog: () => 0,
-    logger: { info: log, warn: log, error: log },
+    logger: { info: (...a: unknown[]) => (log(...a), onInfo?.(a[0])), warn: log, error: log },
   });
   cleanups.add(() => mgr.closeAll());
-  return { mgr, sent, logs };
+  let onInfo: ((event: unknown) => void) | undefined;
+  return { mgr, sent, logs, onInfo: (f: (event: unknown) => void) => (onInfo = f) };
 }
 
 async function openAndAsk(mgr: SessionManager, sent: any[]) {
@@ -404,4 +405,68 @@ test('日志里没有工具参数和回答内容，只有 sid、请求 ID、工�
   const lines = logs.map((l) => JSON.stringify(l)).filter((l) => l.includes(id));
   expect(lines.length).toBe(2);
   for (const l of lines) expect(l).toContain('Bash');
+});
+
+// ---- 空闲回收（tasks 6.3，design.md 决策 4）----
+
+const userMessage = (content: string) => ({ type: 'user', message: { role: 'user', content } }) as never;
+const stateEvents = (sent: any[]) => sent.filter((e) => e.msg?.type === 'moor_session_state').map((e) => e.msg);
+
+test('空闲回收的读循环结束不当作 claude_exited：只出现 dormant，会话仍在、状态为 dormant', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('resume-1')]);
+  const { mgr, sent } = approvalManager(seq.spawn, { idleMs: 50, unattendedMs: 0 });
+  const { sid } = await mgr.open({});
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid, message: userMessage('hi') } as never);
+  await waitUntil(() => stateEvents(sent).length > 0, 5000, 'dormant');
+  await waitUntil(() => seq.spawns[0]!.proc.exitCode !== null, 5000, 'claude exited');
+  await sleep(50);
+  expect(stateEvents(sent)).toEqual([{ type: 'moor_session_state', state: 'dormant', reason: 'idle' }]);
+  expect(mgr.list().sessions.find((x) => x.sid === sid)!.state).toBe('dormant');
+  expect(seq.errors).toEqual([]);
+});
+
+test('回收进行中收到消息：旧进程退出后才启动新进程，同一时刻最多一个 claude 进程，这一轮正常结束', async () => {
+  // 每次启动时还在运行的假进程数（含这次的）；假进程退出时先设 exitCode，下一轮事件循环才发 exit 事件
+  const procs: ReplayProcess[] = [];
+  let maxAlive = 0;
+  const seq = createReplaySpawnSequence([loadRecording('resume-1'), loadRecording('resume-2')], {
+    onSpawn: (p) => {
+      procs.push(p);
+      maxAlive = Math.max(maxAlive, procs.filter((x) => x.exitCode === null && x.signalCode === null).length);
+    },
+  });
+  const { mgr, sent, onInfo } = approvalManager(seq.spawn, { idleMs: 50, unattendedMs: 0 });
+  const { sid } = await mgr.open({});
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid, message: userMessage('first') } as never);
+  let sentDuringReclaim = false;
+  onInfo((event) => {
+    if (event !== 'session_reclaiming' || sentDuringReclaim) return;
+    sentDuringReclaim = true;
+    // 回收已经开始、旧进程还没退出
+    expect(seq.spawns[0]!.proc.exitCode).toBeNull();
+    expect(mgr.send({ sid, message: userMessage('second') } as never)).toEqual({});
+  });
+  await waitUntil(() => sent.filter((e) => e.msg?.type === 'result').length >= 2, 5000, 'two results');
+  expect(sentDuringReclaim).toBe(true);
+  expect(seq.spawns).toHaveLength(2);
+  expect(seq.spawns[1]!.args.some((a) => a.startsWith('--resume='))).toBe(true);
+  expect(maxAlive).toBe(1);
+  expect(stateEvents(sent)[0]).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+  for (const p of seq.spawns) expect(p.proc.errors).toEqual([]);
+  expect(seq.errors).toEqual([]);
+});
+
+test('从没发过消息就休眠的会话：唤醒时仍以 sessionId 开这个对话，不用 resume（会话记录里还没有它）', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('resume-1'), loadRecording('resume-1')]);
+  const { mgr, sent } = approvalManager(seq.spawn, { idleMs: 50, unattendedMs: 0 });
+  const { sid, claudeSessionId } = await mgr.open({});
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  await waitUntil(() => stateEvents(sent).length > 0, 5000, 'dormant');
+  mgr.send({ sid, message: userMessage('hi') } as never);
+  await waitUntil(() => sent.some((e) => e.msg?.type === 'result'), 5000, 'result');
+  expect(seq.spawns).toHaveLength(2);
+  expect(seq.spawns[1]!.args).toContain(`--session-id=${claudeSessionId}`);
+  expect(seq.spawns[1]!.args.some((a) => a.startsWith('--resume'))).toBe(false);
 });

@@ -12,11 +12,17 @@
 //     allowDangerouslySkipPermissions、includePartialMessages、pathToClaudeCodeExecutable，以及测试时注入的
 //     spawnClaudeCodeProcess；会话记录写进磁盘（SDK 默认）。新会话为 idle，返回 {sid, claudeSessionId, attached: false}。
 // - session.send：sid 不存在回 NO_SUCH_SESSION，已结束回 SESSION_ENDED；消息进队列后回 {}，会话为 running。
-//   读到 result 消息回到 idle。同一会话的所有轮次用同一个 claude 进程。
-// - session.interrupt：running 时调用 query 的 interrupt()，最多等 interruptTimeoutMs；idle 时直接回 {}，状态不变。
-//   不存在回 NO_SUCH_SESSION，已结束回 SESSION_ENDED。
+//   读到 result 消息回到 idle。会话休眠之前的所有轮次用同一个 claude 进程；dormant 时以 resume 启动新进程
+//   （p1a design.md 决策 4、5），回收进行中收到的消息等旧进程退出后交给新进程。
+// - 空闲回收（p1a design.md 决策 4，时长来自 reclaim）：空闲满 idleMs，或者只在等回答、没人订阅满 unattendedMs
+//   时结束 claude 进程，追加 {type:'moor_session_state',state:'dormant',reason:'idle'|'unattended'}；
+//   无人值守的先作废待回答的请求。
+// - session.answer（p1a design.md 决策 6）：回答 control_request；请求不存在或已结束回 NO_SUCH_REQUEST。
+// - session.interrupt：running 时调用 query 的 interrupt()，最多等 interruptTimeoutMs；idle、dormant 时直接回 {}，
+//   状态不变。不存在回 NO_SUCH_SESSION，已结束回 SESSION_ENDED。
 // - session.close：结束队列，等 claude 退出最多 closeTimeoutMs，超时强制结束；追加结束事件
 //   {type:'moor_session_state',state:'ended',reason:'closed'}，之后 send、interrupt 回 SESSION_ENDED。
+//   dormant 的会话没有进程要结束，直接追加结束事件。
 //   对已结束的会话再 close 回 {}。
 // - claude 进程意外退出（读循环结束或抛错，且没有调用过 close）：会话为 ended，追加结束事件，
 //   reason 为 'claude_exited'；其他会话不受影响。

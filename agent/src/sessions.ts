@@ -5,11 +5,15 @@
 // 新对话由中转端生成 UUID，以 sessionId 选项交给 claude；接上旧对话时就是 resume 的值，以 resume 选项交给 claude。
 // 同一个 claudeSessionId 同时最多一个未结束的会话（两个进程同时写同一个会话记录会把它写坏）。
 //
-// 每个会话：一个用户消息队列、一次 query()、一个读循环。读循环把 SDK 吐出的每条消息交给 SessionEvents
-// 编号、存缓冲、推给订阅者。会话状态：
-//   - pendingTurns > 0 为 running：send 加 1，读到 result 减 1（中断那一轮也以 result 结束）；
-//   - 读循环结束（正常或抛错）后为 ended，追加结束事件。原因按谁先发起：调用过 close 的记 'closed'，
-//     否则记 'claude_exited'（design.md 决策 8：关闭时读循环抛错也按正常关闭处理）。
+// 每个会话有一个 SessionEvents（编号、缓冲、订阅者），在会话的整个生命里不变；会话当前的 claude 进程是一个
+// ClaudeRun：一个用户消息队列、一次 query()、一个读循环，读循环把 SDK 吐出的每条消息交给 SessionEvents。
+// 会话状态（p1a design.md 决策 4）：
+//   - 有进程时，pendingTurns > 0 为 running：send 加 1，读到 result 减 1（中断那一轮也以 result 结束），否则 idle；
+//   - 空闲满时长，或者只在等回答、没人订阅满等待上限时回收：结束进程，转为 dormant，追加休眠事件。
+//     回收中仍显示原来的状态；回收中收到的消息等旧进程退出后交给新进程。dormant 的会话收到消息时以
+//     resume 启动新进程，沿用会话当前的设置（决策 5），事件序号接着编；
+//   - 不是回收引起的读循环结束（正常或抛错）后为 ended，追加结束事件。原因按谁先发起：调用过 close 的记
+//     'closed'，否则记 'claude_exited'（p0 design.md 决策 8：关闭时读循环抛错也按正常关闭处理）。
 // 已结束的会话最多保留 MAX_ENDED_SESSIONS 个（design.md 决策 9「资源的最小防护」）：再有会话结束时，
 // 释放结束得最早的那个（连同事件缓冲和订阅），之后它不在 session.list 里，所有方法回 NO_SUCH_SESSION。
 //
@@ -23,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { getSessionInfo, query } from '@anthropic-ai/claude-agent-sdk';
 import type { CanUseTool, PermissionResult, Query, SDKUserMessage, SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
-import { DEFAULT_PERMISSION_MODE, rpcError } from '@moor/protocol';
+import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, rpcError } from '@moor/protocol';
 import type {
   AgentSessionEvent,
   ControlRequestEvent,
@@ -112,71 +116,72 @@ interface PendingRequest {
 /** 作废时交给 SDK 的回答；这时 SDK 已经不需要它，内容无所谓。 */
 const CANCELLED: PermissionResult = { behavior: 'deny', message: 'request cancelled' };
 
+/** 一个 claude 进程：一个用户消息队列、一次 query()、一个读循环（design.md 决策 4：会话休眠后不再有进程）。 */
+class ClaudeRun {
+  readonly queue: ClaudeUserMessageQueue;
+  readonly q: Query;
+  readonly delivery: DeliveryOrder;
+  /** 交给这个进程、还没以 result 结束的轮次。 */
+  turns = 0;
+  /** 读循环结束时 resolve。 */
+  done: Promise<void> = Promise.resolve();
+
+  constructor(queue: ClaudeUserMessageQueue, q: Query) {
+    this.queue = queue;
+    this.q = q;
+    this.delivery = new DeliveryOrder(q);
+  }
+}
+
 class Session {
   readonly sid: string;
   /** Claude 自己的对话 ID。 */
   readonly claudeSessionId: string;
   readonly settings: SessionSettings;
   readonly events: SessionEvents;
-  readonly queue: ClaudeUserMessageQueue;
-  readonly q: Query;
   /** 待回答的请求，按请求 ID。 */
   readonly pending = new Map<string, PendingRequest>();
-  readonly delivery: DeliveryOrder;
-  pendingTurns = 0;
+  /** 当前的 claude 进程；没有结束、也没有进程的会话是 dormant。 */
+  run: ClaudeRun | undefined;
+  /** 回收中：旧进程退出后转为 dormant（design.md 决策 4 回收的步骤）。 */
+  reclaiming: DormantReason | undefined;
+  /** 回收中收到的消息：旧进程退出后交给新进程。 */
+  wake: SDKUserMessage[] = [];
+  /** 在跑的后台任务（ambient 的不算）。 */
+  backgroundTasks = 0;
+  /** 最后一次活动（design.md 决策 4）。 */
+  lastActivity = Date.now();
+  /** 没有订阅者的起始时刻。 */
+  noSubscriberSince = Date.now();
+  timer: NodeJS.Timeout | undefined;
+  /**
+   * claude 的会话记录里已经有这个对话：接上旧对话的，或者发过消息的。还没有时唤醒不能用 resume
+   * （claude 找不到这个对话会退出），仍以 sessionId 开这个对话。
+   */
+  conversationStarted = false;
   ended = false;
   closeRequested = false;
-  /** 读循环结束时 resolve。 */
-  readonly done: Promise<void>;
 
-  constructor(
-    sid: string,
-    claudeSessionId: string,
-    settings: SessionSettings,
-    events: SessionEvents,
-    queue: ClaudeUserMessageQueue,
-    q: Query,
-    onMessage: (m: EventMsg) => void,
-    onEnd: (s: Session) => void,
-  ) {
+  constructor(sid: string, claudeSessionId: string, settings: SessionSettings, events: SessionEvents) {
     this.sid = sid;
     this.claudeSessionId = claudeSessionId;
     this.settings = settings;
     this.events = events;
-    this.queue = queue;
-    this.q = q;
-    const delivery = new DeliveryOrder(q);
-    this.delivery = delivery;
-    this.done = (async () => {
-      try {
-        for await (const m of q) {
-          onMessage(m as unknown as EventMsg);
-          if (m.type === 'result' && this.pendingTurns > 0) this.pendingTurns--;
-          delivery.consumedOne();
-        }
-      } catch {
-        // 读循环抛错就是 claude 进程退出（或关闭时的错误 result），原因由 closeRequested 定
-      } finally {
-        // 还没发布的审批请求先发布，随后在 onEnd 里和其他请求一起作废
-        delivery.flush();
-        this.ended = true;
-        this.pendingTurns = 0;
-        queue.fail(new Error('claude session ended'));
-        try {
-          q.close();
-        } catch {
-          // 已经关闭
-        }
-        onEnd(this);
-      }
-    })();
+  }
+
+  get pendingTurns(): number {
+    return (this.run?.turns ?? 0) + this.wake.length;
   }
 
   get state(): SessionState {
     if (this.ended || this.closeRequested) return 'ended';
+    if (this.run === undefined) return 'dormant';
+    // 回收中仍显示原来的状态，直到旧进程退出
     return this.pendingTurns > 0 ? 'running' : 'idle';
   }
 }
+
+type DormantReason = 'idle' | 'unattended';
 
 export class SessionManager {
   private readonly sessions = new Map<string, Session>();
@@ -213,8 +218,17 @@ export class SessionManager {
     if (resume === undefined) return this.openNew(params, randomUUID(), undefined);
     // 接上而不是另起进程（design.md 决策 1）：这个对话已经有未结束的会话，就返回那个会话，忽略这次带的其他参数
     const live = this.liveByConversation(resume);
-    if (live !== undefined) return { sid: live.sid, claudeSessionId: resume, attached: true };
+    if (live !== undefined) return this.attach(live);
     return this.openNew(params, resume, resume);
+  }
+
+  /** 接上已有的会话（休眠的也不启动进程）。 */
+  private attach(s: Session): ResultOf<'session.open'> {
+    if (s.events.subscriberCount === 0) {
+      s.noSubscriberSince = Date.now();
+      this.schedule(s);
+    }
+    return { sid: s.sid, claudeSessionId: s.claudeSessionId, attached: true };
   }
 
   private async openNew(
@@ -239,7 +253,7 @@ export class SessionManager {
     // 所以同一个对话的几个 open 里只有先查完的那个会启动 claude。
     if (resume !== undefined) {
       const live = this.liveByConversation(resume);
-      if (live !== undefined) return { sid: live.sid, claudeSessionId: resume, attached: true };
+      if (live !== undefined) return this.attach(live);
     }
     const settings: SessionSettings = {
       cwd,
@@ -249,28 +263,49 @@ export class SessionManager {
       permissionMode: params.permissionMode ?? DEFAULT_PERMISSION_MODE,
     };
     const sid = randomUUID();
+    const events = new SessionEvents(sid, this.opts.eventBufferSize, this.opts.sendEvent, this.opts.sendBacklog);
+    const s = new Session(sid, claudeSessionId, settings, events);
+    events.onSubscribersChanged = (n) => {
+      if (n === 0) s.noSubscriberSince = Date.now();
+      this.schedule(s);
+    };
+    s.conversationStarted = resume !== undefined;
+    this.startRun(s);
+    this.sessions.set(sid, s);
+    if (!s.run!.delivery.available) this.opts.logger.warn('approval_order_unavailable', { sid });
+    this.opts.logger.info('session_opened', { sid, resumed: resume !== undefined });
+    this.schedule(s);
+    return { sid, claudeSessionId, attached: false };
+  }
+
+  /**
+   * 启动一个 claude 进程：会话记录里已经有这个对话时以 resume 接上，否则以 sessionId 开这个对话；
+   * 都带上会话当前的设置（design.md 决策 5）。
+   */
+  private startRun(s: Session): void {
+    const { settings, claudeSessionId } = s;
+    const resume = s.conversationStarted;
     const queue = createClaudeUserMessageQueue();
-    // 读循环在 query() 返回之后才开始，canUseTool 被调用时 session 已经赋值
-    let session: Session | undefined;
+    // 读循环在 query() 返回之后才开始，canUseTool 被调用时 run 已经赋值
+    let run: ClaudeRun | undefined;
     const canUseTool: CanUseTool = (toolName, input, opts) =>
       new Promise<PermissionResult>((resolve) => {
-        if (session === undefined) {
+        if (run === undefined) {
           resolve(CANCELLED);
           return;
         }
-        const s = session;
-        s.delivery.afterQueued(() => this.publishRequest(s, toolName, input, opts, resolve));
+        run.delivery.afterQueued(() => this.publishRequest(s, toolName, input, opts, resolve));
       });
     const q = query({
       prompt: queue.messages,
       options: {
-        cwd,
+        cwd: settings.cwd,
         ...(settings.model === undefined ? {} : { model: settings.model }),
         ...(settings.effort === undefined ? {} : { effort: settings.effort }),
         ...(this.opts.claudePath === undefined ? {} : { pathToClaudeCodeExecutable: this.opts.claudePath }),
         ...(this.opts.spawnClaudeCodeProcess === undefined ? {} : { spawnClaudeCodeProcess: this.opts.spawnClaudeCodeProcess }),
         // 新对话用 sessionId 指定对话 ID，接上用 resume（design.md 决策 1）
-        ...(resume === undefined ? { sessionId: claudeSessionId } : { resume }),
+        ...(resume ? { resume: claudeSessionId } : { sessionId: claudeSessionId }),
         permissionMode: settings.permissionMode,
         canUseTool,
         // 带上它以后才能切到 bypassPermissions；跳过审批由 claude 按权限模式自己处理（design.md 决策 6）
@@ -279,38 +314,176 @@ export class SessionManager {
         // 会话记录写进磁盘（SDK 默认）：resume 和使用端的历史都靠它（design.md 决策 2）
       },
     });
-    const events = new SessionEvents(sid, this.opts.eventBufferSize, this.opts.sendEvent, this.opts.sendBacklog);
-    const log = this.opts.logger;
-    session = new Session(
-      sid,
-      claudeSessionId,
-      settings,
-      events,
-      queue,
-      q,
-      (m) => {
-        const msg = toEventMsg(m);
-        const seq = events.publish(msg);
-        if (msg !== m) log.warn('event_omitted', { sid, seq, reason: msg['reason'] });
-      },
-      (s) => {
-        // 待回答的请求先作废，settled 排在结束事件之前。SDK 0.3.330 在进程退出时会先触发各请求的 signal，
-        // 走不到这里；这里是兜底，保证不依赖 SDK 的这个行为，每个请求也都会结束
-        this.cancelAll(s);
-        const reason: EndReason = s.closeRequested ? 'closed' : 'claude_exited';
-        const ended: SessionStateEvent = { type: 'moor_session_state', state: 'ended', reason };
-        events.publish(ended as unknown as EventMsg);
-        log.info('session_ended', { sid, reason });
-        this.retireEnded(sid);
-      },
-    );
-    if (!session.delivery.available) log.warn('approval_order_unavailable', { sid });
-    this.sessions.set(sid, session);
-    log.info('session_opened', { sid, resumed: resume !== undefined });
-    return { sid, claudeSessionId, attached: false };
+    run = new ClaudeRun(queue, q);
+    s.run = run;
+    s.backgroundTasks = 0;
+    const r = run;
+    r.done = (async () => {
+      try {
+        for await (const m of q) {
+          this.observe(s, r, m as unknown as EventMsg);
+          this.publish(s, m as unknown as EventMsg);
+          r.delivery.consumedOne();
+        }
+      } catch {
+        // 读循环抛错就是 claude 进程退出（或关闭时的错误 result），原因由 closeRequested 和 reclaiming 定
+      } finally {
+        // 还没发布的审批请求先发布，随后和其他请求一起作废
+        r.delivery.flush();
+        queue.fail(new Error('claude session ended'));
+        try {
+          q.close();
+        } catch {
+          // 已经关闭
+        }
+        this.runEnded(s, r);
+      }
+    })();
   }
 
-  /** 登记并发布一个审批请求（design.md 决策 6）。 */
+  /** 发布前从消息里取会话状态：轮次结束、后台任务、claude 报告的权限模式（design.md 决策 4、5）。 */
+  private observe(s: Session, r: ClaudeRun, m: EventMsg): void {
+    if (m['type'] === 'result' && r.turns > 0) r.turns--;
+    if (m['type'] !== 'system') return;
+    if (m['subtype'] === 'background_tasks_changed' && Array.isArray(m['tasks'])) {
+      // 水平信号：每次用整条消息替换
+      s.backgroundTasks = (m['tasks'] as unknown[]).filter((t) => (t as { ambient?: unknown } | null)?.ambient !== true).length;
+    }
+    const mode = m['permissionMode'];
+    if (typeof mode === 'string' && (PERMISSION_MODES as readonly string[]).includes(mode)) {
+      s.settings.permissionMode = mode as PermissionMode;
+    }
+  }
+
+  /** 发布一条事件；发布算一次活动。 */
+  private publish(s: Session, m: EventMsg): number {
+    const msg = toEventMsg(m);
+    const seq = s.events.publish(msg);
+    if (msg !== m) this.opts.logger.warn('event_omitted', { sid: s.sid, seq, reason: msg['reason'] });
+    this.touch(s);
+    return seq;
+  }
+
+  private touch(s: Session): void {
+    s.lastActivity = Date.now();
+    this.schedule(s);
+  }
+
+  /** 读循环结束：回收的转为 dormant，其他的转为 ended。 */
+  private runEnded(s: Session, r: ClaudeRun): void {
+    if (s.run !== r) return;
+    s.run = undefined;
+    s.backgroundTasks = 0;
+    const reason = s.reclaiming;
+    s.reclaiming = undefined;
+    // 待回答的请求先作废，settled 排在状态事件之前。SDK 0.3.330 在进程退出时会先触发各请求的 signal，
+    // 一般走不到这里；这里是兜底，保证不依赖 SDK 的这个行为，每个请求也都会结束
+    this.cancelAll(s);
+    if (reason !== undefined && !s.closeRequested) {
+      const dormant: SessionStateEvent = { type: 'moor_session_state', state: 'dormant', reason };
+      this.publish(s, dormant as unknown as EventMsg);
+      this.opts.logger.info('session_dormant', { sid: s.sid, reason });
+      // 回收中收到了消息：旧进程已经退出，立即接上
+      if (s.wake.length > 0) this.wakeUp(s);
+      return;
+    }
+    s.wake = [];
+    this.endSession(s, s.closeRequested ? 'closed' : 'claude_exited');
+  }
+
+  private endSession(s: Session, reason: EndReason): void {
+    s.ended = true;
+    clearTimeout(s.timer);
+    s.timer = undefined;
+    const ended: SessionStateEvent = { type: 'moor_session_state', state: 'ended', reason };
+    s.events.publish(ended as unknown as EventMsg);
+    this.opts.logger.info('session_ended', { sid: s.sid, reason });
+    this.retireEnded(s.sid);
+  }
+
+  /** 休眠的会话收到消息：以 resume 启动新进程，交给它回收中积下的消息（design.md 决策 4、5）。 */
+  private wakeUp(s: Session): void {
+    const messages = s.wake;
+    s.wake = [];
+    this.startRun(s);
+    const run = s.run!;
+    for (const m of messages) {
+      run.turns++;
+      run.queue.push(m).catch(() => {});
+      s.conversationStarted = true;
+    }
+    if (s.events.subscriberCount === 0) s.noSubscriberSince = Date.now();
+    this.opts.logger.info('session_woken', { sid: s.sid });
+    this.schedule(s);
+  }
+
+  // ---- 空闲回收（design.md 决策 4）----
+
+  /** 现在该不该回收、按哪条规则。 */
+  private reclaimDue(s: Session): { reason: DormantReason; at: number } | undefined {
+    const { idleMs, unattendedMs } = this.opts.reclaim;
+    let due: { reason: DormantReason; at: number } | undefined;
+    if (idleMs > 0 && s.pendingTurns === 0 && s.pending.size === 0 && s.backgroundTasks === 0) {
+      due = { reason: 'idle', at: s.lastActivity + idleMs };
+    }
+    if (unattendedMs > 0 && s.pending.size > 0 && s.backgroundTasks === 0 && s.events.subscriberCount === 0) {
+      const at = s.noSubscriberSince + unattendedMs;
+      if (due === undefined || at < due.at) due = { reason: 'unattended', at };
+    }
+    return due;
+  }
+
+  /** 按当前状态重新安排回收计时器；到点时再判断一次。 */
+  private schedule(s: Session): void {
+    clearTimeout(s.timer);
+    s.timer = undefined;
+    if (s.ended || s.closeRequested || s.reclaiming !== undefined || s.run === undefined) return;
+    const now = Date.now();
+    const due = this.reclaimDue(s);
+    if (due === undefined) return;
+    // 已经过了截止时间的也走计时器（延迟 0），不在发布事件的途中回收
+    s.timer = setTimeout(() => {
+      s.timer = undefined;
+      const d = this.reclaimDue(s);
+      if (d !== undefined && d.at <= Date.now()) void this.reclaim(s, d.reason);
+      else this.schedule(s);
+    }, Math.max(0, due.at - now));
+    s.timer.unref();
+  }
+
+  /** 回收：结束 claude 进程，会话转为 dormant（design.md 决策 4 回收的步骤）。 */
+  private async reclaim(s: Session, reason: DormantReason): Promise<void> {
+    const run = s.run;
+    if (run === undefined || s.reclaiming !== undefined || s.ended || s.closeRequested) return;
+    // 1. 标记回收中，读循环结束时不当作 claude_exited
+    s.reclaiming = reason;
+    clearTimeout(s.timer);
+    s.timer = undefined;
+    // 2. 无人值守的先作废待回答的请求
+    if (reason === 'unattended') this.cancelAll(s);
+    this.opts.logger.info('session_reclaiming', { sid: s.sid, reason });
+    // 3. 结束队列，等进程退出；4、5 在 runEnded 里
+    await this.stopRun(run);
+  }
+
+  /** 结束队列，等进程退出，最多等 closeTimeoutMs，超时 q.close() 强制结束。 */
+  private async stopRun(run: ClaudeRun): Promise<void> {
+    run.queue.end();
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = await Promise.race([
+      run.done.then(() => false),
+      new Promise<boolean>((r) => (timer = setTimeout(() => r(true), this.opts.closeTimeoutMs))),
+    ]);
+    clearTimeout(timer);
+    if (timedOut) {
+      run.q.close();
+      await run.done;
+    }
+  }
+
+  // ---- 审批和提问（design.md 决策 6）----
+
+  /** 登记并发布一个审批请求。 */
   private publishRequest(
     s: Session,
     toolName: string,
@@ -346,7 +519,7 @@ export class SessionManager {
         ...(opts.blockedPath === undefined ? {} : { blocked_path: opts.blockedPath }),
       },
     };
-    s.events.publish(event as unknown as EventMsg);
+    this.publish(s, event as unknown as EventMsg);
     this.opts.logger.info('approval_requested', { sid: s.sid, requestId, tool: toolName });
     if (opts.signal.aborted) onAbort();
     else opts.signal.addEventListener('abort', onAbort, { once: true });
@@ -361,7 +534,7 @@ export class SessionManager {
     p.detach();
     p.resolve(result);
     const event: RequestSettledEvent = { type: 'moor_request_settled', request_id: requestId, outcome };
-    s.events.publish(event as unknown as EventMsg);
+    this.publish(s, event as unknown as EventMsg);
     this.opts.logger.info('approval_settled', {
       sid: s.sid,
       requestId,
@@ -410,17 +583,29 @@ export class SessionManager {
   send(params: ParamsOf<'session.send'>): ResultOf<'session.send'> {
     const s = this.live(params.sid);
     const message = { parent_tool_use_id: null, ...params.message } as unknown as SDKUserMessage;
-    s.pendingTurns++;
-    // 进队列即返回成功（规格：消息进入输入队列后返回）；写给 claude 失败说明进程已退出，由读循环处理
-    s.queue.push(message).catch(() => {});
+    if (s.reclaiming !== undefined) {
+      // 回收进行中：旧进程退出后交给新进程，不会同时有两个进程（design.md 决策 4）
+      s.wake.push(message);
+    } else {
+      if (s.run === undefined) this.wakeUp(s);
+      const run = s.run!;
+      run.turns++;
+      s.conversationStarted = true;
+      // 进队列即返回成功（规格：消息进入输入队列后返回）；写给 claude 失败说明进程已退出，由读循环处理
+      run.queue.push(message).catch(() => {});
+    }
+    this.touch(s);
     return {};
   }
 
   async interrupt(params: ParamsOf<'session.interrupt'>): Promise<ResultOf<'session.interrupt'>> {
     const s = this.live(params.sid);
-    if (s.state !== 'running') return {};
+    this.touch(s);
+    const run = s.run;
+    // 休眠的、回收中的没有在进行的轮次可以中断
+    if (run === undefined || s.reclaiming !== undefined || run.turns === 0) return {};
     try {
-      await runClaudeControl('interrupt', () => s.q.interrupt(), this.opts.interruptTimeoutMs);
+      await runClaudeControl('interrupt', () => run.q.interrupt(), this.opts.interruptTimeoutMs);
     } catch (err) {
       if (isClaudeQueryClosed(err) || s.ended) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
       throw err;
@@ -436,20 +621,18 @@ export class SessionManager {
 
   private async closeSession(s: Session): Promise<void> {
     if (!s.ended) s.closeRequested = true;
+    clearTimeout(s.timer);
+    s.timer = undefined;
     // 关闭时作废待回答的请求（design.md 决策 6），settled 排在结束事件之前
     this.cancelAll(s);
-    s.queue.end();
-    let timer: NodeJS.Timeout | undefined;
-    const timedOut = await Promise.race([
-      s.done.then(() => false),
-      new Promise<boolean>((r) => (timer = setTimeout(() => r(true), this.opts.closeTimeoutMs))),
-    ]);
-    clearTimeout(timer);
-    if (timedOut) {
-      // 超时强制结束：q.close() 结束 claude 进程，读循环随之结束
-      s.q.close();
-      await s.done;
+    s.wake = [];
+    const run = s.run;
+    if (run === undefined) {
+      // 休眠的会话没有进程要结束
+      if (!s.ended) this.endSession(s, 'closed');
+      return;
     }
+    await this.stopRun(run);
   }
 
   list(): ResultOf<'session.list'> {

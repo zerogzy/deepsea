@@ -297,3 +297,61 @@ export function recordedPermissionRequest(script: { lines: Array<{ dir: string; 
   }
   throw new Error('recording has no can_use_tool request');
 }
+
+// ---- 空闲回收（规格 session-idle-reclaim；接口 @moor/protocol 的 SessionStateEvent、AgentOptions.reclaim） ----
+
+/** 休眠事件；给了 reason 时只认这个原因的。 */
+export function isDormant(reason?: 'idle' | 'unattended'): (e: Ev) => boolean {
+  return (e) => e.msg?.type === 'moor_session_state' && e.msg?.state === 'dormant' && (reason === undefined || e.msg?.reason === reason);
+}
+
+/** 这条连接上每一帧的到达时刻（Date.now()），下标和 conn.frames 一一对应。 */
+export interface Arrivals {
+  /** 第一条属于 sid、满足条件的事件的到达时刻；没有这样的事件，或它在开始记录之前就到了，报错。 */
+  timeOf(sid: string, pred: (e: Ev) => boolean): number;
+}
+
+/**
+ * 开始记录这条连接上每一帧的到达时刻。要在事件到达之前调用（连接建好后立即调用）。
+ * TestConnection 在构造时就注册了自己的 message 监听，这里注册得晚，回调时这一帧已经进了 conn.frames。
+ */
+export function trackArrivals(conn: TestConnection): Arrivals {
+  const times: number[] = [];
+  conn.ws.on('message', () => {
+    times[conn.frames.length - 1] = Date.now();
+  });
+  return {
+    timeOf(sid, pred) {
+      for (let i = 0; i < conn.frames.length; i++) {
+        const f = conn.frames[i];
+        if (!isEvent(sid)(f) || !pred({ seq: f.seq as number, msg: f.msg })) continue;
+        const t = times[i];
+        if (t === undefined) throw new Error(`event of ${sid} arrived before trackArrivals was called`);
+        return t;
+      }
+      throw new Error(`no matching event of ${sid}`);
+    },
+  };
+}
+
+/**
+ * 轮询 session.list（不订阅），等会话变成 dormant，返回看到 dormant 的那次 session.list 响应之后的时刻。
+ * 休眠一定发生在这个时刻之前，所以拿它和"不早于"的下限比较是可靠的。
+ */
+export async function waitDormantListed(client: TestConnection, sid: string, timeoutMs = 5000): Promise<number> {
+  await waitSession(client, sid, (s) => s.state === 'dormant', timeoutMs);
+  return Date.now();
+}
+
+/**
+ * 前提断言：会话在第一轮结束之前没有休眠过，claude 只启动过一次。
+ * 会话刚打开、还没发第一条消息时按规格就是空闲的，idleMs 很短时可能在第一条消息之前就休眠，
+ * 之后的断言就失去前提。用了较短 idleMs 的测试在第一轮结束后调用它，让这种情况明确报出来。
+ */
+export function expectAwakeThroughFirstTurn(conn: TestConnection, sid: string, sequence: { readonly spawns: readonly unknown[] }): void {
+  const evs = events(conn, sid);
+  const first = evs.find(isResult);
+  expect(first, 'first turn has not ended').toBeDefined();
+  expect(evs.filter((e) => e.seq < first!.seq).some(isDormant()), 'session went dormant before its first turn ended').toBe(false);
+  expect(sequence.spawns, 'claude was spawned more than once before the first turn ended').toHaveLength(1);
+}
