@@ -167,3 +167,74 @@ test('功能-C5：有待回答的请求时标准输入结束：以 0 退出，�
   expect(await noRequest(agent, 'session.close', 200)).toBe(false);
   expect(await noRequest(agent, 'session.answer', 200)).toBe(false);
 });
+
+const ask2 = (id: string) => ({
+  type: 'control_request',
+  request_id: id,
+  request: {
+    subtype: 'can_use_tool',
+    tool_name: 'AskUserQuestion',
+    input: {
+      questions: [
+        { question: 'Q1?', multiSelect: false, options: [{ label: 'a1' }, { label: 'b1' }] },
+        { question: 'Q2?', multiSelect: false, options: [{ label: 'a2' }, { label: 'b2' }] },
+      ],
+    },
+    tool_use_id: `tu-${id}`,
+  },
+});
+
+test('功能-C2-1：两道题的提问答完后回答没送到：从第 1 题重新问起，重答的内容是新输入的', async () => {
+  const { agent, cli, ev } = await started();
+  ev(ask2('q1'));
+  await cli.waitStderrLine('moor: Q1?', 5000);
+  cli.writeLine('1');
+  await cli.waitStderrLine('moor: Q2?', 5000);
+  cli.writeLine('1');
+  const a1 = await request(agent, 'session.answer');
+  expect(a1.params.response.updatedInput.answers).toEqual({ 'Q1?': 'a1', 'Q2?': 'a2' });
+  agent.send({ ch: 'rpc', id: a1.id, error: { code: 'INTERNAL', message: 'boom' } });
+  await cli.waitStderrCount('moor: Q1?', 2, 5000);
+  cli.writeLine('2');
+  await cli.waitStderrCount('moor: Q2?', 2, 5000);
+  cli.writeLine('2');
+  const a2 = await request(agent, 'session.answer');
+  expect(a2.params.response.updatedInput.answers).toEqual({ 'Q1?': 'b1', 'Q2?': 'b2' });
+});
+
+test('功能-C2-1：回答没送到、放回队首后又在别处结束：提示 settled elsewhere，打印队中的下一个', async () => {
+  const { agent, cli, ev } = await started();
+  ev(bash('r1', 'one'));
+  ev(bash('r2', 'two'));
+  await cli.waitStderrLine(ALLOW, 5000);
+  cli.writeLine('y');
+  const a1 = await request(agent, 'session.answer');
+  agent.send({ ch: 'rpc', id: a1.id, error: { code: 'INTERNAL', message: 'boom' } });
+  await cli.waitStderrCount(ALLOW, 2, 5000);
+  ev(settled('r1'));
+  await cli.waitStderrLine('moor: request r1 settled elsewhere', 5000);
+  await cli.waitStderrCount(ALLOW, 3, 5000);
+  expect(cli.stderr).toContain('"command": "two"');
+  cli.writeLine('n');
+  const a2 = await request(agent, 'session.answer');
+  expect(a2.params.requestId).toBe('r2');
+});
+
+test('功能-C2-1、C2-3：回答在途时请求先在别处结束，回答随后失败：提示 settled elsewhere，不再打印提示', async () => {
+  const { agent, cli, ev } = await started();
+  ev(bash('r1'));
+  await cli.waitStderrLine(ALLOW, 5000);
+  cli.writeLine('y');
+  const a1 = await request(agent, 'session.answer');
+  ev(settled('r1'));
+  await sleep(200);
+  agent.send({ ch: 'rpc', id: a1.id, error: { code: 'INTERNAL', message: 'boom' } });
+  await cli.waitStderrLine('moor: request r1 settled elsewhere', 5000);
+  await sleep(300);
+  expect(cli.countStderr(ALLOW)).toBe(1);
+  expect(cli.countStderr('moor: request r1 settled elsewhere')).toBe(1);
+  ev(msgs.result());
+  await cli.waitEndMarks(1, 5000);
+  cli.writeLine('next');
+  expect((await request(agent, 'session.send')).params.message.message.content).toBe('next');
+});

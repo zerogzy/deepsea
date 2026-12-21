@@ -54,7 +54,8 @@
 //     （回答是几个 label 以 ", " 连接），其他内容当作自己写的回答。全部读完后以 {...input, answers: {题目: 回答}} 允许；
 //   - 在别处结束：收到队首或队中请求的 moor_request_settled（不是本连接回答的）时提示
 //     moor: request <ID> settled elsewhere，把它移出队列；回答返回 NO_SUCH_REQUEST 时同样提示；
-//   - 回答没送到（其他失败）：提示 moor: answer failed: <原因>，请求放回队首，重新打印提示，从头重答；
+//   - 回答没送到（其他失败）：提示 moor: answer failed: <原因>，请求放回队首，重新打印提示，从头重答；回答在途时请求
+//     已经在别处结束的，再提示 moor: request <ID> settled elsewhere，不重答；
 //   - 补发历史期间只排队，不打印；订阅就绪后打印还待回答的队首请求。
 // - 控制指令行（p1a design.md 决策 7、10）：:model [<模型>]（不带表示恢复默认）、:effort [<级别>]（不带表示恢复默认）、
 //   :mode <模式>、:stop <任务 ID>，调对应的 RPC，不发给 claude，不等这一轮结束。成功打印 moor: ok，
@@ -265,7 +266,8 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
                 return;
               }
               say(`answer failed: ${describe(err)}`);
-              requests.restore(requestId);
+              // 回答在途时请求已经在别处结束（settled 先到）：没有东西可重答了
+              if (!requests.restore(requestId)) say(`request ${cleanLine(requestId)} settled elsewhere`);
             },
           )
           .finally(() => {
