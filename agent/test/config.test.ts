@@ -80,3 +80,17 @@ describe('loadAgentConfig', () => {
     err(() => loadAgentConfig(file));
   });
 });
+
+describe('heartbeat（design.md 决策 13）', () => {
+  test('timeoutMs 大于 intervalMs 时通过；不大于、intervalMs 超过 2^31−1 时拒绝', () => {
+    const dir = dirWithFiles();
+    expect(parseAgentConfig({ ...base(), heartbeat: { intervalMs: 100, timeoutMs: 101 } }, dir).heartbeat).toEqual({ intervalMs: 100, timeoutMs: 101 });
+    for (const hb of [
+      { intervalMs: 100, timeoutMs: 100 },
+      { intervalMs: 200, timeoutMs: 100 },
+      { intervalMs: 2 ** 31, timeoutMs: 2 ** 32 },
+    ]) {
+      err(() => parseAgentConfig({ ...base(), heartbeat: hb }, dir));
+    }
+  });
+});

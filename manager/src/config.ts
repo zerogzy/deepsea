@@ -119,6 +119,18 @@ export function validateLimits(limits: Limits): void {
   if (!Number.isSafeInteger(max) || max < 1) throw new ConfigError('limits.client.maxConnections must be a positive integer');
 }
 
+/** setInterval 能接受的最大间隔；再大会退化成 1 毫秒。 */
+export const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/**
+ * 校验心跳（design.md 决策 13）：超时只在发 ping 的定时器里检查，所以 timeoutMs 必须大于 intervalMs，
+ * 否则正常回 pong 的连接也会被判超时；intervalMs 不超过 MAX_TIMER_MS。不满足抛 ConfigError。
+ */
+export function validateHeartbeat(hb: Heartbeat): void {
+  if (!(hb.intervalMs > 0) || hb.intervalMs > MAX_TIMER_MS) throw new ConfigError('heartbeat.intervalMs is out of range');
+  if (!(hb.timeoutMs > hb.intervalMs)) throw new ConfigError('heartbeat.timeoutMs must be greater than heartbeat.intervalMs');
+}
+
 /** 校验并补全配置对象。baseDir 用来解析 tls 里的相对路径。 */
 export function parseConfig(value: unknown, baseDir: string): ManagerConfig {
   const r = fileSchema.safeParse(value);
@@ -153,6 +165,7 @@ export function parseConfig(value: unknown, baseDir: string): ManagerConfig {
         };
   validateLimits(limits);
   const heartbeat = c.heartbeat ?? { ...DEFAULT_HEARTBEAT };
+  validateHeartbeat(heartbeat);
   return {
     listen: c.listen,
     tls: { cert: path.resolve(baseDir, c.tls.cert), key: path.resolve(baseDir, c.tls.key) },

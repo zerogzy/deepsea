@@ -61,6 +61,16 @@ function checkUrl(raw: string): string {
   return u.toString();
 }
 
+/**
+ * 心跳（design.md 决策 13）：超时只在发 ping 的定时器里检查，timeoutMs 必须大于 intervalMs；
+ * intervalMs 不超过 2^31−1（再大 setInterval 会退化成 1 毫秒）。
+ */
+function checkHeartbeat(hb: { intervalMs: number; timeoutMs: number }): { intervalMs: number; timeoutMs: number } {
+  if (hb.intervalMs > 2 ** 31 - 1) throw new AgentConfigError('heartbeat.intervalMs is out of range');
+  if (!(hb.timeoutMs > hb.intervalMs)) throw new AgentConfigError('heartbeat.timeoutMs must be greater than heartbeat.intervalMs');
+  return hb;
+}
+
 function readText(file: string, role: string): string {
   try {
     return readFileSync(file, 'utf8');
@@ -86,7 +96,7 @@ export function parseAgentConfig(value: unknown, baseDir: string): AgentConfig {
     token,
     claudePath: c.claudePath === undefined ? undefined : path.resolve(baseDir, c.claudePath),
     shell: path.resolve(baseDir, c.shell ?? '/bin/bash'),
-    heartbeat: c.heartbeat ?? { intervalMs: 15_000, timeoutMs: 30_000 },
+    heartbeat: checkHeartbeat(c.heartbeat ?? { intervalMs: 15_000, timeoutMs: 30_000 }),
     eventBufferSize: c.eventBufferSize ?? 10_000,
   };
 }

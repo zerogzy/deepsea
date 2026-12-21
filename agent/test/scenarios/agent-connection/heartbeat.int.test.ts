@@ -142,7 +142,8 @@ describe('agent-connection / 用心跳发现失效的连接（要求：中转端
     // 管理端在测试时间内不发 ping（间隔 60 秒）：中转端收不到管理端的 ping，只能靠自己发 ping、收管理端回的 pong 维持，
     // 验证的是中转端把 pong 算作收到了数据。管理端只在它自己的 ping 定时器里检查超时（design.md 决策 13），
     // 60 秒内一次都不会检查，所以这条不验证中转端在发 ping；那一点由下一条用假管理端计数验证。
-    const gw = await startTestGateway({ heartbeat: { intervalMs: 60_000, timeoutMs: HB.timeoutMs } });
+    // timeoutMs 必须大于 intervalMs（决策 13），取 120 秒；反正测试时间内管理端既不发 ping 也不检查超时
+    const gw = await startTestGateway({ heartbeat: { intervalMs: 60_000, timeoutMs: 120_000 } });
     cleanups.add(() => gw.close());
     const log = new LogCollector();
     const conn = startAgent(cleanups, {

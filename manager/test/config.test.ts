@@ -4,7 +4,7 @@ import path from 'node:path';
 import { MAX_FRAME_BYTES } from '@moor/protocol';
 import { describe, expect, test } from 'vitest';
 import { makeTempDir } from '../../packages/test-kit/src/index.ts';
-import { ConfigError, DEFAULT_HEARTBEAT, DEFAULT_LIMITS, loadConfig, parseConfig, validateLimits } from '../src/config.ts';
+import { ConfigError, DEFAULT_HEARTBEAT, DEFAULT_LIMITS, loadConfig, parseConfig, validateHeartbeat, validateLimits } from '../src/config.ts';
 import type { Limits } from '../src/config.ts';
 
 const H1 = 'a'.repeat(64);
@@ -163,6 +163,23 @@ describe('limits.client.maxConnections', () => {
     const l = structuredClone(DEFAULT_LIMITS);
     l.client.maxConnections = 0;
     expect(() => validateLimits(l)).toThrow(ConfigError);
+  });
+});
+
+describe('heartbeat（design.md 决策 13）', () => {
+  const withHb = (hb: object) => ({ ...valid(), heartbeat: hb });
+
+  test('timeoutMs 大于 intervalMs 时通过', () => {
+    expect(parseConfig(withHb({ intervalMs: 100, timeoutMs: 101 }), BASE).heartbeat).toEqual({ intervalMs: 100, timeoutMs: 101 });
+    expect(() => validateHeartbeat(DEFAULT_HEARTBEAT)).not.toThrow();
+  });
+
+  test.each([
+    [100, 100],
+    [200, 100],
+    [2 ** 31, 2 ** 32],
+  ])('intervalMs %s、timeoutMs %s 拒绝启动', (intervalMs, timeoutMs) => {
+    expect(() => parseConfig(withHb({ intervalMs, timeoutMs }), BASE)).toThrow(ConfigError);
   });
 });
 
