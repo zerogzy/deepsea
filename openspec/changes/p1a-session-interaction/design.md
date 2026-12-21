@@ -1,0 +1,258 @@
+# Design
+
+## Context
+
+P0 的中转端会话做法如下（`agent/src/sessions.ts`，p0-relay-poc design.md 决策 8、9）：
+- 每个会话一个用户消息队列、一次 `query()`、一个读循环；
+- 固定 `permissionMode: 'bypassPermissions'`，`persistSession: false`；
+- 会话 ID `sid` 由中转端随机生成，事件按 `sid` 编号，存在内存环形缓冲里；
+- 状态只有 `idle`、`running`、`ended`；
+- 控制指令只有中断，超时处理摘自 orca（`agent/src/sdk/control.ts`）。
+
+管理端网关按方法名原样转发 RPC（`manager/src/router.ts`）。新方法加进协议包的 `METHODS` 以后，网关不用改。
+
+claude-remote 实际怎样用控制通道，决定了本变更的范围：
+- 回答审批、提问和计划确认，是往 stdin 写 `control_response`，`response` 就是 SDK 的 `PermissionResult`（`reference/claude-remote/src/main.js` 的 `answerAsk`、`answerPlan`、`answerPerm`）；
+- 切模型走 `set_model`，切 effort 走 `apply_flag_settings` 的 `effortLevel`，停后台任务走 `stop_task`；
+- 模型列表、上下文用量、起标题是经 exec 另起 `claude -p` 获取的，不走会话的控制通道。
+
+空闲回收按 orca 的做法：
+- 应用里的回收：`reference/orca/src/main/native-chat/agent-session-wire/termination/structured-agent-session-idle-sweep.ts`，默认时长在 `src/shared/native-chat/settings/native-chat-idle-stop.ts`；
+- 没有客户端连着时的上限：`src/main/daemon/provider-relay/provider-relay-detached-cap.ts` 和 `provider-relay-idle-stop.ts`。
+
+## Goals / Non-Goals
+
+**Goals:**
+- 中转端的会话能力够 P1c 替换 claude-remote 的 `runClaude` 和几个 `claude:*` 处理函数，使用端解析事件的代码基本不用改。
+- 回收和接续对使用端透明：`sid` 和事件序号不变，回收只结束 claude 进程。
+- 每项新行为都能用模拟 claude 在宿主机上测，端到端测试只用来确认真实 claude 和模拟一致。
+
+**Non-Goals:**
+- 不处理中转端重启后的会话恢复：重启后内存里的会话都没了，使用端用 `resume` 重新打开。
+- 不做 SDK 的 `onUserDialog`：claude-remote 不处理 `request_user_dialog`。不提供这个回调时，SDK 不回答，由 CLI 按自己的期限采用默认行为。
+- 不限制休眠会话的个数（见 Risks）。
+
+## Decisions
+
+### 1. `sid` 和 Claude 对话 ID 分开
+
+- `sid` 仍由中转端随机生成，标识中转端里的一个会话对象和它的事件序列。
+- `claudeSessionId` 是 Claude 自己的对话 ID：
+  - 开新对话时，中转端生成一个 UUID，通过 SDK 的 `sessionId` 选项交给 claude；
+  - 接上旧对话时，中转端把它作为 `resume` 选项交给 claude。
+  
+  SDK 文档写明，不带 `forkSession` 的 resume 会接着用原来的对话 ID，任务 1.3 在开发 VM 上确认。
+- **接上而不是另起进程**：`session.open` 带 `resume` 时，先在未结束（`idle`、`running`、`dormant`）的会话里找 `claudeSessionId` 相同的那个。找到就返回它的 `sid` 和 `attached: true`，不启动进程，也忽略这次带的其他参数。两个进程同时写同一个会话记录文件会把它写坏。已结束的会话不挡：关闭后再 resume 会得到一个新的 `sid`。
+- 备选：直接用 `claudeSessionId` 当 `sid`。不选，原因是中转端重启后，同一个 `sid` 会对应一条从 1 重新编号的事件序列。使用端手里的 `afterSeq` 可能小于新的最新序号，于是把新事件当成旧事件的接续，悄悄显示错乱。分开以后，重启后旧 `sid` 一律回 `NO_SUCH_SESSION`，使用端知道要重新打开。
+
+### 2. claude 的会话记录写进磁盘
+
+`persistSession` 改回 SDK 的默认值 `true`。resume 和 claude-remote 的历史记录都靠 `~/.claude/projects` 下的会话记录。P0 关掉它，是为了防止"VM 再分配后留给下一个人"；已定决策是 VM 只分配一次、收回即销毁，这条理由不再成立。
+
+### 3. resume 之前先查会话记录
+
+- 带 `resume` 打开时，先用 SDK 的 `getSessionInfo(resume, { dir: cwd })` 查这个工作目录下有没有这个对话的记录。没有就回 `NO_SUCH_CONVERSATION`，不启动 claude。错误信息不带路径。
+- 这个查找做成 `SessionManager` 的可注入选项 `findConversation(id, cwd)`，默认用 SDK：
+  - 宿主机上的场景测试注入一个只认得录制里那几个对话 ID 的假实现；
+  - 默认实现由端到端测试用真实 claude 覆盖（任务 9.1）。
+- 备选：不查，直接让 claude 带着 `resume` 启动，找不到时它自己报错退出。不选：使用端只能看到会话以 `claude_exited` 结束，分不清是对话不存在还是 claude 出了问题。
+
+### 4. 会话状态和"有没有事在做"
+
+```
+           send                     result（且没有别的事）
+  idle ------------> running ----------------------------> idle
+   |                    |
+   | 空闲满时长          | 只在等回答、没人订阅、满等待上限
+   v                    v
+ dormant <--------------+
+   |
+   | send：以 resume 启动新进程
+   v
+ running
+
+ close、claude 意外退出：任何状态 --> ended（dormant 关闭时不需要结束进程）
+```
+
+- 状态：
+  - `pendingTurns > 0` 为 `running`，和 P0 一样；
+  - 没有 claude 进程、但会话对象还在的是 `dormant`；
+  - 回收中的会话对外仍显示原来的状态，直到旧进程退出。
+- 中转端为每个会话记录三类在做的事，回收规则按 session-idle-reclaim 的规格判断：
+  - **轮次**：`pendingTurns`；
+  - **待回答的请求**：决策 6 的登记表；
+  - **后台任务**：最近一条 `system`/`background_tasks_changed` 消息里 `ambient` 不为 `true` 的任务。按 SDK 的说明，这是一个"水平信号"，每次用整条消息替换集合。claude 进程重新启动时清空，因为新进程不会主动报告当前集合。
+- 活动时间：会话发布一条事件，或者收到对它的 `send`、`answer`、`setModel`、`setEffort`、`setPermissionMode`、`stopTask`、`interrupt` 时更新。只订阅不算活动，和 orca 的"independent of viewers"一致。
+- 计时器：每个会话一个空闲计时器和一个无人值守计时器，都用 `unref`。
+  - 空闲计时器在活动时间变化时重新安排，到点时再按当前状态判断一次，不满足条件就不动。
+  - 无人值守的截止时间是"没有订阅者的起始时刻 + 等待上限"。起始时刻取最后一个订阅者离开的时刻；从来没有订阅者时，取会话打开或被接上的时刻。只在"有待回答的请求、没有后台任务、没有订阅者"时生效。已经过了截止时间的立即回收，和 orca 的 `ProviderRelayDetachedCap` 一样。
+  - 订阅者数从 `SessionEvents` 取（实时订阅和补发中的都算），它在订阅者数变化时回调 `SessionManager`。
+- 回收的步骤：
+  1. 标记"回收中"，免得读循环结束时被当作 `claude_exited`；
+  2. 无人值守的回收先作废待回答的请求，发出各自的 `moor_request_settled`（`cancelled`）；
+  3. 结束队列，等进程退出，最多等 `closeTimeoutMs`，超时调用 `q.close()`，和 `closeSession` 相同；
+  4. 发出 `moor_session_state`（`dormant`，`reason` 为 `idle` 或 `unattended`），清空后台任务集合；
+  5. 状态转为 `dormant`。
+- 回收进行中收到 `send`：消息照常进新队列，RPC 照常返回；等旧进程退出后，立即以 resume 启动新进程。不丢消息，也不会同时有两个进程。
+- 回收和关闭的区别：关闭的会话进入 `ended`，按 P0 的规则最多保留 16 个；休眠的不算已结束，不受这个上限约束。
+
+### 5. 休眠后接上，以及设置的保留
+
+- 唤醒时新开一个队列和一次 `query()`，`options` 带 `resume: claudeSessionId`、`cwd`，以及会话当前的 `model`、`effort`、`permissionMode`。新读循环把事件发布到同一个 `SessionEvents`，序号接着编。
+- 会话当前设置的来源：
+  - 打开会话时的参数；
+  - 成功的 `setModel`、`setEffort`、`setPermissionMode`；
+  - claude 自己报告的权限模式：`system` 消息里的 `permissionMode` 字段，包括初始化和状态变化。例如批准计划时 `updatedPermissions` 带了 `setMode`，claude 就会报告新模式。
+- 休眠时收到的 `setModel`、`setEffort`、`setPermissionMode` 只更新记录、返回 `{}`，不启动进程。和 orca 的 `keptModeOwed` 是同一个思路：设置先欠着，下次启动时带上。
+
+### 6. 审批和提问：`canUseTool` 合成为事件，`session.answer` 回答
+
+- 每个会话的 `query()` 都带 `canUseTool` 和 `allowDangerouslySkipPermissions: true`。带上后者，以后才能切到 `bypassPermissions`。中转端对任何工具都不自己回答，跳过审批由 claude 按权限模式自己处理。
+- `canUseTool(toolName, input, opts)` 被调用时：
+  1. 生成请求 ID（UUID，满足 `ID_PATTERN`）。不用 SDK 给的 ID：中转端要保证格式，而且请求 ID 在一个会话的多个进程之间不能重复。
+  2. 登记待回答的请求：会话、原始 `input`、Promise 的 resolve、`opts.signal`。
+  3. 发布事件：
+     ```
+     {"type":"control_request","request_id":"<请求 ID>",
+      "request":{"subtype":"can_use_tool","tool_name":<toolName>,"input":<input>,
+                 "tool_use_id":<opts.toolUseID>, "permission_suggestions":<opts.suggestions，有才带>,
+                 "decision_reason":<有才带>, "blocked_path":<有才带>}}
+     ```
+     字段名和 claude stream-json 线上一致，claude-remote 的解析代码可以直接用。
+- `session.answer({ sid, requestId, response })`：
+  - `response` 严格校验：`behavior` 只能是 `allow` 或 `deny`；`updatedInput` 是对象；`updatedPermissions` 用 `failFastArray`，每项是带字符串 `type` 的对象，内容原样交给 SDK；`deny` 必须带字符串 `message`，`interrupt` 是布尔值。多余字段去掉。
+  - `allow` 没给 `updatedInput` 时，中转端填上原始 `input`。
+  - 中转端用这些字段构造 `PermissionResult` resolve 掉，登记表删掉这一项，发布 `{"type":"moor_request_settled","request_id":...,"outcome":"answered"}`，回 `{}`。
+- 作废：发布 `outcome: "cancelled"`。
+  - `opts.signal` 触发，即 claude 撤回请求，例如这一轮被中断；
+  - 会话关闭；
+  - claude 进程退出；
+  - 无人值守回收。
+  
+  作废时 resolve 一个 `deny`，这时 SDK 已不再需要它。登记表保证每个请求只结束一次：先删登记、再发事件。所以后到的回答、重复的作废，都找不到它。
+- 日志只记 `sid`、请求 ID、工具名和结果，不记 `input` 和回答内容，里面可能有命令和文件内容。
+- 备选：为允许、拒绝、回答提问、批准计划各设一个方法。不选：claude-remote 已经按 `PermissionResult` 构造回答，原样传更省事，也不会因为方法各管一部分而漏掉字段。
+
+### 7. 控制指令
+
+| 方法 | 交给 SDK | 休眠时 |
+|---|---|---|
+| `session.setModel({sid, model?})` | `q.setModel(model)`，不带 `model` 表示恢复默认 | 只更新记录 |
+| `session.setEffort({sid, effort})` | `q.applyFlagSettings({ effortLevel })`，`effort` 为 `low`、`medium`、`high`、`xhigh`、`max` 或 `null` | 只更新记录 |
+| `session.setPermissionMode({sid, mode})` | `q.setPermissionMode(mode)` | 只更新记录 |
+| `session.stopTask({sid, taskId})` | `q.stopTask(taskId)` | `CONTROL_FAILED`，`reason: "no_process"` |
+
+- 超时用 `runClaudeControl`，默认 30 秒，可配置为 `controlTimeoutMs`，测试里调小。
+- 错误映射：
+  - 超时：`CONTROL_FAILED`，`data: {reason:"timeout"}`；
+  - claude 拒绝（SDK 抛出其他错误）：`CONTROL_FAILED`，`data: {reason:"rejected"}`；
+  - 调用期间会话结束（`isClaudeQueryClosed` 或已 `ended`）：`SESSION_ENDED`。
+  
+  `message` 是固定文字，不带 claude 返回的原文，免得把路径之类带进错误响应。
+- `effort` 只开放 `effortLevel` 这一个键，不把 `applyFlagSettings` 整个暴露出去。
+- 成功的设置更新会话记录（决策 5）。
+
+### 8. 协议的增量
+
+- `session.open` 的参数增加 `resume`（UUID）、`permissionMode`（`default`、`acceptEdits`、`bypassPermissions`、`plan`、`dontAsk`、`auto`）、`effort`。结果为 `{ sid, claudeSessionId, attached }`。
+- 新方法：`session.answer`、`session.setModel`、`session.setEffort`、`session.setPermissionMode`、`session.stopTask`，结果都是 `{}`。
+  - `model` 用 P0 的 `safeText`；
+  - `taskId` 是非空、不含 NUL、最长 256 个字符的字符串；
+  - `requestId` 用 `idSchema`。
+- `session.list` 的每一项增加 `claudeSessionId` 和 `pending`（待回答的请求数）。`SessionState` 增加 `dormant`。
+- `SessionStateEvent` 的 `state` 增加 `dormant`。`reason` 在 `ended` 时为 `closed` 或 `claude_exited`，在 `dormant` 时为 `idle` 或 `unattended`。
+- 新事件：`control_request`（决策 6）、`moor_request_settled`。
+- 新错误码：`NO_SUCH_CONVERSATION`、`NO_SUCH_REQUEST`、`CONTROL_FAILED`。
+
+### 9. 配置
+
+中转端配置文件增加：
+
+```
+"reclaim": { "idleMs": 1800000, "unattendedMs": 86400000 }
+```
+
+- 两项都可以省略，省略时取上面的默认值；
+- 取值为 0 到 2^31-1 的整数，0 表示永不（和管理端的 `MAX_TIMER_MS` 同一个上限）；
+- 不合法时中转端启动失败，错误信息只写字段路径。
+
+`AgentOptions` 对应增加 `reclaim` 和 `controlTimeoutMs`，供测试注入。P2 以后由管理员在后台修改。
+
+### 10. 命令行客户端
+
+在 `packages/cli/src/main.ts` 的文件头约定里补充，具体输出格式也写在那里，场景测试按它判断：
+- **参数**：`chat` 增加 `--resume <对话 ID>`、`--permission-mode <模式>`、`--effort <级别>`。
+- **会话提示**：开好或接上会话后，提示 `moor: session <sid> conversation <claudeSessionId>`，接上已有会话时末尾加 ` (attached)`。
+- **待回答的请求**：在标准错误打印，每个请求一段，按收到的顺序排队，下一行输入就是队首请求的回答：
+  - **审批**：`moor: allow <工具名>? [y/n] <参数的 JSON，超过 500 字符截短>`。输入 `y` 允许，`n` 拒绝，拒绝的 `message` 为 `denied by user`。
+  - **计划**：先打印计划正文，再打印 `moor: approve plan? [y/n]`。输入 `y` 允许，`n` 拒绝，拒绝的 `message` 为 `plan rejected by user`。
+  - **提问**：逐题打印题目和编号后的选项。每题读一行：输入编号就选对应选项的 `label`，多选题用逗号分隔几个编号，其他内容当作自己写的回答。全部题目读完后，以 `{answers: {题目: 回答}}` 允许。
+  - **在别处结束**：收到队首或队中请求的 `moor_request_settled` 时，提示 `moor: request <ID> settled elsewhere`，把它移出队列。
+- **控制指令行**：`:model <模型>`、`:effort <级别>`、`:mode <模式>`、`:stop <任务 ID>`。
+  - 成功打印 `moor: ok`，失败打印 `moor: <错误码>`，客户端不退出；
+  - 以 `::` 开头的行，去掉一个冒号后当作普通消息发送。
+- **休眠提示**：收到 `dormant` 事件时提示 `moor: session dormant (<reason>)`。
+- **`sessions` 子命令**：每行输出 `sid`、状态、`lastSeq`、`claudeSessionId`、`pending`。
+
+### 11. 新的测试手段
+
+- **录制**：`scripts/sdk-spike.ts` 增加下列场景，在开发 VM 里用 VM 自己的 Claude 登录录制（需用户），模型 `haiku`，SDK 0.3.330，claude 2.1.330：
+
+  | 录制 | 内容 |
+  |---|---|
+  | `perm-allow` | `default` 模式，让 claude 跑一条 Bash，允许 |
+  | `perm-deny` | 同上，拒绝 |
+  | `perm-interrupt` | 同上，等到审批请求后中断 |
+  | `ask-question` | 让 claude 用 AskUserQuestion 问一个两选一的问题，回答其中一个 |
+  | `plan-approve` | `plan` 模式，claude 写完计划后用 ExitPlanMode 请求批准，以 `setMode: acceptEdits` 批准 |
+  | `controls` | 依次 `setModel`、`applyFlagSettings({effortLevel})`、`setPermissionMode`，再发一轮 |
+  | `background-stop` | 让 claude 用后台方式跑 `sleep 600`，先停一个不存在的任务 ID（取得 claude 拒绝的格式），再停真的那个 |
+  | `resume-1`、`resume-2` | 第一个进程跑一轮后关闭，第二个进程用 resume 接上再跑一轮 |
+  | `auto-default` | 不带权限模式、即 `auto`，跑一条 Bash |
+
+  录完按 P0 决策 15 的两层规则脱敏后提交。录制时顺带确认下面几件事，结果写进 `packages/test-kit/recordings/README.md`：
+  - `auto` 模式能用；
+  - AskUserQuestion 和 ExitPlanMode 在 `bypassPermissions` 下仍会调用 `canUseTool`；
+  - 中断会触发待回答请求的 `signal`；
+  - resume 后初始化消息的 `session_id` 不变；
+  - 会发出 `background_tasks_changed`。
+  
+  和本设计不一致的，先改设计和规格，再继续（按 `CLAUDE.md`「设计变更」）。
+- **回放扩展**（test-kit 的 `replay.ts`）：
+  - `createReplaySpawnSequence(scripts)`：第 n 次启动用第 n 份录制。启动次数超出时记错误，并让这个假进程以 1 退出，测试会明确失败。返回的对象带 `spawns` 数组，记录每次启动的 `args`，测试据此断言 `--resume <ID>`、`--session-id <ID>`、`--permission-mode <模式>`、`--model <模型>`。
+  - 会话 ID 替换：录制里的会话 ID（脱敏后是占位 UUID），在吐出时换成这次启动参数里 `--session-id` 或 `--resume` 的值。这样中转端生成的 `claudeSessionId` 和事件里的 `session_id` 一致。
+  - 审批回答核对：SDK 写入的 `control_response` 回答的是录制里的 `can_use_tool` 请求时，比对 `response.response.behavior` 和录制是否相同，不同就记错误、以 1 退出。
+  - `inputs`：按顺序记下 SDK 写入的每一行（解析后的对象），测试据此断言回答里的 `answers`、`updatedPermissions`，以及 `set_model` 的模型名。
+  - 故障脚本可以把 `control_response` 换成 `background-stop` 里录到的拒绝格式，或者在它之前加延迟。依据写在脚本文件头。用于"claude 拒绝"和"超时"的场景。
+- **时长**：测试把 `reclaim.idleMs`、`reclaim.unattendedMs`、`controlTimeoutMs` 设成几十到几百毫秒，不用假时钟，因为 SDK 内部用真实计时器。断言只用下限（"不早于"），等待用足够长的超时，不对上限做紧的断言，免得时好时坏。
+- **会话记录查找**：场景测试注入 `findConversation`（决策 3）。
+- **端到端**：在 P0 的端到端测试上补几项，用开发 VM 里的真实 claude：
+  - 空闲回收后接上：中转端配置把 `idleMs` 调小；
+  - `default` 模式下允许一次 Bash；
+  - 回答一次 AskUserQuestion；
+  - 切模型；
+  - resume 一个不存在的对话，得到 `NO_SUCH_CONVERSATION`。
+
+### 12. 跟变更一起改的总体设计
+
+`docs/architecture.md`：
+- 3.2 的回收规则改成决策 4 的做法；
+- 3.3 删掉"同时追加写到磁盘的事件日志"，P1a 的 RPC 方法列进去；
+- 3.1 第 5 条注明 P1a 只做 `canUseTool`；
+- 8.3 的"同时进行的会话数没有上限"改为"不设上限，靠空闲回收"。
+
+单独提交（任务 1.1）。
+
+## Risks / Trade-offs
+
+- [`auto` 模式在开发 VM 的订阅上不可用，或被策略拒绝] → 任务 1.3 先确认。不可用就停下来报告用户，由用户定默认模式。默认模式是使用端能感知到的行为。
+- [中断不触发待回答请求的 `signal`，请求一直挂着] → 任务 1.3 确认。如果不触发，改为在 `session.interrupt` 成功后作废这个会话主线程的待回答请求（没有 `agent_id` 的那些），先改设计再实现。
+- [休眠的会话一直留在内存里：每个会话的事件缓冲最多 1 万条，个数不设上限] → 本变更接受。可以参照"已结束的会话最多保留 16 个"，对休眠的会话设上限，释放后使用端用 `resume` 重新打开。和 `docs/architecture.md` 8.3 一起，在有多个使用端之后再定。
+- [中转端重启后休眠的会话全部丢失] → 使用端拿到 `NO_SUCH_SESSION` 后用 `claudeSessionId` 重新打开。会话记录在磁盘上，上下文不丢。
+- [回放只能核对回答是允许还是拒绝，核对不到 claude 对回答内容的反应] → 回答内容用 `inputs` 断言是否按原样交给了 SDK；claude 的反应由端到端测试确认。
+- [计时相关的测试在慢机器上时好时坏] → 只断言下限，等待留足余量；时好时坏的按 `docs/review-and-testing.md` 当作失败处理，不加重试。
+- [无人值守的截止时间从最后一个订阅者离开时算，用户离开超过上限后才出现的请求会被立即回收] → 照搬 orca 的做法。用户回来后看到 `unattended` 的休眠事件，再发一条消息就能接着做。
+
+## Migration Plan
+
+只影响开发环境：P0 的命令行客户端不带 `--permission-mode` 时，默认模式从跳过审批变成 `auto`。中转端配置的新字段都可以省略。回退的办法是丢弃 `change/p1a-session-interaction` 分支。
