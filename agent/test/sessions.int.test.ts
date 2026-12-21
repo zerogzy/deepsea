@@ -10,7 +10,9 @@ import type { WebSocket } from 'ws';
 import { generateCa, issueServerCert } from '../../manager/src/tls.ts';
 import { createReplaySpawn, loadRecording, testShell } from '../../packages/test-kit/src/index.ts';
 import { startAgent } from '../src/agent.ts';
-import { MAX_ENDED_SESSIONS } from '../src/sessions.ts';
+import { RpcFailure } from '../src/connection.ts';
+import { REPLAY_PAUSE_BYTES } from '../src/events.ts';
+import { MAX_ENDED_SESSIONS, SessionManager } from '../src/sessions.ts';
 import { Cleanups, fails, listSessions, ok, openSession, setup, sleep, subscribe, waitUntil } from './scenarios/session-helpers.ts';
 
 const cleanups = new Cleanups();
@@ -155,4 +157,40 @@ test('启动 claude 时关闭会话记录（--no-session-persistence）', async 
   await openSession(client);
   await waitUntil(() => agent.claudes.length === 1, 5000, 'claude spawned');
   expect(agent.claudes[0]!.spawnOptions.args).toContain('--no-session-persistence');
+});
+
+// 统一审查第 3 轮功能-2：补发停着等积压时会话被释放，这个订阅请求回 NO_SUCH_SESSION，不回成功。
+test('补发中的会话被释放：订阅请求以 NO_SUCH_SESSION 失败', async () => {
+  let backlog = 0;
+  const sent: unknown[] = [];
+  const noop = () => {};
+  const mgr = new SessionManager({
+    spawnClaudeCodeProcess: createReplaySpawn(loadRecording('single'), { timeScale: 0 }),
+    eventBufferSize: 100,
+    interruptTimeoutMs: 5000,
+    closeTimeoutMs: 5000,
+    sendEvent: (e) => sent.push(e),
+    sendBacklog: () => backlog,
+    logger: { info: noop, warn: noop, error: noop },
+  });
+  cleanups.add(() => mgr.closeAll());
+  const sids: string[] = [];
+  for (let i = 0; i <= MAX_ENDED_SESSIONS; i++) sids.push((await mgr.open({})).sid);
+  await mgr.close({ sid: sids[0]! });
+  expect(mgr.list().sessions.find((s) => s.sid === sids[0])).toMatchObject({ state: 'ended', lastSeq: 1 });
+
+  backlog = REPLAY_PAUSE_BYTES;
+  const sub = mgr.subscribe({ sid: sids[0]!, afterSeq: 0 }, 'c1');
+  const outcome = sub.then(
+    () => 'resolved',
+    (e: unknown) => e,
+  );
+  await sleep(20);
+  expect(sent).toEqual([]); // 前提：补发确实停着
+
+  for (const sid of sids.slice(1)) await mgr.close({ sid });
+  const err = await outcome;
+  expect(err).toBeInstanceOf(RpcFailure);
+  expect((err as RpcFailure).error.code).toBe('NO_SUCH_SESSION');
+  expect(mgr.list().sessions.some((s) => s.sid === sids[0])).toBe(false);
 });

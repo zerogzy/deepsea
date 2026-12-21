@@ -284,6 +284,20 @@ describe('SessionEvents 按积压分批补发', () => {
     expect(sent).toEqual([]);
   });
 
+  test('unsubscribeAll 带失败原因（会话被释放）：补发中的订阅以它失败，实时订阅者照常取消', async () => {
+    const { ev, sent, setBacklog } = setup();
+    for (let i = 0; i < 3; i++) ev.publish({ i });
+    ev.subscribe('live', 3);
+    setBacklog(REPLAY_PAUSE_BYTES);
+    const p = ev.subscribe('c1', 0);
+    const failure = new RpcFailure({ code: 'NO_SUCH_SESSION', message: 'no such session' });
+    ev.unsubscribeAll(failure);
+    await expect(p).rejects.toBe(failure);
+    setBacklog(0);
+    ev.publish({});
+    expect(sent).toEqual([]);
+  });
+
   test('补发中同一 cid 重新订阅：旧的补发停止并正常完成，从新的 afterSeq 补发，实时事件只收一份', async () => {
     const { ev, seqs, setBacklog } = setup();
     for (let i = 0; i < 4; i++) ev.publish({ i });

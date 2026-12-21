@@ -8,6 +8,7 @@
 //   实时订阅者，返回的 Promise 随之完成（订阅的响应因此在补发的事件之后）。补发中的订阅不收实时推送，新事件
 //   由游标按序取到，所以不漏不重。等待期间游标指向的事件被淘汰时，取消订阅、以 STREAM_GAP 失败。
 //   同一 cid 重复订阅以最后一次为准：先取消旧的（旧的补发停止，它的 Promise 正常完成）。
+//   会话被释放时补发中的订阅以 NO_SUCH_SESSION 失败（规格 agent-session「已结束的会话最多保留 16 个」）。
 import { MAX_FRAME_BYTES, MAX_ID_LENGTH, MAX_JSON_DEPTH, encodeFrame, rpcError, valueDepthExceeds } from '@moor/protocol';
 import type { AgentSessionEvent, EventOmittedEvent } from '@moor/protocol';
 import { RpcFailure } from './connection.ts';
@@ -189,19 +190,23 @@ export class SessionEvents {
     }
   }
 
-  /** 取消 cid 的订阅（实时的或补发中的）；补发中的停止补发，它的 Promise 正常完成。 */
-  unsubscribe(cid: string): void {
+  /**
+   * 取消 cid 的订阅（实时的或补发中的）；补发中的停止补发，它的 Promise 正常完成，给了 failure 时以它失败。
+   */
+  unsubscribe(cid: string, failure?: RpcFailure): void {
     this.subscribers.delete(cid);
     const replay = this.replays.get(cid);
     if (replay !== undefined) {
       this.replays.delete(cid);
       if (replay.timer !== undefined) clearTimeout(replay.timer);
-      replay.resolve();
+      if (failure === undefined) replay.resolve();
+      else replay.reject(failure);
     }
   }
 
-  unsubscribeAll(): void {
+  /** 取消全部订阅；failure 的含义同 unsubscribe（会话被释放时，补发中的订阅以 NO_SUCH_SESSION 失败）。 */
+  unsubscribeAll(failure?: RpcFailure): void {
     this.subscribers.clear();
-    for (const cid of [...this.replays.keys()]) this.unsubscribe(cid);
+    for (const cid of [...this.replays.keys()]) this.unsubscribe(cid, failure);
   }
 }

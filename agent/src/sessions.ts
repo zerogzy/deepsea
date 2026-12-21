@@ -162,7 +162,8 @@ export class SessionManager {
     this.endedOrder.push(sid);
     while (this.endedOrder.length > MAX_ENDED_SESSIONS) {
       const old = this.endedOrder.shift()!;
-      this.sessions.get(old)?.events.unsubscribeAll();
+      // 还在补发的订阅请求按"会话不存在"失败，免得使用端以为订阅成功、却再也收不到事件
+      this.sessions.get(old)?.events.unsubscribeAll(new RpcFailure(rpcError('NO_SUCH_SESSION', 'no such session')));
       this.sessions.delete(old);
       this.opts.logger.info('session_released', { sid: old });
     }
