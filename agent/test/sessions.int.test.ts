@@ -682,3 +682,31 @@ test('功能-A8：无人值守回收进行中回答：请求已作废，回答�
   await waitUntil(() => stateEvents(sent).length > 0, 3000, 'replayed');
   expect(settledOf(sent, req.msg.request_id).map((e) => e.msg.outcome)).toEqual(['cancelled']);
 });
+
+test('功能-A8：空闲回收进行中发控制指令：设置类只记设置、回 {}，唤醒时带上；stopTask 回 no_process', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('resume-1'), loadRecording('resume-2')]);
+  const { mgr, sent, onInfo } = approvalManager(seq.spawn, { idleMs: 50, unattendedMs: 0 });
+  const { sid } = await mgr.open({});
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid, message: userMessage('first') } as never);
+  let calls: Promise<unknown>[] | undefined;
+  onInfo((event) => {
+    if (event !== 'session_reclaiming' || calls !== undefined) return;
+    calls = [
+      mgr.setModel({ sid, model: 'sonnet' }),
+      mgr.stopTask({ sid, taskId: 'task-1' }).then(
+        () => 'resolved',
+        (err: unknown) => err,
+      ),
+    ];
+  });
+  await waitUntil(() => calls !== undefined, 5000, 'reclaiming');
+  const [model, stop] = await Promise.all(calls!);
+  expect(model).toEqual({});
+  expect((stop as RpcFailure).error).toMatchObject({ code: 'CONTROL_FAILED', data: { reason: 'no_process' } });
+  await waitUntil(() => stateEvents(sent).length > 0, 5000, 'dormant');
+  expect(seq.spawns).toHaveLength(1);
+  mgr.send({ sid, message: userMessage('again') } as never);
+  await waitUntil(() => seq.spawns.length === 2, 5000, 'woken');
+  expect(seq.spawns[1]!.args).toContain('--model=sonnet');
+});
