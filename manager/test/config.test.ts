@@ -134,6 +134,38 @@ describe('validateLimits（design.md 决策 11 的启动校验）', () => {
   });
 });
 
+describe('limits.client.maxConnections', () => {
+  const withLimits = (client: Record<string, unknown>) => {
+    const v = valid();
+    const { maxConnections: _omit, ...rate } = DEFAULT_LIMITS.client;
+    void _omit;
+    v.limits = { client: { ...rate, ...client }, agent: DEFAULT_LIMITS.agent };
+    return v;
+  };
+
+  test('默认 8；配置里省略时取默认值；写了就用写的', () => {
+    expect(DEFAULT_LIMITS.client.maxConnections).toBe(8);
+    expect(parseConfig(withLimits({}), BASE).limits.client.maxConnections).toBe(8);
+    expect(parseConfig(withLimits({ maxConnections: 2 }), BASE).limits.client.maxConnections).toBe(2);
+  });
+
+  test.each([0, -1, 1.5, Number.NaN])('%s 拒绝启动', (n) => {
+    expect(() => parseConfig(withLimits({ maxConnections: n }), BASE)).toThrow(ConfigError);
+  });
+
+  test('中转端一侧没有这个配置项', () => {
+    const v = withLimits({});
+    (v.limits as { agent: Record<string, unknown> }).agent = { ...DEFAULT_LIMITS.agent, maxConnections: 2 };
+    expect(() => parseConfig(v, BASE)).toThrow(ConfigError);
+  });
+
+  test('validateLimits 也校验它', () => {
+    const l = structuredClone(DEFAULT_LIMITS);
+    l.client.maxConnections = 0;
+    expect(() => validateLimits(l)).toThrow(ConfigError);
+  });
+});
+
 describe('loadConfig', () => {
   test('相对路径相对配置文件所在目录', () => {
     const dir = makeTempDir('mgrcfg');

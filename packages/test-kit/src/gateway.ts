@@ -15,7 +15,7 @@
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
 import { DEFAULT_HEARTBEAT, DEFAULT_LIMITS, parseConfig } from '../../../manager/src/config.ts';
-import type { Heartbeat, Limits, ManagerConfig, RateLimit } from '../../../manager/src/config.ts';
+import type { ClientLimits, Heartbeat, Limits, ManagerConfig, RateLimit } from '../../../manager/src/config.ts';
 import { startGateway } from '../../../manager/src/gateway.ts';
 import type { Gateway } from '../../../manager/src/gateway.ts';
 import { createLogger } from '../../../manager/src/log.ts';
@@ -29,7 +29,7 @@ export interface TestGatewayOptions {
   /** 使用端：名字和绑定的中转端。默认每台中转端一个，名字是 `client-<中转端 ID>`。 */
   clients?: Array<{ name: string; agentId: string }>;
   /** 覆盖限速参数（没给的用默认值）。 */
-  limits?: { client?: Partial<RateLimit>; agent?: Partial<RateLimit> };
+  limits?: { client?: Partial<ClientLimits>; agent?: Partial<RateLimit> };
   /** 覆盖心跳参数（没给的用默认值）。 */
   heartbeat?: Partial<Heartbeat>;
 }

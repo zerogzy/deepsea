@@ -17,6 +17,7 @@
 // - 使用端断开时，向它绑定的中转端发 {ch:'ctl',type:'client_gone',cid}。
 // - 同一台中转端的新连接鉴权通过后，关闭旧连接，以新连接为准。
 // - 帧大小：ws 的 maxPayload 等于 MAX_FRAME_BYTES，超过的帧由 ws 关闭发送方连接（关闭码 1009）。
+// - 每个使用端（客户端名）同时保持的连接数不超过 limits.client.maxConnections，达到上限后新连接的握手回 429。
 // - 每条连接的接收限速见 config.limits 和 design.md 决策 11：使用端超限用 1008 关闭，中转端超限暂停读取。
 // - 心跳：每 heartbeat.intervalMs 发 ping，heartbeat.timeoutMs 内没收到任何数据或 pong 就关闭连接；
 //   中转端因限速暂停读取期间不判超时。
@@ -83,8 +84,8 @@ function authenticate(config: ManagerConfig, path: string, header: string | unde
   return { kind: 'client', name: c.name, agentId: c.agentId };
 }
 
-function rejectUpgrade(socket: Duplex, status: 401 | 404): void {
-  const text = status === 401 ? 'Unauthorized' : 'Not Found';
+function rejectUpgrade(socket: Duplex, status: 401 | 404 | 429): void {
+  const text = status === 401 ? 'Unauthorized' : status === 404 ? 'Not Found' : 'Too Many Requests';
   socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   socket.destroy();
 }
@@ -119,6 +120,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const tlsPem = options.tlsPem ?? { cert: readFileSync(config.tls.cert, 'utf8'), key: readFileSync(config.tls.key, 'utf8') };
   const router = new Router(log);
   const sockets = new Set<WebSocket>();
+  /** 每个客户端名当前的连接数。 */
+  const clientConns = new Map<string, number>();
 
   const server = https.createServer({ cert: tlsPem.cert, key: tlsPem.key, minVersion: 'TLSv1.2' }, (_req, res) => {
     res.writeHead(426, { 'content-length': '0', connection: 'close' });
@@ -150,7 +153,22 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       rejectUpgrade(socket, 401);
       return;
     }
+    if (identity.kind === 'client' && (clientConns.get(identity.name) ?? 0) >= config.limits.client.maxConnections) {
+      log.warn('too_many_connections', { client: identity.name, path });
+      rejectUpgrade(socket, 429);
+      return;
+    }
     wss.handleUpgrade(req, socket, head, (ws) => {
+      // ws 8 在没有 verifyClient 时同步调用这个回调，所以上面的检查和这里的计数之间不会插进别的握手
+      if (identity.kind === 'client') {
+        const name = identity.name;
+        clientConns.set(name, (clientConns.get(name) ?? 0) + 1);
+        ws.once('close', () => {
+          const n = (clientConns.get(name) ?? 1) - 1;
+          if (n <= 0) clientConns.delete(name);
+          else clientConns.set(name, n);
+        });
+      }
       sockets.add(ws);
       ws.once('close', () => sockets.delete(ws));
       if (identity.kind === 'agent') serveAgent(ws, identity.agentId);

@@ -23,8 +23,14 @@ export interface RateLimit {
   framesBurst: number;
 }
 
+/** 使用端：令牌桶参数，加上每个使用端（每个 token）同时保持的连接数上限。 */
+export interface ClientLimits extends RateLimit {
+  /** 默认 8，至少为 1。达到上限后新连接的握手回 HTTP 429。 */
+  maxConnections: number;
+}
+
 export interface Limits {
-  client: RateLimit;
+  client: ClientLimits;
   agent: RateLimit;
 }
 
@@ -58,7 +64,7 @@ export interface ManagerConfig {
 
 /** design.md 决策 11 的默认值。 */
 export const DEFAULT_LIMITS: Limits = {
-  client: { bytesPerSec: 1024 * 1024, bytesBurst: 32 * 1024 * 1024, framesPerSec: 20, framesBurst: 100 },
+  client: { bytesPerSec: 1024 * 1024, bytesBurst: 32 * 1024 * 1024, framesPerSec: 20, framesBurst: 100, maxConnections: 8 },
   agent: { bytesPerSec: 4 * 1024 * 1024, bytesBurst: 64 * 1024 * 1024, framesPerSec: 1000, framesBurst: 20000 },
 };
 
@@ -84,7 +90,12 @@ const fileSchema = z.strictObject({
   tls: z.strictObject({ cert: z.string().min(1), key: z.string().min(1) }),
   agents: z.array(z.strictObject({ id, tokenSha256: hash })),
   clients: z.array(z.strictObject({ name: id, tokenSha256: hash, agentId: id })),
-  limits: z.strictObject({ client: rateLimitSchema, agent: rateLimitSchema }).optional(),
+  limits: z
+    .strictObject({
+      client: rateLimitSchema.extend({ maxConnections: z.number().int().min(1).optional() }),
+      agent: rateLimitSchema,
+    })
+    .optional(),
   heartbeat: z.strictObject({ intervalMs: positive, timeoutMs: positive }).optional(),
 });
 
@@ -104,6 +115,8 @@ export function validateLimits(limits: Limits): void {
     if (l.framesBurst < 1) throw new ConfigError(`${where}.framesBurst must be at least 1`);
     if (l.bytesBurst < MAX_FRAME_BYTES) throw new ConfigError(`${where}.bytesBurst must be at least MAX_FRAME_BYTES`);
   }
+  const max = limits.client.maxConnections;
+  if (!Number.isSafeInteger(max) || max < 1) throw new ConfigError('limits.client.maxConnections must be a positive integer');
 }
 
 /** 校验并补全配置对象。baseDir 用来解析 tls 里的相对路径。 */
@@ -131,7 +144,13 @@ export function parseConfig(value: unknown, baseDir: string): ManagerConfig {
     if (hashes.has(h)) throw new ConfigError('duplicate token hash');
     hashes.add(h);
   }
-  const limits = c.limits ?? structuredClone(DEFAULT_LIMITS);
+  const limits: Limits =
+    c.limits === undefined
+      ? structuredClone(DEFAULT_LIMITS)
+      : {
+          client: { ...c.limits.client, maxConnections: c.limits.client.maxConnections ?? DEFAULT_LIMITS.client.maxConnections },
+          agent: c.limits.agent,
+        };
   validateLimits(limits);
   const heartbeat = c.heartbeat ?? { ...DEFAULT_HEARTBEAT };
   return {

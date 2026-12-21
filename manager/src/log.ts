@@ -15,6 +15,7 @@
 //   frame_dropped  丢弃的帧：path、reason（解码给出的简短原因，不含帧内容）
 //   frame_too_large 改写后超过转发上限没有转发：path、what（'request'|'response'|'event'）
 //   connection_closed_oversize 收到超过帧大小上限的帧，关闭发送方连接：path
+//   too_many_connections 使用端并发连接数已到上限，新连接的握手回 429：client（配置里的名字）、path
 //   internal_error 处理帧时的未预料异常：path、errorName（只记异常类型名，不记 message 和堆栈）
 
 export type LogLevel = 'info' | 'warn' | 'error';
