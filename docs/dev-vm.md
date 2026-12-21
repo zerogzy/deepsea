@@ -1,6 +1,6 @@
 # 开发 VM 搭建说明
 
-P0 用一台手动建的 Hyper-V Linux VM 跑中转端和真实 claude，用于 Linux 专有测试（`pnpm test:vm`）、录制 claude 输出和端到端测试。管理端和命令行客户端跑在宿主机上。设计依据见 `openspec/changes/p0-relay-poc/design.md` 决策 16。
+P0 用一台手动建的 Hyper-V Linux VM 跑中转端和真实 claude，用于 Linux 专有测试（`pnpm test:vm`）、录制 claude 输出和端到端测试。管理端和命令行客户端跑在宿主机上。设计依据见 `openspec/changes/archive/2026-12-21-p0-relay-poc/design.md` 决策 16。
 
 > 这台 VM 只用于开发。为了同步代码和远程跑测试，它开着 sshd，这和正式 VM"不开入站端口、不跑 sshd"的要求不同。正式 VM 的做法在 P3 另行设计。
 
