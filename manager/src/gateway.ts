@@ -18,6 +18,8 @@
 // - 同一台中转端的新连接鉴权通过后，关闭旧连接，以新连接为准。
 // - 帧大小：ws 的 maxPayload 等于 MAX_FRAME_BYTES，超过的帧由 ws 关闭发送方连接（关闭码 1009）。
 // - 每个使用端（客户端名）同时保持的连接数不超过 limits.client.maxConnections，达到上限后新连接的握手回 429。
+// - 发送积压：发帧前积压（ws 的 bufferedAmount）加这一帧超过 SEND_BUFFER_LIMIT_BYTES 就不发，terminate 这条连接
+//   （对端不读数据，关闭握手完不成）。中转端连接因此断开时按掉线处理。
 // - 每条连接的接收限速见 config.limits 和 design.md 决策 11：使用端超限用 1008 关闭，中转端超限暂停读取。
 // - 心跳：每 heartbeat.intervalMs 发 ping，heartbeat.timeoutMs 内没收到任何数据或 pong 就关闭连接；
 //   中转端因限速暂停读取期间不判超时。
@@ -84,6 +86,9 @@ function authenticate(config: ManagerConfig, path: string, header: string | unde
   return { kind: 'client', name: c.name, agentId: c.agentId };
 }
 
+/** 发送积压上限（design.md 决策 11）：两条最大的帧。 */
+export const SEND_BUFFER_LIMIT_BYTES = 2 * MAX_FRAME_BYTES;
+
 function rejectUpgrade(socket: Duplex, status: 401 | 404 | 429): void {
   const text = status === 401 ? 'Unauthorized' : status === 404 ? 'Not Found' : 'Too Many Requests';
   socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
@@ -105,10 +110,18 @@ function toBytes(data: RawData): Uint8Array {
   return data;
 }
 
-function peerOf(ws: WebSocket): Peer {
+/** onOverflow：积压超限、连接被 terminate 时调用一次（记日志）。 */
+function peerOf(ws: WebSocket, onOverflow: () => void): Peer {
   return {
     send: (text) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(text);
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (ws.bufferedAmount + Buffer.byteLength(text, 'utf8') > SEND_BUFFER_LIMIT_BYTES) {
+        // 对端不读数据：不再为它缓存，直接断开（close 的关闭帧也发不出去）
+        onOverflow();
+        ws.terminate();
+        return;
+      }
+      ws.send(text);
     },
     close: (code, reason) => ws.close(code, reason),
   };
@@ -204,7 +217,13 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
 
   function serveClient(ws: WebSocket, name: string, agentId: string): void {
     const limiter = new ConnectionLimiter(config.limits.client, Date.now());
-    const conn: ClientConn = router.attachClient(name, agentId, peerOf(ws));
+    let cid: string | undefined;
+    const conn: ClientConn = router.attachClient(
+      name,
+      agentId,
+      peerOf(ws, () => log.warn('send_buffer_full', { path: '/client', cid })),
+    );
+    cid = conn.cid;
     const hb = heartbeat(ws, () => false);
     let limited = false;
     onWsError(ws, '/client');
@@ -229,7 +248,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
 
   function serveAgent(ws: WebSocket, agentId: string): void {
     const limiter = new ConnectionLimiter(config.limits.agent, Date.now());
-    const conn: AgentConn = router.attachAgent(agentId, peerOf(ws));
+    const conn: AgentConn = router.attachAgent(agentId, peerOf(ws, () => log.warn('send_buffer_full', { path: '/agent', agentId })));
     // 超限后到达的帧按序排队，暂停读取 socket，令牌够了再按序处理
     const queue: Array<{ data: Uint8Array; binary: boolean }> = [];
     let timer: NodeJS.Timeout | undefined;
