@@ -457,7 +457,7 @@ describe('第一层：按账号的真实值精确替换（决策 15，第 2 组�
 
   test('真实值不分大小写地按子串换掉（紧贴字母也换），第二层认不出的格式也换掉', () => {
     const out = redactRecording(raw, values);
-    for (const v of [ACCESS, REFRESH, MCP_CLIENT, USER_ID, MACHINE_ID, 'fakeorg robotics ltd', encodeURIComponent(EMAIL).toLowerCase()]) {
+    for (const v of [ACCESS, REFRESH, MCP_CLIENT, USER_ID, MACHINE_ID, 'fakeorg', 'robotics', encodeURIComponent(EMAIL).toLowerCase()]) {
       expect(out.toLowerCase()).not.toContain(v.toLowerCase());
     }
     expect(out).toMatch(/xxREDACTED_\d+yy/);
