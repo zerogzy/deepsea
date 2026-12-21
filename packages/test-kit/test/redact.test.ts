@@ -848,3 +848,13 @@ describe('账号对象里的 displayName 整个换掉，模型列表里的不动
     expect(findSecrets(raw)).toEqual([]);
   });
 });
+
+test('短于 8 个字符的邮箱仍在第一层里（第 2 组第 5 轮安全-3）', () => {
+  const shortEmail = 'a@b.io';
+  const vals = loadAccountValues(
+    JSON.stringify({ oauthAccount: { emailAddress: shortEmail } }),
+    JSON.stringify({ claudeAiOauth: { accessToken: 'onlylowercaseletterstokenvalue' } }),
+  );
+  expect(vals).toContain(shortEmail);
+  expect(redactRecording(rec('out', { note: `id A@B.IOx` }), vals)).not.toMatch(/a@b\.io/i);
+});

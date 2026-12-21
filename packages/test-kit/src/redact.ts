@@ -4,8 +4,9 @@
 // 两层（决策 15）：第一层按录制账号的真实值精确替换（loadAccountValues 从账号文件读出，交给 Redactor），
 // 保证账号自己的秘密不进仓库；第二层是下面按格式猜的规则，尽量多抓，不保证完整。
 //
-// 第一层：只用 8 个字符以上的真实值，按子串找，不分大小写；邮箱另找 URL 编码的写法。只替换值，不替换键名。
-// 更短的值不用：按整词替换短值会撞上 user、max 这类协议字段和模型名，悄悄改坏回放（显示名、全名因此不进第一层）。
+// 第一层：只用 8 个字符以上的真实值（邮箱不受这个限制），按子串找，不分大小写；邮箱另找 URL 编码的写法。只替换值，不替换键名。
+// 更短的值不用：按整词替换短值会撞上 user、max 这类协议字段和模型名，悄悄改坏回放（显示名、全名因此不进第一层，
+// 由第二层按键名替换；displayName 只在账号对象里换）。
 // UUID 形式的换成占位 UUID，邮箱换成 redacted-email-<n>，其余换成 REDACTED_<n>，和第二层共用编号。
 //
 // 第二层替换规则（同一个文件里同一个值换成同一个占位符，回放时前后引用的 ID 仍然对得上）：
@@ -171,9 +172,13 @@ const escapeRegExp = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\
 /** 第一层只用这么长以上的值（决策 15）。 */
 const MIN_ACCOUNT_VALUE_LENGTH = 8;
 
-/** 第一层的匹配规则：按子串找，不分大小写；短于 MIN_ACCOUNT_VALUE_LENGTH 的值不用。 */
+/** 第一层用不用这个值：8 个字符以上的，或邮箱（含 URL 编码的写法，邮箱不受长度限制）。 */
+const usableAccountValue = (v: string): boolean =>
+  v.length >= MIN_ACCOUNT_VALUE_LENGTH || v.includes('@') || v.includes('%40');
+
+/** 第一层的匹配规则：按子串找，不分大小写；用不上的短值（见 usableAccountValue）不用。 */
 function knownValuePatterns(values: readonly string[]): RegExp[] {
-  const unique = [...new Set(values.map((v) => v.trim()).filter((v) => v.length >= MIN_ACCOUNT_VALUE_LENGTH))];
+  const unique = [...new Set(values.map((v) => v.trim()).filter(usableAccountValue))];
   // 长的先换：一个值是另一个值的一部分时，先把整个换掉。
   unique.sort((a, b) => b.length - a.length);
   return unique.map((v) => new RegExp(escapeRegExp(v), 'gi'));
@@ -228,7 +233,7 @@ export function loadAccountValues(claudeJsonText: string, credentialsJsonText: s
   const oauthToken = isObject(oauth) && typeof oauth.accessToken === 'string' && oauth.accessToken.length >= MIN_ACCOUNT_VALUE_LENGTH;
   if (!oauthToken) throw new AccountFileError('.credentials.json 里没有 OAuth token（claudeAiOauth.accessToken）');
   if (email === undefined) throw new AccountFileError('.claude.json 里没有账号邮箱（oauthAccount.emailAddress）');
-  return values.filter((v) => v.trim().length >= MIN_ACCOUNT_VALUE_LENGTH);
+  return values.filter((v) => usableAccountValue(v.trim()));
 }
 
 export class Redactor {

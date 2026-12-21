@@ -1,6 +1,6 @@
 // 录制文件脱敏（design.md 决策 15）：
 //   node scripts/redact-recording.ts --claude-json <.claude.json> --credentials <.credentials.json> <原始录制.jsonl> <输出.jsonl>
-// 第一层：从录制账号的两个文件读出真实值（OAuth token、邮箱、账号和组织 ID、组织名、显示名等），精确替换；
+// 第一层：从录制账号的两个文件读出真实值（OAuth token、邮箱、账号和组织 ID、组织名、userID 等 8 个字符以上的值），精确替换；
 // 第二层：按格式把会话 ID、邮箱和形似 token 的字符串换成占位符。规则见 packages/test-kit/src/redact.ts。
 // 脱敏后再用两层规则扫描一遍，还有残留就报错，不写输出。输出文件已存在时报错，不覆盖。
 // 读出的真实值只在内存里，不打印、不写文件，错误信息里也不带。
