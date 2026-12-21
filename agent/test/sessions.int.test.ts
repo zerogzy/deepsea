@@ -470,3 +470,31 @@ test('从没发过消息就休眠的会话：唤醒时仍以 sessionId 开这个
   expect(seq.spawns[1]!.args).toContain(`--session-id=${claudeSessionId}`);
   expect(seq.spawns[1]!.args.some((a) => a.startsWith('--resume'))).toBe(false);
 });
+
+// ---- 控制指令（tasks 7.2，design.md 决策 7）----
+
+test('claude 拒绝控制指令：CONTROL_FAILED 的 message 是固定文字，不含 claude 返回的原文；设置不变', async () => {
+  const procs: ReplayProcess[] = [];
+  const { mgr, sent, logs } = approvalManager(createReplaySpawn(loadRecording('controls-reject'), { timeScale: 0, onSpawn: (p) => procs.push(p) }));
+  const { sid } = await mgr.open({ model: 'haiku' });
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid, message: userMessage('Reply with exactly the word: pong') } as never);
+  await waitUntil(() => sent.some((e) => e.msg?.type === 'result'), 5000, 'result');
+  let err: unknown;
+  try {
+    await mgr.setModel({ sid, model: 'moor-no-such-model' });
+  } catch (e) {
+    err = e;
+  }
+  // 前提：claude 回的拒绝里有原文
+  const raw = procs[0]!.outputs.find((l) => l.includes('control_response') && l.includes('not found'));
+  expect(raw).toContain('moor-no-such-model');
+  expect(err).toBeInstanceOf(RpcFailure);
+  const e = (err as RpcFailure).error;
+  expect(e.code).toBe('CONTROL_FAILED');
+  expect(e.data).toEqual({ reason: 'rejected' });
+  expect(e.message).not.toContain('moor-no-such-model');
+  expect(e.message).not.toContain('not found');
+  expect(JSON.stringify(logs)).not.toContain('not found');
+  expect(procs[0]!.errors).toEqual([]);
+});

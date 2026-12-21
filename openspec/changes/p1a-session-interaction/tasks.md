@@ -101,13 +101,13 @@
 
 ## 7. 控制指令（session-control）
 
-- [ ] 7.1 派子代理按 `specs/session-control` 写场景测试，放在 `agent/test/scenarios/session-control/`。测试手段：
+- [x] 7.1 派子代理按 `specs/session-control` 写场景测试，放在 `agent/test/scenarios/session-control/`。测试手段：
   - 用 `controls`、`controls-reject`、`background-stop` 录制；
   - claude 拒绝和不回应用 2.1 的两个故障脚本；
   - "批准计划切换的模式在接上时沿用"用 `plan-approve` 加第二次启动，断言第二次启动的 `args`。
   
   验证：测试能运行，并且因为还没有实现而失败
-- [ ] 7.2 实现 design.md 决策 7：
+- [x] 7.2 实现 design.md 决策 7：
   - 四个方法；
   - 错误映射到 `CONTROL_FAILED` 和 `SESSION_ENDED`；
   - 休眠时只记下设置；

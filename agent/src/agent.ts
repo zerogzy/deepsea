@@ -18,6 +18,10 @@
 //   时结束 claude 进程，追加 {type:'moor_session_state',state:'dormant',reason:'idle'|'unattended'}；
 //   无人值守的先作废待回答的请求。
 // - session.answer（p1a design.md 决策 6）：回答 control_request；请求不存在或已结束回 NO_SUCH_REQUEST。
+// - 控制指令（p1a design.md 决策 7）：session.setModel、setEffort、setPermissionMode、stopTask 交给 claude，最多等
+//   controlTimeoutMs；超时、claude 拒绝回 CONTROL_FAILED（data.reason 为 timeout、rejected，message 不带 claude 的原文），
+//   调用期间会话结束回 SESSION_ENDED。dormant 时前三个只记下设置、下次启动时带上，stopTask 回 CONTROL_FAILED
+//   （no_process）；都不启动进程。
 // - session.interrupt：running 时调用 query 的 interrupt()，最多等 interruptTimeoutMs；idle、dormant 时直接回 {}，
 //   状态不变。不存在回 NO_SUCH_SESSION，已结束回 SESSION_ENDED。
 // - session.close：结束队列，等 claude 退出最多 closeTimeoutMs，超时强制结束；追加结束事件
@@ -116,6 +120,10 @@ export function startAgent(options: AgentOptions): Agent {
       'session.interrupt': (p) => sessions.interrupt(p),
       'session.close': (p) => sessions.close(p),
       'session.answer': (p) => sessions.answer(p),
+      'session.setModel': (p) => sessions.setModel(p),
+      'session.setEffort': (p) => sessions.setEffort(p),
+      'session.setPermissionMode': (p) => sessions.setPermissionMode(p),
+      'session.stopTask': (p) => sessions.stopTask(p),
       'session.list': () => sessions.list(),
       'session.subscribe': (p, ctx) => sessions.subscribe(p, ctx.cid),
       exec: (p) => runExec(p, { shell: options.shell, shellArgs }),

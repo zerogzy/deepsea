@@ -355,3 +355,36 @@ export function expectAwakeThroughFirstTurn(conn: TestConnection, sid: string, s
   expect(evs.filter((e) => e.seq < first!.seq).some(isDormant()), 'session went dormant before its first turn ended').toBe(false);
   expect(sequence.spawns, 'claude was spawned more than once before the first turn ended').toHaveLength(1);
 }
+
+// ---- 控制指令（规格 session-control；接口 @moor/protocol 的 session.setModel / setEffort / setPermissionMode / stopTask、ControlFailedData） ----
+
+/**
+ * SDK 交给模拟 claude 的控制请求（inputMessages 里 type 为 control_request 的行的 request），按写入顺序。
+ * 给了 subtype 时只取这一种（如 'set_model'、'apply_flag_settings'、'set_permission_mode'、'stop_task'）。
+ */
+export function controlRequestsGiven(proc: ReplayProcess, subtype?: string): any[] {
+  return proc.inputMessages
+    .filter((m) => m?.type === 'control_request' && (subtype === undefined || m?.request?.subtype === subtype))
+    .map((m) => m!.request);
+}
+
+/** 发一个控制指令，断言以 CONTROL_FAILED 失败、data 为 {reason}，返回 error。 */
+export async function controlFails(
+  client: TestConnection,
+  method: Method,
+  params: unknown,
+  reason: 'timeout' | 'rejected' | 'no_process',
+  timeoutMs = 5000,
+): Promise<any> {
+  const error = await fails(client, method, params, 'CONTROL_FAILED', timeoutMs);
+  expect(error.data).toEqual({ reason });
+  return error;
+}
+
+/** claude 报告的后台任务集合（system / background_tasks_changed）。 */
+export const isBackgroundTasks = (e: Ev): boolean => e.msg?.type === 'system' && e.msg?.subtype === 'background_tasks_changed';
+
+/** claude 的任务结束通知（system / task_notification）；给了 taskId 时只认这个任务的。 */
+export function isTaskNotification(taskId?: string): (e: Ev) => boolean {
+  return (e) => e.msg?.type === 'system' && e.msg?.subtype === 'task_notification' && (taskId === undefined || e.msg?.task_id === taskId);
+}

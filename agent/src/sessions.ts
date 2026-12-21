@@ -30,6 +30,7 @@ import type { CanUseTool, PermissionResult, Query, SDKUserMessage, SpawnedProces
 import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, rpcError } from '@moor/protocol';
 import type {
   AgentSessionEvent,
+  ControlFailedData,
   ControlRequestEvent,
   EffortLevel,
   ParamsOf,
@@ -43,7 +44,7 @@ import type { AgentLogger } from './connection.ts';
 import { RpcFailure } from './connection.ts';
 import { SessionEvents, toEventMsg } from './events.ts';
 import type { EventMsg } from './events.ts';
-import { isClaudeQueryClosed, runClaudeControl } from './sdk/control.ts';
+import { ClaudeControlRequestTimeoutError, isClaudeQueryClosed, runClaudeControl } from './sdk/control.ts';
 import { DeliveryOrder } from './sdk/delivery-order.ts';
 import { createClaudeUserMessageQueue } from './sdk/user-message-queue.ts';
 import type { ClaudeUserMessageQueue } from './sdk/user-message-queue.ts';
@@ -609,6 +610,61 @@ export class SessionManager {
     } catch (err) {
       if (isClaudeQueryClosed(err) || s.ended) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
       throw err;
+    }
+    return {};
+  }
+
+  // ---- 控制指令（design.md 决策 7）----
+
+  /**
+   * 把一条控制指令交给会话当前的 claude 进程。没有进程（dormant，或者回收中、旧进程正在退出）时返回 false，
+   * 由调用方决定只记设置还是报 no_process。错误的 message 是固定文字，不带 claude 返回的原文。
+   */
+  private async control(s: Session, subtype: string, run: (q: Query) => Promise<void>): Promise<boolean> {
+    this.touch(s);
+    const r = s.run;
+    if (r === undefined || s.reclaiming !== undefined) return false;
+    try {
+      await runClaudeControl(subtype, () => run(r.q), this.opts.controlTimeoutMs);
+    } catch (err) {
+      if (isClaudeQueryClosed(err) || s.ended || s.closeRequested) {
+        throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
+      }
+      const reason: ControlFailedData['reason'] = err instanceof ClaudeControlRequestTimeoutError ? 'timeout' : 'rejected';
+      this.opts.logger.warn('control_failed', { sid: s.sid, subtype, reason });
+      throw new RpcFailure(rpcError('CONTROL_FAILED', reason === 'timeout' ? 'claude did not respond in time' : 'claude rejected the request', { reason }));
+    }
+    return true;
+  }
+
+  async setModel(params: ParamsOf<'session.setModel'>): Promise<ResultOf<'session.setModel'>> {
+    const s = this.live(params.sid);
+    // 休眠时只记下设置，下次启动时带上（design.md 决策 5）
+    await this.control(s, 'set_model', (q) => q.setModel(params.model));
+    s.settings.model = params.model;
+    return {};
+  }
+
+  async setEffort(params: ParamsOf<'session.setEffort'>): Promise<ResultOf<'session.setEffort'>> {
+    const s = this.live(params.sid);
+    // 只开放 effortLevel 这一个键；null 表示恢复默认
+    await this.control(s, 'apply_flag_settings', (q) => q.applyFlagSettings({ effortLevel: params.effort }));
+    s.settings.effort = params.effort ?? undefined;
+    return {};
+  }
+
+  async setPermissionMode(params: ParamsOf<'session.setPermissionMode'>): Promise<ResultOf<'session.setPermissionMode'>> {
+    const s = this.live(params.sid);
+    await this.control(s, 'set_permission_mode', (q) => q.setPermissionMode(params.mode));
+    s.settings.permissionMode = params.mode;
+    return {};
+  }
+
+  async stopTask(params: ParamsOf<'session.stopTask'>): Promise<ResultOf<'session.stopTask'>> {
+    const s = this.live(params.sid);
+    // 休眠的会话没有后台任务，不为它启动进程
+    if (!(await this.control(s, 'stop_task', (q) => q.stopTask(params.taskId)))) {
+      throw new RpcFailure(rpcError('CONTROL_FAILED', 'session has no claude process', { reason: 'no_process' }));
     }
     return {};
   }
