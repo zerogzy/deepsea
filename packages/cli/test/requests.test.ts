@@ -105,6 +105,23 @@ describe('审批参数的 JSON（统一审查第 2 轮安全2-1、安全2-2）',
     for (const str of json.match(/"(?:[^"\\]|\\.)*"/g) ?? []) expect(str).not.toMatch(/\s{9,}/);
   });
 
+  test('盲文空白 U+2800 和组合符号算进长串空白：夹在空格中间也断不开（统一审查第 3 轮安全3-2）', () => {
+    const input = {
+      a: `x${'        \u2800'.repeat(5)}y`,
+      b: `x${'        \u0301'.repeat(5)}y`,
+      c: `x${'\u2800'.repeat(20)}y`,
+      d: `x${'\u0301'.repeat(8)}y`,
+    };
+    const json = body(input);
+    expect(JSON.parse(json)).toEqual(input);
+    for (const key of ['a', 'b', 'c']) {
+      const line = json.split('\n').find((l) => l.includes(`"${key}":`))!;
+      expect(line).not.toMatch(/[\u2800\u0301]/);
+    }
+    // 8 个以内的组合符号照常显示
+    expect(json).toContain(`"x${'\u0301'.repeat(8)}y"`);
+  });
+
   test('不可见的字符按类别写成转义：格式字符、默认可忽略的字符、韩文填充符、补充平面的标签字符', () => {
     const chars = ['\u2060', '\u2064', '\u00ad', '\u180e', '\u034f', '\ufe00', '\ufe0f', '\u115f', '\u1160', '\u3164', '\uffa0', '\u{e0041}', '\u206a', '\u2065'];
     const input = { s: chars.join('|') };
