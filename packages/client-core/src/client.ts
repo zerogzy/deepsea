@@ -25,7 +25,8 @@
 //   例外：等响应期间已经收到了 oldestSeq - 1 及之后的事件（同一订阅有两个请求在途时会出现），
 //   其实没有丢事件：不调 onGap、不调低 lastSeq，以当前的 lastSeq 再订阅。
 // - 其他错误（含 NO_SUCH_SESSION、AGENT_OFFLINE、disconnected）交给 onError，订阅保持登记，下次重连或上线时再试。
-// - 同一个 sid 可以有多个订阅，各自独立。
+// - 同一个 sid 同时只能有一个未关闭的订阅，再订阅抛错；关掉旧的之后可以再订阅（design.md 决策 14）。
+//   同一连接上的订阅在中转端共用一个 cid，中转端以最后一次订阅为准，两个订阅会互相截断补发。
 import {
   DEFAULT_BACKOFF,
   FORWARDED_FRAME_MAX_BYTES,
@@ -111,6 +112,7 @@ export interface MoorClient {
   /** 等到连上。鉴权失败以 ClientError('auth_failed') 失败，超时以 'timeout' 失败，关闭后以 'closed' 失败。 */
   waitConnected(timeoutMs?: number): Promise<void>;
   call<M extends Method>(method: M, params: ParamsOf<M>, options?: { timeoutMs?: number }): Promise<ResultOf<M>>;
+  /** 同一个 sid 同时只能有一个未关闭的订阅，再订阅抛错。 */
   subscribe(sid: string, afterSeq: number, handlers: SubscriptionHandlers): Subscription;
   /** 停止重连，关闭连接；未完成的 RPC 以 'closed' 失败。 */
   close(): Promise<void>;
@@ -409,6 +411,9 @@ export function createClient(options: ClientOptions): MoorClient {
     },
     call,
     subscribe(sid, afterSeq, handlers) {
+      for (const other of subs) {
+        if (other.sid === sid) throw new Error('already subscribed to this session; close the existing subscription first');
+      }
       let resolveReady!: () => void;
       let rejectReady!: (e: Error) => void;
       const ready = new Promise<void>((res, rej) => {

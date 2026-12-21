@@ -309,6 +309,25 @@ describe('订阅', () => {
     expect(got).toEqual([3, 4]);
   });
 
+  // design.md 决策 14：同一连接上的订阅在中转端共用一个 cid，两个订阅会互相截断补发（统一审查第 4 轮功能-1）
+  test('同一个 sid 已有未关闭的订阅时再订阅抛错，不发请求；关掉旧的之后可以再订阅；别的 sid 不受影响', async () => {
+    const s = await startServer();
+    s.reply = okReply;
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const first = c.subscribe('s1', 0, { onEvent: () => {} });
+    await first.ready;
+    const sent = s.frames[0]!.length;
+    expect(() => c.subscribe('s1', 5, { onEvent: () => {} })).toThrow(/already subscribed/);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.frames[0]!.length).toBe(sent);
+    await c.subscribe('s2', 0, { onEvent: () => {} }).ready;
+    first.close();
+    const again = c.subscribe('s1', 3, { onEvent: () => {} });
+    await again.ready;
+    expect(s.frames[0]!.at(-1)).toMatchObject({ method: 'session.subscribe', params: { sid: 's1', afterSeq: 3 } });
+  });
+
   test('事件帧的 msg 原样交出', async () => {
     const s = await startServer();
     s.reply = okReply;
@@ -445,21 +464,5 @@ describe('订阅', () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(got).toEqual([]);
     expect(s.frames[1]!.filter((f) => f.method === 'session.subscribe')).toEqual([]);
-  });
-
-  test('同一 sid 的两个订阅各自独立去重', async () => {
-    const s = await startServer();
-    s.reply = okReply;
-    const { c } = client(s);
-    await c.waitConnected(5000);
-    const a: number[] = [];
-    const b: number[] = [];
-    await c.subscribe('s1', 0, { onEvent: (seq) => a.push(seq) }).ready;
-    await c.subscribe('s1', 1, { onEvent: (seq) => b.push(seq) }).ready;
-    s.last().send(ev('s1', 1));
-    s.last().send(ev('s1', 2));
-    await waitUntil(() => a.length === 2 && b.length === 1);
-    expect(a).toEqual([1, 2]);
-    expect(b).toEqual([2]);
   });
 });
