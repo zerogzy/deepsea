@@ -15,9 +15,10 @@
 //   ask-question     default 模式，让 claude 用 AskUserQuestion 问一个两选一的问题，回答第 2 个选项
 //   plan-approve     plan 模式，claude 用 ExitPlanMode 请求批准，以 setMode: acceptEdits 批准
 //   controls         一轮之后依次 setModel、applyFlagSettings({effortLevel})、setPermissionMode，再发一轮
+//   controls-reject  一轮之后 setModel 一个不存在的模型（claude 拒绝），再发一轮
 //   background-stop  跳过审批模式，claude 后台跑 sleep 600；先停一个不存在的任务 ID，再停真的那个
 //   resume           先后两个进程：resume-1 跑一轮后关闭，resume-2 用 resume 接上再跑一轮
-//   auto-default     不带权限模式（即 auto），跑一条 Bash
+//   auto-default     显式传 permissionMode: 'auto'（中转端不带权限模式时的做法），跑一条 Bash
 //   bypass-check     只为确认，不进回放：bypassPermissions 下 AskUserQuestion，以及切到 plan 后
 //                    ExitPlanMode，是否仍调用 canUseTool
 //
@@ -29,6 +30,7 @@
 //
 // 观察（design.md 决策 11，以 [observe] 开头打印，写进 packages/test-kit/recordings/README.md）：
 //   auto-mode          auto-default 的初始化消息报告的 permissionMode，以及这一轮是否成功
+//                      （任务 1.3 实测：不传 permissionMode 时 claude 以 default 启动，所以这里显式传 auto）
 //   bypass-can-use-tool  bypass-check 里 AskUserQuestion、ExitPlanMode 是否调用了 canUseTool
 //   interrupt-signal   perm-interrupt 里中断后，待回答请求的 signal 是否在期限内触发
 //   resume-session-id  resume-2 的初始化消息的 session_id 是否等于 resume 的 ID
@@ -54,6 +56,7 @@ const SCENARIOS = [
   'ask-question',
   'plan-approve',
   'controls',
+  'controls-reject',
   'background-stop',
   'resume',
   'auto-default',
@@ -425,6 +428,29 @@ function plansFor(scenario: Scenario, model: string): ProcessPlan[] {
           },
         },
       ];
+    case 'controls-reject':
+      return [
+        {
+          name: scenario,
+          permissionMode: 'default',
+          run: async (session) => {
+            const t1 = await session.turn('Reply with exactly the word: pong');
+            print('turn1', t1);
+            expectOk('turn1', success(t1));
+            let rejected = false;
+            try {
+              await withTimeout(session.q.setModel('moor-no-such-model'), CONTROL_TIMEOUT_MS, 'setModel（不存在的模型）');
+            } catch (err) {
+              rejected = !(err instanceof Error && /超过/.test(err.message));
+            }
+            observe('set-model-rejected', rejected);
+            expectOk('controls-reject', rejected);
+            const t2 = await session.turn('Reply with exactly the word: pong');
+            print('turn2', t2);
+            expectOk('turn2', success(t2) && /pong/i.test(t2.text));
+          },
+        },
+      ];
     case 'background-stop':
       return [
         {
@@ -492,6 +518,7 @@ function plansFor(scenario: Scenario, model: string): ProcessPlan[] {
       return [
         {
           name: scenario,
+          permissionMode: 'auto',
           run: async (session) => {
             const t = await session.turn('Use the Bash tool to run exactly this command: mkdir moor-auto-dir && echo moor-auto-ok — then reply with its output only.');
             print(scenario, t);
