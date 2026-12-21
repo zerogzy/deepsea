@@ -11,7 +11,7 @@ import { generateCa, issueServerCert } from '../../manager/src/tls.ts';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
-import { createReplaySpawn, createReplaySpawnSequence, loadRecording, makeTempDir, testShell } from '../../packages/test-kit/src/index.ts';
+import { createReplaySpawn, createReplaySpawnSequence, loadFaultScript, loadRecording, makeTempDir, testShell, withFaults } from '../../packages/test-kit/src/index.ts';
 import type { ReplayProcess } from '../../packages/test-kit/src/index.ts';
 import { startAgent } from '../src/agent.ts';
 import { RpcFailure } from '../src/connection.ts';
@@ -528,4 +528,39 @@ test('功能-A1：关闭进行中、旧进程还没退出时以同一对话 resu
   await closing;
   expect(seq.spawns).toHaveLength(2);
   expect(maxAlive).toBe(1);
+});
+
+test('功能-A2：控制指令在途时会话被空闲回收：按休眠处理，回 {}，设置记下、接上时带上', async () => {
+  const delayed = loadFaultScript('control-delayed');
+  const seq = createReplaySpawnSequence([delayed, loadRecording('resume-2')]);
+  const { mgr, sent } = approvalManager(seq.spawn, { idleMs: 300, unattendedMs: 0 }, { closeTimeoutMs: 500 });
+  const { sid } = await mgr.open({});
+  await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
+  mgr.send({ sid, message: userMessage('hello') } as never);
+  await waitUntil(() => sent.some((e) => e.msg?.type === 'result'), 5000, 'result');
+  await mgr.setModel({ sid, model: 'sonnet' });
+  // apply_flag_settings 的回应被延迟 3 秒：在途期间空闲满 300ms 开始回收，500ms 后强制结束旧进程
+  const t0 = Date.now();
+  expect(await mgr.setEffort({ sid, effort: 'low' })).toEqual({});
+  // 前提：确实是回收打断了它，不是延迟的回应到了
+  expect(Date.now() - t0).toBeLessThan(2500);
+  await waitUntil(() => stateEvents(sent).length > 0, 3000, 'dormant');
+  expect(stateEvents(sent)).toEqual([{ type: 'moor_session_state', state: 'dormant', reason: 'idle' }]);
+  expect(mgr.list().sessions.find((x) => x.sid === sid)!.state).toBe('dormant');
+  mgr.send({ sid, message: userMessage('again') } as never);
+  await waitUntil(() => seq.spawns.length === 2, 5000, 'woken');
+  expect(seq.spawns[1]!.args).toContain('--effort=low');
+  expect(seq.spawns[1]!.args).toContain('--model=sonnet');
+});
+
+test('功能-A2：打断在途时会话被无人值守回收：按休眠处理，回 {}', async () => {
+  // 打断发出后 claude 的回应延迟 3 秒（录制第 25 行起），期间请求一直待回答、没有订阅者
+  const script = withFaults(loadRecording('perm-interrupt'), [{ kind: 'delay', beforeLine: 25, ms: 3000 }]);
+  const { mgr, sent } = approvalManager(createReplaySpawn(script, { timeScale: 0 }), { idleMs: 0, unattendedMs: 300 }, { closeTimeoutMs: 500 });
+  const { sid } = await openAndAsk(mgr, sent);
+  mgr.dropClient('c1');
+  const t0 = Date.now();
+  expect(await mgr.interrupt({ sid })).toEqual({});
+  expect(Date.now() - t0).toBeLessThan(2500);
+  await waitUntil(() => mgr.list().sessions.find((x) => x.sid === sid)!.state === 'dormant', 3000, 'dormant');
 });

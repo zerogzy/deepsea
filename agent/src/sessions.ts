@@ -628,7 +628,10 @@ export class SessionManager {
     try {
       await runClaudeControl('interrupt', () => run.q.interrupt(), this.opts.interruptTimeoutMs);
     } catch (err) {
-      if (isClaudeQueryClosed(err) || s.ended) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
+      if (s.ended || s.closeRequested) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
+      // 在途时会话被回收：这一轮已经随旧进程结束，按休眠处理（design.md 决策 7）
+      if (s.reclaiming !== undefined || s.run !== run) return {};
+      if (isClaudeQueryClosed(err)) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
       throw err;
     }
     return {};
@@ -647,9 +650,10 @@ export class SessionManager {
     try {
       await runClaudeControl(subtype, () => run(r.q), this.opts.controlTimeoutMs);
     } catch (err) {
-      if (isClaudeQueryClosed(err) || s.ended || s.closeRequested) {
-        throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
-      }
+      if (s.ended || s.closeRequested) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
+      // 在途时会话被回收（回收超时的 q.close() 让在途请求失败）：按休眠处理，由调用方只记设置（design.md 决策 7）
+      if (s.reclaiming !== undefined || s.run !== r) return false;
+      if (isClaudeQueryClosed(err)) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
       const reason: ControlFailedData['reason'] = err instanceof ClaudeControlRequestTimeoutError ? 'timeout' : 'rejected';
       this.opts.logger.warn('control_failed', { sid: s.sid, subtype, reason });
       throw new RpcFailure(rpcError('CONTROL_FAILED', reason === 'timeout' ? 'claude did not respond in time' : 'claude rejected the request', { reason }));
