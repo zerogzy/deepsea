@@ -241,7 +241,7 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 
 命令行客户端 `moor` 有三个子命令：`chat [--session <sid>]`、`exec -- <命令>`、`sessions`。
 
-- 地址和 CA 从 `--url`、`--ca` 或 `MOOR_URL`、`MOOR_CA` 读取；token 从 `MOOR_TOKEN` 或 `--token-file` 读取。
+- 地址和 CA 从 `--url`、`--ca` 或 `MOOR_URL`、`MOOR_CA` 读取；token 从 `MOOR_TOKEN` 或 `--token-file` 读取。CA 文件必须含 PEM 证书（`-----BEGIN CERTIFICATE-----`），否则报错退出；`createClient` 同样拒绝这样的 `ca`。原因：Node 在 `ca` 为空字符串时退回系统根证书，CA 文件为空或被截断时客户端会悄悄信任所有公网证书（统一审查第 1 轮安全-2，中转端和客户端）。
 - 打印回复时以 `text_delta` 增量为准，按消息 ID 记下已经显示过增量的消息；补发从一条消息的中间开始、拿不到开头的增量时，改用这条完整消息的文本。这样历史回放和断线补发都不会重复显示。
 
 ### 15. 模拟 claude：录制真实 stdio，按脚本回放
