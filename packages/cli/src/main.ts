@@ -29,9 +29,13 @@
 //   已经显示过增量的消息，完整的 assistant 消息到来时，这条消息的增量没显示过（例如补发从消息中间开始、
 //   拿不到开头）才改为显示它的文字。读到 result 时（必要时先换行）输出一行结束标记 "[end]"。
 //   工具调用等非文本内容不显示。
-// - 回复进行中（已发出消息、还没读到这一轮的 result）收到 Ctrl+C（SIGINT）：调 session.interrupt，
+// - 回复进行中收到 Ctrl+C（SIGINT）：调 session.interrupt，
 //   不退出，这一轮以 result 结束后照常输出 "[end]"，回到等待输入。没有进行中的轮次时收到 Ctrl+C：
 //   退出码 0 退出，不关闭会话。
+// - "回复进行中"按事件流判断，不按本地发出的条数（会话可能由别的连接发起、或接上时正在回复）：
+//   本连接发出消息、或收到 stream_event / assistant / user 事件后为进行中；读到 result 或会话结束事件后不再
+//   进行中。带 --session 接上时，session.list 里这个会话为 running 也算进行中。下一行输入等进行中的轮次
+//   结束后才发出。
 // - 标准输入结束（EOF）：等当前轮次结束后以 0 退出，不关闭会话。
 // - 断线、STREAM_GAP、中转端离线和恢复按上面的提示输出，订阅由 client-core 自动接续，显示不重复、不缺失
 //   （STREAM_GAP 丢失的部分除外）。
@@ -121,7 +125,8 @@ async function runExec(client: MoorClient, command: string): Promise<number> {
 function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): Promise<number> {
   return new Promise<number>((resolve, reject) => {
     let sid: string;
-    let pendingTurns = 0;
+    /** 有进行中的轮次（见文件头）。 */
+    let turnActive = false;
     let inputEnded = false;
     let ended = false;
     let finished = false;
@@ -146,7 +151,7 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
     };
 
     const pump = (): void => {
-      if (finished || !started || pendingTurns > 0) return;
+      if (finished || !started || turnActive) return;
       const line = lines.shift();
       if (line === undefined) {
         if (inputEnded) finish(0);
@@ -157,18 +162,18 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
         pump();
         return;
       }
-      pendingTurns++;
+      turnActive = true;
       client
         .call('session.send', { sid, message: { type: 'user', message: { role: 'user', content: line } } })
         .catch((err: unknown) => {
           say(`send failed: ${describe(err)}`);
-          pendingTurns = Math.max(0, pendingTurns - 1);
+          turnActive = false;
           pump();
         });
     };
 
     function onSigint(): void {
-      if (pendingTurns > 0) {
+      if (turnActive) {
         client.call('session.interrupt', { sid }).catch((err: unknown) => say(`interrupt failed: ${describe(err)}`));
         return;
       }
@@ -177,19 +182,28 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
     }
 
     const start = async (): Promise<void> => {
-      sid = cmd.session ?? (await client.call('session.open', { ...(cmd.cwd === undefined ? {} : { cwd: cmd.cwd }), ...(cmd.model === undefined ? {} : { model: cmd.model }) })).sid;
+      if (cmd.session === undefined) {
+        sid = (await client.call('session.open', { ...(cmd.cwd === undefined ? {} : { cwd: cmd.cwd }), ...(cmd.model === undefined ? {} : { model: cmd.model }) })).sid;
+      } else {
+        sid = cmd.session;
+        // 接上时会话可能正在回复（还没有事件能看出来）
+        const { sessions } = await client.call('session.list', {});
+        if (sessions.some((s) => s.sid === sid && s.state === 'running')) turnActive = true;
+      }
       say(`session ${sid}`);
       const sub = client.subscribe(sid, 0, {
         onEvent: (_seq, msg) => {
           if (msg['type'] === 'moor_session_state' && msg['state'] === 'ended') {
             ended = true;
-            pendingTurns = 0;
+            turnActive = false;
             say(`session ended (${typeof msg['reason'] === 'string' ? cleanLine(msg['reason']) : 'unknown'})`);
             pump();
             return;
           }
-          if (renderer.handle(msg).turnEnded && pendingTurns > 0) {
-            pendingTurns--;
+          const type = msg['type'];
+          if (type === 'stream_event' || type === 'assistant' || type === 'user') turnActive = true;
+          if (renderer.handle(msg).turnEnded) {
+            turnActive = false;
             pump();
           }
         },
