@@ -366,7 +366,8 @@ export function createClient(options: ClientOptions): MoorClient {
       if (opened) {
         connected = false;
         failPending(endReason?.kind === 'closed' ? 'closed' : 'disconnected');
-        emit({ type: 'disconnected', code: code || null });
+        // 调用方自己 close() 的不算断线，不发状态（命令行客户端会据此提示"断线，重连中"）
+        if (endReason?.kind !== 'closed') emit({ type: 'disconnected', code: code || null });
       }
       scheduleReconnect();
     });

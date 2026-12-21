@@ -197,11 +197,12 @@ describe('连接', () => {
     expect(s.conns).toHaveLength(1);
   });
 
-  test('close 之后不再重连', async () => {
+  test('close 之后不再重连，也不发 disconnected 状态', async () => {
     const s = await startServer();
-    const { c } = client(s);
+    const { c, statuses } = client(s);
     await c.waitConnected(5000);
     await c.close();
+    expect(statuses.filter((x) => x.type === 'disconnected')).toEqual([]);
     await new Promise((r) => setTimeout(r, 200));
     expect(s.conns).toHaveLength(1);
     await expect(c.waitConnected(100)).rejects.toMatchObject({ kind: 'closed' });
