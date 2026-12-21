@@ -713,7 +713,9 @@ function withoutStreamPieces(text: string): string {
       try {
         const rec = JSON.parse(raw) as { line?: unknown };
         if (typeof rec.line !== 'string') return raw;
-        const line = JSON.parse(rec.line) as { event?: { delta?: Record<string, unknown> } };
+        const line = JSON.parse(rec.line) as { event?: { type?: unknown; delta?: Record<string, unknown> } };
+        // assembleStreamText 不拼 content_block_start/stop 的内容，这里也不清空，留给逐条扫描。
+        if (line.event?.type === 'content_block_start' || line.event?.type === 'content_block_stop') return raw;
         const delta = line.event?.delta;
         if (delta === null || typeof delta !== 'object') return raw;
         let changed = false;

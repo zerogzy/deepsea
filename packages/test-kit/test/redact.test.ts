@@ -971,3 +971,12 @@ describe('文本里账号名字的转义引号、没有收尾引号的值，以�
     expect(findSecrets(pieces('your displayName: Zed Fakeperson ok', 'text_delta', 'text'))).toContain('Zed Fakeperson ok');
   });
 });
+
+test('content_block_stop 事件里带的内容不拼接，也不在逐条扫描时清空（第 2 组第 7 轮安全-2）', () => {
+  const raw = rec('out', {
+    type: 'stream_event',
+    parent_tool_use_id: null,
+    event: { type: 'content_block_stop', index: 0, delta: { type: 'text_delta', text: TOKEN } },
+  });
+  expect(findSecrets(raw).length).toBeGreaterThan(0);
+});
