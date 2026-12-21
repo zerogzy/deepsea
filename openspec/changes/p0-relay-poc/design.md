@@ -210,6 +210,8 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 
 用 WebSocket 的 ping 和 pong。管理端对每条连接、中转端对管理端，都每 15 秒发一次 ping；30 秒内没有收到对方的任何数据或 pong，就关闭连接。两个时间可以配置，测试里调短。
 
+超时只在发 ping 的定时器里检查，上一次收到 pong 离检查时大约一个间隔，所以配置必须满足 `timeoutMs > intervalMs`，否则正常回 pong 的连接也会被判超时；`intervalMs` 不超过 2^31−1（再大 `setInterval` 会退化成 1 毫秒）。管理端和中转端的配置不满足时拒绝启动。
+
 ### 14. client-core 和命令行客户端
 
 `client-core` 负责：
