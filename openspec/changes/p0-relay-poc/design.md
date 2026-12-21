@@ -162,11 +162,13 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 ```json
 {
   "listen": { "host": "0.0.0.0", "port": 8443 },
-  "tls": { "cert": ".dev/server.crt", "key": ".dev/server.key" },
+  "tls": { "cert": "server.crt", "key": "server.key" },
   "agents": [{ "id": "dev-vm", "tokenSha256": "<哈希>" }],
   "clients": [{ "name": "cli", "tokenSha256": "<哈希>", "agentId": "dev-vm" }]
 }
 ```
+
+`tls` 里的相对路径相对配置文件所在的目录。`limits`、`heartbeat` 可以省略，省略时用下面的默认值。配置里不认识的键、重复的中转端 ID 或客户端名、绑定到不存在的中转端、同一个哈希出现两次（一个 token 就能当两个身份用），都拒绝启动，错误信息只写字段路径。
 
 管理端日志由一个统一的日志函数写出，它在输出前删掉名为 `token`、`authorization` 等的字段。鉴权失败只记时间、来源地址和接入路径。
 
