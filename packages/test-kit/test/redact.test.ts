@@ -852,13 +852,16 @@ describe('账号对象里的 displayName 整个换掉，模型列表里的不动
 });
 
 test('短于 8 个字符的邮箱仍在第一层里（第 2 组第 5 轮安全-3）', () => {
-  const shortEmail = 'a@b.io';
+  // 顶级域只有一个字母，第二层的邮箱规则认不出，只有第一层能换掉（第 2 组第 6 轮功能-1）。
+  const shortEmail = 'a@b.c';
   const vals = loadAccountValues(
     JSON.stringify({ oauthAccount: { emailAddress: shortEmail } }),
     JSON.stringify({ claudeAiOauth: { accessToken: 'onlylowercaseletterstokenvalue' } }),
   );
   expect(vals).toContain(shortEmail);
-  expect(redactRecording(rec('out', { note: `id A@B.IOx` }), vals)).not.toMatch(/a@b\.io/i);
+  const line = rec('out', { note: 'mail A@B.C here' });
+  expect(redactRecording(line)).toContain('A@B.C');
+  expect(redactRecording(line, vals)).not.toMatch(/a@b\.c/i);
 });
 
 describe('没写完的 partial_json 里转义引号的值、没有收尾引号的值（第 2 组第 6 轮安全-1、安全-4）', () => {
