@@ -117,12 +117,12 @@
 
 ## 8. 命令行客户端（cli-client）
 
-- [ ] 8.1 派子代理按 `specs/cli-client` 修改和补充 `packages/cli/test/scenarios/cli-client/`：
+- [x] 8.1 派子代理按 `specs/cli-client` 修改和补充 `packages/cli/test/scenarios/cli-client/`：
   - 按 MODIFIED 修改「交互式对话」「列出会话」的测试；
   - 新增「回答审批和提问」「控制指令行」的测试。
   
   测试以子进程方式运行 CLI，连 test-kit 启动的管理端、中转端和模拟 claude。中转端注入 `findConversation` 和短的回收时长。输出格式以 design.md 决策 10 为准。验证：测试能运行，并且因为还没有实现而失败
-- [ ] 8.2 实现 design.md 决策 10：
+- [x] 8.2 实现 design.md 决策 10：
   - `chat` 的新参数；
   - 会话提示；
   - 待回答请求的队列和回答解析；

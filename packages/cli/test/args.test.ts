@@ -51,6 +51,35 @@ describe('parseCliArgs', () => {
   });
 });
 
+describe('parseCliArgs：chat 的 P1a 参数（p1a design.md 决策 10）', () => {
+  test('--resume、--permission-mode、--effort', () => {
+    const id = '0f8fad5b-d9cb-469f-a165-70867728950e';
+    expect(
+      parseCliArgs(['chat', '--resume', id, '--cwd', '/w', '--permission-mode', 'default', '--effort', 'low']).command,
+    ).toEqual({ kind: 'chat', resume: id, cwd: '/w', permissionMode: 'default', effort: 'low' });
+    for (const m of ['default', 'acceptEdits', 'bypassPermissions', 'plan', 'dontAsk', 'auto']) {
+      expect(parseCliArgs(['chat', '--permission-mode', m]).command).toEqual({ kind: 'chat', permissionMode: m });
+    }
+    for (const e of ['low', 'medium', 'high', 'xhigh', 'max']) {
+      expect(parseCliArgs(['chat', '--effort', e]).command).toEqual({ kind: 'chat', effort: e });
+    }
+  });
+
+  test('非法的权限模式和 effort 报参数错误，不回显取值', () => {
+    expect(usage(() => parseCliArgs(['chat', '--permission-mode', 'moor-bogus-mode']))).not.toContain('moor-bogus-mode');
+    expect(usage(() => parseCliArgs(['chat', '--effort', 'moor-bogus-level']))).not.toContain('moor-bogus-level');
+    usage(() => parseCliArgs(['chat', '--permission-mode', 'Default']));
+    usage(() => parseCliArgs(['chat', '--effort', 'extreme']));
+  });
+
+  test('--session 和 --resume 不能同时用；这几个参数只给 chat', () => {
+    usage(() => parseCliArgs(['chat', '--session', 's1', '--resume', '0f8fad5b-d9cb-469f-a165-70867728950e']));
+    usage(() => parseCliArgs(['sessions', '--resume', 'x']));
+    usage(() => parseCliArgs(['sessions', '--permission-mode', 'default']));
+    usage(() => parseCliArgs(['exec', '--effort', 'low', '--', 'ls']));
+  });
+});
+
 describe('resolveConnection', () => {
   function files() {
     const dir = makeTempDir('cliargs');
