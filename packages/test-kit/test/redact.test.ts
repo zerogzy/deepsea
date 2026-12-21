@@ -736,13 +736,13 @@ describe('能解析的 JSON 只按 JSON 处理，不再过文本规则（第 2 �
     expect(redactRecording(out)).toBe(out);
   });
 
-  test('中断时没写完的 partial_json 只做第一层，第二层的残留由扫描报出', () => {
-    const json = `{"command":"echo ${TOKEN} QuimbyFakeAccountValue`;
+  test('中断时没写完的 partial_json 不是合法 JSON，拼起来照常过两层规则（第 2 组第 5 轮安全-1）', () => {
+    const json = `{"command":"echo ${TOKEN} QuimbyFakeAccountValue curl -H 'Authorization: Token abcdefgh12' 'https://x.test/cb?code=AbCdEf123456&state=1`;
     const out = redactRecording([start(0), ...chunks(json, 8).map((c) => jsonDelta(0, c))].join('\n'), ['QuimbyFakeAccountValue']);
     const joined = joinedJson(out);
-    expect(joined).not.toContain('QuimbyFakeAccountValue');
+    for (const secret of ['QuimbyFakeAccountValue', 'AbCdEf0123456789', 'abcdefgh12', 'AbCdEf123456']) expect(joined).not.toContain(secret);
     expect(joined.startsWith('{"command":"echo ')).toBe(true);
-    expect(findSecrets(out).length).toBeGreaterThan(0);
+    expect(findSecrets(out, ['QuimbyFakeAccountValue'])).toEqual([]);
   });
 
   test('字段值里没有要换的嵌套 JSON 原样保留', () => {
@@ -797,4 +797,31 @@ describe('流式分片的分组（第 2 组第 4 轮功能-3）', () => {
     const raw = [delta(0, 'abcdefgh'), ev({ type: 'message_start', message: {} }), delta(0, '12345678')].join('\n');
     expect(pieces(redactRecording(raw))).toEqual(['abcdefgh', '12345678']);
   });
+});
+
+test('文字分片整段没有要换的时原样保留：驼峰词被切开后不会被当成 token（第 2 组第 5 轮功能-2）', () => {
+  const ev = (event: unknown) => rec('out', { type: 'stream_event', event, session_id: SESSION, parent_tool_use_id: null });
+  const pieces = ['use cach', 'eCreationEphemeral1hInputTokens', ' ok'];
+  const raw = pieces.map((p) => ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: p } })).join('\n');
+  const out = redactRecording(raw);
+  const got = out
+    .trim()
+    .split('\n')
+    .map((l) => (JSON.parse(JSON.parse(l).line as string) as { event: { delta: { text: string } } }).event.delta.text);
+  expect(got).toEqual(pieces);
+});
+
+test('文字分片拼起来是 JSON 时按 JSON 处理，和最终消息里的处理一致（第 2 组第 5 轮功能-3）', () => {
+  const ev = (event: unknown) => rec('out', { type: 'stream_event', event, session_id: SESSION, parent_tool_use_id: null });
+  const text = JSON.stringify({ a: 'x\nAbcdefgh1234567', apiKey: 'shortkey12' });
+  const raw = (text.match(/[\s\S]{1,6}/g) ?? [])
+    .map((p) => ev({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: p } }))
+    .join('\n');
+  const joined = redactRecording(raw)
+    .trim()
+    .split('\n')
+    .map((l) => (JSON.parse(JSON.parse(l).line as string) as { event: { delta: { text: string } } }).event.delta.text)
+    .join('');
+  expect(JSON.parse(joined)).toEqual({ a: 'x\nAbcdefgh1234567', apiKey: 'redacted' });
+  expect(joined).toBe(new Redactor().string(text));
 });

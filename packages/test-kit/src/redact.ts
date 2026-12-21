@@ -233,11 +233,6 @@ export class Redactor {
     this.known = knownValuePatterns(accountValues);
   }
 
-  /** 只做第一层：把账号的真实值换成占位符。 */
-  accountOnly(s: string): string {
-    return this.replaceKnown(s);
-  }
-
   /** 第一层：把账号的真实值换成占位符。 */
   private replaceKnown(s: string): string {
     let out = s;
@@ -316,7 +311,7 @@ export class Redactor {
     }
     if (typeof v === 'string') {
       if (key !== undefined && isWholeValueKey(key)) return 'redacted';
-      return this.nestedJson(v) ?? this.text(v);
+      return this.string(v);
     }
     // 数组元素沿用父键：{"password": ["…"]} 的元素同样整个换掉。
     if (Array.isArray(v)) return v.map((e) => this.value(e, key));
@@ -331,6 +326,11 @@ export class Redactor {
       return out;
     }
     return v;
+  }
+
+  /** 处理一个字符串：能解析成 JSON 的按 JSON 值处理，否则按文本过两层规则。 */
+  string(s: string): string {
+    return this.nestedJson(s) ?? this.text(s);
   }
 
   /**
@@ -380,10 +380,10 @@ function streamEvent(line: unknown): { event: JsonObject; parent: string } | und
 /**
  * 把同一内容块的流式分片拼起来，用两层规则处理（决策 15）：单看一片太短，认不出被拆开的 token 和邮箱。
  * 拼起来没有要换的，分片原样留给逐行处理；有要换的，替换后的全文放进第一片，其余分片的内容换成空串。
- * 直接改 lines 里解析好的对象。返回已经在整体上处理过的 partial_json 分片，逐行处理时不再碰它们的内容。
+ * 直接改 lines 里解析好的对象。返回已经在整体上处理过的分片和它的内容字段，逐行处理时不再碰这些内容。
  */
-function redactStreamGroups(r: Redactor, lines: (unknown | undefined)[]): Set<JsonObject> {
-  const jsonDeltas = new Set<JsonObject>();
+function redactStreamGroups(r: Redactor, lines: (unknown | undefined)[]): Map<JsonObject, string> {
+  const handled = new Map<JsonObject, string>();
   const groups: { field: string; deltas: JsonObject[] }[] = [];
   const open = new Map<string, { field: string; deltas: JsonObject[] }>();
   for (const line of lines) {
@@ -412,36 +412,27 @@ function redactStreamGroups(r: Redactor, lines: (unknown | undefined)[]): Set<Js
   }
 
   for (const { field, deltas } of groups) {
+    // 只在整体上处理，单个分片不再过任何规则（redactLine 把它们的内容原样放回）：单看一片，
+    // 驼峰词被切开后像 token，JSON 的转义和键值会被改坏。
+    for (const d of deltas) handled.set(d, field);
     const whole = deltas.map((d) => d[field] as string).join('');
-    let redacted: string;
-    if (field === 'partial_json') {
-      // partial_json 只在整体上处理，单个分片不再过文本规则（redactRecording 跳过这些分片）。
-      for (const d of deltas) jsonDeltas.add(d);
-      try {
-        const parsed: unknown = JSON.parse(whole);
-        const out = JSON.stringify(r.value(parsed));
-        redacted = out === JSON.stringify(parsed) ? whole : out;
-      } catch {
-        // 中断时没写完的 JSON：文本规则会改坏它，只做第一层；第二层的残留由扫描报出、拒绝写出。
-        redacted = r.accountOnly(whole);
-      }
-    } else {
-      redacted = r.text(whole);
-    }
+    // 能解析成 JSON 的按 JSON 值处理；中断时没写完的 partial_json 本来就不是合法 JSON，照常过两层规则。
+    const redacted = r.string(whole);
     if (redacted === whole) continue;
     deltas.forEach((d, i) => {
       d[field] = i === 0 ? redacted : '';
     });
   }
-  return jsonDeltas;
+  return handled;
 }
 
-/** 处理解析好的一行；已经在整体上处理过的 partial_json 分片，内容原样放回。 */
-function redactLine(r: Redactor, parsed: unknown, jsonDeltas: Set<JsonObject>): unknown {
+/** 处理解析好的一行；已经在整体上处理过的流式分片，内容原样放回。 */
+function redactLine(r: Redactor, parsed: unknown, handled: Map<JsonObject, string>): unknown {
   const delta = streamEvent(parsed)?.event.delta;
-  if (!isObject(delta) || !jsonDeltas.has(delta)) return r.value(parsed);
+  const field = isObject(delta) ? handled.get(delta) : undefined;
+  if (!isObject(delta) || field === undefined) return r.value(parsed);
   const out = r.value(parsed) as { event: { delta: JsonObject } };
-  out.event.delta.partial_json = delta.partial_json;
+  out.event.delta[field] = delta[field];
   return out;
 }
 
@@ -464,14 +455,14 @@ export function redactRecording(jsonl: string, accountValues: readonly string[] 
       return undefined;
     }
   });
-  const jsonDeltas = redactStreamGroups(r, lines);
+  const handled = redactStreamGroups(r, lines);
 
   const out = records.map((rec, i) => {
     const next: JsonObject = {};
     for (const [k, v] of Object.entries(rec)) {
       if (k === 'line' && typeof v === 'string') {
         const parsed = lines[i];
-        next[k] = parsed === undefined ? r.line(v) : JSON.stringify(redactLine(r, parsed, jsonDeltas));
+        next[k] = parsed === undefined ? r.line(v) : JSON.stringify(redactLine(r, parsed, handled));
       } else {
         next[k] = r.value(v, k);
       }
