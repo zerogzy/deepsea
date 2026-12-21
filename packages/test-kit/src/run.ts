@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 export const RUN_ID_ENV = 'MOOR_TEST_RUN_ID';
 export const RUN_PID_ENV = 'MOOR_TEST_RUN_PID';
 
-const RUN_ID_PATTERN = /^[a-z0-9]{6,32}$/;
+export const RUN_ID_PATTERN = /^[a-z0-9]{6,32}$/;
 
 export function newRunId(): string {
   return Date.now().toString(36) + randomBytes(4).toString('hex');

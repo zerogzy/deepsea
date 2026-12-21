@@ -1,5 +1,7 @@
 // e2e-vm-agent.ts 标准输入第一行的解析和校验。输入里有接入 token：任何失败都只抛固定文案，
 // 不转发 JSON.parse 等的原始错误信息（Node 的 JSON 解析错误会带上一段输入原文）。
+import { RUN_ID_PATTERN } from '../../packages/test-kit/src/run.ts';
+
 export interface E2eVmInput {
   runId: string;
   port: number;
@@ -7,7 +9,6 @@ export interface E2eVmInput {
   token: string;
 }
 
-const RUN_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 
 export function parseE2eVmInput(line: string): E2eVmInput {
   let parsed: unknown;

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { parseE2eVmInput } from './e2e-vm-input.ts';
 
 const CA = '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n';
-const valid = { runId: 'r1-abc', port: 40000, ca: CA, token: 'fake-token-0123' };
+const valid = { runId: 'r1abc9', port: 40000, ca: CA, token: 'fake-token-0123' };
 
 test('合法输入原样返回', () => {
   expect(parseE2eVmInput(JSON.stringify(valid))).toEqual(valid);
@@ -29,4 +29,9 @@ test.each([
   }).toThrow();
   expect(message).not.toMatch(/SECRET/i);
   expect(message).not.toContain('faketoken');
+});
+
+// 10.4 第 2 轮安全审查 S4：和 test-kit 的运行编号规则一致（小写字母和数字），前缀不会互相包含
+test.each(['R1ABC9', 'r1-abc9', 'abc', 'a'.repeat(33)])('runId %s 不合法', (runId) => {
+  expect(() => parseE2eVmInput(JSON.stringify({ ...valid, runId }))).toThrow('bad runId');
 });
