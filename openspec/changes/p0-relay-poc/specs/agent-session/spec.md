@@ -75,8 +75,8 @@ claude 进程意外退出时，中转端 SHALL 把该会话标为已结束，在
 中转端 SHALL 最多保留 16 个已结束的会话（连同它们的事件缓冲）。再有会话结束、已结束的超过 16 个时，中转端 MUST 释放结束得最早的那个：释放后它不再出现在 `session.list` 里，对它的任何方法都返回 `NO_SUCH_SESSION`，它的订阅随之取消。进行中的会话 MUST 不受影响。
 
 #### Scenario: 第 17 个会话结束
-- **WHEN** 中转端上已有 16 个已结束的会话和 1 个空闲会话，客户端再关闭一个会话
-- **THEN** 最早结束的那个会话不再出现在 `session.list` 里，对它调用 `session.subscribe`、`session.send`、`session.interrupt`、`session.close` 都返回 `NO_SUCH_SESSION`；其余 16 个已结束的会话（含刚关闭的这个）仍在列表里、能订阅补发；空闲会话仍为 `idle`
+- **WHEN** 中转端上已有 16 个已结束的会话和 2 个空闲会话，客户端关闭其中一个空闲会话
+- **THEN** 最早结束的那个会话不再出现在 `session.list` 里，对它调用 `session.subscribe`、`session.send`、`session.interrupt`、`session.close` 都返回 `NO_SUCH_SESSION`；其余 16 个已结束的会话（含刚关闭的这个）仍在列表里、能订阅补发；另一个空闲会话仍为 `idle`
 
 ### Requirement: 列出会话
 
