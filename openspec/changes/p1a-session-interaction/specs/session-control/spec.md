@@ -61,8 +61,8 @@
 - **THEN** 返回 `{}`；事件流随后出现这个任务的结束通知，状态为 `stopped`
 
 #### Scenario: 任务不存在
-- **WHEN** 客户端以一个不存在的任务 ID 调用 `session.stopTask`
-- **THEN** 返回错误码 `CONTROL_FAILED`，`data.reason` 为 `rejected`
+- **WHEN** 会话有 claude 进程，客户端以一个不存在的任务 ID 调用 `session.stopTask`
+- **THEN** 中转端把指令原样交给 claude；claude 不校验任务 ID、回了成功，RPC 返回 `{}`；事件流里不出现任务结束通知，会话仍可用
 
 #### Scenario: 会话已休眠
 - **WHEN** 客户端对一个已休眠的会话调用 `session.stopTask`

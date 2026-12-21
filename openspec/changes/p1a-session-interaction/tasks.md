@@ -5,13 +5,13 @@
 ## 1. 设计文档、录制和 SDK 行为确认（需要用户参与；不写场景测试：这一组是设计文档和测试数据）
 
 - [ ] 1.1 按 design.md 决策 12 修改 `docs/architecture.md`：3.1 第 5 条、3.2 的回收规则、3.3 删掉磁盘事件日志并列出 P1a 的 RPC 方法、8.3 的会话数上限，单独提交；验证：这次提交只改了 `docs/architecture.md`；3.2 的回收规则和 `specs/session-idle-reclaim` 一致；3.3 不再提磁盘事件日志，列出的方法和 design.md 决策 8 一致
-- [ ] 1.2 `scripts/sdk-spike.ts` 增加 design.md 决策 11 表里的录制场景（每个场景固定的提示词和回答；`resume-1`、`resume-2` 是先后两个进程；`background-stop` 先停一个不存在的任务 ID），`query()` 带 `canUseTool`，按场景回答；验证：`pnpm typecheck` 通过；带一个不存在的场景名运行时退出码不为 0，用法提示里列出全部新场景
+- [ ] 1.2 `scripts/sdk-spike.ts` 增加 design.md 决策 11 表里的录制场景（每个场景固定的提示词和回答；`resume-1`、`resume-2` 是先后两个进程；`background-stop` 先停一个不存在的任务 ID；另有决策 11 表里后来补的 `controls-reject`、`bypass-check`），`query()` 带 `canUseTool`，按场景回答；验证：`pnpm typecheck` 通过；带一个不存在的场景名运行时退出码不为 0，用法提示里列出全部新场景
 - [ ] 1.3 需用户：经用户同意后，在开发 VM 用 VM 自己的 Claude 登录录制 1.2 的全部场景，并确认 design.md 决策 11 列出的五件事；有和设计不一致的，停下按 `CLAUDE.md`「设计变更」处理，先改设计和规格；验证：VM 的 `~/moor-recordings-raw` 下每个场景都有录制文件，最后一行是 `exit` 记录；`packages/test-kit/recordings/README.md` 里五件事各有结论
 - [ ] 1.4 在开发 VM 用 `scripts/redact-recording.ts` 脱敏，复制到 `packages/test-kit/recordings/`，在 README 的表里登记每个文件的场景；脱敏扫描报出残留时，先补脱敏规则和对应的单元测试（同时补"不该被豁免"的反例）；验证：`pnpm test:related packages/test-kit/test/recordings.test.ts` 通过，查不到邮箱和 token 形式的字符串；README 的表列出全部新录制
 
 ## 2. 回放扩展（不写场景测试：测试工具）
 
-- [ ] 2.1 test-kit 的 `replay.ts` 实现 design.md 决策 11 的回放扩展：`createReplaySpawnSequence`、每次启动的 `spawns[i].args`、按启动参数替换会话 ID、核对审批回答的 `behavior`、按顺序记录 SDK 写入的 `inputs`；在 `recordings/faults/` 加"控制指令被拒绝"和"控制指令回应前延迟"两个故障脚本，依据写 `background-stop` 里录到的拒绝格式；验证：单元测试用 1.4 的录制驱动真实的 SDK `query()`，确认这几件事：
+- [ ] 2.1 test-kit 的 `replay.ts` 实现 design.md 决策 11 的回放扩展：`createReplaySpawnSequence`、每次启动的 `spawns[i].args`、按启动参数替换会话 ID、核对审批回答的 `behavior`、按顺序记录 SDK 写入的 `inputs`；在 `recordings/faults/` 加"控制指令被拒绝"和"控制指令回应前延迟"两个故障脚本，依据写 `controls-reject` 里录到的拒绝格式；验证：单元测试用 1.4 的录制驱动真实的 SDK `query()`，确认这几件事：
   - 用 `perm-allow` 回答允许能跑完；回答拒绝时回放记下错误、以 1 退出；
   - `resume-1`、`resume-2` 按顺序两次启动，第二次的 `args` 含 `--resume <ID>`；
   - 事件里的 `session_id` 等于启动参数里的 ID；
@@ -100,7 +100,7 @@
 ## 7. 控制指令（session-control）
 
 - [ ] 7.1 派子代理按 `specs/session-control` 写场景测试，放在 `agent/test/scenarios/session-control/`。测试手段：
-  - 用 `controls`、`background-stop` 录制；
+  - 用 `controls`、`controls-reject`、`background-stop` 录制；
   - claude 拒绝和不回应用 2.1 的两个故障脚本；
   - "批准计划切换的模式在接上时沿用"用 `plan-approve` 加第二次启动，断言第二次启动的 `args`。
   

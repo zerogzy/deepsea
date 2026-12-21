@@ -63,7 +63,7 @@
 - **THEN** 客户端调用 `session.setModel`，`model` 为 `sonnet`，成功后打印确认；这一行不作为消息发给 claude
 
 #### Scenario: 指令失败
-- **WHEN** 用户输入 `:stop no-such-task`，中转端返回 `CONTROL_FAILED`
+- **WHEN** 用户输入 `:model no-such-model`，中转端返回 `CONTROL_FAILED`
 - **THEN** 客户端打印错误码 `CONTROL_FAILED`，不退出，继续等待输入
 
 #### Scenario: 发送以冒号开头的消息

@@ -108,7 +108,7 @@
 
 #### Scenario: 不带权限模式
 - **WHEN** 客户端调用 `session.open`，不带 `permissionMode`
-- **THEN** claude 以 `auto` 权限模式启动
+- **THEN** 中转端显式以 `auto` 权限模式启动 claude（启动参数里带这个模式）
 
 ## REMOVED Requirements
 

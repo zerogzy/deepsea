@@ -155,6 +155,7 @@ claude-remote 实际怎样用控制通道，决定了本变更的范围：
 ### 8. 协议的增量
 
 - `session.open` 的参数增加 `resume`（UUID）、`permissionMode`（`default`、`acceptEdits`、`bypassPermissions`、`plan`、`dontAsk`、`auto`）、`effort`。结果为 `{ sid, claudeSessionId, attached }`。
+- 不带 `permissionMode` 时，中转端显式把 `permissionMode: 'auto'` 交给 SDK。SDK 在没有这个选项时不一定用 `auto`：任务 1.3 实测，开发 VM 上不传时 claude 以 `default` 启动，显式传 `auto` 才是 `auto`（用户确认默认用 `auto`，2026-12-21）。
 - 新方法：`session.answer`、`session.setModel`、`session.setEffort`、`session.setPermissionMode`、`session.stopTask`，结果都是 `{}`。
   - `model` 用 P0 的 `safeText`；
   - `taskId` 是非空、不含 NUL、最长 256 个字符的字符串；
@@ -206,9 +207,11 @@ claude-remote 实际怎样用控制通道，决定了本变更的范围：
   | `ask-question` | 让 claude 用 AskUserQuestion 问一个两选一的问题，回答其中一个 |
   | `plan-approve` | `plan` 模式，claude 写完计划后用 ExitPlanMode 请求批准，以 `setMode: acceptEdits` 批准 |
   | `controls` | 依次 `setModel`、`applyFlagSettings({effortLevel})`、`setPermissionMode`，再发一轮 |
-  | `background-stop` | 让 claude 用后台方式跑 `sleep 600`，先停一个不存在的任务 ID（取得 claude 拒绝的格式），再停真的那个 |
+  | `controls-reject` | 一轮之后 `setModel` 一个不存在的模型，取得 claude 拒绝控制指令的格式，再发一轮 |
+  | `background-stop` | 让 claude 用后台方式跑 `sleep 600`，先停一个不存在的任务 ID（claude 2.1.330 回成功，见下），再停真的那个 |
   | `resume-1`、`resume-2` | 第一个进程跑一轮后关闭，第二个进程用 resume 接上再跑一轮 |
-  | `auto-default` | 不带权限模式、即 `auto`，跑一条 Bash |
+  | `auto-default` | 显式传 `permissionMode: 'auto'`（中转端不带权限模式时的做法，决策 8），跑一条 Bash |
+  | `bypass-check` | 只为确认下面第二件事，不进回放：`bypassPermissions` 下用 AskUserQuestion，再切到 `plan` 用 ExitPlanMode |
 
   录完按 P0 决策 15 的两层规则脱敏后提交。录制时顺带确认下面几件事，结果写进 `packages/test-kit/recordings/README.md`：
   - `auto` 模式能用；
@@ -223,7 +226,7 @@ claude-remote 实际怎样用控制通道，决定了本变更的范围：
   - 会话 ID 替换：录制里的会话 ID（脱敏后是占位 UUID），在吐出时换成这次启动参数里 `--session-id` 或 `--resume` 的值。这样中转端生成的 `claudeSessionId` 和事件里的 `session_id` 一致。
   - 审批回答核对：SDK 写入的 `control_response` 回答的是录制里的 `can_use_tool` 请求时，比对 `response.response.behavior` 和录制是否相同，不同就记错误、以 1 退出。
   - `inputs`：按顺序记下 SDK 写入的每一行（解析后的对象），测试据此断言回答里的 `answers`、`updatedPermissions`，以及 `set_model` 的模型名。
-  - 故障脚本可以把 `control_response` 换成 `background-stop` 里录到的拒绝格式，或者在它之前加延迟。依据写在脚本文件头。用于"claude 拒绝"和"超时"的场景。
+  - 故障脚本可以把 `control_response` 换成 `controls-reject` 里录到的拒绝格式，或者在它之前加延迟。依据写在脚本文件头。用于"claude 拒绝"和"超时"的场景。
 - **时长**：测试把 `reclaim.idleMs`、`reclaim.unattendedMs`、`controlTimeoutMs` 设成几十到几百毫秒，不用假时钟，因为 SDK 内部用真实计时器。断言只用下限（"不早于"），等待用足够长的超时，不对上限做紧的断言，免得时好时坏。
 - **会话记录查找**：场景测试注入 `findConversation`（决策 3）。
 - **端到端**：在 P0 的端到端测试上补几项，用开发 VM 里的真实 claude：
@@ -245,7 +248,8 @@ claude-remote 实际怎样用控制通道，决定了本变更的范围：
 
 ## Risks / Trade-offs
 
-- [`auto` 模式在开发 VM 的订阅上不可用，或被策略拒绝] → 任务 1.3 先确认。不可用就停下来报告用户，由用户定默认模式。默认模式是使用端能感知到的行为。
+- [`auto` 模式在开发 VM 的订阅上不可用，或被策略拒绝] → 任务 1.3 已确认：显式传 `auto` 能用，不传时 claude 用 `default`。用户确认默认显式传 `auto`（2026-12-21）。
+- [claude 不校验 `stop_task` 的任务 ID：任务 1.3 实测，claude 2.1.330 对不存在的任务 ID 也回成功] → 中转端原样转达，回 `{}`，不按自己记下的后台任务集合拦截（集合里不一定有前台任务和子代理任务，会误拦）。使用端看不到任务结束通知就知道没停到。用户确认按 claude 的实际行为改规格（2026-12-21）。
 - [中断不触发待回答请求的 `signal`，请求一直挂着] → 任务 1.3 确认。如果不触发，改为在 `session.interrupt` 成功后作废这个会话主线程的待回答请求（没有 `agent_id` 的那些），先改设计再实现。
 - [休眠的会话一直留在内存里：每个会话的事件缓冲最多 1 万条，个数不设上限] → 本变更接受。可以参照"已结束的会话最多保留 16 个"，对休眠的会话设上限，释放后使用端用 `resume` 重新打开。和 `docs/architecture.md` 8.3 一起，在有多个使用端之后再定。
 - [中转端重启后休眠的会话全部丢失] → 使用端拿到 `NO_SUCH_SESSION` 后用 `claudeSessionId` 重新打开。会话记录在磁盘上，上下文不丢。
