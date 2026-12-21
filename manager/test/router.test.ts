@@ -349,6 +349,20 @@ describe('改写后超过转发上限（design.md 决策 7）', () => {
     expect(lines.some((l) => JSON.parse(l).event === 'frame_too_large' && JSON.parse(l).what === 'event')).toBe(true);
   });
 
+  test('订阅的响应超限改回 INTERNAL 时按订阅失败处理：之后这个会话的事件不再投递', () => {
+    const { router } = setup();
+    const ap = new FakePeer();
+    const cp = new FakePeer();
+    const agent = router.attachAgent('a', ap);
+    const client = router.attachClient('c', 'a', cp);
+    router.handleClientMessage(client, req('s', 'session.subscribe', { sid: 's1', afterSeq: 0 }));
+    const [fwd] = ap.take();
+    router.handleAgentMessage(agent, { data: inflated(`{"ch":"rpc","id":"${fwd.id}","result":{"pad":[`, ']}}'), binary: false });
+    expect(cp.take()).toEqual([{ ch: 'rpc', id: 's', error: { code: 'INTERNAL', message: 'internal error' } }]);
+    router.handleAgentMessage(agent, text({ ch: 'session', sid: 's1', seq: 1, msg: {}, cid: client.cid }));
+    expect(cp.sent).toEqual([]);
+  });
+
   test('正好在转发上限以内的响应照常转发', () => {
     const { router } = setup();
     const ap = new FakePeer();

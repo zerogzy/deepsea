@@ -232,7 +232,6 @@ export class Router {
     }
     this.completePending(frame.id);
     const ok = 'result' in frame;
-    if (p.sid !== undefined && ok) p.client.subscribed.add(p.sid);
     if (!p.client.open) return;
     const out = ok ? resultFrame(p.originalId, frame.result) : errorFrame(p.originalId, frame.error);
     const text = encodeFrame(out);
@@ -241,6 +240,8 @@ export class Router {
       p.client.peer.send(encodeFrame(errorFrame(p.originalId, internalError())));
       return;
     }
+    // 订阅成功的响应确实送出去了才登记；超限改回 INTERNAL 的按失败处理（design.md 决策 6）
+    if (p.sid !== undefined && ok) p.client.subscribed.add(p.sid);
     p.client.peer.send(text);
   }
 
