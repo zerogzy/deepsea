@@ -8,6 +8,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 import { generateCa, issueServerCert } from '../../manager/src/tls.ts';
 import { RpcFailure, SEND_BUFFER_LIMIT_BYTES, startAgentConnection } from '../src/connection.ts';
 import type { AgentConnection, AgentConnectionOptions } from '../src/connection.ts';
+import { REPLAY_PAUSE_BYTES, SessionEvents } from '../src/events.ts';
 
 let ca: { certPem: string; keyPem: string };
 let cert: { certPem: string; keyPem: string };
@@ -310,4 +311,57 @@ describe('发送积压（design.md 决策 9 资源的最小防护）', () => {
     }
     expect(logs.some((l) => l.event === 'send_buffer_full')).toBe(false);
   });
+});
+
+// design.md 决策 9：补发按发送积压分批，补发量远超积压上限也不断线（统一审查第 2 轮安全-1、功能-1）。
+describe('补发按积压分批', () => {
+  const stopReading = (ws: WebSocket) => (ws as unknown as { _socket: { pause(): void; resume(): void } })._socket;
+  const PAD = 'x'.repeat(1024 * 1024);
+  const TOTAL = 80; // 约 80 MiB，远超 2 × MAX_FRAME_BYTES
+
+  async function filled() {
+    const { mgr, ws, conn, logs } = await setup();
+    await expect.poll(() => conn.connected).toBe(true);
+    const events = new SessionEvents('s1', 1000, (e) => conn.sendEvent(e), () => conn.bufferedAmount);
+    for (let i = 0; i < TOTAL; i++) events.publish({ i, pad: PAD });
+    const seqs: number[] = [];
+    ws.on('message', (d) => seqs.push(JSON.parse(d.toString()).seq));
+    return { mgr, ws, conn, logs, events, seqs };
+  }
+
+  test('管理端正常读取：补发量远超上限也不断线，事件全部按序到达，订阅随后转为实时', async () => {
+    expect(TOTAL * PAD.length).toBeGreaterThan(SEND_BUFFER_LIMIT_BYTES * 2);
+    const { mgr, conn, logs, events, seqs } = await filled();
+    let peak = 0;
+    const sampler = setInterval(() => (peak = Math.max(peak, conn.bufferedAmount)), 1);
+    try {
+      await events.subscribe('c1', 0);
+    } finally {
+      clearInterval(sampler);
+    }
+    events.publish({ live: true });
+    const expected = Array.from({ length: TOTAL + 1 }, (_, i) => i + 1);
+    await expect.poll(() => seqs, { timeout: 30_000 }).toEqual(expected);
+    expect(logs.some((l) => l.event === 'send_buffer_full' || l.event === 'disconnected')).toBe(false);
+    expect(mgr.headers).toHaveLength(1);
+    // 补发造成的积压不超过 REPLAY_PAUSE_BYTES 加一帧
+    expect(peak).toBeLessThanOrEqual(REPLAY_PAUSE_BYTES + PAD.length + 1024);
+  }, 60_000);
+
+  test('管理端暂停读取：补发停下等待，不断线；恢复读取后补完', async () => {
+    const { mgr, ws, conn, logs, events, seqs } = await filled();
+    const sock = stopReading(ws);
+    sock.pause();
+    const p = events.subscribe('c1', 0);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(conn.bufferedAmount).toBeGreaterThanOrEqual(REPLAY_PAUSE_BYTES);
+    expect(conn.bufferedAmount).toBeLessThanOrEqual(REPLAY_PAUSE_BYTES + PAD.length + 1024);
+    expect(conn.connected).toBe(true);
+    sock.resume();
+    await p;
+    await expect.poll(() => seqs.length, { timeout: 30_000 }).toBe(TOTAL);
+    expect(seqs).toEqual(Array.from({ length: TOTAL }, (_, i) => i + 1));
+    expect(logs.some((l) => l.event === 'send_buffer_full')).toBe(false);
+    expect(mgr.headers).toHaveLength(1);
+  }, 60_000);
 });

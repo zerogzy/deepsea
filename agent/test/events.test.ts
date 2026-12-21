@@ -3,7 +3,7 @@ import { MAX_FRAME_BYTES, MAX_ID_LENGTH, MAX_JSON_DEPTH, encodeFrame } from '@mo
 import type { AgentSessionEvent } from '@moor/protocol';
 import { describe, expect, test } from 'vitest';
 import { RpcFailure } from '../src/connection.ts';
-import { EventRing, SessionEvents, toEventMsg } from '../src/events.ts';
+import { EventRing, REPLAY_PAUSE_BYTES, SessionEvents, toEventMsg } from '../src/events.ts';
 
 function nested(depth: number): Record<string, unknown> {
   // depth 层对象：{a:{a:...{}}}
@@ -186,5 +186,125 @@ describe('SessionEvents', () => {
     ev.subscribe('c1', 0);
     ev.publish(m);
     expect(sent).toEqual([{ ch: 'session', sid: 'sid-1', seq: 1, cid: 'c1', msg: m }]);
+  });
+});
+
+// design.md 决策 9：补发按发送积压分批（统一审查第 2 轮安全-1、功能-1）。
+describe('SessionEvents 按积压分批补发', () => {
+  function setup(capacity = 100) {
+    const sent: AgentSessionEvent[] = [];
+    let backlog = 0;
+    const ev = new SessionEvents('sid-1', capacity, (e) => sent.push(e), () => backlog);
+    const seqs = (cid: string) => sent.filter((e) => e.cid === cid).map((e) => e.seq);
+    return { ev, sent, seqs, setBacklog: (n: number) => (backlog = n) };
+  }
+  const settled = async (p: Promise<unknown>) => {
+    let state = 'pending';
+    p.then(() => (state = 'resolved'), () => (state = 'rejected'));
+    await new Promise((r) => setTimeout(r, 0));
+    return state;
+  };
+
+  test('积压低于上限时同步补发完并转为实时订阅者', async () => {
+    const { ev, seqs } = setup();
+    for (let i = 0; i < 5; i++) ev.publish({ i });
+    const p = ev.subscribe('c1', 0);
+    expect(seqs('c1')).toEqual([1, 2, 3, 4, 5]);
+    await expect(p).resolves.toBeUndefined();
+    ev.publish({});
+    expect(seqs('c1')).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  test('积压达到上限就停下；降下来后接着补发，期间的新事件按序接在后面，不缺不重', async () => {
+    const { ev, sent, seqs, setBacklog } = setup();
+    for (let i = 0; i < 3; i++) ev.publish({ i });
+    setBacklog(REPLAY_PAUSE_BYTES);
+    const p = ev.subscribe('c1', 0);
+    expect(sent).toEqual([]);
+    ev.publish({ live: 1 });
+    ev.publish({ live: 2 });
+    expect(sent).toEqual([]);
+    expect(await settled(p)).toBe('pending');
+    setBacklog(REPLAY_PAUSE_BYTES - 1);
+    await expect(p).resolves.toBeUndefined();
+    expect(seqs('c1')).toEqual([1, 2, 3, 4, 5]);
+    ev.publish({});
+    expect(seqs('c1')).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  test('每写一条之前都看积压：中途积压升高就停在当前位置', async () => {
+    const sent: AgentSessionEvent[] = [];
+    let backlog = 0;
+    const ev = new SessionEvents(
+      'sid-1',
+      100,
+      (e) => {
+        sent.push(e);
+        if (sent.length === 3) backlog = REPLAY_PAUSE_BYTES;
+      },
+      () => backlog,
+    );
+    for (let i = 0; i < 6; i++) ev.publish({ i });
+    const p = ev.subscribe('c1', 0);
+    expect(sent.map((e) => e.seq)).toEqual([1, 2, 3]);
+    expect(await settled(p)).toBe('pending');
+    backlog = 0;
+    await expect(p).resolves.toBeUndefined();
+    expect(sent.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  test('等待期间游标指向的事件被淘汰：取消订阅，以 STREAM_GAP 失败，带当时的 oldestSeq', async () => {
+    const { ev, sent, setBacklog } = setup(3);
+    for (let i = 0; i < 3; i++) ev.publish({ i });
+    setBacklog(REPLAY_PAUSE_BYTES);
+    const p = ev.subscribe('c1', 0);
+    for (let i = 0; i < 3; i++) ev.publish({ more: i });
+    setBacklog(0);
+    const err = await p.then(() => undefined, (e: unknown) => e);
+    expect(err).toBeInstanceOf(RpcFailure);
+    expect((err as RpcFailure).error.code).toBe('STREAM_GAP');
+    expect((err as RpcFailure).error.data).toEqual({ oldestSeq: 4 });
+    ev.publish({});
+    expect(sent).toEqual([]);
+  });
+
+  test('补发中取消（unsubscribe、unsubscribeAll）：停止补发，Promise 正常完成，之后不再收事件', async () => {
+    const { ev, sent, setBacklog } = setup();
+    for (let i = 0; i < 3; i++) ev.publish({ i });
+    setBacklog(REPLAY_PAUSE_BYTES);
+    const p1 = ev.subscribe('c1', 0);
+    const p2 = ev.subscribe('c2', 0);
+    ev.unsubscribe('c1');
+    await expect(p1).resolves.toBeUndefined();
+    ev.unsubscribeAll();
+    await expect(p2).resolves.toBeUndefined();
+    setBacklog(0);
+    await new Promise((r) => setTimeout(r, 30));
+    ev.publish({});
+    expect(sent).toEqual([]);
+  });
+
+  test('补发中同一 cid 重新订阅：旧的补发停止并正常完成，从新的 afterSeq 补发，实时事件只收一份', async () => {
+    const { ev, seqs, setBacklog } = setup();
+    for (let i = 0; i < 4; i++) ev.publish({ i });
+    setBacklog(REPLAY_PAUSE_BYTES);
+    const p1 = ev.subscribe('c1', 0);
+    const p2 = ev.subscribe('c1', 2);
+    await expect(p1).resolves.toBeUndefined();
+    setBacklog(0);
+    await expect(p2).resolves.toBeUndefined();
+    expect(seqs('c1')).toEqual([3, 4]);
+    ev.publish({});
+    expect(seqs('c1')).toEqual([3, 4, 5]);
+  });
+
+  test('检查不通过时同步抛出，不登记', () => {
+    const { ev, sent, setBacklog } = setup();
+    ev.publish({});
+    setBacklog(REPLAY_PAUSE_BYTES);
+    expect(failure(() => ev.subscribe('c1', 5)).error.code).toBe('BAD_REQUEST');
+    setBacklog(0);
+    ev.publish({});
+    expect(sent).toEqual([]);
   });
 });

@@ -30,6 +30,8 @@ export interface SessionManagerOptions {
   closeTimeoutMs: number;
   /** 发一条事件帧；没连上时由调用方丢弃。 */
   sendEvent: (event: AgentSessionEvent) => void;
+  /** 到管理端连接的发送积压字节数，补发按它分批（design.md 决策 9）。必填，免得漏接后补发退回同步写出。 */
+  sendBacklog: () => number;
   logger: AgentLogger;
 }
 
@@ -131,7 +133,7 @@ export class SessionManager {
         persistSession: false,
       },
     });
-    const events = new SessionEvents(sid, this.opts.eventBufferSize, this.opts.sendEvent);
+    const events = new SessionEvents(sid, this.opts.eventBufferSize, this.opts.sendEvent, this.opts.sendBacklog);
     const log = this.opts.logger;
     const session = new Session(
       sid,
@@ -215,8 +217,9 @@ export class SessionManager {
     };
   }
 
-  subscribe(params: ParamsOf<'session.subscribe'>, cid: string): ResultOf<'session.subscribe'> {
-    this.get(params.sid).events.subscribe(cid, params.afterSeq);
+  /** 检查和登记是同步的（client_gone 排在它后面也能取消掉）；补发完成后返回。 */
+  async subscribe(params: ParamsOf<'session.subscribe'>, cid: string): Promise<ResultOf<'session.subscribe'>> {
+    await this.get(params.sid).events.subscribe(cid, params.afterSeq);
     return {};
   }
 

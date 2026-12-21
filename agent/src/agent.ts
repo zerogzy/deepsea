@@ -22,8 +22,8 @@
 //   {type:'moor_event_omitted',reason:'too_deep'}；编码成事件帧（cid 按最长 ID 估）超过 MAX_FRAME_BYTES 的换成
 //   {type:'moor_event_omitted',reason:'too_large',bytes:<原消息编码后的字节数>}。
 // - session.subscribe(sid, afterSeq)：afterSeq 大于最新序号回 BAD_REQUEST；早于保留范围（afterSeq < 最早序号 - 1）
-//   回 STREAM_GAP，data 为 {oldestSeq}。否则先按序补发 afterSeq 之后的事件，再把这条连接（cid）登记为实时订阅者，
-//   中间不让出执行权；同一 cid 重复订阅以最后一次为准。
+//   回 STREAM_GAP，data 为 {oldestSeq}。否则按发送积压分批补发 afterSeq 之后的事件，追上后把这条连接（cid）
+//   登记为实时订阅者，再回响应（events.ts，design.md 决策 9）；同一 cid 重复订阅以最后一次为准。
 // - 收到 client_gone(cid) 时取消该 cid 的全部订阅；与管理端的连接断开时取消全部订阅
 //   （管理端重启后 cid 会被重新分配，旧订阅不能留到新连接上）。
 // exec：交给 runExec，shell 和 shellArgs 来自选项。
@@ -80,6 +80,7 @@ export function startAgent(options: AgentOptions): Agent {
     sendEvent: (event) => {
       connection?.sendEvent(event);
     },
+    sendBacklog: () => connection?.bufferedAmount ?? 0,
     logger,
   });
   const shellArgs = options.shellArgs ?? ['-lc'];

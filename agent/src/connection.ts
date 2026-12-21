@@ -91,6 +91,8 @@ export interface AgentConnectionOptions {
 export interface AgentConnection {
   /** 当前是否已连上。 */
   readonly connected: boolean;
+  /** 当前连接的发送积压字节数（ws 的 bufferedAmount）；没连上时为 0。 */
+  readonly bufferedAmount: number;
   /** 发一条会话事件；没连上或编码后超过 MAX_FRAME_BYTES 时不发，返回 false。 */
   sendEvent(event: AgentSessionEvent): boolean;
   /** 停止重连，关闭当前连接。 */
@@ -291,6 +293,9 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
   return {
     get connected() {
       return connected;
+    },
+    get bufferedAmount() {
+      return ws?.bufferedAmount ?? 0;
     },
     sendEvent(event: AgentSessionEvent): boolean {
       const sock = ws;
