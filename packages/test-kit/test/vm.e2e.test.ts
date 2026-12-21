@@ -30,7 +30,7 @@ describe('端到端脚手架', () => {
   }, 60_000);
 
   test('vmExec 能看到中转端进程；stop 后进程退出、网关记下下线', async () => {
-    const before = await vmExec(`kill -0 ${agent.pid} && echo alive; ls -d /tmp/moor-test-*-e2e-agent-* 2>/dev/null | wc -l`);
+    const before = await vmExec(`kill -0 ${agent.pid} && echo alive; ls -d /tmp/moor-test-*-e2eagent-* 2>/dev/null | wc -l`);
     expect(before.code).toBe(0);
     expect(before.stdout).toMatch(/^alive\n[1-9]/);
     await agent.stop();

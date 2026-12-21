@@ -3,21 +3,24 @@
 //
 // - 标准输入第一行是一条 JSON：{ runId, port, ca, token }。token 和 CA 经标准输入传，不出现在命令行
 //   （ps 看得到命令行）。port 是 ssh -R 在 VM 里分配的端口，转发到宿主机上测试网关的随机端口。
-// - 在 /tmp 下建 moor-test-<runId>-e2e-agent-* 临时目录（0700），写 CA、token（0600）和中转端配置，
+// - 先按 test-kit 的规则清理 /tmp 下的残留（pid 文件里的进程已经不在的 moor-test-* 目录），再用 makeTempDir 建
+//   moor-test-<runId>-e2eagent-* 临时目录（0700，pid 文件记本脚本的 PID），写 CA、token（0600）和中转端配置，
 //   managerUrl 为 wss://localhost:<port>/agent，claude 用 ~/.npm-global/bin/claude（docs/dev-vm.md）。
 // - 启动 node agent/src/main.ts --config <配置>，中转端的日志（stderr）原样转发到本脚本的 stderr。
 //   启动后在标准输出写一行 {"event":"started","pid":<中转端 PID>}，中转端退出时写 {"event":"exited","code":...,"signal":...}。
 // - 标准输入结束（宿主机结束测试、或 ssh 断开）或收到 SIGTERM、SIGHUP 时，向中转端发 SIGTERM（它会关闭会话、
 //   结束 claude），5 秒后还在就 SIGKILL，然后删掉临时目录、退出。只结束自己启动的那个进程。
+//   写文件或启动中转端失败时同样删掉临时目录再退出；本脚本被 SIGKILL 时留下的目录由下一次启动时清理。
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseE2eVmInput } from './e2e-vm-input.ts';
 import type { E2eVmInput } from './e2e-vm-input.ts';
+import { cleanupStaleTempDirs, makeTempDir } from '../../packages/test-kit/src/temp.ts';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -65,28 +68,48 @@ function main(): void {
       stop();
       return;
     }
-    dir = mkdtempSync(path.join(os.tmpdir(), `moor-test-${input.runId}-e2e-agent-`));
-    const caFile = path.join(dir, 'ca.crt');
-    const tokenFile = path.join(dir, 'agent.token');
-    const configFile = path.join(dir, 'agent.json');
-    writeFileSync(caFile, input.ca, { mode: 0o600 });
-    writeFileSync(tokenFile, `${input.token}\n`, { mode: 0o600 });
-    writeFileSync(
-      configFile,
-      JSON.stringify({
-        managerUrl: `wss://localhost:${input.port}/agent`,
-        ca: caFile,
-        tokenFile,
-        claudePath: path.join(os.homedir(), '.npm-global', 'bin', 'claude'),
-      }),
-      { mode: 0o600 },
-    );
-    agent = spawn(process.execPath, [path.join(REPO_ROOT, 'agent', 'src', 'main.ts'), '--config', configFile], {
-      cwd: os.homedir(),
-      stdio: ['ignore', 'ignore', 'inherit'],
+    const fail = (what: string, err: unknown): void => {
+      // 文件系统和 spawn 的错误信息只含路径和错误码，不含 token
+      process.stderr.write(`e2e-vm-agent: ${what}: ${err instanceof Error ? err.message : String(err)}\n`);
+      cleanup();
+      process.exitCode = 1;
+      stopping = true;
+      rl.close();
+      process.stdin.destroy();
+    };
+    try {
+      cleanupStaleTempDirs();
+      dir = makeTempDir('e2e-agent', { runId: input.runId, pid: process.pid });
+      const caFile = path.join(dir, 'ca.crt');
+      const tokenFile = path.join(dir, 'agent.token');
+      const configFile = path.join(dir, 'agent.json');
+      writeFileSync(caFile, input.ca, { mode: 0o600 });
+      writeFileSync(tokenFile, `${input.token}\n`, { mode: 0o600 });
+      writeFileSync(
+        configFile,
+        JSON.stringify({
+          managerUrl: `wss://localhost:${input.port}/agent`,
+          ca: caFile,
+          tokenFile,
+          claudePath: path.join(os.homedir(), '.npm-global', 'bin', 'claude'),
+        }),
+        { mode: 0o600 },
+      );
+      agent = spawn(process.execPath, [path.join(REPO_ROOT, 'agent', 'src', 'main.ts'), '--config', configFile], {
+        cwd: os.homedir(),
+        stdio: ['ignore', 'ignore', 'inherit'],
+      });
+    } catch (err) {
+      fail('start failed', err);
+      return;
+    }
+    const child = agent;
+    child.once('error', (err) => {
+      // 没能启动（spawn 失败）时不会有 exit 事件
+      if (child.pid === undefined) fail('spawn failed', err);
     });
-    agent.once('spawn', () => out({ event: 'started', pid: agent!.pid }));
-    agent.once('exit', (code, signal) => {
+    child.once('spawn', () => out({ event: 'started', pid: child.pid }));
+    child.once('exit', (code, signal) => {
       out({ event: 'exited', code, signal });
       cleanup();
       process.exitCode = stopping ? 0 : 1;

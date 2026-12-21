@@ -13,7 +13,7 @@
 //   await agent.stop();                       // 结束 VM 里的中转端（连同它的 claude）和隧道
 //
 // 凭据：接入 token 和 CA 经 ssh 的标准输入交给 VM 里的 scripts/lib/e2e-vm-agent.ts，不出现在任何命令行里；
-// VM 里写到 /tmp/moor-test-<运行编号>-e2e-agent-*（0600），中转端退出后删除。token 是测试网关现生成的假凭据。
+// VM 里写到 /tmp/moor-test-<运行编号>-e2eagent-*（0600），中转端退出后删除。token 是测试网关现生成的假凭据。
 // 进程：宿主机上的 ssh 经 spawnTracked 启动、按 PID 清理；VM 里只结束 e2e-vm-agent.ts 自己启动的中转端。
 import { spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
