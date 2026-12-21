@@ -717,10 +717,13 @@ describe('能解析的 JSON 只按 JSON 处理，不再过文本规则（第 2 �
     expect(joinedJson(out)).toBe(json);
   });
 
-  test.each(RISKY)('分成 40 个字符一片的 partial_json %j 原样保留', (obj) => {
+  // 每种能切出两片以上的分片长度都试一遍：总有切法让键名和值落在同一片、或让一片停在转义中间（第 2 组第 5 轮功能-1）。
+  test.each(RISKY)('partial_json %j 按任意长度分片都原样保留', (obj) => {
     const json = JSON.stringify(obj);
-    const out = redactRecording([start(0), ...chunks(json, 40).map((c) => jsonDelta(0, c))].join('\n'));
-    expect(joinedJson(out)).toBe(json);
+    for (let n = 2; n < json.length; n++) {
+      const out = redactRecording([start(0), ...chunks(json, n).map((c) => jsonDelta(0, c))].join('\n'));
+      expect(joinedJson(out), `分片长度 ${n}`).toBe(json);
+    }
   });
 
   test('有要换的分组：替换后拼起来仍能解析，另一个字段里的转义不被改坏', () => {
