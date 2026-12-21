@@ -226,7 +226,7 @@ P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`ses
 ### 15. 模拟 claude：录制真实 stdio，按脚本回放
 
 - **录制**：
-  - 中转端在设置了 `MOOR_RECORD_DIR` 时，在 SDK 和真实 claude 之间加一层旁路，把双方的 stdio 逐行记成 JSONL：方向、内容、相对时间。
+  - 录制脚本 `scripts/sdk-spike.ts` 在 SDK 和真实 claude 之间加一层旁路（test-kit 的 `createRecordingSpawn`），把双方的 stdio 逐行记成 JSONL：方向、内容、相对时间。正式的中转端入口不支持录制，不会因为某个环境变量就把对话原文写到磁盘上（review.md 第 2 组第 1 轮的待办）。
   - 录制只在开发 VM 里、先经用户同意后进行，claude 用开发 VM 自己的登录，不用宿主机上主代理会话的登录。
 - **脱敏**：`scripts/redact-recording.ts` 把会话 ID、账号信息（邮箱、组织 ID）和任何形似 token 的字符串换成占位符，录制文件必须先过这一步才能提交。另有一个单元测试扫描所有已提交的录制文件，查不到邮箱和 token 形式的字符串。
   - 两层（用户决定，2026-12-21）：
