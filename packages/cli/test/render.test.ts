@@ -56,10 +56,25 @@ describe('ReplyRenderer', () => {
     expect(render(msgs)).toBe('Running.Done\n[end]\n');
   });
 
-  test('事件有缺口：当前消息改用完整文字（已显示的前半段会重复，不缺字）', () => {
+  test('事件有缺口：从已显示的地方用完整文字补齐，不重复、不缺字', () => {
     const msgs = [start('m1'), delta('Hel'), assistant('m1', 'Hello'), stop(), result()];
-    // 缺口出现在 assistant 之前：前面的 "Hel" 已显示，之后整条再显示一次
-    expect(render(msgs, 2)).toBe('HelHello\n[end]\n');
+    // 缺口出现在 assistant 之前：前面的 "Hel" 已显示，只补 "lo"
+    // （测试修正：第一版把重复显示 "HelHello" 写成了期望，违反决策 14 的"不会重复显示"）
+    expect(render(msgs, 2)).toBe('Hello\n[end]\n');
+  });
+
+  test('缺口之后同一条消息又来了增量：不接着显示（可能缺了中间一段），由完整消息补齐', () => {
+    const msgs = [start('m1'), delta('Hel'), delta('lo, wor'), delta('ld'), assistant('m1', 'Hello, world'), stop(), result()];
+    expect(render(msgs, 2)).toBe('Hello, world\n[end]\n');
+  });
+
+  test('多段增量从任意一段开始回放、或在任意位置出现缺口，文字都正好显示一次', () => {
+    const msgs = [start('m1'), delta('a'), delta('bc'), delta('def'), assistant('m1', 'abcdef'), stop(), result()];
+    // 起点不晚于完整消息（从它之后开始就没有这条消息的文字可显示了）
+    for (let from = 0; from <= 4; from++) {
+      expect(render(msgs.slice(from))).toBe('abcdef\n[end]\n');
+      for (let gapAt = 1; gapAt < msgs.length - from; gapAt++) expect(render(msgs.slice(from), gapAt)).toBe('abcdef\n[end]\n');
+    }
   });
 
   test('handle 报告一轮结束', () => {

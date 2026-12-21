@@ -1,6 +1,7 @@
-// chat 的回复显示（design.md 决策 14）：以 text_delta 增量为准，按消息 ID 记下已经显示过增量的消息；
-// 完整的 assistant 消息到来时，这条消息的增量没显示过（补发从消息中间开始、拿不到开头）才显示它的文字。
-// 这样历史回放和断线补发都不会重复显示。
+// chat 的回复显示（design.md 决策 14）：以 text_delta 增量为准，按消息 ID 记下已经显示过的增量文字；
+// 完整的 assistant 消息到来时，只显示它的文字里还没显示过的部分：增量没显示过（补发从消息中间开始、
+// 拿不到开头）就显示整段；缺口丢了后半段增量，就从已显示的地方接着补上。
+// 这样历史回放、断线补发和缺口都不会重复或缺字。
 
 type Msg = Record<string, any>;
 
@@ -11,8 +12,8 @@ export interface RenderResult {
 
 export class ReplyRenderer {
   private readonly write: (text: string) => void;
-  /** 显示过增量的消息 ID。 */
-  private readonly deltaShown = new Set<string>();
+  /** 每条消息已经显示过的增量文字。 */
+  private readonly shown = new Map<string, string>();
   /** 当前正在流式输出、而且看到了开头（message_start）的消息 ID。 */
   private current: string | undefined;
   private atLineStart = true;
@@ -36,7 +37,7 @@ export class ReplyRenderer {
       } else if (ev?.['type'] === 'content_block_delta' && ev['delta']?.['type'] === 'text_delta') {
         const text = ev['delta']['text'];
         if (this.current !== undefined && typeof text === 'string') {
-          this.deltaShown.add(this.current);
+          this.shown.set(this.current, (this.shown.get(this.current) ?? '') + text);
           this.out(text);
         }
       } else if (ev?.['type'] === 'message_stop') {
@@ -46,11 +47,14 @@ export class ReplyRenderer {
     }
     if (msg['type'] === 'assistant') {
       const id = msg['message']?.['id'];
-      if (typeof id === 'string' && this.deltaShown.has(id)) return { turnEnded: false };
       const content = msg['message']?.['content'];
+      let text = '';
       if (Array.isArray(content)) {
-        for (const block of content) if (block?.type === 'text' && typeof block.text === 'string') this.out(block.text);
+        for (const block of content) if (block?.type === 'text' && typeof block.text === 'string') text += block.text;
       }
+      const printed = typeof id === 'string' ? (this.shown.get(id) ?? '') : '';
+      // 增量是完整文字的前缀时补上没显示的部分；对不上（同一条消息的另一个内容块）就不再显示
+      if (text.startsWith(printed)) this.out(text.slice(printed.length));
       return { turnEnded: false };
     }
     if (msg['type'] === 'result') {
@@ -62,11 +66,10 @@ export class ReplyRenderer {
   }
 
   /**
-   * 事件有缺口（STREAM_GAP）：当前消息的后半段增量可能丢了，改为等它的完整消息再显示
-   * （已显示的前半段会重复，但不会缺字）。
+   * 事件有缺口（STREAM_GAP）：当前消息的后半段增量可能丢了，之后的增量不再接着显示，
+   * 等它的完整消息到来时从已显示的地方补齐。
    */
   gap(): void {
-    if (this.current !== undefined) this.deltaShown.delete(this.current);
     this.current = undefined;
   }
 }
