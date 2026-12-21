@@ -35,24 +35,20 @@
 - [x] 4.3 派子代理按 `specs/gateway-routing` 写场景测试，放在 `manager/test/scenarios/gateway-routing/`；同时按 `specs/wire-protocol` 写管理端连接层面的场景测试，放在 `manager/test/scenarios/wire-protocol/`（非法帧后连接保持、带 id 的非法请求收到错误响应、超大帧关闭发送方连接而其他连接照常服务）；验证：测试能运行并失败
 - [x] 4.4 实现 HTTPS 加 WebSocket 服务、两个接入路径的鉴权（哈希加固定时间比较）、日志脱敏，ws 的 `maxPayload` 设为协议包的 `MAX_FRAME_BYTES`；转发前按实际编码结果检查改写后的帧不超过 `FORWARDED_FRAME_MAX_BYTES`（设计决策 7）；验证：鉴权相关的单元测试和场景测试通过，另有单元测试用写满 `1e20` 的 16 MiB 请求和响应确认：重新编码后超限的请求回 `BAD_REQUEST`、响应回 `INTERNAL`，都不转发，中转端和使用端的连接不断
 - [x] 4.5 实现路由：连接 ID、请求 ID 改写、事件投递检查、`client_gone`、`agent_status`、`AGENT_OFFLINE`、同一中转端重复连接替换、管理端侧心跳；处理帧时的未预料异常回 `INTERNAL`，不带异常内容；每条连接的接收限速（设计决策 11：解码前计数，使用端超限 1008 关闭，中转端超限暂停读取、按序排队、暂停期间不判心跳超时，`limits` 配置校验）；验证：gateway-routing 和管理端的 wire-protocol 场景测试全部通过，另有单元测试确认异常带路径和堆栈时响应里没有这些内容，令牌桶和 `limits` 校验的单元测试通过，限速日志里没有帧内容
-- [ ] 4.6 功能审查和安全审查通过，记录写进 `review.md`
 
 ## 5. 中转端连接（agent-connection）
 
 - [ ] 5.1 派子代理按 `specs/agent-connection` 写场景测试，放在 `agent/test/scenarios/agent-connection/`（"中转端不开放端口"放在第 9 组的端到端测试里）；验证：测试能运行并失败
 - [ ] 5.2 实现中转端配置读取（管理端地址、CA、token 文件、claude 路径、shell）、WSS 连接和 CA 校验、退避重连、心跳、RPC 方法分发（`maxPayload` 和解码上限设为 `FORWARDED_FRAME_MAX_BYTES`，发出的帧不超过 `MAX_FRAME_BYTES`；方法处理抛出的未预料异常回 `INTERNAL`，不带异常内容）；验证：退避算法的单元测试和 agent-connection 场景测试通过，另有单元测试确认非法帧后连接保持、处理方法抛出带路径和堆栈的异常时响应是 `INTERNAL` 且不含这些内容
-- [ ] 5.3 功能审查和安全审查通过，记录写进 `review.md`
 
 ## 6. exec（agent-exec）
 
 - [ ] 6.1 派子代理按 `specs/agent-exec` 写场景测试，放在 `agent/test/scenarios/agent-exec/`，"超时后整组结束"写成 Linux 专有测试；验证：测试能运行并失败
 - [ ] 6.2 实现 exec：检查 cwd、用独立进程组启动、超时整组结束、输出上限和 UTF-8 解码，以及设计决策 10 的两处截短（解码后超过 8 MiB、整条响应超过帧上限）；验证：宿主机上的单项测试通过，`pnpm test:vm` 里的 Linux 专有测试通过
-- [ ] 6.3 功能审查和安全审查通过，记录写进 `review.md`
 
 ## 7. 模拟 claude 回放（不写场景测试）
 
 - [ ] 7.1 test-kit 实现回放：假子进程、按脚本应答、`request_id` 等动态字段替换、故障注入（在某行退出、在某行前延迟、把某行换成编码后超过帧上限或嵌套超过协议深度的消息，供 session-event-stream 的两个占位事件场景使用），注入故障的脚本在文件头注明依据；验证：单元测试用 2.6 的录制驱动真实的 SDK `query()` 跑完单轮和两轮对话
-- [ ] 7.2 功能审查和安全审查通过，记录写进 `review.md`
 
 ## 8. 中转端会话和事件流（agent-session、session-event-stream）
 
@@ -60,17 +56,16 @@
 - [ ] 8.2 派子代理按 `specs/agent-session` 和 `specs/session-event-stream` 写场景测试，分别放在 `agent/test/scenarios/` 下对应的目录；验证：测试能运行并失败
 - [ ] 8.3 实现事件编号、超限消息换成 `moor_event_omitted` 占位事件、内存环形缓冲、`session.subscribe` 的补发和实时推送、`STREAM_GAP`、多个订阅、收到 `client_gone` 后取消订阅；验证：环形缓冲和订阅的单元测试通过
 - [ ] 8.4 实现 `session.open`、`send`、`interrupt`、`close`、`list`，状态转换，claude 进程退出的处理，跳过审批模式；验证：agent-session 和 session-event-stream 全部场景测试通过
-- [ ] 8.5 功能审查和安全审查通过，记录写进 `review.md`
 
 ## 9. client-core 和命令行客户端（cli-client）
 
 - [ ] 9.1 派子代理按 `specs/cli-client` 写场景测试，放在 `packages/cli/test/scenarios/cli-client/`，以子进程方式运行 CLI，连 test-kit 启动的管理端、中转端和模拟 claude；验证：测试能运行并失败
 - [ ] 9.2 实现 client-core：连接和退避重连（鉴权失败不重连）、带超时的 RPC、订阅和最后序号、重新订阅、`STREAM_GAP` 回调，`maxPayload` 和解码上限设为 `FORWARDED_FRAME_MAX_BYTES`，发出的帧不超过 `MAX_FRAME_BYTES`；验证：client-core 单元测试通过，其中包括：收到非法帧和二进制消息时丢弃、连接保持；收到超大帧时关闭连接；用 `parseResult` 和 `parseStreamGapData` 校验 result 和 data，不合格的不进回调
 - [ ] 9.3 实现命令行客户端：`chat`、`exec`、`sessions` 三个子命令，token 只从环境变量或文件读取，Ctrl+C 的中断和退出，显示去重；验证：cli-client 全部场景测试通过
-- [ ] 9.4 功能审查和安全审查通过，记录写进 `review.md`
 
 ## 10. 全量测试和端到端验收
 
+- [ ] 10.0 第 4 到第 9 组的代码全部完成后，统一做功能审查和安全审查（改动从 `b680bc6` 算起，量大时按模块拆给多个审查子代理），记录写进 `review.md`；验证：本轮没有采纳的意见
 - [ ] 10.1 跑全量基准测试 `pnpm test:full`（包括 `pnpm test:vm`）；验证：全部通过
 - [ ] 10.2 派子代理按 P0 验收项（发消息、流式收回复、中途中断、断线重连后补发、执行一条 exec）和"中转端不开放端口"写端到端测试；验证：测试能在 `MOOR_E2E=1` 下运行
 - [ ] 10.3 需用户：经用户同意后，在开发 VM 加真实 claude 的环境下跑端到端测试；验证：`pnpm test:e2e` 全部通过
