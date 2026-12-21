@@ -809,6 +809,8 @@ test('文字分片整段没有要换的时原样保留：驼峰词被切开后�
     .split('\n')
     .map((l) => (JSON.parse(JSON.parse(l).line as string) as { event: { delta: { text: string } } }).event.delta.text);
   expect(got).toEqual(pieces);
+  // 扫描也以拼起来的整段为准，不把单独一片报出来（第 2 组第 6 轮安全-3）。
+  expect(findSecrets(out)).toEqual([]);
 });
 
 test('文字分片拼起来是 JSON 时按 JSON 处理，和最终消息里的处理一致（第 2 组第 5 轮功能-3）', () => {

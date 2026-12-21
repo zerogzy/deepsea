@@ -187,3 +187,25 @@ test('残留只在拼起来的流式分片里时，报错说明在分片里，�
   expect(r.stderr).not.toContain(secret);
   expect(existsSync(path.join(dir, 'out.jsonl'))).toBe(false);
 });
+
+test('驼峰词被切开的流式分片能正常脱敏写出，不被扫描误报（第 2 组第 6 轮安全-3）', () => {
+  const dir = makeTempDir('redact');
+  const input = path.join(dir, 'raw.jsonl');
+  const out = path.join(dir, 'out.jsonl');
+  const pieces = ['use cach', 'eCreationEphemeral1hInputTokens', ' ok'];
+  const lines = pieces.map((p) =>
+    JSON.stringify({
+      t: 0,
+      dir: 'out',
+      line: JSON.stringify({
+        type: 'stream_event',
+        parent_tool_use_id: null,
+        event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: p } },
+      }),
+    }),
+  );
+  writeFileSync(input, `${lines.join('\n')}\n`);
+  const r = run(input, out);
+  expect(r.status, r.stderr).toBe(0);
+  expect(readFileSync(out, 'utf8')).toContain('eCreationEphemeral1hInputTokens');
+});

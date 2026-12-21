@@ -692,11 +692,40 @@ function assembleStreamText(text: string): string[] {
 }
 
 /**
- * 找出文本里残留的凭据和标识。text 是录制文件（JSONL）或其中的一段。流式分片另外按内容块拼起来再查一遍，
- * 被拆开的 token 和邮箱也能报出。给了 accountValues（脱敏端有）时，先查这些真实值有没有残留。
+ * 找出文本里残留的凭据和标识。text 是录制文件（JSONL）或其中的一段。流式分片的内容不逐片查，
+ * 按内容块拼起来查，被拆开的 token 和邮箱也能报出。给了 accountValues（脱敏端有）时，先查这些真实值有没有残留。
  */
 export function findSecrets(text: string, accountValues: readonly string[] = []): string[] {
-  const found = scanText(text, accountValues);
+  const found = scanText(withoutStreamPieces(text), accountValues);
   for (const piece of assembleStreamText(text)) found.push(...scanText(piece, accountValues));
   return [...new Set(found)];
+}
+
+/**
+ * 把录制里流式分片的内容清空，其余照旧（决策 15）：分片以拼起来的整段为准（assembleStreamText），
+ * 单看一片时，切开的驼峰词会被误报成 token。清空的范围和 assembleStreamText 拼接的一致。
+ */
+function withoutStreamPieces(text: string): string {
+  return text
+    .split('\n')
+    .map((raw) => {
+      try {
+        const rec = JSON.parse(raw) as { line?: unknown };
+        if (typeof rec.line !== 'string') return raw;
+        const line = JSON.parse(rec.line) as { event?: { delta?: Record<string, unknown> } };
+        const delta = line.event?.delta;
+        if (delta === null || typeof delta !== 'object') return raw;
+        let changed = false;
+        for (const f of ['text', 'thinking', 'partial_json']) {
+          if (typeof delta[f] === 'string') {
+            delta[f] = '';
+            changed = true;
+          }
+        }
+        return changed ? JSON.stringify({ ...rec, line: JSON.stringify(line) }) : raw;
+      } catch {
+        return raw;
+      }
+    })
+    .join('\n');
 }
