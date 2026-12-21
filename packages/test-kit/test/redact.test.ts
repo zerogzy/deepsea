@@ -949,3 +949,25 @@ describe('文本里的 fullName、短组织名，以及名字里的撇号和逗�
     expect(findSecrets(out)).toEqual([]);
   });
 });
+
+describe('文本里账号名字的转义引号、没有收尾引号的值，以及扫描不是 JSON 的整行（第 2 组第 7 轮功能-1、功能-2）', () => {
+  const ev = (event: unknown) => rec('out', { type: 'stream_event', event, session_id: SESSION, parent_tool_use_id: null });
+  const pieces = (text: string, type: string, field: string) =>
+    (text.match(/[\s\S]{1,6}/g) ?? []).map((p) => ev({ type: 'content_block_delta', index: 0, delta: { type, [field]: p } })).join('\n');
+
+  test.each([
+    ['转义引号', '{"content":"{\\"displayName\\": \\"Zed Fakeperson\\", \\"x'],
+    ['没有收尾引号', '{"user":"x","displayName":"Zed Fake'],
+  ])('没写完的 partial_json 里 displayName 是%s的值：换掉，扫描为空', (_n, json) => {
+    const raw = pieces(json, 'input_json_delta', 'partial_json');
+    expect(findSecrets(raw).length).toBeGreaterThan(0);
+    const out = redactRecording(raw);
+    expect(out).not.toContain('Zed');
+    expect(findSecrets(out)).toEqual([]);
+  });
+
+  test('扫描查拼起来的文字分片（不是 JSON 的整行）里的 displayName 写法', () => {
+    // 只看扫描：分片拼起来是普通文字，走的是扫描里"不是 JSON 的行"那条分支。
+    expect(findSecrets(pieces('your displayName: Zed Fakeperson ok', 'text_delta', 'text'))).toContain('Zed Fakeperson ok');
+  });
+});
