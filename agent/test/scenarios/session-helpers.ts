@@ -1,0 +1,192 @@
+// 会话和事件流场景测试共用的小工具（不是测试文件）。只依赖接口定义、测试脚手架和协议包，不依赖中转端实现。
+//
+// 测试拓扑：test-kit 的网关（真实 WSS）+ startTestAgent（真实中转端，claude 换成按录制回放的模拟进程）
+// + gw.connectClient 开的使用端连接。使用端发的 RPC 和收到的事件都经过网关转发。
+import { expect } from 'vitest';
+import { ID_PATTERN, MAX_ID_LENGTH } from '@moor/protocol';
+import type { Method } from '@moor/protocol';
+import { startTestAgent, startTestGateway } from '../../../packages/test-kit/src/index.ts';
+import type {
+  ReceivedFrame,
+  ReplayProcess,
+  TestAgent,
+  TestAgentOptions,
+  TestConnection,
+  TestGateway,
+  TestGatewayOptions,
+} from '../../../packages/test-kit/src/index.ts';
+import { isEvent, isResponse, sendRpc } from '../../../manager/test/scenarios/helpers.ts';
+import { Cleanups, waitUntil } from './agent-connection/helpers.ts';
+
+export { Cleanups, waitUntil };
+
+/** 默认配置下 agent-a 对应的使用端名字（同一个名字可以开多条连接）。 */
+export const CLIENT = 'client-agent-a';
+
+export interface Env {
+  gw: TestGateway;
+  agent: TestAgent;
+  client: TestConnection;
+}
+
+/** 启动网关、测试中转端和一条使用端连接，全部登记到清理列表（按相反顺序关闭）。 */
+export async function setup(cleanups: Cleanups, agentOptions: TestAgentOptions, gwOptions?: TestGatewayOptions): Promise<Env> {
+  const gw = await startTestGateway(gwOptions);
+  cleanups.add(() => gw.close());
+  const agent = await startTestAgent(gw, agentOptions);
+  cleanups.add(() => agent.close());
+  const client = await gw.connectClient(CLIENT);
+  return { gw, agent, client };
+}
+
+let rpcCounter = 0;
+
+/** 发一个 RPC，等这个 id 的响应。params 为 undefined 时不带 params 字段。 */
+export async function call(client: TestConnection, method: Method, params?: unknown, timeoutMs = 5000): Promise<ReceivedFrame> {
+  const id = `t${++rpcCounter}`;
+  sendRpc(client, id, method, params);
+  return client.next(isResponse(id), timeoutMs);
+}
+
+/** 发一个 RPC，断言成功，返回 result。 */
+export async function ok(client: TestConnection, method: Method, params?: unknown, timeoutMs = 5000): Promise<any> {
+  const res = await call(client, method, params, timeoutMs);
+  expect(res.error, `${method} failed: ${JSON.stringify(res.error)}`).toBeUndefined();
+  return res.result;
+}
+
+/** 发一个 RPC，断言以给定错误码失败，返回 error。 */
+export async function fails(client: TestConnection, method: Method, params: unknown, code: string, timeoutMs = 5000): Promise<any> {
+  const res = await call(client, method, params, timeoutMs);
+  expect(res.result, `${method} unexpectedly succeeded`).toBeUndefined();
+  expect(res.error?.code).toBe(code);
+  return res.error;
+}
+
+/** 格式与 claude stream-json 输入相同的用户消息。正文不影响回放内容。 */
+export function userMessage(text: string): Record<string, unknown> {
+  return { type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null };
+}
+
+/** 开一个会话，断言 sid 是合法的 ID，返回 sid。 */
+export async function openSession(client: TestConnection, params?: Record<string, unknown>): Promise<string> {
+  const result = await ok(client, 'session.open', params);
+  expect(result).toEqual({ sid: expect.any(String) });
+  const sid = result.sid as string;
+  expect(sid).toMatch(ID_PATTERN);
+  expect(sid.length).toBeLessThanOrEqual(MAX_ID_LENGTH);
+  return sid;
+}
+
+export async function subscribe(client: TestConnection, sid: string, afterSeq: number): Promise<void> {
+  expect(await ok(client, 'session.subscribe', { sid, afterSeq })).toEqual({});
+}
+
+export async function send(client: TestConnection, sid: string, text = 'hello'): Promise<void> {
+  expect(await ok(client, 'session.send', { sid, message: userMessage(text) })).toEqual({});
+}
+
+export interface ListedSession {
+  sid: string;
+  state: 'idle' | 'running' | 'ended';
+  lastSeq: number;
+}
+
+export async function listSessions(client: TestConnection): Promise<ListedSession[]> {
+  const result = await ok(client, 'session.list', {});
+  return result.sessions as ListedSession[];
+}
+
+export async function getSession(client: TestConnection, sid: string): Promise<ListedSession> {
+  const s = (await listSessions(client)).find((x) => x.sid === sid);
+  if (s === undefined) throw new Error(`session ${sid} not listed`);
+  return s;
+}
+
+/** 轮询 session.list，等会话满足条件。 */
+export async function waitSession(
+  client: TestConnection,
+  sid: string,
+  cond: (s: ListedSession) => boolean,
+  timeoutMs = 5000,
+): Promise<ListedSession> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const s = await getSession(client, sid);
+    if (cond(s)) return s;
+    if (Date.now() > deadline) throw new Error(`session ${sid} did not reach the expected state within ${timeoutMs} ms: ${JSON.stringify(s)}`);
+    await sleep(20);
+  }
+}
+
+export interface Ev {
+  seq: number;
+  msg: any;
+}
+
+/** 这条连接上收到的、属于 sid 的事件（conn.frames 下标 from 之后），按到达顺序。 */
+export function events(conn: TestConnection, sid: string, from = 0): Ev[] {
+  return conn.frames
+    .slice(from)
+    .filter(isEvent(sid))
+    .map((f: ReceivedFrame) => ({ seq: f.seq as number, msg: f.msg }));
+}
+
+/** 等下标 from 之后出现满足条件的事件，返回它。 */
+export async function waitForEvent(
+  conn: TestConnection,
+  sid: string,
+  pred: (e: Ev) => boolean,
+  options: { from?: number; timeoutMs?: number } = {},
+): Promise<Ev> {
+  const { from = 0, timeoutMs = 5000 } = options;
+  let hit: Ev | undefined;
+  await waitUntil(() => (hit = events(conn, sid, from).find(pred)) !== undefined, timeoutMs, `event for ${sid}`);
+  return hit!;
+}
+
+/** 等下标 from 之后收到至少 n 条 result 事件。 */
+export async function waitForResults(conn: TestConnection, sid: string, n: number, options: { from?: number; timeoutMs?: number } = {}): Promise<void> {
+  const { from = 0, timeoutMs = 5000 } = options;
+  await waitUntil(() => events(conn, sid, from).filter((e) => e.msg?.type === 'result').length >= n, timeoutMs, `${n} result events for ${sid}`);
+}
+
+export const isDelta = (e: Ev): boolean => e.msg?.type === 'stream_event' && e.msg?.event?.type === 'content_block_delta';
+export const isResult = (e: Ev): boolean => e.msg?.type === 'result';
+export const isMoor = (e: Ev): boolean => typeof e.msg?.type === 'string' && e.msg.type.startsWith('moor_');
+
+/** 从 first 开始、长度为 n 的连续整数。 */
+export function range(first: number, n: number): number[] {
+  return Array.from({ length: n }, (_, i) => first + i);
+}
+
+/** 断言事件序号从 first 开始连续递增。 */
+export function expectConsecutive(evs: Ev[], first: number): void {
+  expect(evs.length).toBeGreaterThan(0);
+  expect(evs.map((e) => e.seq)).toEqual(range(first, evs.length));
+}
+
+/**
+ * 模拟 claude 吐出的、SDK 会交给中转端的消息（按顺序，解析成对象）。
+ * SDK 0.3.330 自己消费 control_response 和带 sdk_host_only 的消息，不交给调用方
+ * （用这份录制驱动真实的 SDK 核对过：其余每一行都按原样、按顺序交出）。
+ */
+export function claudeMessages(proc: ReplayProcess): any[] {
+  return proc.outputs
+    .map((line) => JSON.parse(line))
+    .filter((o) => o.type !== 'control_response' && o.sdk_host_only !== true);
+}
+
+/** 断言模拟 claude 没有回放错误（输入都对得上录制）。 */
+export function expectNoReplayErrors(agent: TestAgent): void {
+  for (const p of agent.claudes) expect(p.errors).toEqual([]);
+}
+
+/** 进程是否已退出（有退出码或信号）。 */
+export function exited(proc: ReplayProcess): boolean {
+  return proc.exitCode !== null || proc.signalCode !== null;
+}
+
+export function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}

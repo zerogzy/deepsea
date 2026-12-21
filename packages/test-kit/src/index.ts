@@ -22,3 +22,5 @@ export { testShell } from './shell.ts';
 export type { TestShell } from './shell.ts';
 export { createReplaySpawn, loadFaultScript, loadRecording, parseRecording, RECORDINGS_DIR, ReplayProcess, withFaults } from './replay.ts';
 export type { RecordLine, ReplayFault, ReplayOptions, ReplayScript } from './replay.ts';
+export { startTestAgent } from './agent.ts';
+export type { LogEntry, TestAgent, TestAgentOptions } from './agent.ts';

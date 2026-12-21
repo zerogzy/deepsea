@@ -1,0 +1,80 @@
+// 会话实现的集成测试（tasks 8.3、8.4），补场景测试覆盖不到的实现细节。
+//
+// 经真实网关看不出中转端这一侧的订阅是否取消（网关自己也按订阅状态过滤事件），
+// 所以这里让中转端连一个最小的假管理端（真实 WSS，测试 CA），直接看中转端发出的事件帧。
+import https from 'node:https';
+import type { AddressInfo } from 'node:net';
+import { afterEach, expect, test } from 'vitest';
+import { WebSocketServer } from 'ws';
+import type { WebSocket } from 'ws';
+import { generateCa, issueServerCert } from '../../manager/src/tls.ts';
+import { createReplaySpawn, loadRecording, testShell } from '../../packages/test-kit/src/index.ts';
+import { startAgent } from '../src/agent.ts';
+import { Cleanups, sleep, waitUntil } from './scenarios/session-helpers.ts';
+
+const cleanups = new Cleanups();
+afterEach(() => cleanups.run());
+
+const FAKE_AGENT_TOKEN = 'moor-fake-agent-token-0000000000000000';
+
+async function startFakeManager() {
+  const ca = await generateCa({ commonName: 'Moor Test CA' });
+  const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
+  const server = https.createServer({ cert: cert.certPem, key: cert.keyPem });
+  const wss = new WebSocketServer({ server, path: '/agent' });
+  const conns: WebSocket[] = [];
+  const frames: any[] = [];
+  wss.on('connection', (ws) => {
+    conns.push(ws);
+    ws.on('message', (data) => frames.push(JSON.parse(data.toString())));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  cleanups.add(async () => {
+    for (const c of wss.clients) c.terminate();
+    await new Promise<void>((r) => wss.close(() => r()));
+    await new Promise<void>((r) => server.close(() => r()));
+  });
+  let n = 0;
+  const rpc = async (cid: string, method: string, params: unknown): Promise<any> => {
+    const id = `m${++n}`;
+    conns.at(-1)!.send(JSON.stringify({ ch: 'rpc', id, cid, method, params }));
+    let res: any;
+    await waitUntil(() => (res = frames.find((f) => f.ch === 'rpc' && f.id === id)) !== undefined, 5000, `response ${id}`);
+    expect(res.error, JSON.stringify(res.error)).toBeUndefined();
+    return res.result;
+  };
+  return { port: (server.address() as AddressInfo).port, ca: ca.certPem, conns, frames, rpc };
+}
+
+// agent.ts 文件头：与管理端的连接断开时取消全部订阅。管理端重启后 cid 会被重新分配，
+// 旧订阅不能留到新连接上，否则事件会发给碰巧拿到同一 cid、却从没订阅过的连接。
+test('与管理端断开后取消全部订阅：重连后旧 cid 收不到事件', async () => {
+  const mgr = await startFakeManager();
+  const sh = testShell();
+  const agent = startAgent({
+    managerUrl: `wss://localhost:${mgr.port}/agent`,
+    ca: mgr.ca,
+    token: FAKE_AGENT_TOKEN,
+    shell: sh.path,
+    shellArgs: sh.args,
+    spawnClaudeCodeProcess: createReplaySpawn(loadRecording('single')),
+    backoff: { initialMs: 50, maxMs: 200, jitter: 0 },
+  });
+  cleanups.add(() => agent.close());
+  await waitUntil(() => mgr.conns.length === 1 && agent.connection.connected, 5000, 'connected');
+
+  const { sid } = await mgr.rpc('c1', 'session.open', {});
+  await mgr.rpc('c1', 'session.subscribe', { sid, afterSeq: 0 });
+
+  mgr.conns[0]!.terminate();
+  await waitUntil(() => mgr.conns.length === 2 && agent.connection.connected, 5000, 'reconnected');
+
+  await mgr.rpc('c2', 'session.subscribe', { sid, afterSeq: 0 });
+  await mgr.rpc('c2', 'session.send', {
+    sid,
+    message: { type: 'user', message: { role: 'user', content: 'hi' }, parent_tool_use_id: null },
+  });
+  await waitUntil(() => mgr.frames.some((f) => f.ch === 'session' && f.cid === 'c2' && f.msg?.type === 'result'), 5000, 'result');
+  await sleep(200);
+  expect(mgr.frames.filter((f) => f.ch === 'session' && f.cid === 'c1')).toEqual([]);
+});
