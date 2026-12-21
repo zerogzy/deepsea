@@ -148,3 +148,9 @@
 - 现象：p1a 第 3 组改了 session.open 的结果形状（加 claudeSessionId、attached），任务 3.4 在宿主机上改完旧形状的断言，单项测试全过。到第 9 组跑 `pnpm test:vm`，`packages/cli/test/chat-turns.linux.test.ts` 才失败：假中转端只回了 `{ sid: 's1' }`，客户端校验结果失败，等不到订阅请求而超时。
 - 原因：`pnpm test:related` 和宿主机的单项测试不跑 `*.linux.test.ts`；grep 旧形状时只看了断言，没搜测试替身里手写的回应。
 - 做法：改协议形状的那一组，grep 时把 `*.linux.test.ts` 算进去，并且同时搜断言和测试替身的回应（`reply(`、`result: {`）。改完在那一组就跑一次 `pnpm test:vm`，不要等到全量测试。
+
+## 2026-12-22 用管道接 typecheck 再 `&&` 提交，坏文件被提交进去
+
+- 现象：统一审查第 1 轮拆分 sdk-spike.ts 的两处修改时，拆分用的 Python 片段切出的旧文本是空串，`s.replace('', ...)` 把新文本插进了每两个字符之间，文件变成近三万行。命令写的是 `pnpm -s typecheck 2>&1 | tail -3 && ... && git commit`，typecheck 报了错，但管道的退出码是 `tail` 的 0，后面的 `git commit` 照样执行，构建不过的文件进了提交，只好软回退两个本地提交重做。
+- 原因：Bash 里管道的退出码取最后一个命令，`| tail`、`| grep`、`| head` 都会吞掉前面命令的失败；拆分脚本按"起点、终点"切片时没有断言终点在起点之后、切出的文本非空。
+- 做法：要靠前一个命令的成败决定是否提交时，不要给它接管道，或者命令开头先 `set -o pipefail`。拆分改动的脚本对每段要替换的旧文本断言 `count == 1` 且非空，写完先 `git diff --stat` 看行数是否合理再提交。
