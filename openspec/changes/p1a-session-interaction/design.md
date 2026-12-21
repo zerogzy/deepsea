@@ -42,7 +42,7 @@ claude-remote 实际怎样用控制通道，决定了本变更的范围：
   - 接上旧对话时，中转端把它作为 `resume` 选项交给 claude。
   
   SDK 文档写明，不带 `forkSession` 的 resume 会接着用原来的对话 ID，任务 1.3 在开发 VM 上确认。
-- **接上而不是另起进程**：`session.open` 带 `resume` 时，先在未结束（`idle`、`running`、`dormant`）的会话里找 `claudeSessionId` 相同的那个。找到就返回它的 `sid` 和 `attached: true`，不启动进程，也忽略这次带的其他参数。两个进程同时写同一个会话记录文件会把它写坏。已结束的会话不挡：关闭后再 resume 会得到一个新的 `sid`。
+- **接上而不是另起进程**：`session.open` 带 `resume` 时，先在未结束（`idle`、`running`、`dormant`）的会话里找 `claudeSessionId` 相同的那个。找到就返回它的 `sid` 和 `attached: true`，不启动进程，也忽略这次带的其他参数。两个进程同时写同一个会话记录文件会把它写坏。已结束的会话不挡：关闭后再 resume 会得到一个新的 `sid`。`resume` 按小写比较和交给 claude（claude 生成的对话 ID 都是小写），免得大小写不同的同一个 ID 另起一个进程。查完会话记录之后再找一次，查记录期间另一个 `open` 可能已经开出了这个对话。
 - 备选：直接用 `claudeSessionId` 当 `sid`。不选，原因是中转端重启后，同一个 `sid` 会对应一条从 1 重新编号的事件序列。使用端手里的 `afterSeq` 可能小于新的最新序号，于是把新事件当成旧事件的接续，悄悄显示错乱。分开以后，重启后旧 `sid` 一律回 `NO_SUCH_SESSION`，使用端知道要重新打开。
 
 ### 2. claude 的会话记录写进磁盘
