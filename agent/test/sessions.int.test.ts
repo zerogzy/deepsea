@@ -804,3 +804,43 @@ test('功能-A2-3：有过订阅者、休眠后不订阅地发消息唤醒：起
   expect(at['session_reclaiming']! - at['approval_requested']!).toBeLessThan(400);
   expect(listed().pending).toBe(0);
 });
+
+/** perm-deny 录制里，第一个审批请求被回答之后 claude 又发一个请求（只在测试里构造，用来模拟关闭、回收途中的新请求）。 */
+function twoRequestScript() {
+  const base = loadRecording('perm-deny');
+  const at = base.lines.findIndex((l) => l.dir === 'in' && l.line.includes('"control_response"') && l.line.includes('"behavior"'));
+  expect(at).toBeGreaterThan(0);
+  const req = base.lines[at - 1]!;
+  expect(req.dir === 'out' && req.line.includes('"can_use_tool"')).toBe(true);
+  const SECOND = '00000000-0000-4000-8000-0000000000ff';
+  const first = JSON.parse(req.line).request_id as string;
+  const extra = [
+    { ...req, line: req.line.replace(first, SECOND) },
+    { ...base.lines[at]!, line: base.lines[at]!.line.replace(first, SECOND) },
+  ];
+  return { ...base, name: 'perm-deny-two-requests', lines: [...base.lines.slice(0, at + 1), ...extra, ...base.lines.slice(at + 1)] };
+}
+
+for (const how of ['close', 'unattended'] as const) {
+  test(`安全2-5：${how === 'close' ? '关闭' : '无人值守回收'}途中 claude 又发来审批请求：不登记、不发事件，直接交给 claude 带 interrupt 的 deny`, async () => {
+    const procs: ReplayProcess[] = [];
+    const reclaim = how === 'close' ? { idleMs: 0, unattendedMs: 0 } : { idleMs: 0, unattendedMs: 200 };
+    const { mgr, sent, logs } = approvalManager(createReplaySpawn(twoRequestScript(), { timeScale: 0, onSpawn: (p) => procs.push(p) }), reclaim, {
+      closeTimeoutMs: 1000,
+    });
+    const { sid } = await openAndAsk(mgr, sent);
+    if (how === 'close') await mgr.close({ sid });
+    else {
+      mgr.dropClient('c1');
+      await waitUntil(() => mgr.list().sessions.find((x) => x.sid === sid)!.state === 'dormant', 3000, 'dormant');
+    }
+    const answers = procs[0]!.inputMessages.filter((m: any) => m?.type === 'control_response') as any[];
+    // 前提：第二个请求确实在途中到了
+    expect(answers).toHaveLength(2);
+    for (const a of answers) expect(a.response.response).toMatchObject({ behavior: 'deny', interrupt: true });
+    const requested = logs.filter((l: any) => l[0] === 'approval_requested');
+    expect(requested).toHaveLength(1);
+    expect(logs.some((l: any) => l[0] === 'approval_request_while_stopping')).toBe(true);
+    expect(sent.filter((e) => e.msg?.type === 'control_request')).toHaveLength(1);
+  });
+}

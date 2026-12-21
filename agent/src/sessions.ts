@@ -525,6 +525,12 @@ export class SessionManager {
       resolve(CANCELLED);
       return;
     }
+    // 关闭中、回收中：待回答的请求已经作废，旧进程正在退出，新请求不登记、不发事件（design.md 决策 6）
+    if (s.closeRequested || s.reclaiming !== undefined) {
+      this.opts.logger.warn('approval_request_while_stopping', { sid: s.sid, tool: toolName });
+      resolve(CANCELLED_INTERRUPT);
+      return;
+    }
     // 不用 SDK 给的 ID：中转端要保证格式，而且同一会话的几个进程之间不能重复
     const requestId = randomUUID();
     const onAbort = (): void => {
