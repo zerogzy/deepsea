@@ -116,12 +116,12 @@ const isAccountDisplayName = (o: object, k: string): boolean =>
 const SECRET_ASSIGNMENT =
   /\b([A-Za-z0-9_-]*?(?:tokens?|api[_-]?keys?|secrets?|passw(?:or)?ds?|passphrase|passcode|(?<![A-Za-z])pwd|(?<![A-Za-z])pass|authorization|cookies?|credentials?|private[_-]?keys?|session[_-]?keys?|access[_-]?keys?|tickets?))(\\?["']?\s*[:=]\s*)(?!\\?["']?(?:Bearer|Basic)\b)(\\"(?:[^"\\\n]|\\[^"\n])*(?:\\"|$)|"[^"\n]*(?:"|$)|'[^'\n]*(?:'|$)|[^\s"'\\,;&]+)/gi;
 /**
- * 不是 JSON 的文本里（Read 工具带行号的输出、grep、jq -r）的 displayName 写法，值整个换掉（决策 15）。
- * JSON 里的 displayName 按对象判断（isAccountDisplayName），模型列表的不动；到了这里的文本已经不是能解析的 JSON。
- * 不带引号的值取到行尾（显示名里有空格）。
+ * 不是 JSON 的文本里（Read 工具带行号的输出、grep、jq -r）的账号名字写法：displayName、fullName、
+ * organizationName、accountName，值整个换掉（决策 15）。JSON 里的 displayName 按对象判断（isAccountDisplayName），
+ * 模型列表的不动；到了这里的文本已经不是能解析的 JSON。不带引号的值取到行尾（名字里可能有空格、撇号、逗号）。
  */
-const DISPLAY_NAME_TEXT =
-  /\b(display_?name)(\\?["']?[ \t]*[:=][ \t]*)(\\"(?:[^"\\\n]|\\[^"\n])*(?:\\"|$)|"[^"\n]*(?:"|$)|'[^'\n]*(?:'|$)|[^\s"'\\,][^\n\r"'\\,]*)/gi;
+const ACCOUNT_NAME_TEXT =
+  /\b(display_?name|full_?name|organization_?name|org_?name|account_?name)(\\?["']?[ \t]*[:=][ \t]*)(\\"(?:[^"\\\n]|\\[^"\n])*(?:\\"|$)|"[^"\n]*(?:"|$)|'[^'\n]*(?:'|$)|[^\s"'\\][^\n\r]*)/gi;
 
 /**
  * Authorization、Cookie 这类请求头：不管认证方式是什么（Token、Digest、多个 cookie），值整个换掉，只留开头的认证方式名。
@@ -310,7 +310,7 @@ export class Redactor {
       .replace(BEARER, (_m, head: string) => `${head}REDACTED`)
       .replace(URL_CODE, (_m, head: string) => `${head}redacted`)
       .replace(SECRET_ASSIGNMENT, redactAssignedValue)
-      .replace(DISPLAY_NAME_TEXT, redactAssignedValue)
+      .replace(ACCOUNT_NAME_TEXT, redactAssignedValue)
       .replace(EMAIL, (m) => this.mapped(this.emails, m.toLowerCase(), (n) => `redacted-email-${n}`))
       .replace(UUID, (m) =>
         PLACEHOLDER_UUID.test(m)
@@ -540,8 +540,9 @@ const SCAN_SECRET_KEY =
 const SCAN_TEXT_ASSIGNMENT =
   /([A-Za-z0-9_.-]*(?:passw|passcode|pwd|(?<![A-Za-z])pass(?![A-Za-z])|token|secret|auth|api[_-]?key|private[_-]?key|access[_-]?key|session[_-]?key|cookie|credential|ticket)[A-Za-z0-9_.-]*)\\*["']?[ \t]*[:=][ \t]*(?:\\*["']((?:[^"'\\\n]|\\[^"'\\])*)|([^\s"'\\,;&]+))/gi;
 
-/** 扫描用的文本里的 displayName 写法：只对解析不成 JSON 的文本用，见 secretFieldValues。 */
-const SCAN_DISPLAY_NAME_TEXT = /display_?name\\*["']?[ \t]*[:=][ \t]*(?:\\*["']((?:[^"'\\\n]|\\[^"'\\])*)|([^\n\r"'\\,]+))/gi;
+/** 扫描用的文本里的账号名字写法（displayName、fullName、organizationName 等）：只对解析不成 JSON 的文本用，见 secretFieldValues。 */
+const SCAN_ACCOUNT_NAME_TEXT =
+  /(?:display_?name|full_?name|organization_?name|org_?name|account_?name)\\*["']?[ \t]*[:=][ \t]*(?:\\*["']((?:[^"'\\\n]|\\[^"'\\])*)|([^\n\r]+))/gi;
 
 /** 文本赋值的值里可以不报的：占位符、布尔值和空值、JSON 的开头。 */
 function isHarmlessAssignedValue(v: string): boolean {
@@ -576,9 +577,9 @@ function isHarmlessSecretValue(v: string): boolean {
  */
 function secretFieldValues(text: string): string[] {
   const found: string[] = [];
-  // 不是 JSON 的文本里的 displayName 写法。JSON 里的按对象判断，模型列表的 displayName 不报。
+  // 不是 JSON 的文本里的账号名字写法。JSON 里的 displayName 按对象判断，模型列表的不报。
   const displayNames = (s: string): void => {
-    for (const m of s.matchAll(SCAN_DISPLAY_NAME_TEXT)) {
+    for (const m of s.matchAll(SCAN_ACCOUNT_NAME_TEXT)) {
       const value = (m[1] ?? m[2] ?? '').trim();
       // 显示名可能很短，不按长度放过。
       if (value !== '' && !/^(?:redacted|REDACTED)/.test(value)) found.push(value);

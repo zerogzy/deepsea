@@ -933,3 +933,19 @@ describe('不是 JSON 的文本里的 displayName 整个换掉（第 2 组第 6 
     expect(findSecrets(raw)).toContain('Zed Personname');
   });
 });
+
+describe('文本里的 fullName、短组织名，以及名字里的撇号和逗号（第 2 组第 7 轮安全-1、功能-3）', () => {
+  // 值都是编的。
+  test.each([
+    ['Read 输出里的 fullName', '     5\t    "fullName": "Jo Li",', ['Jo Li']],
+    ['Read 输出里的短组织名', '     7\t    "organizationName": "Acme",', ['Acme']],
+    ['jq -r 的名字带撇号', "displayName: Zed O'Brien", ['Zed', 'Brien']],
+    ['jq -r 的名字带逗号', 'fullName: Fakeperson, Zed', ['Fakeperson', 'Zed']],
+  ])('%s：扫描报出，脱敏后换掉，扫描为空', (_n, content, parts) => {
+    const raw = rec('out', { type: 'user', message: { content: [{ type: 'tool_result', content }] } });
+    expect(findSecrets(raw).length).toBeGreaterThan(0);
+    const out = redactRecording(raw);
+    for (const p of parts) expect(out).not.toContain(p);
+    expect(findSecrets(out)).toEqual([]);
+  });
+});
