@@ -161,7 +161,7 @@
   - `pnpm --filter @moor/client build` 退出码为 0，产出 `out/main.js`、`out/preload.js`；
   - `pnpm typecheck` 通过。
 - [x] 7.4 数据目录改用 `MOOR_USERDATA`，取代 `CR_USERDATA`，路径计算写成纯函数（决策 13）。验证：`git grep CR_USERDATA client/` 没有结果；单元测试覆盖有 `MOOR_USERDATA` 和没有两种情况。
-- [ ] 7.5 按决策 14「界面测试层」改 `scripts/lib/test-layers.ts`、`package.json`，补 `test-layers.test.ts` 的用例。验证：
+- [x] 7.5 按决策 14「界面测试层」改 `scripts/lib/test-layers.ts`、`package.json`，补 `test-layers.test.ts` 的用例。验证：
   - `pnpm test:related scripts/lib/test-layers.ts` 通过；
   - Linux 上不收集 `ui` 层（单元测试断言）。
 - [ ] 7.6 按决策 14 写测试工具：

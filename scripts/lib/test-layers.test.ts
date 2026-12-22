@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { testLayers } from './test-layers.ts';
+import { testLayers, UI_TEST_TIMEOUT_MS } from './test-layers.ts';
 import type { Layer, LayerEnv } from './test-layers.ts';
 
 /** 一个文件被哪些层收集（与 vitest 一样：匹配 include 且不匹配 exclude）。 */
@@ -13,10 +13,28 @@ function layersOf(file: string, layers: Layer[]): string[] {
 const WINDOWS: LayerEnv = { platform: 'win32', env: {} };
 const LINUX: LayerEnv = { platform: 'linux', env: {} };
 const ALL: LayerEnv = { platform: 'linux', env: { MOOR_E2E: '1' } };
+const WINDOWS_ALL: LayerEnv = { platform: 'win32', env: { MOOR_E2E: '1' } };
 
 describe('测试分层', () => {
-  test('Windows 上、未设 MOOR_E2E 时只有单元和集成两层', () => {
-    expect(testLayers(WINDOWS).map((l) => l.name)).toEqual(['unit', 'integration']);
+  test('Windows 上、未设 MOOR_E2E 时有单元、集成和界面三层', () => {
+    expect(testLayers(WINDOWS).map((l) => l.name)).toEqual(['unit', 'integration', 'ui']);
+  });
+
+  test('Linux 上不收集界面层', () => {
+    expect(testLayers(LINUX).map((l) => l.name)).not.toContain('ui');
+    expect(testLayers(ALL).map((l) => l.name)).not.toContain('ui');
+    expect(layersOf('client/test/ui/smoke.ui.test.ts', testLayers(ALL))).toEqual([]);
+  });
+
+  test('界面层串行跑，单个用例和钩子 60 秒超时；其他层不改并发和超时', () => {
+    const layers = testLayers(WINDOWS_ALL);
+    const ui = layers.find((l) => l.name === 'ui');
+    expect(ui).toMatchObject({ serial: true, timeoutMs: 60_000 });
+    expect(UI_TEST_TIMEOUT_MS).toBe(60_000);
+    for (const l of layers.filter((x) => x.name !== 'ui')) {
+      expect(l.serial).toBeUndefined();
+      expect(l.timeoutMs).toBeUndefined();
+    }
   });
 
   test('Linux 上多出 Linux 专有层', () => {
@@ -37,8 +55,19 @@ describe('测试分层', () => {
     ['agent/test/exec.linux.test.ts', ['linux']],
     ['packages/cli/test/c.e2e.test.ts', ['e2e']],
     ['scripts/lib/related-args.test.ts', ['unit']],
+    ['client/test/user-data.test.ts', ['unit']],
+    ['client/test/scenarios/desktop-client/fork.int.test.ts', ['integration']],
   ])('%s 只被 %j 收集', (file, expected) => {
     expect(layersOf(file, testLayers(ALL))).toEqual(expected);
+  });
+
+  test.each([
+    ['client/test/ui/smoke.ui.test.ts', ['ui']],
+    ['client/test/scenarios/desktop-client/isolation.ui.test.ts', ['ui']],
+    ['client/test/user-data.test.ts', ['unit']],
+    ['agent/test/a.test.ts', ['unit']],
+  ])('Windows 上 %s 只被 %j 收集', (file, expected) => {
+    expect(layersOf(file, testLayers(WINDOWS_ALL))).toEqual(expected);
   });
 
   test.each([
@@ -48,6 +77,8 @@ describe('测试分层', () => {
     '.dev/x.test.ts',
     'docs/x.test.ts',
     'agent/src/index.ts',
+    'client/node_modules/electron/x.ui.test.ts',
+    'client/node_modules/dep/x.test.ts',
   ])('%s 不被任何层收集', (file) => {
     expect(layersOf(file, testLayers(ALL))).toEqual([]);
   });

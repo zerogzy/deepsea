@@ -6,7 +6,13 @@ import { testLayers } from './scripts/lib/test-layers.ts';
 const projects: TestProjectInlineConfiguration[] = testLayers({ platform: process.platform, env: process.env }).map(
   (layer) => ({
     extends: true,
-    test: { name: layer.name, include: layer.include, exclude: layer.exclude },
+    test: {
+      name: layer.name,
+      include: layer.include,
+      exclude: layer.exclude,
+      ...(layer.serial ? { fileParallelism: false } : {}),
+      ...(layer.timeoutMs !== undefined ? { testTimeout: layer.timeoutMs, hookTimeout: layer.timeoutMs } : {}),
+    },
   }),
 );
 
