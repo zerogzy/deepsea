@@ -1,5 +1,5 @@
 {
-  "name": "claude-remote",
+  "name": "@moor/client",
   "productName": "Claude 远程助手",
   "version": "1.10.4",
   "description": "通过 SSH 使用服务器上的 Claude Code 的桌面客户端",
@@ -89,16 +89,17 @@
     ]
   },
   "dependencies": {
-    "dompurify": "^3.4.16",
-    "electron-updater": "^6.8.9",
-    "marked": "^18.1.0",
-    "ssh2": "^1.17.0",
-    "uiohook-napi": "^1.5.5"
+    "@moor/client-core": "workspace:*",
+    "dompurify": "3.5.2",
+    "marked": "18.4.2",
+    "ssh2": "1.17.0"
   },
   "devDependencies": {
-    "electron": "^44.7.0",
-    "electron-builder": "^26.15.3",
-    "resedit": "^2.0.3"
+    "electron": "44.7.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "playwright": "1.66.1",
+    "resedit": "2.0.3"
   },
   "repository": "github:TomEageer/claude-remote"
 }

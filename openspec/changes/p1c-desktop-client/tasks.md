@@ -148,7 +148,7 @@
 
 ## 7. 使用端工程和界面测试脚手架（不写场景测试：这一组是工程和测试工具，供第 8–15 组用）
 
-- [ ] 7.1 按决策 2 把 `client/` 加进工作区：包名、依赖、Electron 44.7.x、放行构建脚本；在 `test:vm` 的远端脚本里设 `ELECTRON_SKIP_BINARY_DOWNLOAD=1`。验证：
+- [x] 7.1 按决策 2 把 `client/` 加进工作区：包名、依赖、Electron 44.7.x、放行构建脚本；在 `test:vm` 的远端脚本里设 `ELECTRON_SKIP_BINARY_DOWNLOAD=1`。验证：
   - `pnpm install --frozen-lockfile` 在宿主机退出码为 0；
   - `pnpm test:vm` 通过，VM 上没有下载 Electron（远端日志里没有 electron 的下载记录）。
 - [ ] 7.2 删掉三样东西，各一个提交。它们会在测试启动应用时联网、挂全局键盘钩子、挡住界面：
