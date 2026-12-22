@@ -2567,6 +2567,8 @@ function onRunEventInner({ sessionId, ev, seq }) {
     case 'tool_result': {
       const b = msg.blocks.find((x) => x.type === 'tool' && x.id === ev.id);
       if (b) { b.status = ev.isError ? 'err' : 'ok'; b.preview = ev.preview; if (ev.model) b.model = ev.model; }
+      // 计划被批准（不论在哪个窗口批的）：Claude 已退出计划模式，这里也退出；打回时结果是报错，留在计划模式
+      if (b && b.name === 'ExitPlanMode' && !ev.isError && s.planMode) { s.planMode = false; if (typeof side !== 'undefined') side.renderButtons(); }
       lv.thinking = true;
       // 结果里有授权链接：Claude 多半在等你去浏览器授权
       if (b && !msg.authNotified && authLinks(ev.preview).length && typeof needsAttention === 'function') {
