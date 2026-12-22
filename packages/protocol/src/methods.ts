@@ -54,6 +54,8 @@ export const METHODS = [
   'fs.rename',
   'fs.remove',
   'fs.realpath',
+  // P1c
+  'session.pendingRequests',
 ] as const;
 
 /** 打开流的方法（规格 stream-channel「用 RPC 打开流」）。参数里的 streamId 是 1 到 MAX_STREAM_ID 的整数。 */
@@ -137,6 +139,15 @@ export interface SessionInfo {
   claudeSessionId: string;
   /** 待回答的审批和提问请求数。 */
   pending: number;
+  // P1c（p1c design.md 决策 7）
+  /** 工作目录（绝对路径）。 */
+  cwd: string;
+  /** 会话当前的模型和 effort；没有设置或已恢复默认时为 null。 */
+  model: string | null;
+  effort: EffortLevel | null;
+  permissionMode: PermissionMode;
+  /** 在跑的后台任务数（ambient 的不算）。 */
+  backgroundTasks: number;
 }
 
 /** 文件条目的类型：按条目本身判断（fs.list 不跟随符号链接，fs.stat 跟随）。 */
@@ -220,7 +231,8 @@ export interface MethodSpec {
     result: { sid: string; claudeSessionId: string; attached: boolean };
   };
   'session.send': { params: { sid: string; message: UserMessage }; result: Record<string, never> };
-  'session.interrupt': { params: { sid: string }; result: Record<string, never> };
+  /** stopTasks：为 true 时中断之后再逐个停掉在跑的后台任务（p1c 规格 agent-session「停止时一并停掉后台任务」），不带为 false。 */
+  'session.interrupt': { params: { sid: string; stopTasks?: boolean }; result: Record<string, never> };
   'session.close': { params: { sid: string }; result: Record<string, never> };
   'session.list': {
     params: Record<string, never>;
@@ -250,6 +262,9 @@ export interface MethodSpec {
   'fs.rename': { params: { from: string; to: string; overwrite?: boolean }; result: Record<string, never> };
   'fs.remove': { params: { path: string; recursive?: boolean }; result: Record<string, never> };
   'fs.realpath': { params: { path: string }; result: { path: string } };
+  // P1c
+  /** 会话当前每个待回答的请求，按出现先后，和事件流里的 control_request 事件相同（p1c 规格 session-approval「列出待回答的请求」）。 */
+  'session.pendingRequests': { params: { sid: string }; result: { requests: ControlRequestEvent[] } };
 }
 
 export type ParamsOf<M extends Method> = MethodSpec[M]['params'];

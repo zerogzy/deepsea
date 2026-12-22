@@ -147,7 +147,7 @@ export const paramSchemas: ParamSchemas = {
     // 分叉点只能和 resume 一起出现（p1c design.md 决策 6）
     .refine((p) => p.forkAt === undefined || p.resume !== undefined, { path: ['forkAt'] }),
   'session.send': z.object({ sid: idSchema, message: userMessageSchema }) as z.ZodType<ParamsOf<'session.send'>>,
-  'session.interrupt': z.object({ sid: idSchema }),
+  'session.interrupt': z.object({ sid: idSchema, stopTasks: z.boolean().optional() }),
   'session.close': z.object({ sid: idSchema }),
   'session.list': empty as z.ZodType<ParamsOf<'session.list'>>,
   'session.subscribe': z.object({ sid: idSchema, afterSeq: seqSchema }),
@@ -179,7 +179,26 @@ export const paramSchemas: ParamSchemas = {
   'fs.rename': z.object({ from: fsPathSchema, to: fsPathSchema, overwrite: z.boolean().optional() }),
   'fs.remove': z.object({ path: fsPathSchema, recursive: z.boolean().optional() }),
   'fs.realpath': z.object({ path: fsPathSchema }),
+  'session.pendingRequests': z.object({ sid: idSchema }),
 };
+
+/**
+ * 中转端合成的审批请求事件（ControlRequestEvent）：session.pendingRequests 的每一项。input 原样保留；
+ * permission_suggestions 每项内容不限，遇错即停只管它是数组。多余的字段去掉。
+ */
+const controlRequestEventSchema = z.object({
+  type: z.literal('control_request'),
+  request_id: idSchema,
+  request: z.object({
+    subtype: z.literal('can_use_tool'),
+    tool_name: z.string(),
+    input: plainObjectSchema,
+    tool_use_id: z.string(),
+    permission_suggestions: failFastArray(z.unknown()).optional(),
+    decision_reason: z.string().optional(),
+    blocked_path: z.string().optional(),
+  }),
+});
 
 const emptyResult = empty as z.ZodType<Record<string, never>>;
 
@@ -196,6 +215,12 @@ export const resultSchemas: ResultSchemas = {
         lastSeq: seqSchema,
         claudeSessionId: uuidSchema,
         pending: seqSchema,
+        // P1c（p1c design.md 决策 7）
+        cwd: z.string().min(1),
+        model: z.string().nullable(),
+        effort: effortSchema.nullable(),
+        permissionMode: permissionModeSchema,
+        backgroundTasks: countSchema,
       }),
     ),
   }),
@@ -226,6 +251,7 @@ export const resultSchemas: ResultSchemas = {
   'fs.rename': emptyResult,
   'fs.remove': emptyResult,
   'fs.realpath': z.object({ path: z.string().min(1) }),
+  'session.pendingRequests': z.object({ requests: failFastArray(controlRequestEventSchema) }),
 };
 
 export const rpcErrorSchema = z.object({

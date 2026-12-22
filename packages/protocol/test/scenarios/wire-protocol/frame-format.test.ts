@@ -166,10 +166,10 @@ describe('wire-protocol / 帧是带通道字段的 JSON 文本', () => {
       expect(parseResult('exec', exec)).toEqual({ ok: true, result: exec });
       expect(parseResult('exec', { ...exec, timedOut: 'no' }).ok).toBe(false);
       expect(
-        parseResult('session.list', { sessions: [{ sid: 'sess-1', state: 'idle', lastSeq: 0, claudeSessionId: '123e4567-e89b-42d3-a456-426614174000', pending: 0 }] }).ok,
+        parseResult('session.list', { sessions: [{ sid: 'sess-1', state: 'idle', lastSeq: 0, claudeSessionId: '123e4567-e89b-42d3-a456-426614174000', pending: 0, cwd: '/home/moor-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 }] }).ok,
       ).toBe(true);
       expect(
-        parseResult('session.list', { sessions: [{ sid: 'sess-1', state: 'weird', lastSeq: 0, claudeSessionId: '123e4567-e89b-42d3-a456-426614174000', pending: 0 }] }).ok,
+        parseResult('session.list', { sessions: [{ sid: 'sess-1', state: 'weird', lastSeq: 0, claudeSessionId: '123e4567-e89b-42d3-a456-426614174000', pending: 0, cwd: '/home/moor-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 }] }).ok,
       ).toBe(false);
     });
   });

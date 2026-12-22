@@ -2,9 +2,11 @@
 //
 // 测试拓扑：test-kit 的网关（真实 WSS）+ startTestAgent（真实中转端，claude 换成按录制回放的模拟进程）
 // + gw.connectClient 开的使用端连接。使用端发的 RPC 和收到的事件都经过网关转发。
+import os from 'node:os';
+import path from 'node:path';
 import { expect } from 'vitest';
-import { ID_PATTERN, MAX_ID_LENGTH } from '@moor/protocol';
-import type { Method, SessionInfo } from '@moor/protocol';
+import { ID_PATTERN, MAX_ID_LENGTH, PERMISSION_MODES } from '@moor/protocol';
+import type { Method, PermissionMode, SessionInfo } from '@moor/protocol';
 import { startTestAgent, startTestGateway } from '../../../packages/test-kit/src/index.ts';
 import type {
   ReceivedFrame,
@@ -91,8 +93,21 @@ export function expectNewSessionResult(result: unknown): string {
 
 /** 开一个新会话，断言结果形状（见 expectNewSessionResult），返回 sid。 */
 export async function openSession(client: TestConnection, params?: Record<string, unknown>): Promise<string> {
-  return expectNewSessionResult(await ok(client, 'session.open', params));
+  const sid = expectNewSessionResult(await ok(client, 'session.open', params));
+  // 记下开会话时带的设置，listed() 默认按它给出 session.list 里的设置部分。权限模式不记：中转端按 claude
+  // 报告的模式更新（p1a design.md 决策 5），回放时取的是录制里的模式
+  const p = (params ?? {}) as { cwd?: string; model?: string; effort?: SessionInfo['effort'] };
+  openedSettings.set(sid, {
+    ...defaultListedSettings(),
+    ...(p.cwd === undefined ? {} : { cwd: path.resolve(p.cwd) }),
+    ...(p.model === undefined ? {} : { model: p.model }),
+    ...(p.effort === undefined ? {} : { effort: p.effort }),
+  });
+  return sid;
 }
+
+/** openSession 开出的会话在开会话时的设置。 */
+const openedSettings = new Map<string, ListedSettings>();
 
 /** 经 openSession 或 expectNewSessionResult 开出的会话的 claudeSessionId。 */
 export function claudeSessionIdOf(sid: string): string {
@@ -101,9 +116,36 @@ export function claudeSessionIdOf(sid: string): string {
   return id;
 }
 
-/** session.list 里这个会话应有的一项：claudeSessionId 取开会话时返回的，pending 默认 0。 */
-export function listed(sid: string, state: SessionInfo['state'], lastSeq: number, pending = 0): SessionInfo {
-  return { sid, state, lastSeq, claudeSessionId: claudeSessionIdOf(sid), pending };
+/** session.list 每项的设置部分（p1c design.md 决策 7）。 */
+export type ListedSettings = Pick<SessionInfo, 'cwd' | 'model' | 'effort' | 'permissionMode' | 'backgroundTasks'>;
+
+/**
+ * 不带参数开的会话在 session.list 里的设置部分，家目录是测试中转端的默认 os.homedir()。
+ * permissionMode 只要求是合法取值：回放时它跟着录制里 claude 报告的模式走，各份录制不同；具体取值由
+ * agent-session/stop-and-list.int.test.ts「列出会话的设置」和 P1a 的权限模式测试断言，要断言时用 settings 覆盖。
+ */
+export function defaultListedSettings(): ListedSettings {
+  return {
+    cwd: path.resolve(os.homedir()),
+    model: null,
+    effort: null,
+    permissionMode: expect.stringMatching(new RegExp('^(' + PERMISSION_MODES.join('|') + ')$')) as unknown as PermissionMode,
+    backgroundTasks: 0,
+  };
+}
+
+/**
+ * session.list 里这个会话应有的一项：claudeSessionId 取开会话时返回的，pending 默认 0；设置部分默认取经
+ * openSession 开会话时带的设置（没经 openSession 的取 defaultListedSettings()），之后改过的用 settings 覆盖。
+ */
+export function listed(
+  sid: string,
+  state: SessionInfo['state'],
+  lastSeq: number,
+  pending = 0,
+  settings: Partial<ListedSettings> = {},
+): SessionInfo {
+  return { sid, state, lastSeq, claudeSessionId: claudeSessionIdOf(sid), pending, ...(openedSettings.get(sid) ?? defaultListedSettings()), ...settings };
 }
 
 export async function subscribe(client: TestConnection, sid: string, afterSeq: number): Promise<void> {

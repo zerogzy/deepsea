@@ -247,7 +247,7 @@ describe('RPC', () => {
     const s = await startServer();
     const { c } = client(s);
     await c.waitConnected(5000);
-    const item = { sid: 'a', state: 'idle', lastSeq: 0, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0 };
+    const item = { sid: 'a', state: 'idle', lastSeq: 0, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0, cwd: '/home/moor-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 };
     s.reply = (req) => ({ ch: 'rpc', id: req.id, result: { sessions: [item] } });
     await expect(c.call('session.list', {})).resolves.toEqual({ sessions: [item] });
     s.reply = (req) => ({ ch: 'rpc', id: req.id, result: { sessions: [{ ...item, state: 'weird', lastSeq: -1 }] } });

@@ -140,6 +140,8 @@ interface PendingRequest {
   resolve: (r: PermissionResult) => void;
   /** 去掉 signal 上的监听。 */
   detach: () => void;
+  /** 发布时的请求事件：session.pendingRequests 原样返回（p1c design.md 决策 6）。 */
+  event: ControlRequestEvent;
 }
 
 /** 作废时交给 SDK 的回答；这时 SDK 已经不需要它，内容无所谓。 */
@@ -181,8 +183,11 @@ class Session {
   reclaiming: DormantReason | undefined;
   /** 回收中收到的消息：旧进程退出后交给新进程。 */
   wake: SDKUserMessage[] = [];
-  /** 在跑的后台任务（ambient 的不算）。 */
-  backgroundTasks = 0;
+  /**
+   * 在跑的后台任务（ambient 的不算）的 task_id，取自最近一条 background_tasks_changed；没有字符串 task_id 的
+   * 记为 undefined，照样计数（p1c design.md 决策 6「后台任务」）。
+   */
+  backgroundTaskIds: Array<string | undefined> = [];
   /** 最后一次活动（design.md 决策 4）。 */
   lastActivity = Date.now();
   /** 没有订阅者的起始时刻。 */
@@ -203,6 +208,10 @@ class Session {
     this.claudeSessionId = claudeSessionId;
     this.settings = settings;
     this.events = events;
+  }
+
+  get backgroundTasks(): number {
+    return this.backgroundTaskIds.length;
   }
 
   get pendingTurns(): number {
@@ -405,7 +414,7 @@ export class SessionManager {
     run = new ClaudeRun(queue, q);
     s.run = run;
     if (!run.delivery.available) this.opts.logger.warn('approval_order_unavailable', { sid: s.sid });
-    s.backgroundTasks = 0;
+    s.backgroundTaskIds = [];
     const r = run;
     r.done = (async () => {
       try {
@@ -455,7 +464,12 @@ export class SessionManager {
     if (m['subtype'] === 'init') r.inTurn = true;
     if (m['subtype'] === 'background_tasks_changed' && Array.isArray(m['tasks'])) {
       // 水平信号：每次用整条消息替换
-      s.backgroundTasks = (m['tasks'] as unknown[]).filter((t) => (t as { ambient?: unknown } | null)?.ambient !== true).length;
+      s.backgroundTaskIds = (m['tasks'] as unknown[])
+        .filter((t) => (t as { ambient?: unknown } | null)?.ambient !== true)
+        .map((t) => {
+          const id = (t as { task_id?: unknown } | null)?.task_id;
+          return typeof id === 'string' ? id : undefined;
+        });
     }
     const mode = m['permissionMode'];
     if (typeof mode === 'string' && (PERMISSION_MODES as readonly string[]).includes(mode)) {
@@ -481,7 +495,7 @@ export class SessionManager {
   private runEnded(s: Session, r: ClaudeRun): void {
     if (s.run !== r) return;
     s.run = undefined;
-    s.backgroundTasks = 0;
+    s.backgroundTaskIds = [];
     const reason = s.reclaiming;
     s.reclaiming = undefined;
     // 待回答的请求先作废，settled 排在状态事件之前。SDK 0.3.330 在进程退出时会先触发各请求的 signal，
@@ -614,12 +628,6 @@ export class SessionManager {
     const onAbort = (): void => {
       this.settle(s, requestId, 'cancelled', CANCELLED);
     };
-    s.pending.set(requestId, {
-      toolName,
-      input,
-      resolve,
-      detach: () => opts.signal.removeEventListener('abort', onAbort),
-    });
     const event: ControlRequestEvent = {
       type: 'control_request',
       request_id: requestId,
@@ -633,6 +641,13 @@ export class SessionManager {
         ...(opts.blockedPath === undefined ? {} : { blocked_path: opts.blockedPath }),
       },
     };
+    s.pending.set(requestId, {
+      toolName,
+      input,
+      resolve,
+      detach: () => opts.signal.removeEventListener('abort', onAbort),
+      event,
+    });
     const omitted = this.publish(s, event as unknown as EventMsg);
     this.opts.logger.info('approval_requested', { sid: s.sid, requestId, tool: toolName });
     if (omitted) {
@@ -722,18 +737,40 @@ export class SessionManager {
     const s = this.live(params.sid);
     this.touch(s);
     const run = s.run;
-    // 休眠的、回收中的没有在进行的轮次可以中断
-    if (run === undefined || s.reclaiming !== undefined || !run.inTurn) return {};
-    try {
-      await runClaudeControl('interrupt', () => run.q.interrupt(), this.opts.interruptTimeoutMs);
-    } catch (err) {
-      if (s.ended || s.closeRequested) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
-      // 在途时会话被回收：这一轮已经随旧进程结束，按休眠处理（design.md 决策 7）
-      if (s.reclaiming !== undefined || s.run !== run) return {};
-      if (isClaudeQueryClosed(err)) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
-      throw err;
+    // 休眠的、回收中的没有在进行的轮次可以中断，也没有后台任务可以停（p1c design.md 决策 6「停止」）
+    if (run === undefined || s.reclaiming !== undefined) return {};
+    if (run.inTurn) {
+      try {
+        await runClaudeControl('interrupt', () => run.q.interrupt(), this.opts.interruptTimeoutMs);
+      } catch (err) {
+        if (s.ended || s.closeRequested) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
+        // 在途时会话被回收：这一轮已经随旧进程结束，按休眠处理（design.md 决策 7）
+        if (s.reclaiming !== undefined || s.run !== run) return {};
+        if (isClaudeQueryClosed(err)) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
+        throw err;
+      }
     }
+    if (params.stopTasks === true) await this.stopAllTasks(s, run);
     return {};
+  }
+
+  /**
+   * 逐个停掉中断时在跑的后台任务：前一个返回或失败后再发下一个；有失败的照样停其余的，最后以第一个失败的原因
+   * 报 CONTROL_FAILED（p1c design.md 决策 6「停止」）。中途会话被回收、进程换了的不再往下停，那些任务已随旧进程结束。
+   */
+  private async stopAllTasks(s: Session, run: ClaudeRun): Promise<void> {
+    let firstFailure: RpcFailure | undefined;
+    for (const taskId of [...s.backgroundTaskIds]) {
+      if (taskId === undefined) continue;
+      if (s.run !== run || s.reclaiming !== undefined) break;
+      try {
+        if (!(await this.control(s, 'stop_task', (q) => q.stopTask(taskId)))) break;
+      } catch (err) {
+        if (!(err instanceof RpcFailure) || err.error.code !== 'CONTROL_FAILED') throw err;
+        firstFailure ??= err;
+      }
+    }
+    if (firstFailure !== undefined) throw firstFailure;
   }
 
   // ---- 控制指令（design.md 决策 7）----
@@ -816,6 +853,15 @@ export class SessionManager {
     await this.stopRun(run);
   }
 
+  /**
+   * 会话当前每个待回答的请求，按出现先后（Map 按插入顺序），和发布时的事件相同（p1c design.md 决策 6「pendingRequests」）。
+   * 只读：不改请求状态，也不算会话的活动。休眠和已结束的会话没有待回答的请求，返回空数组。
+   */
+  pendingRequests(params: ParamsOf<'session.pendingRequests'>): ResultOf<'session.pendingRequests'> {
+    const s = this.get(params.sid);
+    return { requests: [...s.pending.values()].map((p) => p.event) };
+  }
+
   list(): ResultOf<'session.list'> {
     return {
       sessions: [...this.sessions.values()].map((s) => ({
@@ -824,6 +870,11 @@ export class SessionManager {
         lastSeq: s.events.lastSeq,
         claudeSessionId: s.claudeSessionId,
         pending: s.pending.size,
+        cwd: s.settings.cwd,
+        model: s.settings.model ?? null,
+        effort: s.settings.effort ?? null,
+        permissionMode: s.settings.permissionMode,
+        backgroundTasks: s.backgroundTasks,
       })),
     };
   }

@@ -1,7 +1,7 @@
 // P1c session.open 新参数的校验细节（p1c design.md 决策 6「参数校验」、决策 7；任务 4.3）。
 // 规格里的场景在 scenarios/agent-session/open-params.test.ts，这里补实现细节和解码耗时。
 import { describe, expect, it } from 'vitest';
-import { decodeFromClient, MAX_DISABLED_ENTRIES, MAX_FRAME_BYTES, normalizeMcpServerName, parseParams } from '../src/index.ts';
+import { decodeFromClient, MAX_DISABLED_ENTRIES, MAX_FRAME_BYTES, normalizeMcpServerName, parseParams, parseResult } from '../src/index.ts';
 
 const UUID = '0bc7bd41-0935-4050-906d-a5142bbae68e';
 
@@ -82,5 +82,75 @@ describe('normalizeMcpServerName', () => {
     expect(normalizeMcpServerName('数据库x')).toBeNull();
     expect(normalizeMcpServerName('x数据库')).toBeNull();
     expect(normalizeMcpServerName('A-1_b')).toBe('A-1_b');
+  });
+});
+
+describe('session.list 和 session.pendingRequests 的结果（p1c design.md 决策 7）', () => {
+  const item = {
+    sid: 's1',
+    state: 'idle',
+    lastSeq: 0,
+    claudeSessionId: UUID,
+    pending: 0,
+    cwd: '/home/moor-test',
+    model: 'haiku',
+    effort: 'low',
+    permissionMode: 'acceptEdits',
+    backgroundTasks: 2,
+  };
+  const request = {
+    type: 'control_request',
+    request_id: 'q1',
+    request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' }, tool_use_id: 'toolu_1' },
+  };
+
+  it('session.list 的新字段：合法值通过，原样返回', () => {
+    expect(parseResult('session.list', { sessions: [item] })).toEqual({ ok: true, result: { sessions: [item] } });
+    expect(parseResult('session.list', { sessions: [{ ...item, model: null, effort: null }] }).ok).toBe(true);
+  });
+
+  it.each([
+    ['cwd 为空', { cwd: '' }],
+    ['model 不是字符串', { model: 1 }],
+    ['effort 不在取值里', { effort: 'huge' }],
+    ['permissionMode 不在取值里', { permissionMode: 'yolo' }],
+    ['backgroundTasks 为负', { backgroundTasks: -1 }],
+    ['backgroundTasks 不是整数', { backgroundTasks: 0.5 }],
+  ])('session.list 的一项 %s：不通过', (_name, patch) => {
+    expect(parseResult('session.list', { sessions: [{ ...item, ...patch }] }).ok).toBe(false);
+  });
+
+  it('session.list 缺新字段的一项不通过', () => {
+    const { backgroundTasks: _b, ...old } = item;
+    expect(parseResult('session.list', { sessions: [old] }).ok).toBe(false);
+  });
+
+  it('session.pendingRequests：合法项通过；可选字段原样保留，多余字段去掉', () => {
+    const full = {
+      ...request,
+      request: { ...request.request, permission_suggestions: [{ type: 'addRules' }], decision_reason: 'r', blocked_path: '/x' },
+    };
+    expect(parseResult('session.pendingRequests', { requests: [full] })).toEqual({ ok: true, result: { requests: [full] } });
+    expect(parseResult('session.pendingRequests', { requests: [{ ...request, extra: 1 }] })).toEqual({ ok: true, result: { requests: [request] } });
+    expect(parseResult('session.pendingRequests', { requests: [] })).toEqual({ ok: true, result: { requests: [] } });
+  });
+
+  it.each([
+    ['type 不对', { type: 'control_response' }],
+    ['request_id 不合法', { request_id: 'a/b' }],
+    ['subtype 不对', { request: { ...request.request, subtype: 'interrupt' } }],
+    ['input 不是对象', { request: { ...request.request, input: [] } }],
+    ['permission_suggestions 不是数组', { request: { ...request.request, permission_suggestions: {} } }],
+  ])('session.pendingRequests 的一项 %s：不通过', (_name, patch) => {
+    expect(parseResult('session.pendingRequests', { requests: [{ ...request, ...patch }] }).ok).toBe(false);
+  });
+
+  // 和参数的同类测试一样：帧上限内塞满非法元素，解码 1000 ms 内拒绝（lessons「failFastArray」）
+  it.each([['session.list', 'sessions'], ['session.pendingRequests', 'requests']] as const)('%s 的结果帧上限内塞满非法元素很快不通过', (method, key) => {
+    const n = Math.floor(MAX_FRAME_BYTES / 3);
+    const start = performance.now();
+    const r = parseResult(method, { [key]: Array(n).fill(1) });
+    expect(performance.now() - start).toBeLessThan(1000);
+    expect(r.ok).toBe(false);
   });
 });

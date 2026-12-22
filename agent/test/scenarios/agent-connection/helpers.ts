@@ -78,6 +78,9 @@ export class LogCollector {
 }
 
 /** P1a 起 session.open 和 session.list 的结果带 Claude 对话 ID；这里的假会话按 sid 编一个固定的。 */
+/** 假会话表在 session.list 里每项都带的 P1c 字段（p1c design.md 决策 7），取固定值。 */
+export const FAKE_LISTED_SETTINGS = { cwd: '/home/moor-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 } as const;
+
 export function fakeClaudeSessionId(sid: string): string {
   return `00000000-0000-4000-8000-${sid.replace(/\D/g, '').padStart(12, '0').slice(-12)}`;
 }
@@ -95,7 +98,7 @@ export class FakeSessions {
         return { sid, claudeSessionId: fakeClaudeSessionId(sid), attached: false };
       },
       'session.list': () => ({
-        sessions: [...this.sessions].map(([sid, s]) => ({ sid, state: s.state, lastSeq: s.lastSeq, claudeSessionId: fakeClaudeSessionId(sid), pending: 0 })),
+        sessions: [...this.sessions].map(([sid, s]) => ({ sid, state: s.state, lastSeq: s.lastSeq, claudeSessionId: fakeClaudeSessionId(sid), pending: 0, ...FAKE_LISTED_SETTINGS })),
       }),
     };
   }

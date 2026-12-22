@@ -113,22 +113,28 @@
 
 ## 5. 中转端：停止、列出会话、列出待回答的请求（agent-session「停止时一并停掉后台任务」「列出会话」；session-approval「列出待回答的请求」）
 
-- [ ] 5.1 主代理写接口定义，不含实现：
+- [x] 5.1 主代理写接口定义，不含实现：
   - `session.interrupt` 的 `stopTasks`；
   - `SessionInfo` 的新字段；
   - `session.pendingRequests` 的方法名、参数和结果类型；
   - 结果 schema 先写成占位。
 
   验证：`pnpm typecheck` 通过。
-- [ ] 5.2 列出断言了 `session.list` 每项恰好有哪些字段的测试，以及测试替身手写的 `session.list` 回应：grep `pending:`、`claudeSessionId`、`toEqual` 和 `sessions`，范围包括 `packages/cli/test/`（含 `fake-agent.ts`）、`packages/client-core/test/`、`agent/test/`、`manager/test/`、`*.linux.test.ts`。把清单写进本任务下面，作为 5.4 的输入。验证：清单里每一项都写了文件和断言的位置。
-- [ ] 5.3 派子代理按规格写场景测试：
+- [x] 5.2 列出断言了 `session.list` 每项恰好有哪些字段的测试，以及测试替身手写的 `session.list` 回应：grep `pending:`、`claudeSessionId`、`toEqual` 和 `sessions`，范围包括 `packages/cli/test/`（含 `fake-agent.ts`）、`packages/client-core/test/`、`agent/test/`、`manager/test/`、`*.linux.test.ts`。把清单写进本任务下面，作为 5.4 的输入。验证：清单里每一项都写了文件和断言的位置。
+
+  清单（2026-12-23 grep）：
+  - 断言每项恰好有哪些字段（经 `listed()` 和 `toEqual`）：`agent/test/scenarios/session-helpers.ts:105` 的 `listed()` 本身；用它的有 `agent/test/scenarios/agent-session/dormant.int.test.ts:82,116,117,118`、`interrupt-close.int.test.ts:77,118`、`ended-retention.int.test.ts:71,99`、`list-permissions.int.test.ts:61,62`，`agent/test/scenarios/session-idle-reclaim/idle.int.test.ts:73`、`unattended.int.test.ts:121`，`agent/test/scenarios/agent-connection/session-survives-disconnect.int.test.ts:92`。
+  - 测试替身手写的回应（解码或类型检查会要求新字段）：`packages/cli/test/fake-agent.ts:55`；`packages/cli/test/scenarios/cli-client/reconnect.int.test.ts:369`；`packages/client-core/test/client.int.test.ts:250–253`（`toEqual({sessions:[item]})`）；`agent/test/scenarios/agent-connection/helpers.ts:98`（FakeSessions）、`connect.int.test.ts:31,50`、`heartbeat.int.test.ts:136`、`reconnect.int.test.ts:104`（这一处 grep 时漏了，5.4 跑测试时发现补上）。
+  - 5.4 跑测试时发现、grep 时漏掉的（`packages/protocol/test/` 不在原定范围里，cli 的一处误判为不受影响）：`packages/cli/test/scenarios/cli-client/sessions.int.test.ts:88`（直接比 `session.list` 的一项）；`packages/protocol/test/codec.test.ts:302`、`p1a-methods.test.ts:210`、`scenarios/wire-protocol/frame-format.test.ts:169,172`（合法项缺新字段）。
+  - 查过、不受影响的：`packages/cli/test/scenarios/cli-client/sessions.int.test.ts:97`（比的是命令行输出的五列，命令行不用新字段）；`manager/test/router.test.ts:154`（网关不解码结果）；`manager/test/scenarios/gateway-routing/slow-link.linux.test.ts`（只发 `session.list`，不看结果形状）；`sessions: []` 的空回应；e2e 测试里的 `toMatchObject`（只比部分字段）。`agent/test/sessions.int.test.ts:656,849` 的 `listed` 是局部函数，只读 `state`、`pending`；`scripts/` 下没有。
+- [x] 5.3 派子代理按规格写场景测试：
   - `specs/agent-session`「停止时一并停掉后台任务」、「列出会话」新加的两个场景，放在 `agent/test/scenarios/agent-session/stop-and-list.int.test.ts`；
   - `specs/session-approval`「列出待回答的请求」，放在 `agent/test/scenarios/session-approval/pending-requests.int.test.ts`；
   - 用录制 `stop-tasks`、`background-stop`、`perm-allow` 和故障脚本 `stop-task-rejected`；
   - 参数校验（`stopTasks` 不是布尔值）放在 protocol 的场景测试目录。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 5.4 实现 schema、中转端的停止流程、`list` 的新字段和 `pendingRequests`（决策 6、7）。同时按 5.2 的清单改旧测试，补单元测试；`pnpm test:vm` 当组就跑（lessons「改协议形状时……当组就跑 `pnpm test:vm`」）。验证：
+- [x] 5.4 实现 schema、中转端的停止流程、`list` 的新字段和 `pendingRequests`（决策 6、7）。同时按 5.2 的清单改旧测试，补单元测试；`pnpm test:vm` 当组就跑（lessons「改协议形状时……当组就跑 `pnpm test:vm`」）。验证：
   - `pnpm test:related packages/protocol/src/ agent/src/sessions.ts agent/test/scenarios/agent-session/ agent/test/scenarios/session-approval/` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。

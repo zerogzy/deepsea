@@ -964,3 +964,18 @@ test('禁用列表：Skill 在前、MCP 在后，按给的顺序；两个列表�
   expect(disallowedToolsArg(seq.spawns[0]!.args)).toEqual(['Skill(z)', 'Skill(design:ux-copy)', 'mcp__b_srv', 'mcp__a']);
   expect(seq.spawns[1]!.args.some((a) => a.startsWith('--disallowedTools'))).toBe(false);
 });
+
+// p1c design.md 决策 6「pendingRequests」：作废的请求不在列表里，已结束的会话返回空数组（不报 NO_SUCH_SESSION）。
+test('session.pendingRequests：会话关闭、请求作废之后返回空数组', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('perm-allow')]);
+  const { client } = await setup(cleanups, { claude: seq });
+  const sid = await openSession(client, { permissionMode: 'default' });
+  await subscribe(client, sid, 0);
+  await send(client, sid, 'make the dir');
+  await waitForEvent(client, sid, (e) => e.msg?.type === 'control_request');
+  // 前提：关闭前列表里有这个请求
+  expect((await ok(client, 'session.pendingRequests', { sid })).requests).toHaveLength(1);
+  expect(await ok(client, 'session.close', { sid })).toEqual({});
+  await waitForEvent(client, sid, (e) => e.msg?.type === 'moor_request_settled' && e.msg?.outcome === 'cancelled');
+  expect(await ok(client, 'session.pendingRequests', { sid })).toEqual({ requests: [] });
+});

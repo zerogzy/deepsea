@@ -12,6 +12,8 @@
 // - D（single）：开了就关闭，状态为 ended；
 // - E（perm-allow，以 default 权限模式打开，与录制一致）：停在 Bash 的审批请求上，pending 为 1。
 // 期望的列表取自测试自己的连接调 session.list 的结果，再核对它和上面的预期相符。
+import os from 'node:os';
+import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording } from '../../../../test-kit/src/index.ts';
 import {
@@ -85,7 +87,19 @@ describe('cli-client / 列出会话 / 列出会话', () => {
     expect(state.get(a)?.state).toBe('idle');
     expect(state.get(a)?.lastSeq).toBe(events(client, a).at(-1)!.seq);
     expect(state.get(b)?.state).toBe('running');
-    expect(state.get(c)).toEqual({ sid: c, state: 'idle', lastSeq: 0, claudeSessionId: cOpened.claudeSessionId, pending: 0 });
+    // C 不带参数开、没发过消息：P1c 加的设置字段取默认值（p1c design.md 决策 7），家目录是测试中转端的默认 os.homedir()
+    expect(state.get(c)).toEqual({
+      sid: c,
+      state: 'idle',
+      lastSeq: 0,
+      claudeSessionId: cOpened.claudeSessionId,
+      pending: 0,
+      cwd: path.resolve(os.homedir()),
+      model: null,
+      effort: null,
+      permissionMode: 'auto',
+      backgroundTasks: 0,
+    });
     expect(state.get(d)?.state).toBe('ended');
     expect(state.get(e)?.pending).toBe(1);
     expect(listed).toHaveLength(5);

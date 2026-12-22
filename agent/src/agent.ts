@@ -151,6 +151,7 @@ export function startAgent(options: AgentOptions): Agent {
       'session.setPermissionMode': (p) => sessions.setPermissionMode(p),
       'session.stopTask': (p) => sessions.stopTask(p),
       'session.list': () => sessions.list(),
+      'session.pendingRequests': (p) => sessions.pendingRequests(p),
       'session.subscribe': (p, ctx) => sessions.subscribe(p, ctx.cid),
       exec: (p) => runExec(p, { shell: options.shell, shellArgs }),
       // 流在处理函数一开始同步登记（register 在调用 runExecStream 之前求值）
