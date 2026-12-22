@@ -264,8 +264,9 @@ export interface TestGateway {
   /**
    * 模拟管理端进程重启：关掉网关（断开所有连接），等 downMs 毫秒，再用同样的端口、证书和配置启动。
    * 重启后的网关没有任何旧状态。
+   * revokeClients 给出时，重启后的配置里删掉这些使用端（模拟管理员删了 token：再用它握手回 401）。
    */
-  restart(downMs?: number): Promise<void>;
+  restart(downMs?: number, options?: { revokeClients?: string[] }): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -404,12 +405,16 @@ export async function startTestGateway(options: TestGatewayOptions = {}): Promis
     async connectClient(name, opts) {
       return must('/client', clientToken(name), opts);
     },
-    async restart(downMs = 0) {
+    async restart(downMs = 0, restartOptions = {}) {
+      // 先检查参数，出错时网关保持原样
+      const revoked = new Set(restartOptions.revokeClients ?? []);
+      for (const name of revoked) if (!clientTokens.has(name)) throw new Error(`unknown client ${name}`);
       const port = gateway.port;
       await gateway.close();
       await Promise.all([...conns].map((c) => c.closed));
       conns.clear();
       if (downMs > 0) await new Promise((r) => setTimeout(r, downMs));
+      config.clients = config.clients.filter((c) => !revoked.has(c.name));
       gateway = await startGateway({
         config: { ...config, listen: { ...config.listen, port } },
         tlsPem: { cert: server.certPem, key: server.keyPem },
