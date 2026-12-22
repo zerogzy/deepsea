@@ -43,6 +43,7 @@
 // - 收到 client_gone(cid) 时取消该 cid 的全部订阅；与管理端的连接断开时取消全部订阅
 //   （管理端重启后 cid 会被重新分配，旧订阅不能留到新连接上）。
 // exec：交给 runExec，shell 和 shellArgs 来自选项。
+// 流（streams.ts）：流帧交给 StreamManager；使用端断开（client_gone）、和管理端断开时结束对应的流。
 //
 // 中转端入口（main.ts）不支持录制：录制只在开发 VM 上用 scripts/sdk-spike.ts 进行，
 // 正式运行的中转端不会因为某个环境变量就把对话原文写到磁盘上（review.md 第 2 组第 1 轮的待办）。
@@ -51,6 +52,7 @@ import type { BackoffOptions } from '@moor/protocol';
 import { startAgentConnection } from './connection.ts';
 import type { AgentConnection, AgentLogger } from './connection.ts';
 import { runExec } from './exec.ts';
+import { StreamManager } from './streams.ts';
 import { DEFAULT_CONTROL_TIMEOUT_MS, DEFAULT_RECLAIM, SessionManager } from './sessions.ts';
 import type { FindConversation, ReclaimOptions } from './sessions.ts';
 
@@ -110,6 +112,12 @@ export function startAgent(options: AgentOptions): Agent {
     logger,
   });
   const shellArgs = options.shellArgs ?? ['-lc'];
+  // 流（p1b design.md 决策 4）：处理函数一开始就同步登记；结果发出后由连接层通知 opened / openFailed
+  const streams = new StreamManager({
+    send: (frame) => connection?.sendStream(frame) ?? false,
+    backlog: () => connection?.bufferedAmount ?? 0,
+    logger,
+  });
   connection = startAgentConnection({
     url: options.managerUrl,
     ca: options.ca,
@@ -128,8 +136,16 @@ export function startAgent(options: AgentOptions): Agent {
       'session.subscribe': (p, ctx) => sessions.subscribe(p, ctx.cid),
       exec: (p) => runExec(p, { shell: options.shell, shellArgs }),
     },
-    onClientGone: (cid) => sessions.dropClient(cid),
-    onDisconnected: () => sessions.dropAllSubscriptions(),
+    onClientGone: (cid) => {
+      streams.dropClient(cid);
+      sessions.dropClient(cid);
+    },
+    onStreamFrame: (frame) => streams.handleFrame(frame),
+    onStreamOpened: (cid, streamId, ok) => (ok ? streams.opened(cid, streamId) : streams.openFailed(cid, streamId)),
+    onDisconnected: () => {
+      streams.dropAll();
+      sessions.dropAllSubscriptions();
+    },
     ...(options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat }),
     ...(options.backoff === undefined ? {} : { backoff: options.backoff }),
     logger,

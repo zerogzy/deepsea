@@ -9,7 +9,9 @@
 //   断开后按退避重连。
 // - 收到的帧用 decodeAtAgent 解码，上限 FORWARDED_FRAME_MAX_BYTES（ws 的 maxPayload 也是它）：
 //   非法帧丢弃，连接保持；带合法 id 的非法请求回 BAD_REQUEST / UNKNOWN_METHOD；超大帧由 ws 关闭连接后重连。
-//   合格的流帧和 client_flow 在流管理（任务 6.3）、游标推送（任务 8.3）实现之前先丢弃。
+//   合格的流帧交给 onStreamFrame，和请求、client_gone 按收到的顺序处理（都排进微任务）；
+//   client_flow 在游标推送（任务 8.3）实现之前先丢弃。
+// - 打开流的请求（exec.stream、fs.download、fs.upload）：响应发出之后调 onStreamOpened(cid, streamId, ok)。
 // - 合法请求按 method 交给 handlers 里对应的函数，结果作为响应发回同一个 id：
 //   - 函数抛 RpcFailure：回它携带的错误（错误码、message、data 原样）；
 //   - 抛其他任何异常，或者 handlers 里没有这个方法：回 INTERNAL，message 固定，不带异常内容；
@@ -24,8 +26,10 @@ import {
   MAX_FRAME_BYTES,
   decodeAtAgent,
   encodeFrame,
+  encodeStreamFrame,
   errorFrame,
   internalError,
+  isStreamMethod,
   resultFrame,
 } from '@moor/protocol';
 import type { AgentRpcRequest, AgentSessionEvent, AgentStreamFrame, Method, ParamsOf, ResultOf, RpcError, RpcResponse } from '@moor/protocol';
@@ -71,12 +75,11 @@ export interface AgentConnectionOptions {
   onClientGone?: (cid: string) => void;
   /**
    * 收到合格的流帧（带 cid）时调用，和请求、client_gone 按收到的顺序处理（都排进微任务）。
-   * p1b-files-and-streams 任务 6.3 实现。
    */
   onStreamFrame?: (frame: AgentStreamFrame) => void;
   /**
    * 打开流的请求（exec.stream、fs.download、fs.upload）的响应发出之后调用：ok 为 true 表示回的是结果
-   * （之后才能发这个流的帧），false 表示回的是错误或没发出去。任务 6.3 实现。
+   * （之后才能发这个流的帧），false 表示回的是错误或没发出去。
    */
   onStreamOpened?: (cid: string, streamId: number, ok: boolean) => void;
   /** 每次连上（握手成功）时调用。 */
@@ -106,7 +109,7 @@ export interface AgentConnection {
   readonly bufferedAmount: number;
   /** 发一条会话事件；没连上或编码后超过 MAX_FRAME_BYTES 时不发，返回 false。 */
   sendEvent(event: AgentSessionEvent): boolean;
-  /** 发一个流帧（二进制消息，带 cid）；没连上时不发，返回 false。积压超限的处理同 sendEvent。任务 6.3 实现。 */
+  /** 发一个流帧（二进制消息，带 cid）；没连上时不发，返回 false。积压超限的处理同 sendEvent。 */
   sendStream(frame: AgentStreamFrame): boolean;
   /** 停止重连，关闭当前连接。 */
   close(): Promise<void>;
@@ -143,31 +146,56 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
   let attempt = 0;
   let retryTimer: NodeJS.Timeout | undefined;
 
-  /** 发出一帧；积压超限时不发并断开连接，返回 false。 */
-  const transmit = (sock: WebSocket, text: string): boolean => {
-    if (sock.bufferedAmount + Buffer.byteLength(text, 'utf8') > SEND_BUFFER_LIMIT_BYTES) {
+  /** 发出一帧（字符串是文本消息，Uint8Array 是二进制消息）；积压超限时不发并断开连接，返回 false。 */
+  const transmit = (sock: WebSocket, data: string | Uint8Array): boolean => {
+    const bytes = typeof data === 'string' ? Buffer.byteLength(data, 'utf8') : data.byteLength;
+    if (sock.bufferedAmount + bytes > SEND_BUFFER_LIMIT_BYTES) {
       log.warn('send_buffer_full', { bufferedBytes: sock.bufferedAmount });
       sock.terminate();
       return false;
     }
-    sock.send(text);
+    sock.send(data, { binary: typeof data !== 'string' });
     return true;
   };
 
-  const send = (sock: WebSocket, frame: RpcResponse): void => {
-    if (sock.readyState !== WebSocket.OPEN) return; // 请求所在的连接已断开，管理端也已忘了这个 id
+  /** 发一条响应；返回发出去的是不是结果（不是错误、也没因为超大改成 INTERNAL）。 */
+  const send = (sock: WebSocket, frame: RpcResponse): boolean => {
+    if (sock.readyState !== WebSocket.OPEN) return false; // 请求所在的连接已断开，管理端也已忘了这个 id
     let text = encodeFrame(frame);
+    let ok = 'result' in frame;
     if (Buffer.byteLength(text, 'utf8') > MAX_FRAME_BYTES) {
       log.warn('frame_too_large', { what: 'response' });
       text = encodeFrame(errorFrame(frame.id, internalError()));
+      ok = false;
     }
-    transmit(sock, text);
+    return transmit(sock, text) && ok;
+  };
+
+  /** 在微任务里调一个回调，异常只记类型名。 */
+  const later = (what: string, fn: () => void): void => {
+    void Promise.resolve().then(() => {
+      try {
+        fn();
+      } catch (err) {
+        log.error('internal_error', { method: what, errorName: errorName(err) });
+      }
+    });
   };
 
   const dispatch = (sock: WebSocket, req: AgentRpcRequest): void => {
     const handler = options.handlers[req.method] as
       | ((params: unknown, ctx: RequestContext) => Promise<unknown> | unknown)
       | undefined;
+    // 打开流的请求：响应发出之后才告诉流管理，结果总在这个流的帧之前（design.md 决策 4）
+    const streamId = isStreamMethod(req.method) ? (req.params as { streamId: number }).streamId : undefined;
+    const opened = (ok: boolean): void => {
+      if (streamId === undefined) return;
+      try {
+        options.onStreamOpened?.(req.cid, streamId, ok);
+      } catch (err) {
+        log.error('internal_error', { method: 'stream_opened', errorName: errorName(err) });
+      }
+    };
     Promise.resolve()
       .then(() => {
         if (handler === undefined) throw new Error('no handler');
@@ -175,14 +203,16 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
       })
       .then((result) => resultFrame(req.id, result))
       .then(
-        (frame) => send(sock, frame),
+        (frame) => opened(send(sock, frame)),
         (err: unknown) => {
           if (err instanceof RpcFailure) {
             send(sock, errorFrame(req.id, err.error));
+            opened(false);
             return;
           }
           log.error('internal_error', { method: req.method, errorName: errorName(err) });
           send(sock, errorFrame(req.id, internalError()));
+          opened(false);
         },
       );
   };
@@ -207,20 +237,17 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
           // 和请求一样排进微任务：请求的处理函数在微任务里才执行，client_gone 若当场处理，
           // 同一次读取里排在它前面的 session.subscribe 会在它之后才登记，留下取消不掉的订阅
           const cid = frame.cid;
-          void Promise.resolve().then(() => {
-            try {
-              options.onClientGone?.(cid);
-            } catch (err) {
-              log.error('internal_error', { method: 'client_gone', errorName: errorName(err) });
-            }
-          });
+          later('client_gone', () => options.onClientGone?.(cid));
         }
         // client_flow 在游标推送（任务 8.3）实现之前先丢弃
         return;
       }
-      case 'stream':
-        // 流帧在流管理（任务 6.3）实现之前先丢弃
+      case 'stream': {
+        // 和请求、client_gone 走同一条微任务队列：同一次读取里排在 CANCEL 前面的打开请求，处理函数先登记流
+        const frame = decoded.frame;
+        later('stream_frame', () => options.onStreamFrame?.(frame));
         return;
+      }
     }
   };
 
@@ -326,8 +353,9 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
       return transmit(sock, text);
     },
     sendStream(frame: AgentStreamFrame): boolean {
-      void frame;
-      return false;
+      const sock = ws;
+      if (!connected || sock === undefined || sock.readyState !== WebSocket.OPEN) return false;
+      return transmit(sock, encodeStreamFrame(frame, frame.cid));
     },
     async close() {
       stopped = true;

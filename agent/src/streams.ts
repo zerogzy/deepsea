@@ -38,8 +38,12 @@ import {
   STREAM_CREDIT_BATCH_BYTES,
   STREAM_MAX_DATA_BYTES,
   STREAM_WINDOW_BYTES,
+  rpcError,
+  streamEndFrame,
+  streamErrorFrame,
 } from '@moor/protocol';
-import type { AgentStreamFrame, RpcError } from '@moor/protocol';
+import type { AgentStreamFrame, RpcError, StreamFrame } from '@moor/protocol';
+import { RpcFailure } from './connection.ts';
 import type { AgentLogger } from './connection.ts';
 
 /** 发数据前，到管理端的积压不低于这个值就先等（design.md 决策 4，沿用 events.ts 的 REPLAY_PAUSE_BYTES）。 */
@@ -68,10 +72,10 @@ export interface StreamHandle {
   readonly ended: boolean;
   /**
    * 收尾回调：流因为取消、违规、使用端断开、和管理端断开、打开失败而结束时调用一次。
-   * 注册时流已经结束的，立即（在微任务里）调用。
+   * 注册时流已经因此结束的，在微任务里调用。
    */
   onAbort(listener: (reason: AbortReason) => void): void;
-  /** 打开完成时调用：打开中被取消了就以 'cancel' 收尾，抛 RpcFailure(CANCELLED)。 */
+  /** 打开完成时调用：打开中被取消了（或使用端已断开），就以 'cancel' 收尾，抛 RpcFailure(CANCELLED)。 */
   throwIfCancelled(): void;
 
   // --- 'out' 方向 ---
@@ -82,7 +86,7 @@ export interface StreamHandle {
   write(data: Uint8Array, options?: { stderr?: boolean }): Promise<boolean>;
 
   // --- 'in' 方向 ---
-  /** 收到使用端的数据（按顺序）。只能注册一个。 */
+  /** 收到使用端的数据（按顺序）。只能注册一个；注册之前收到的先存着。 */
   onData(listener: (data: Uint8Array) => void): void;
   /** 收到使用端的 END。只能注册一个。 */
   onEnd(listener: () => void): void;
@@ -96,10 +100,183 @@ export interface StreamHandle {
   fail(error: RpcError): Promise<void>;
 }
 
+const key = (cid: string, streamId: number): string => `${cid}\u0000${streamId}`;
+
+class Entry implements StreamHandle {
+  readonly cid: string;
+  readonly streamId: number;
+  readonly direction: StreamDirection;
+  state: 'opening' | 'open' | 'ended' = 'opening';
+  /** 打开中收到了 CANCEL。 */
+  cancelPending = false;
+  /** 打开中收到了不该收的帧。 */
+  violationPending = false;
+  /** 以收尾结束时的原因（正常 end / fail 时为 undefined）。 */
+  abortReason: AbortReason | undefined;
+  /** 'out'：已发出的数据字节、收到的额度合计。 */
+  sent = 0;
+  credited = 0;
+  /** 'in'：收到的数据字节、补出去的额度合计、已消费还没补的字节、是否收到了 END。 */
+  received = 0;
+  granted = 0;
+  unacked = 0;
+  inEnded = false;
+  private readonly owner: StreamManager;
+  private readonly abortListeners: Array<(reason: AbortReason) => void> = [];
+  private dataListener: ((data: Uint8Array) => void) | undefined;
+  private endListener: (() => void) | undefined;
+  private readonly early: Uint8Array[] = [];
+  private earlyEnd = false;
+  private tail: Promise<unknown> = Promise.resolve();
+  private openedResolve!: () => void;
+  private readonly openedP: Promise<void>;
+  private wake: (() => void) | undefined;
+
+  constructor(owner: StreamManager, cid: string, streamId: number, direction: StreamDirection) {
+    this.owner = owner;
+    this.cid = cid;
+    this.streamId = streamId;
+    this.direction = direction;
+    this.openedP = new Promise((r) => (this.openedResolve = r));
+  }
+
+  get ended(): boolean {
+    return this.state === 'ended';
+  }
+
+  onAbort(listener: (reason: AbortReason) => void): void {
+    if (this.state === 'ended') {
+      const reason = this.abortReason;
+      if (reason !== undefined) queueMicrotask(() => this.callAbort(listener, reason));
+      return;
+    }
+    this.abortListeners.push(listener);
+  }
+
+  throwIfCancelled(): void {
+    if (this.state === 'opening' && this.cancelPending) this.owner.abort(this, 'cancel');
+    if (this.state === 'ended') throw new RpcFailure(rpcError('CANCELLED', 'stream cancelled'));
+  }
+
+  write(data: Uint8Array, options: { stderr?: boolean } = {}): Promise<boolean> {
+    const op = options.stderr === true ? 'data_stderr' : 'data';
+    return this.enqueue(async () => {
+      await this.openedP;
+      let off = 0;
+      while (off < data.byteLength) {
+        while (this.state === 'open' && this.sent >= STREAM_WINDOW_BYTES + this.credited) await this.waitCredit();
+        while (this.state === 'open' && this.owner.backlog() >= STREAM_BACKLOG_PAUSE_BYTES) {
+          await new Promise((r) => setTimeout(r, STREAM_BACKLOG_POLL_MS));
+        }
+        if (this.state !== 'open') return false;
+        const n = Math.min(STREAM_WINDOW_BYTES + this.credited - this.sent, STREAM_MAX_DATA_BYTES, data.byteLength - off);
+        this.owner.sendFrame(this.cid, { op, streamId: this.streamId, data: data.subarray(off, off + n) });
+        this.sent += n;
+        off += n;
+      }
+      return this.state === 'open';
+    });
+  }
+
+  onData(listener: (data: Uint8Array) => void): void {
+    this.dataListener = listener;
+    for (const d of this.early.splice(0)) listener(d);
+  }
+
+  onEnd(listener: () => void): void {
+    this.endListener = listener;
+    if (this.earlyEnd) {
+      this.earlyEnd = false;
+      listener();
+    }
+  }
+
+  consumed(bytes: number): void {
+    if (this.state !== 'open' || this.inEnded) return;
+    this.unacked += bytes;
+    if (this.unacked < STREAM_CREDIT_BATCH_BYTES) return;
+    const credit = Math.min(this.unacked, STREAM_WINDOW_BYTES);
+    this.unacked -= credit;
+    this.granted += credit;
+    this.owner.sendFrame(this.cid, { op: 'credit', streamId: this.streamId, credit });
+  }
+
+  end(value?: Record<string, unknown>): Promise<void> {
+    return this.enqueue(async () => {
+      await this.openedP;
+      if (this.state !== 'open') return;
+      this.owner.finish(this, streamEndFrame(this.streamId, value));
+    });
+  }
+
+  fail(error: RpcError): Promise<void> {
+    return this.enqueue(async () => {
+      await this.openedP;
+      if (this.state !== 'open') return;
+      this.owner.finish(this, streamErrorFrame(this.streamId, error));
+    });
+  }
+
+  // --- StreamManager 用 ---
+
+  markOpened(): void {
+    this.state = 'open';
+    this.openedResolve();
+  }
+
+  /** 结束：唤醒等着的发送，让排队的任务看到结束后返回。 */
+  markEnded(reason: AbortReason | undefined): void {
+    this.state = 'ended';
+    this.abortReason = reason;
+    this.openedResolve();
+    this.creditArrived();
+    if (reason === undefined) return;
+    for (const l of this.abortListeners.splice(0)) this.callAbort(l, reason);
+  }
+
+  creditArrived(): void {
+    const w = this.wake;
+    this.wake = undefined;
+    w?.();
+  }
+
+  deliver(data: Uint8Array): void {
+    // 解码出的数据可能是收到的消息的视图，交出去之前拷贝
+    const copy = Uint8Array.from(data);
+    if (this.dataListener !== undefined) this.dataListener(copy);
+    else this.early.push(copy);
+  }
+
+  deliverEnd(): void {
+    if (this.endListener !== undefined) this.endListener();
+    else this.earlyEnd = true;
+  }
+
+  private waitCredit(): Promise<void> {
+    return new Promise((r) => (this.wake = r));
+  }
+
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.tail.then(task);
+    this.tail = run.catch(() => undefined);
+    return run;
+  }
+
+  private callAbort(listener: (reason: AbortReason) => void, reason: AbortReason): void {
+    try {
+      listener(reason);
+    } catch {
+      this.owner.logError();
+    }
+  }
+}
+
 export class StreamManager {
+  private readonly streams = new Map<string, Entry>();
+  private readonly options: StreamManagerOptions;
+
   constructor(options: StreamManagerOptions) {
-    void options;
-    void [MAX_STREAMS_PER_CONNECTION, STREAM_CREDIT_BATCH_BYTES, STREAM_MAX_DATA_BYTES, STREAM_WINDOW_BYTES];
+    this.options = options;
   }
 
   /**
@@ -107,45 +284,120 @@ export class StreamManager {
    * 抛 RpcFailure(BAD_REQUEST)（管理端已经拦过，这里是第二道）。
    */
   register(cid: string, streamId: number, direction: StreamDirection): StreamHandle {
-    void cid;
-    void streamId;
-    void direction;
-    throw new Error('not implemented');
+    if (this.streams.has(key(cid, streamId))) throw new RpcFailure(rpcError('BAD_REQUEST', 'duplicate stream id'));
+    let count = 0;
+    for (const e of this.streams.values()) if (e.cid === cid) count++;
+    if (count >= MAX_STREAMS_PER_CONNECTION) throw new RpcFailure(rpcError('BAD_REQUEST', 'too many streams'));
+    const entry = new Entry(this, cid, streamId, direction);
+    this.streams.set(key(cid, streamId), entry);
+    return entry;
   }
 
-  /** 打开的 RPC 已经回了结果：排着的帧按顺序发出。打开中记下的违规在这里处理。 */
+  /** 打开的 RPC 已经回了结果：排着的帧按顺序发出。打开中记下的取消、违规在这里处理。 */
   opened(cid: string, streamId: number): void {
-    void cid;
-    void streamId;
-    throw new Error('not implemented');
+    const entry = this.streams.get(key(cid, streamId));
+    if (entry === undefined || entry.state !== 'opening') return;
+    entry.markOpened();
+    if (entry.cancelPending) this.abort(entry, 'cancel');
+    else if (entry.violationPending) this.abort(entry, 'violation');
   }
 
-  /** 打开的 RPC 回了错误：以 'open_failed' 收尾并注销，不发帧。 */
+  /**
+   * 打开的 RPC 回了错误：以 'open_failed' 收尾并注销，不发帧。只处理还在打开中的流：
+   * register 因 streamId 重复失败时，同 ID 的那个已打开的流不受影响。
+   */
   openFailed(cid: string, streamId: number): void {
-    void cid;
-    void streamId;
-    throw new Error('not implemented');
+    const entry = this.streams.get(key(cid, streamId));
+    if (entry !== undefined && entry.state === 'opening') this.abort(entry, 'open_failed');
   }
 
   /** 处理管理端转来的一个流帧（见文件头"帧的处理"）。 */
   handleFrame(frame: AgentStreamFrame): void {
-    void frame;
-    throw new Error('not implemented');
+    const entry = this.streams.get(key(frame.cid, frame.streamId));
+    if (entry === undefined) return;
+    if (entry.state === 'opening') {
+      if (frame.op === 'cancel') entry.cancelPending = true;
+      else entry.violationPending = true;
+      return;
+    }
+    if (frame.op === 'cancel') {
+      this.abort(entry, 'cancel');
+      return;
+    }
+    if (entry.direction === 'out') {
+      if (frame.op !== 'credit') return this.violate(entry, 'unexpected_op');
+      entry.credited += frame.credit;
+      if (entry.credited > entry.sent) return this.violate(entry, 'credit_exceeds_sent');
+      entry.creditArrived();
+      return;
+    }
+    if (frame.op === 'data' && !entry.inEnded) {
+      entry.received += frame.data.byteLength;
+      if (entry.received > STREAM_WINDOW_BYTES + entry.granted) return this.violate(entry, 'window_exceeded');
+      entry.deliver(frame.data);
+      return;
+    }
+    if (frame.op === 'end' && !entry.inEnded) {
+      entry.inEnded = true;
+      entry.deliverEnd();
+      return;
+    }
+    this.violate(entry, 'unexpected_op');
   }
 
   /** 使用端断开：这个 cid 的全部流以 'client_gone' 收尾，不发帧。 */
   dropClient(cid: string): void {
-    void cid;
-    throw new Error('not implemented');
+    for (const e of [...this.streams.values()]) if (e.cid === cid) this.abort(e, 'client_gone');
   }
 
   /** 和管理端断开：全部流以 'disconnect' 收尾，不发帧。 */
   dropAll(): void {
-    throw new Error('not implemented');
+    for (const e of [...this.streams.values()]) this.abort(e, 'disconnect');
   }
 
   /** 未结束的流的个数（测试用）。 */
   get size(): number {
-    throw new Error('not implemented');
+    return this.streams.size;
+  }
+
+  // --- Entry 用 ---
+
+  backlog(): number {
+    return this.options.backlog();
+  }
+
+  sendFrame(cid: string, frame: StreamFrame): void {
+    this.options.send({ ...frame, cid } as AgentStreamFrame);
+  }
+
+  /** 发终止帧并注销（正常结束，不调收尾回调）。 */
+  finish(entry: Entry, frame: StreamFrame): void {
+    if (entry.state === 'ended') return;
+    this.streams.delete(key(entry.cid, entry.streamId));
+    this.sendFrame(entry.cid, frame);
+    entry.markEnded(undefined);
+  }
+
+  /** 收尾：注销；已打开的流在取消、违规时发 ERROR；然后调收尾回调。 */
+  abort(entry: Entry, reason: AbortReason): void {
+    if (entry.state === 'ended') return;
+    this.streams.delete(key(entry.cid, entry.streamId));
+    if (entry.state === 'open') {
+      if (reason === 'cancel') this.sendFrame(entry.cid, streamErrorFrame(entry.streamId, rpcError('CANCELLED', 'stream cancelled')));
+      else if (reason === 'violation') {
+        this.sendFrame(entry.cid, streamErrorFrame(entry.streamId, rpcError('BAD_REQUEST', 'stream protocol violation')));
+      }
+    }
+    entry.markEnded(reason);
+  }
+
+  logError(): void {
+    this.options.logger?.error('internal_error', { method: 'stream_abort', errorName: 'Error' });
+  }
+
+  private violate(entry: Entry, reason: string): void {
+    // 不记载荷
+    this.options.logger?.warn('stream_violation', { cid: entry.cid, streamId: entry.streamId, reason });
+    this.abort(entry, 'violation');
   }
 }

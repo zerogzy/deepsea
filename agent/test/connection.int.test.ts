@@ -2,7 +2,8 @@
 // 非法帧后连接保持、方法异常回 INTERNAL 且不含异常内容、RpcFailure 原样回、响应和事件的大小上限。
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { MAX_FRAME_BYTES, rpcError } from '@moor/protocol';
+import { MAX_FRAME_BYTES, decodeStreamFrame, encodeStreamFrame, rpcError } from '@moor/protocol';
+import type { AgentStreamFrame } from '@moor/protocol';
 import { afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import { generateCa, issueServerCert } from '../../manager/src/tls.ts';
@@ -372,4 +373,109 @@ describe('补发按积压分批', () => {
     expect(logs.some((l) => l.event === 'send_buffer_full')).toBe(false);
     expect(mgr.headers).toHaveLength(1);
   }, 60_000);
+});
+
+describe('流（p1b-files-and-streams 任务 6.3）', () => {
+  const openReq = (id: string, streamId: number) =>
+    JSON.stringify({ ch: 'rpc', id, method: 'fs.download', params: { streamId, path: '/tmp/moor-test-x' }, cid: 'c1' });
+
+  /** 收下一条消息，文本按 JSON 解析，二进制按带 cid 的流帧解码。 */
+  function nextMessage(ws: WebSocket, timeoutMs = 3000): Promise<{ text?: any; stream?: AgentStreamFrame }> {
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('no message')), timeoutMs);
+      ws.once('message', (d: Buffer, isBinary: boolean) => {
+        clearTimeout(t);
+        if (!isBinary) return resolve({ text: JSON.parse(d.toString()) });
+        const r = decodeStreamFrame(new Uint8Array(d), { withCid: true });
+        if (!r.ok) return reject(new Error(r.reason));
+        resolve({ stream: r.frame });
+      });
+    });
+  }
+
+  test('打开流的请求：结果发出之后才调 onStreamOpened(ok: true)，在它里面发的流帧排在结果后面', async () => {
+    const opened: Array<[string, number, boolean]> = [];
+    let conn!: AgentConnection;
+    const { ws, conn: c } = await setup({
+      handlers: { 'fs.download': () => ({ size: 1, mtimeMs: 0 }) },
+      onStreamOpened: (cid, streamId, ok) => {
+        opened.push([cid, streamId, ok]);
+        conn.sendStream({ op: 'data', streamId, data: new Uint8Array([7]), cid });
+      },
+    });
+    conn = c;
+    await expect.poll(() => conn.connected).toBe(true);
+    ws.send(openReq('r1', 3));
+    expect((await nextMessage(ws)).text).toEqual({ ch: 'rpc', id: 'r1', result: { size: 1, mtimeMs: 0 } });
+    const second = await nextMessage(ws);
+    expect(second.stream).toMatchObject({ op: 'data', streamId: 3, cid: 'c1' });
+    expect(opened).toEqual([['c1', 3, true]]);
+  });
+
+  test('打开失败（RpcFailure 或未预料的异常）：回错误后调 onStreamOpened(ok: false)；普通方法不调', async () => {
+    const opened: Array<[number, boolean]> = [];
+    const { ws, conn } = await setup({
+      handlers: {
+        'fs.download': (p) => {
+          if (p.streamId === 1) throw new RpcFailure(rpcError('FS_FAILED', 'file operation failed', { reason: 'not_found' }));
+          throw new Error('boom');
+        },
+        'session.list': () => ({ sessions: [] }),
+      },
+      onStreamOpened: (_cid, streamId, ok) => opened.push([streamId, ok]),
+    });
+    await expect.poll(() => conn.connected).toBe(true);
+    ws.send(openReq('r1', 1));
+    expect((await nextFrame(ws)).error.code).toBe('FS_FAILED');
+    ws.send(openReq('r2', 2));
+    expect((await nextFrame(ws)).error.code).toBe('INTERNAL');
+    ws.send(JSON.stringify({ ch: 'rpc', id: 'r3', method: 'session.list', params: {}, cid: 'c1' }));
+    await nextFrame(ws);
+    expect(opened).toEqual([
+      [1, false],
+      [2, false],
+    ]);
+  });
+
+  test('流帧和请求按收到的顺序处理：紧跟在打开请求后面的 CANCEL，在处理函数登记之后才交给 onStreamFrame', async () => {
+    const order: string[] = [];
+    const { ws, conn } = await setup({
+      handlers: {
+        'fs.download': () => {
+          order.push('handler');
+          return new Promise(() => {});
+        },
+      },
+      onStreamFrame: (f) => order.push(`frame:${f.op}:${f.cid}:${f.streamId}`),
+    });
+    await expect.poll(() => conn.connected).toBe(true);
+    // 两条消息一起写出，中转端在同一次读取里收到
+    const sock = (ws as unknown as { _socket: { cork(): void; uncork(): void } })._socket;
+    sock.cork();
+    ws.send(openReq('r1', 4));
+    ws.send(encodeStreamFrame({ op: 'cancel', streamId: 4 }, 'c1'), { binary: true });
+    sock.uncork();
+    await expect.poll(() => order).toEqual(['handler', 'frame:cancel:c1:4']);
+  });
+
+  test('sendStream：连上时以二进制消息发出，带 cid；连接关闭后返回 false', async () => {
+    const { ws, conn } = await setup();
+    await expect.poll(() => conn.connected).toBe(true);
+    expect(conn.sendStream({ op: 'credit', streamId: 9, credit: 100, cid: 'c2' })).toBe(true);
+    expect((await nextMessage(ws)).stream).toEqual({ op: 'credit', streamId: 9, credit: 100, cid: 'c2' });
+    await conn.close();
+    expect(conn.connected).toBe(false);
+    expect(conn.sendStream({ op: 'credit', streamId: 9, credit: 100, cid: 'c2' })).toBe(false);
+  });
+
+  test('不合格的二进制消息被丢弃，不交给 onStreamFrame，连接保持', async () => {
+    const frames: unknown[] = [];
+    const { ws, conn, logs } = await setup({ onStreamFrame: (f) => frames.push(f) });
+    await expect.poll(() => conn.connected).toBe(true);
+    ws.send(new Uint8Array([9, 9, 9]), { binary: true });
+    ws.send(JSON.stringify({ ch: 'rpc', id: 'r1', method: 'session.list', params: {}, cid: 'c1' }));
+    expect((await nextFrame(ws)).id).toBe('r1');
+    expect(frames).toEqual([]);
+    expect(logs.some((l) => l.event === 'frame_dropped')).toBe(true);
+  });
 });
