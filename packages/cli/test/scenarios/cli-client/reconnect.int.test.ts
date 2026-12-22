@@ -35,7 +35,7 @@ import {
   turnTexts,
   waitUntil,
 } from './helpers.ts';
-import { fakeAgentEnv, msgs, reply, request } from '../../fake-agent.ts';
+import { fakeAgentEnv, msgs, reply, replyError, request } from '../../fake-agent.ts';
 
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
@@ -219,6 +219,230 @@ describe('cli-client / 断线自动重连并补发 / 收到事件丢失的通知
     // 提示只有这一行，没有断线、重连的提示
     expect(cli.countStderr('moor: events lost, resuming from seq 120')).toBe(1);
     expect(cli.stderrLines()).not.toContain(DISCONNECTED);
+
+    cli.endInput();
+    expect((await cli.waitExit(10_000)).code).toBe(0);
+  }, 30_000);
+});
+
+// 以下四个场景（p1b-followups design.md 决策 2、3）同样用测试自己的连接当中转端（../../fake-agent.ts），
+// 序号、oldestSeq 和消息内容都由测试决定。缺口之后的事件从 oldestSeq 起发。
+const GAP_120 = 'moor: events lost, resuming from seq 120';
+const GAP_150 = 'moor: events lost, resuming from seq 150';
+
+describe('cli-client / 断线自动重连并补发 / 接着订阅时又超出保留范围', () => {
+  test('订阅返回 STREAM_GAP（oldestSeq 120），以 afterSeq 119 接着订阅又返回 STREAM_GAP（oldestSeq 150）：再提示一次（seq 150），以 afterSeq 149 接着订阅，继续显示后续事件，不退出', async () => {
+    const { agent, args, env } = await fakeAgentEnv(cleanups);
+    const cli = runCli(['chat', ...args], env, cleanups);
+
+    const open = await request(agent, 'session.open');
+    reply(agent, open, { sid: 's1', claudeSessionId: '00000000-0000-4000-8000-000000000001', attached: false });
+
+    const sub1 = await request(agent, 'session.subscribe');
+    expect(sub1.params).toMatchObject({ sid: 's1', afterSeq: 0 });
+    replyError(agent, sub1, 'STREAM_GAP', 'events lost', { oldestSeq: 120 });
+
+    await cli.waitStderrLine(GAP_120, 10_000);
+    const sub2 = await request(agent, 'session.subscribe');
+    expect(sub2.params).toMatchObject({ sid: 's1', afterSeq: 119 });
+    replyError(agent, sub2, 'STREAM_GAP', 'events lost', { oldestSeq: 150 });
+
+    await cli.waitStderrLine(GAP_150, 10_000);
+    const sub3 = await request(agent, 'session.subscribe');
+    expect(sub3.params).toMatchObject({ sid: 's1', afterSeq: 149 });
+    reply(agent, sub3, {});
+    const ev = (seq: number, msg: object): void => agent.send({ ch: 'session', sid: 's1', seq, cid: sub3.cid, msg });
+
+    // 两行提示，依次是 120、150
+    const lines = cli.stderrLines();
+    expect(cli.countStderr(GAP_120)).toBe(1);
+    expect(cli.countStderr(GAP_150)).toBe(1);
+    expect(lineIndex(lines, GAP_120)).toBeLessThan(lineIndex(lines, GAP_150));
+
+    // 继续显示后续事件（从 oldestSeq 150 起）
+    ev(150, msgs.start('m1'));
+    ev(151, msgs.delta('after gaps'));
+    ev(152, msgs.assistant('m1', 'after gaps'));
+    ev(153, msgs.stop());
+    ev(154, msgs.result());
+    await cli.waitEndMarks(1, 10_000);
+    await sleep(300);
+    expect(cli.stdout).toBe(turnOutput('after gaps'));
+
+    // 不退出，之后的轮次照常
+    expect(cli.running).toBe(true);
+    cli.writeLine('again');
+    const send = await request(agent, 'session.send');
+    reply(agent, send, {});
+    ev(155, msgs.start('m2'));
+    ev(156, msgs.delta('second'));
+    ev(157, msgs.assistant('m2', 'second'));
+    ev(158, msgs.stop());
+    ev(159, msgs.result());
+    await cli.waitEndMarks(2, 10_000);
+    expect(cli.stdout).toBe(turnOutput('after gaps') + turnOutput('second'));
+    expect(cli.countStderr(GAP_120)).toBe(1);
+    expect(cli.countStderr(GAP_150)).toBe(1);
+    expect(cli.stderrLines()).not.toContain(DISCONNECTED);
+
+    cli.endInput();
+    expect((await cli.waitExit(10_000)).code).toBe(0);
+  }, 30_000);
+});
+
+describe('cli-client / 断线自动重连并补发 / 收到事件丢失的通知后接着订阅又超出保留范围', () => {
+  test('subscription_lost（oldestSeq 120）后以 afterSeq 119 重新订阅返回 STREAM_GAP（oldestSeq 150）：再提示一次（seq 150），以 afterSeq 149 接着订阅，继续显示后续事件，不退出', async () => {
+    const { agent, args, env } = await fakeAgentEnv(cleanups);
+    const cli = runCli(['chat', ...args], env, cleanups);
+
+    const open = await request(agent, 'session.open');
+    reply(agent, open, { sid: 's1', claudeSessionId: '00000000-0000-4000-8000-000000000001', attached: false });
+    const sub = await request(agent, 'session.subscribe');
+    expect(sub.params).toMatchObject({ sid: 's1', afterSeq: 0 });
+    reply(agent, sub, {});
+    const ev1 = (seq: number, msg: object): void => agent.send({ ch: 'session', sid: 's1', seq, cid: sub.cid, msg });
+
+    cli.writeLine('hi');
+    const send = await request(agent, 'session.send');
+    reply(agent, send, {});
+    ev1(1, msgs.start('m1'));
+    ev1(2, msgs.delta('before '));
+    await cli.waitStdout((s) => s === 'before ', 10_000, 'text before the loss');
+
+    agent.send({ ch: 'ctl', type: 'subscription_lost', cid: sub.cid, sid: 's1', oldestSeq: 120 });
+
+    await cli.waitStderrLine(GAP_120, 10_000);
+    const resub1 = await request(agent, 'session.subscribe');
+    expect(resub1.params).toMatchObject({ sid: 's1', afterSeq: 119 });
+    replyError(agent, resub1, 'STREAM_GAP', 'events lost', { oldestSeq: 150 });
+
+    await cli.waitStderrLine(GAP_150, 10_000);
+    const resub2 = await request(agent, 'session.subscribe');
+    expect(resub2.params).toMatchObject({ sid: 's1', afterSeq: 149 });
+    reply(agent, resub2, {});
+    const ev = (seq: number, msg: object): void => agent.send({ ch: 'session', sid: 's1', seq, cid: resub2.cid, msg });
+
+    const lines = cli.stderrLines();
+    expect(cli.countStderr(GAP_120)).toBe(1);
+    expect(cli.countStderr(GAP_150)).toBe(1);
+    expect(lineIndex(lines, GAP_120)).toBeLessThan(lineIndex(lines, GAP_150));
+
+    // 继续显示后续事件：保留范围从一条新消息的开头开始（m1 剩下的部分丢了）
+    ev(150, msgs.start('m2'));
+    ev(151, msgs.delta('after'));
+    ev(152, msgs.assistant('m2', 'after'));
+    ev(153, msgs.stop());
+    ev(154, msgs.result());
+    await cli.waitEndMarks(1, 10_000);
+    await sleep(300);
+    expect(cli.stdout).toBe(turnOutput('before after'));
+
+    // 不退出，之后的轮次照常
+    expect(cli.running).toBe(true);
+    cli.writeLine('again');
+    const send2 = await request(agent, 'session.send');
+    reply(agent, send2, {});
+    ev(155, msgs.start('m3'));
+    ev(156, msgs.delta('second'));
+    ev(157, msgs.assistant('m3', 'second'));
+    ev(158, msgs.stop());
+    ev(159, msgs.result());
+    await cli.waitEndMarks(2, 10_000);
+    expect(cli.stdout).toBe(turnOutput('before after') + turnOutput('second'));
+    expect(cli.countStderr(GAP_120)).toBe(1);
+    expect(cli.countStderr(GAP_150)).toBe(1);
+    expect(cli.stderrLines()).not.toContain(DISCONNECTED);
+
+    cli.endInput();
+    expect((await cli.waitExit(10_000)).code).toBe(0);
+  }, 30_000);
+});
+
+describe('cli-client / 断线自动重连并补发 / 补发从一条消息的中间开始', () => {
+  test('接上已有会话，订阅返回 STREAM_GAP，接着订阅后先收到消息中间的增量（没有 message_start）：完整内容到来前不显示，到来后全部文字只显示一次', async () => {
+    const TEXT = 'The quick brown fox';
+    const { agent, args, env } = await fakeAgentEnv(cleanups);
+    const cli = runCli(['chat', '--session', 's1', ...args], env, cleanups);
+
+    // 会话正在回复，最新序号 121；最早保留的是 120（这条消息的 message_start 和前面的增量已不在保留范围里）
+    const list = await request(agent, 'session.list');
+    reply(agent, list, { sessions: [{ sid: 's1', state: 'running', lastSeq: 121, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0 }] });
+    const sub = await request(agent, 'session.subscribe');
+    expect(sub.params).toMatchObject({ sid: 's1' });
+    replyError(agent, sub, 'STREAM_GAP', 'events lost', { oldestSeq: 120 });
+
+    await cli.waitStderrLine(GAP_120, 10_000);
+    const resub = await request(agent, 'session.subscribe');
+    expect(resub.params).toMatchObject({ sid: 's1', afterSeq: 119 });
+    reply(agent, resub, {});
+    const ev = (seq: number, msg: object): void => agent.send({ ch: 'session', sid: 's1', seq, cid: resub.cid, msg });
+
+    // 测试数据的形态：两段增量是这条消息的后半段，不是开头
+    expect(TEXT.endsWith('brown fox')).toBe(true);
+    expect(TEXT.startsWith('brown')).toBe(false);
+
+    ev(120, msgs.delta('brown '));
+    ev(121, msgs.delta('fox'));
+    await sleep(300);
+    // 完整内容到来之前，增量的文字没有显示
+    expect(cli.stdout).toBe('');
+
+    ev(122, msgs.assistant('m1', TEXT));
+    ev(123, msgs.stop());
+    ev(124, msgs.result());
+    await cli.waitEndMarks(1, 10_000);
+    await sleep(300);
+    // 这条消息的全部文字只显示一次，后面是结束标记
+    expect(cli.stdout).toBe(turnOutput(TEXT));
+    expect(cli.running).toBe(true);
+
+    cli.endInput();
+    expect((await cli.waitExit(10_000)).code).toBe(0);
+  }, 30_000);
+});
+
+describe('cli-client / 断线自动重连并补发 / 缺口落在一条消息的中间', () => {
+  test('显示了 Hel 后收到 subscription_lost，重新订阅后增量 lo 已被挤出、只收到 wor、ld，之后是完整消息：输出正好是 Hello world，没有重复也没有缺失', async () => {
+    const TEXT = 'Hello world';
+    // 测试数据的形态：被挤出的是 seq 3 的 'lo '；已显示的 'Hel' 加上补发的增量 'world' 不是完整文字的前缀，
+    // 确认中间确实丢了一段（没丢的话，不处理缺口输出也是对的，测不出东西）
+    expect('Hel' + 'lo ' + 'wor' + 'ld').toBe(TEXT);
+    expect(TEXT.startsWith('Hel' + 'wor' + 'ld')).toBe(false);
+
+    const { agent, args, env } = await fakeAgentEnv(cleanups);
+    const cli = runCli(['chat', ...args], env, cleanups);
+
+    const open = await request(agent, 'session.open');
+    reply(agent, open, { sid: 's1', claudeSessionId: '00000000-0000-4000-8000-000000000001', attached: false });
+    const sub = await request(agent, 'session.subscribe');
+    expect(sub.params).toMatchObject({ sid: 's1', afterSeq: 0 });
+    reply(agent, sub, {});
+    const ev1 = (seq: number, msg: object): void => agent.send({ ch: 'session', sid: 's1', seq, cid: sub.cid, msg });
+
+    cli.writeLine('hi');
+    const send = await request(agent, 'session.send');
+    reply(agent, send, {});
+    ev1(1, msgs.start('m1'));
+    ev1(2, msgs.delta('Hel'));
+    await cli.waitStdout((s) => s === 'Hel', 10_000, 'first part of the message');
+
+    // seq 3（'lo '）被挤出，最早保留的是 4
+    agent.send({ ch: 'ctl', type: 'subscription_lost', cid: sub.cid, sid: 's1', oldestSeq: 4 });
+    await cli.waitStderrLine('moor: events lost, resuming from seq 4', 10_000);
+    const resub = await request(agent, 'session.subscribe');
+    expect(resub.params).toMatchObject({ sid: 's1', afterSeq: 3 });
+    reply(agent, resub, {});
+    const ev = (seq: number, msg: object): void => agent.send({ ch: 'session', sid: 's1', seq, cid: resub.cid, msg });
+
+    ev(4, msgs.delta('wor'));
+    ev(5, msgs.delta('ld'));
+    ev(6, msgs.assistant('m1', TEXT));
+    ev(7, msgs.stop());
+    ev(8, msgs.result());
+    await cli.waitEndMarks(1, 10_000);
+    await sleep(300);
+    expect(cli.stdout).toBe(turnOutput(TEXT));
+    expect(cli.running).toBe(true);
 
     cli.endInput();
     expect((await cli.waitExit(10_000)).code).toBe(0);

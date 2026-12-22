@@ -412,6 +412,34 @@ describe('订阅', () => {
     expect(s.frames[0]!.map((f) => f.params.afterSeq)).toEqual([3, 9]);
   });
 
+  test('连续两次 STREAM_GAP（oldestSeq 120、150）：onGap 依次收到 120、150，afterSeq 依次 0、119、149，ready 成功，之后的事件照常交出（p1b-followups 决策 3）', async () => {
+    const s = await startServer();
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const gapFor: Record<number, number> = { 0: 120, 119: 150 };
+    s.reply = (req) => {
+      if (req.method !== 'session.subscribe') return undefined;
+      const oldestSeq = gapFor[req.params.afterSeq];
+      return oldestSeq === undefined
+        ? { ch: 'rpc', id: req.id, result: {} }
+        : { ch: 'rpc', id: req.id, error: { code: 'STREAM_GAP', message: 'gap', data: { oldestSeq } } };
+    };
+    const got: number[] = [];
+    const order: string[] = [];
+    const sub = c.subscribe('s1', 0, {
+      onEvent: (seq) => got.push(seq),
+      onGap: (o) => order.push(`gap ${o}`),
+      onError: () => order.push('error'),
+    });
+    await sub.ready;
+    expect(order).toEqual(['gap 120', 'gap 150']);
+    expect(sub.lastSeq).toBe(149);
+    expect(s.frames[0]!.filter((f) => f.method === 'session.subscribe').map((f) => f.params.afterSeq)).toEqual([0, 119, 149]);
+    for (let seq = 150; seq <= 152; seq++) s.last().send(ev('s1', seq));
+    await waitUntil(() => got.length === 3);
+    expect(got).toEqual([150, 151, 152]);
+  });
+
   test('STREAM_GAP 到达前已经收到了缺口之后的事件：不报缺口、不调低 lastSeq，以当前 lastSeq 再订阅', async () => {
     const s = await startServer();
     const { c } = client(s);
@@ -795,6 +823,38 @@ describe('subscription_lost（p1b-files-and-streams 任务 9.3）', () => {
     s.last().send(ev('s1', 10));
     await waitUntil(() => got.length === 4);
     expect(got).toEqual([1, 2, 3, 10]);
+  });
+
+  test('subscription_lost（120）后重新订阅返回 STREAM_GAP（150）：onGap 依次收到 120、150，afterSeq 依次 119、149，之后的事件照常交出（p1b-followups 决策 3）', async () => {
+    const s = await startServer();
+    s.reply = (req) => {
+      if (req.method !== 'session.subscribe') return undefined;
+      return req.params.afterSeq === 119
+        ? { ch: 'rpc', id: req.id, error: { code: 'STREAM_GAP', message: 'gap', data: { oldestSeq: 150 } } }
+        : { ch: 'rpc', id: req.id, result: {} };
+    };
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const got: number[] = [];
+    const order: string[] = [];
+    const sub = c.subscribe('s1', 0, {
+      onEvent: (seq) => got.push(seq),
+      onGap: (o) => order.push(`gap ${o}`),
+      onError: () => order.push('error'),
+    });
+    await sub.ready;
+    for (let seq = 1; seq <= 3; seq++) s.last().send(ev('s1', seq));
+    await waitUntil(() => got.length === 3);
+    s.last().send(JSON.stringify({ ch: 'ctl', type: 'subscription_lost', sid: 's1', oldestSeq: 120 }));
+    await waitUntil(() => s.frames[0]!.filter((f) => f.method === 'session.subscribe').length === 3);
+    await waitUntil(() => order.length === 2);
+    expect(order).toEqual(['gap 120', 'gap 150']);
+    expect(s.frames[0]!.filter((f) => f.method === 'session.subscribe').map((f) => f.params.afterSeq)).toEqual([0, 119, 149]);
+    s.last().send(ev('s1', 150));
+    await waitUntil(() => got.length === 4);
+    expect(got).toEqual([1, 2, 3, 150]);
+    expect(sub.lastSeq).toBe(150);
+    expect(order).toEqual(['gap 120', 'gap 150']);
   });
 
   test('收到 subscription_lost 时已经收到了 oldestSeq - 1 及之后的事件：不报缺口、不调低 lastSeq，以当前 lastSeq 再订阅', async () => {

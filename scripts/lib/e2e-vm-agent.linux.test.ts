@@ -244,13 +244,16 @@ test.each([
   const root = makeTempDir('e2evmcfg');
   const copy = path.join(root, 'agent-config.json');
   const main = path.join(root, 'fake-agent.mjs');
-  // 假中转端：把 --config 指向的配置文件拷出来，然后一直运行
+  // 假中转端：把 --config 指向的配置文件拷出来，然后一直运行。
+  // 先拷到临时文件再改名：copyFileSync 先建出目标再写内容，测试等到文件出现就读，负载高时会读到空文件
+  // （p1b-followups 任务 3.3 两个 test:vm 同时跑时实际出现过 Unexpected end of JSON input）。
   writeFileSync(
     main,
     [
-      "import { copyFileSync } from 'node:fs';",
+      "import { copyFileSync, renameSync } from 'node:fs';",
       "const i = process.argv.indexOf('--config');",
-      `copyFileSync(process.argv[i + 1], ${JSON.stringify(copy)});`,
+      `copyFileSync(process.argv[i + 1], ${JSON.stringify(copy + '.tmp')});`,
+      `renameSync(${JSON.stringify(copy + '.tmp')}, ${JSON.stringify(copy)});`,
       'setInterval(() => {}, 1000);',
     ].join('\n'),
   );
