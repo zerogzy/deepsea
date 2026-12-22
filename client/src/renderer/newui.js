@@ -17,6 +17,7 @@ const newUi = {
   apply() {
     const on = this.on();
     document.documentElement.dataset.ui = on ? 'slate' : 'classic';
+    if (typeof renderMeter === 'function') renderMeter(); // 上下文用量的 testid 跟着主题换到看得见的那个上
     try { localStorage.setItem('uiStyle', on ? 'slate' : 'classic'); } catch (_) {} // 下次启动时 theme-early.js 先按它上色
     this.initSearch();
     const side = $('#sidebar');

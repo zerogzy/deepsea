@@ -1321,17 +1321,6 @@ ipcMain.on('app:attention', () => {
     else { win.flashFrame(true); win.once('focus', () => win.flashFrame(false)); }
   } catch (_) {}
 });
-// 美元兑人民币实时汇率（用量统计里折算人民币用）：两个免费公开接口，前一个不通换后一个
-ipcMain.handle('fx:usdcny', wrap(async () => {
-  const tries = [
-    async () => { const j = await (await net.fetch('https://open.er-api.com/v6/latest/USD')).json(); return { rate: j.rates && j.rates.CNY, date: j.time_last_update_unix ? new Date(j.time_last_update_unix * 1000).toISOString().slice(0, 10) : '' }; },
-    async () => { const j = await (await net.fetch('https://api.frankfurter.dev/v1/latest?base=USD&symbols=CNY')).json(); return { rate: j.rates && j.rates.CNY, date: j.date || '' }; },
-  ];
-  for (const t of tries) {
-    try { const r = await t(); if (r.rate > 1 && r.rate < 20) return r; } catch (_) { /* 换下一个 */ }
-  }
-  throw new Error('取不到汇率');
-}));
 // 触控板震感（只有 macOS；渲染进程按设置决定要不要发）
 ipcMain.on('haptic', (_e, kind) => haptic(kind));
 ipcMain.handle('app:version', () => currentVersion());

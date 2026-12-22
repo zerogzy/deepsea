@@ -216,6 +216,8 @@ function outputRow(f) {
   const name = baseName(f.rel);
   const dir = f.rel.includes('/') ? f.rel.slice(0, f.rel.length - name.length - 1) : '';
   const row = el('div', 'orow');
+  row.dataset.testid = 'changed-file';
+  row.dataset.name = name;
   row.title = f.path;
   const link = makeLink(f.path, name);
   link.classList.add('oname');
@@ -226,24 +228,21 @@ function outputRow(f) {
   return row;
 }
 
+// 这一轮改过的文件全列出来（规格「本轮改过的文件」）：文档类排前面，程序、中间文件和来源不确定的排后面、颜色淡一些；
+// 多了只先显示前 12 个，其余点一下展开
 function renderOutputs(files) {
   const { main, other } = splitOutputs(files);
+  const all = [...main, ...other.slice(0, 200)];
   const box = el('div', 'outputs');
-  box.appendChild(el('div', 'outputs-head', `${icon('folder')}<span>${main.length ? '本轮生成的文件' : '本轮没有生成文档类文件'}</span><span class="count">${main.length || ''}</span>`));
+  box.dataset.testid = 'changed-files';
+  box.appendChild(el('div', 'outputs-head', `${icon('folder')}<span>本轮改过的文件</span><span class="count">${files.length}</span>`));
+  const row = (f, i) => { const r = outputRow(f); if (i >= main.length) r.classList.add('dim'); return r; };
   const MAX = 12;
-  main.slice(0, MAX).forEach((f) => box.appendChild(outputRow(f)));
-  if (main.length > MAX) {
-    const more = el('button', 'orow more-row', `还有 ${main.length - MAX} 个文件，点击展开`);
-    more.onclick = () => { main.slice(MAX).forEach((f) => box.insertBefore(outputRow(f), more)); more.remove(); };
+  all.slice(0, MAX).forEach((f, i) => box.appendChild(row(f, i)));
+  if (all.length > MAX) {
+    const more = el('button', 'orow more-row', `还有 ${all.length - MAX} 个文件，点击展开`);
+    more.onclick = () => { all.slice(MAX).forEach((f, i) => box.insertBefore(row(f, i + MAX), more)); more.remove(); };
     box.appendChild(more);
-  }
-  if (other.length) {
-    const t = el('button', 'orow more-row', `另有 ${other.length} 个程序、中间文件或来源不确定的文件，点击查看`);
-    t.onclick = () => {
-      other.slice(0, 200).forEach((f) => box.insertBefore(outputRow(f), t));
-      t.remove();
-    };
-    box.appendChild(t);
   }
   return box;
 }

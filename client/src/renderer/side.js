@@ -289,6 +289,7 @@ const side = {
     if (!p) {
       p = el('div', 'side-panel hidden');
       p.id = 'side-panel';
+      p.dataset.testid = 'btw-panel';
       document.querySelector('#composer-wrap').insertBefore(p, this.composer());
     }
     const s = findSession(currentId);
@@ -305,6 +306,7 @@ const side = {
       const card = el('div', 'sp-item ' + it.status);
       card.appendChild(el('div', 'sp-q', `<span class="sp-kind">${it.kind === 'subtask' ? '子任务' : '旁问'}</span>${esc(it.q)}`));
       const a = el('div', 'sp-a');
+      if (it.kind === 'btw') a.dataset.testid = 'btw-answer';
       if (it.a) a.appendChild(renderMarkdown(it.a));
       else a.innerHTML = it.status === 'running' ? `<span class="spin"></span><span>${it.kind === 'subtask' ? '子任务在后台做…' : '正在想…'}</span>` : '<span class="sp-none">（没有拿到文字回答，换个问法再试）</span>';
       card.appendChild(a);
@@ -446,11 +448,18 @@ document.querySelector('#btn-plan').onclick = (e) => side.modeMenu(e);
 document.querySelector('#input').addEventListener('keydown', (e) => {
   if (e.key === 'Tab' && e.shiftKey && !e.isComposing && !side.btwOn && !(typeof slash !== 'undefined' && slash.open)) { e.preventDefault(); side.cycleMode(); }
 });
-// Esc：旁问模式下先退出旁问（不停止正在进行的回复）
+// Esc：旁问模式下先退出旁问；旁问面板开着就先收起面板（都不停止正在进行的回复）
 document.querySelector('#input').addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && side.btwOn && !e.isComposing && !(typeof slash !== 'undefined' && slash.open)) {
+  if (e.key !== 'Escape' || e.isComposing || (typeof slash !== 'undefined' && slash.open)) return;
+  const p = document.querySelector('#side-panel');
+  if (side.btwOn) {
     e.preventDefault();
     e.stopImmediatePropagation();
     side.setBtw(false);
+  } else if (side.open && p && !p.classList.contains('hidden')) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    side.open = false;
+    p.classList.add('hidden');
   }
 }, true);

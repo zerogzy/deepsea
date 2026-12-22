@@ -413,7 +413,9 @@ function renderSidebar() {
 }
 
 // 侧栏里「刚完成还没看」的点：绿色完成、红色出错、橙色在等你处理
-const UNREAD_TEXT = { done: '刚完成，还没看', error: '出错了，还没看', ask: '在等你处理' };
+// 额度用完时对话里的提示（和 session-bridge.ts 的 QUOTA_TEXT 同一句）
+const QUOTA_TEXT = 'Claude 的使用额度已用完，请稍后再试或联系管理员';
+const UNREAD_TEXT = { done:'刚完成，还没看', error: '出错了，还没看', ask: '在等你处理' };
 
 function renderItem(s) {
   const it = el('div', 'item' + (s.id === currentId ? ' active' : ''));
@@ -438,6 +440,7 @@ function renderItem(s) {
   }
   if (typeof tmuxUi !== 'undefined' && tmuxUi.on(s)) it.appendChild(el('span', 'tm-ico', icon('terminal')));
   const nm = el('span', 'iname', esc(s.title || '新对话'));
+  nm.dataset.testid = 'conversation-title';
   nm.ondblclick = (e) => { e.stopPropagation(); inlineRename(s.id, nm); };
   it.appendChild(nm);
   // 刚完成 / 出错还没看：左边一道色条 + 右边一个小标签，不只是一个小点
@@ -1146,6 +1149,8 @@ function renderMessage(s, m, index, keep) {
   }
   if (m.outputs && m.outputs.length) w.appendChild(renderOutputs(m.outputs));
   if (m.gap) { const g = el('div', 'note gap-notice', '有一段输出没收到'); g.dataset.testid = 'gap-notice'; w.appendChild(g); }
+  // 额度用完：只给固定提示，不显示重置时间和用量（规格「不显示 Claude 账号信息和额度」；文字和 session-bridge.ts 的 QUOTA_TEXT 一致）
+  if (m.quota) { const q = el('div', 'note quota-notice', esc(QUOTA_TEXT)); q.dataset.testid = 'quota-notice'; w.appendChild(q); }
   if (m.omitted) w.appendChild(el('div', 'note', m.omitted > 1 ? `有 ${m.omitted} 条消息太大没有显示` : '有一条消息太大没有显示'));
   if (m.stopped) { const n = el('div', 'note', '已停止'); n.dataset.testid = 'turn-stopped'; w.appendChild(n); }
   // 一轮结束后的花费（美元）
@@ -1806,6 +1811,10 @@ function syncSendRing(box) {
     body.parentNode.insertBefore(wrap, body.nextSibling);
   }
   const wrap = line.parentNode;
+  // 上下文用量的 testid 给当前主题里看得见的那个：雾灰主题是这条线，默认主题是 #ctx-meter
+  const slate = document.documentElement.dataset.ui === 'slate';
+  if (slate) { line.dataset.testid = 'context-usage'; delete box.dataset.testid; }
+  else { box.dataset.testid = 'context-usage'; delete line.dataset.testid; }
   const p = parseFloat(box.style.getPropertyValue('--p')) || 0;
   wrap.style.setProperty('--p', p);
   const lvl = box.classList.contains('full') ? 'full' : box.classList.contains('warn') ? 'warn' : '';
@@ -2570,6 +2579,7 @@ function onRunEventInner({ sessionId, ev, seq }) {
       break;
     case 'notice':
       if (ev.kind === 'gap') msg.gap = true;
+      else if (ev.kind === 'quota') msg.quota = true; // rate_limit_event 和 result 的报错可能各报一次，只显示一条
       else msg.omitted = (msg.omitted || 0) + 1;
       break;
     case 'sub': {
@@ -3088,7 +3098,7 @@ const PERM_DEFAULTS = [['auto', '自动', '自动：Claude 自己判断，拿不
 const SETTINGS_NAV = [
   ['设置', [['general', '常规', 'gear', ''], ['theme', '主题', 'spark', '主题 外观 颜色 配色 雾灰 默认 对话列表 按时间 分组'], ['notify', '通知', 'bell', '通知 系统通知 飞书 Webhook 回复完成 出错 完成提醒'], ['remote', '远程控制', 'phone', '远程 手机 iPhone 安卓 中转 二维码 配对 睡眠']]],
   ['自定义', [['caps', 'MCP · Skill · 插件', 'puzzle', 'MCP Skill 插件 服务器 扩展 能力'], ['plugins', '拓展功能', 'plug', '拓展 PDF Word Excel PPT 预览 仓库']]],
-  ['用量', [['stats', '用量统计', 'chart', '用量 统计 token 金额 模型 额度']]],
+  ['用量', [['stats', '用量统计', 'chart', '用量 统计 token 金额 模型 对话']]],
 ];
 const HAPTIC_LEVELS = { 1: 'light', 2: 'medium', 3: 'strong' };
 async function openSettings(tab) {
@@ -3212,6 +3222,7 @@ async function openSettings(tab) {
   const paneC = el('div', 'st-pane');
   const paneP = el('div', 'st-pane');
   const [paneSo, paneS] = titled('用量统计', 'sx-pane');
+  paneSo.dataset.testid = 'stats-page';
   const [paneNo, paneN] = titled('通知', 'nt-pane');
   const [paneTo, paneT] = titled('主题');
   if (typeof newUi !== 'undefined') newUi.themePane(paneT);

@@ -1,4 +1,4 @@
-/* global api, modal, curServer, serverLabel, msgText, el, esc, toast, data, save, modelsKey, remoteInfo, chatCwd, shortPath, pickFolder, startNewChatIn, openFile, openStatus, exportChat, copyLastReply, findSession, currentId, startNewChat, openSession, branchFrom, rewindTo, inlineRename, renameSession, openCapsPanel, showView, openSettings, fmtTime, modelList, modelInfo, effortLevels, effortFor, loadModels, customModel, EFFORT_LABEL, EFFORT_DESC, modelLabel, currentModel, currentEffort, renderModel, setModel, setEffort, caps, sendMessage, autoGrow, live */
+/* global api, modal, curServer, serverLabel, msgText, el, esc, toast, data, save, modelsKey, remoteInfo, chatCwd, shortPath, pickFolder, startNewChatIn, openFile, openStatus, openContextPanel, exportChat, copyLastReply, findSession, currentId, startNewChat, openSession, branchFrom, rewindTo, inlineRename, renameSession, openCapsPanel, showView, openSettings, fmtTime, modelList, modelInfo, effortLevels, effortFor, loadModels, customModel, EFFORT_LABEL, EFFORT_DESC, modelLabel, currentModel, currentEffort, renderModel, setModel, setEffort, caps, sendMessage, autoGrow, live */
 'use strict';
 
 // 输入框里的斜杠命令：打 / 弹出菜单，方向键选择，回车执行。
@@ -25,6 +25,8 @@ const SLASH_APP = [
   { cmd: 'mcp', alias: ['skills', 'caps'], label: '这个对话可用的 MCP 和 Skill', run: () => openCapsPanel() },
   // 下面这些在 Claude Code 里是终端界面专用的（无界面模式下不能用），软件自己实现
   { cmd: 'status', alias: ['version'], label: '状态：Claude Code 版本和连接状态',run: () => openStatus() },
+  // /context 不发给对话：在 VM 上另起一个不留记录的 claude 读明细，显示在面板里（p1c 决策 10）
+  { cmd: 'context', label: '查看上下文占用明细', run: () => openContextPanel() },
   // /usage、/cost 不发给 claude，打开本地的用量统计页（p1c 决策 8）
   { cmd: 'stats', alias: ['usage', 'cost'], label: '用量统计：各模型的 token 和折合的 API 金额', run: () => openSettings('stats') },
   { cmd: 'effort', label: '调思考强度', sub: 'models' },
@@ -48,7 +50,6 @@ const SLASH_APP = [
 // 还没读到列表时先用这几个
 const SLASH_CLAUDE = [
   { cmd: 'compact', label: '压缩上下文：把之前的对话总结成摘要，腾出空间' },
-  { cmd: 'context', label: '查看上下文占用明细' },
   { cmd: 'init', label: '分析当前目录，生成 CLAUDE.md 项目说明' },
 ];
 // Claude Code 内部用的、改了名的，不放进菜单

@@ -18,7 +18,6 @@ contextBridge.exposeInMainWorld('api', {
   colorMode: (m) => ipcRenderer.send('app:color-mode', m),
   autoStart: (on) => ipcRenderer.send('app:auto-start', on),
   onNotifyOpen: (cb) => ipcRenderer.on('notify:open', (_e, sid) => cb(sid)),
-  fxUsdCny: () => ipcRenderer.invoke('fx:usdcny'),
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
   loadData: () => ipcRenderer.invoke('data:load'),
   saveData: (data) => ipcRenderer.invoke('data:save', data),

@@ -36,8 +36,8 @@ function migrateServers() {
     delete data.ui.claudeAccount;
     changed = true;
   }
-  // 以前用 Claude 登录凭证问来的模型版本列表、以前记的订阅额度，不再用
-  for (const k of ['modelVersions', 'usage']) {
+  // 以前用 Claude 登录凭证问来的模型版本列表、以前记的订阅额度、折算人民币的汇率，不再用
+  for (const k of ['modelVersions', 'usage', 'fx']) {
     if (data.ui && k in data.ui) {
       delete data.ui[k];
       changed = true;

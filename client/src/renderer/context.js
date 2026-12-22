@@ -52,6 +52,7 @@ async function openContextPanel(mode) {
   }
   const s = findSession(currentId);
   const pop = el('div', 'ctx-pop');
+  pop.dataset.testid = 'context-panel';
   pop._pinned = !hover;
   document.body.appendChild(pop);
   const meter = document.querySelector('#ctx-meter');
@@ -119,6 +120,8 @@ async function openContextPanel(mode) {
   for (const row of c.rows) {
     const free = row.name === 'Free space';
     const line = el('div', 'cx-row' + (free ? ' free' : ''));
+    line.dataset.testid = 'context-category';
+    line.dataset.name = row.name;
     line.innerHTML = `<span class="cx-name">${esc(CAT_LABEL[row.name] || row.name)}</span><span class="cx-bar"><i style="width:${free ? 100 : Math.max(2, (row.pct / max) * 100)}%"></i></span><span class="cx-num">${fmtTokens(row.tokens)}</span><span class="cx-pct">${row.pct}%</span>`;
     body.appendChild(line);
   }
