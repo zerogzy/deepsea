@@ -83,6 +83,38 @@ function renderTasksUi() {
   btn.title = (running ? `后台 ${running} 个运行中` : '后台任务都已结束') + '：后台运行的命令和派出的助手';
   btn.title = running ? `这个对话共 ${all.length} 个后台任务，${running} 个还在运行，点开查看` : `这个对话共 ${all.length} 个后台任务，全部已结束，点开查看`;
   if (document.querySelector('.tk-pop')) tasksPanel.render();
+  renderTaskStrip(s, all);
+}
+
+// 输入框上方的后台任务列表：这个对话最近的几个任务，在跑的在前；可以直接停止、查看输出
+const TASK_STRIP_MAX = 6;
+function renderTaskStrip(s, all) {
+  const box = document.querySelector('#task-strip');
+  if (!box) return;
+  const items = [...all].sort((a, b) => (b.t.status === 'running') - (a.t.status === 'running') || b.t.start - a.t.start).slice(0, TASK_STRIP_MAX);
+  box.classList.toggle('hidden', !items.length);
+  box.innerHTML = '';
+  for (const { t } of items) {
+    const running = t.status === 'running';
+    const row = el('div', 'ts-item ' + t.status);
+    row.dataset.testid = 'task-item';
+    row.dataset.taskId = t.id;
+    row.dataset.taskState = running ? 'running' : 'done';
+    row.innerHTML = `${running ? '<span class="spin"></span>' : icon(t.status === 'done' ? 'check' : 'close')}<span class="ts-desc" data-testid="task-description" title="${esc(t.desc)}">${esc(t.desc || (t.kind === 'agent' ? '助手' : '后台命令'))}</span><span class="ts-st">${esc(TASK_STATUS[t.status] || t.status)}</span>`;
+    if (t.kind === 'bash') {
+      const b = el('button', 'link-btn', '查看输出');
+      b.dataset.testid = 'task-view-output';
+      b.onclick = () => { if (!tasksPanel.pop()) openTasksPanel(); if (!tasksPanel.open.has(t.id)) tasksPanel.toggle(t.id); };
+      row.appendChild(b);
+    }
+    if (running) {
+      const b = el('button', 'link-btn danger', '停止');
+      b.dataset.testid = 'task-stop';
+      b.onclick = () => tasksPanel.stop(s, t);
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+  }
 }
 
 const tasksPanel = {
@@ -182,6 +214,7 @@ const tasksPanel = {
       if (t.kind === 'bash' && this.open.has(t.id)) {
         const o = this.out[t.id];
         const pre = el('pre', 'tk-out');
+        pre.dataset.testid = 'task-output-panel';
         pre.textContent = !o ? '正在读取…' : o.err ? o.err : o.text || (t.status === 'running' ? '（这条命令还没打印任何内容，可能在等什么，结束时才会输出）' : '（这条命令没有输出）');
         row.appendChild(pre);
         requestAnimationFrame(() => (pre.scrollTop = pre.scrollHeight));
@@ -261,17 +294,9 @@ const tasksPanel = {
       if (!(await confirmModal('停止助手', '派出的助手不能单独停止。要停止整轮回复吗？其他后台任务也会一起结束。', '停止整轮'))) return;
       return api.stop(s.id);
     }
-    const r = await api.stopTask({ sessionId: s.id, taskId: t.id, claudeId: t.sid || s.claudeId || s.id });
+    const r = await api.stopTask({ sessionId: s.id, taskId: t.id });
     if (!r.ok) return toast('停止失败：' + r.message, 5000);
-    if (!r.already) {
-      t.userStopped = true;
-      t.status = 'stopped';
-      t.end = t.end || Date.now();
-      save(s.id);
-      renderTasksUi();
-      scheduleLiveRender();
-    }
-    toast(r.already ? '这个命令已经结束了' : '已停止这个后台命令，Claude 会收到通知');
+    toast('已请求停止这个后台命令，结束后 Claude 会收到通知');
     if (this.open.has(t.id)) setTimeout(() => this.fetch(t), 800);
   },
 

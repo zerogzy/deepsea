@@ -37,9 +37,9 @@ async function submitAsk(b, skip) {
   const r = await api.answer({ sessionId: ask.sid, requestId: ask.requestId, answers, skip: !!skip });
   ask.sending = false;
   if (!r.ok) {
-    ask.state = 'expired';
+    if (ask.state === 'pending') ask.state = 'expired';
     toast(r.message, 5000);
-  } else {
+  } else if (ask.state === 'pending' || ask.state === 'answered') {
     ask.state = skip ? 'skipped' : 'answered';
     ask.answers = skip ? null : answers;
     delete askDrafts[ask.requestId];
@@ -49,6 +49,14 @@ async function submitAsk(b, skip) {
   if (ask.sid === currentId) scheduleLiveRender();
 }
 
+// 卡片的状态（界面测试的 data-card-state）：pending | answered | answered-elsewhere | cancelled
+function cardStateOf(state) {
+  if (state === 'pending') return 'pending';
+  if (state === 'answered-elsewhere' || state === 'cancelled') return state;
+  if (state === 'expired') return 'cancelled';
+  return 'answered';
+}
+
 function renderAsk(b) {
   const input = b.input || {};
   const ask = b.ask || null;
@@ -56,9 +64,11 @@ function renderAsk(b) {
   const state = ask ? ask.state : b.status === 'running' ? 'waiting' : 'done';
   const pending = state === 'pending';
   const w = el('div', 'ask-card' + (pending ? ' pending' : ''));
+  w.dataset.testid = 'question-card';
+  if (ask) { w.dataset.requestId = ask.requestId; w.dataset.cardState = cardStateOf(state); }
   const head = el('div', 'ask-head', `${icon('list')}<span>${pending ? 'Claude 想请你做个选择' : 'Claude 的提问'}</span>`);
-  const tag = { answered: '已回答', skipped: '已跳过', expired: '已失效', waiting: '', done: '' }[state];
-  if (tag) head.appendChild(el('span', 'ask-state ' + state, tag));
+  const tag = { answered: '已回答', skipped: '已跳过', expired: '已失效', 'answered-elsewhere': '已在别处回答', cancelled: '已作废', waiting: '', done: '' }[state];
+  if (tag) { const t = el('span', 'ask-state ' + state, tag); t.dataset.testid = 'card-status'; head.appendChild(t); }
   w.appendChild(head);
   const draft = pending ? askDraft(b) : null;
   // 已回答的从答案里还原选中项（只是显示用）
@@ -75,6 +85,8 @@ function renderAsk(b) {
     const picked = draft ? draft[qi].picked : new Set(answered(q));
     for (const o of q.options || []) {
       const btn = el('button', 'ask-opt' + (picked.has(o.label) ? ' on' : '') + (q.multiSelect ? ' multi' : ''));
+      btn.dataset.testid = 'question-option';
+      btn.dataset.name = o.label;
       btn.innerHTML = `<span class="ask-mark"></span><span class="ask-txt"><span class="ask-label">${esc(o.label)}</span>${o.description ? `<span class="ask-desc">${esc(o.description)}</span>` : ''}</span>`;
       if (!pending) btn.disabled = true;
       else btn.onclick = () => {
@@ -85,8 +97,6 @@ function renderAsk(b) {
           d.picked = new Set([o.label]);
           d.other = '';
         }
-        // 只有一个单选问题：点了就提交
-        if (single) return submitAsk(b);
         scheduleLiveRender();
       };
       opts.appendChild(btn);
@@ -116,16 +126,16 @@ function renderAsk(b) {
 
   if (pending) {
     const foot = el('div', 'ask-foot');
-    if (!single) {
-      const ok = el('button', 'btn primary', '提交');
-      ok.onclick = () => submitAsk(b);
-      foot.appendChild(ok);
-    }
+    const ok = el('button', 'btn primary', '提交');
+    ok.dataset.testid = 'question-submit';
+    ok.onclick = () => submitAsk(b);
+    foot.appendChild(ok);
     const skip = el('button', 'btn', '跳过');
+    skip.dataset.testid = 'question-skip';
     skip.title = '不回答，让 Claude 自己判断';
     skip.onclick = () => submitAsk(b, true);
     foot.appendChild(skip);
-    foot.appendChild(el('span', 'ask-tip', single ? '点一个选项就会发给 Claude' : '选好后点提交'));
+    foot.appendChild(el('span', 'ask-tip', '选好后点提交'));
     w.appendChild(foot);
   } else if (state === 'expired') {
     w.appendChild(el('div', 'ask-tip', '这一轮已经结束，这个问题不能再回答了，可以直接发消息告诉 Claude 你的选择'));

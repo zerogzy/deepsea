@@ -124,8 +124,10 @@ const modelPicker = {
       const row = el('div', 'mp-row' + (chosen ? ' on' : ''));
       const main = el('button', 'mp-main', `<span class="mp-name">${esc(shown)}${f.isDefault ? '<span class="mp-tag">默认</span>' : ''}</span>
         <span class="mp-desc">${esc(old ? '当前：' + old.name : (f.entry.description.split(' · ')[1] || f.entry.description))}</span>`);
-      // 默认那个系列：选它就是「跟随 Claude Code 的默认模型」
-      main.onclick = () => { t.set(with1m(f.latest ? f.latest.id : f.entry.value)); this.render(); };
+      // 选系列就用这个系列的别名（opus、sonnet……），由 claude 解析成最新版本；要固定版本从右边的箭头里选
+      main.dataset.testid = 'model-option';
+      main.dataset.name = f.entry.value;
+      main.onclick = () => { t.set(f.entry.value); this.render(); };
       row.appendChild(main);
       if (chosen) row.appendChild(el('span', 'mp-check', icon('check')));
       const fv = versions ? versions.filter((v) => v.family === f.fam) : null;
@@ -148,6 +150,8 @@ const modelPicker = {
           for (const v of fv) {
             const b = el('button', 'mp-ver' + (modelBase(cur) === v.id ? ' on' : ''), `<span>${esc(v.name)}</span>${v.deprecated ? '<span class="mp-tag dim">即将停用</span>' : ''}${modelBase(cur) === v.id ? icon('check') : ''}`);
             b.title = v.id;
+            b.dataset.testid = 'model-option';
+            b.dataset.name = v.id;
             b.onclick = () => { t.set(with1m(v.id)); this.render(); };
             box.appendChild(b);
           }
@@ -171,6 +175,7 @@ const modelPicker = {
         <input type="range" class="mp-slider" min="0" max="${stops.length - 1}" step="1" value="${idx}" />
         <div class="mp-ticks">${stops.map((l) => `<span>${esc(label(l))}</span>`).join('')}</div>`;
       const slider = eff.querySelector('.mp-slider');
+      slider.dataset.testid = 'chat-effort';
       const paint = () => slider.style.setProperty('--p', (slider.value / (stops.length - 1)) * 100 + '%');
       paint();
       slider.oninput = () => { paint(); eff.querySelector('.mp-eff-val').textContent = label(stops[slider.value]); };
@@ -179,8 +184,20 @@ const modelPicker = {
     if (t.effort) pop.appendChild(eff);
 
     const foot = el('div', 'mp-foot');
-    const custom = el('button', 'mp-link', '自定义模型 ID…');
-    custom.onclick = () => { const sid = this.sid; this.close(); customModel(sid === undefined ? currentId || null : sid); };
+    // 自定义模型 ID：列表里没有的模型，填好回车
+    const custom = el('input', 'mp-custom');
+    custom.dataset.testid = 'model-custom';
+    custom.placeholder = '自定义模型 ID，回车使用';
+    custom.spellcheck = false;
+    custom.onkeydown = (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      const v = custom.value.trim();
+      if (!/^[a-z0-9.\-\[\]]+$/i.test(v)) return toast('模型名只能包含字母、数字、点、短横线');
+      const sid = this.sid;
+      this.close();
+      setModel(v, sid === undefined ? currentId || null : sid);
+    };
     const refresh = el('button', 'mp-link', '刷新');
     refresh.title = '重新向 Claude Code 读取模型和版本';
     refresh.onclick = async () => {

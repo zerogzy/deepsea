@@ -160,7 +160,8 @@ function mdHtml(text) {
 
 function renderMarkdown(text) {
   const div = el('div', 'md');
-  div.innerHTML = mdHtml(text || '');
+  // 换行（<br>）后补一个换行符：复制、读取文字时保留分行，显示不变
+  div.innerHTML = mdHtml(text || '').replace(/<br\s*\/?>(?!\n)/g, '<br>\n');
   // 复制按钮放在代码块外层：代码块横向滚动时按钮固定在右上角
   div.querySelectorAll('pre').forEach((pre) => {
     const wrap = el('div', 'code-wrap');
@@ -416,7 +417,9 @@ const UNREAD_TEXT = { done: '刚完成，还没看', error: '出错了，还没�
 
 function renderItem(s) {
   const it = el('div', 'item' + (s.id === currentId ? ' active' : ''));
-  it.dataset.sid = s.id;
+  it.dataset.testid = 'conversation-item';
+  it.dataset.conversationId = s.id;
+  it.dataset.sid = s.moorSid || ''; // 中转端的会话 sid（还没开会话时为空）
   it.draggable = true;
   it.title = s.title;
   const pend = typeof pendingOf === 'function' && pendingOf(s);
@@ -552,7 +555,7 @@ function sessionMenu(sid, e) {
   const items = [
     { text: s.pinned ? '取消置顶' : '置顶', icon: 'pin', onClick: () => togglePin(sid) },
     { text: '重命名', icon: 'pencil', onClick: () => {
-      const n = [...document.querySelectorAll('#tree .item')].find((x) => x.dataset.sid === sid);
+      const n = [...document.querySelectorAll('#tree .item')].find((x) => x.dataset.conversationId === sid);
       if (n) inlineRename(sid, n.querySelector('.iname')); else renameSession(sid);
     } },
     '-',
@@ -765,6 +768,7 @@ function renderMsgRange(a, b) {
   box.innerHTML = '';
   const s = findSession(currentId);
   $('#empty').classList.toggle('hidden', !!(s && s.messages.length));
+  renderNewChatOpts();
   $('#greeting').textContent = greeting();
   msgWin.start = a;
   msgWin.end = b;
@@ -1044,10 +1048,34 @@ function userBubble(text, ts) {
 }
 
 // keep：流式重画时传进来的「段落 → 画面上已有的节点」，文字没变的段落直接沿用旧节点（见 liveRender）
+// 思考摘要：只在内存里，不存盘（沿用 claude-remote 的做法）。msg → [{ at, text, open }]
+const thoughtStore = new WeakMap();
+function thoughtsOf(m) { return thoughtStore.get(m) || []; }
+function addThought(m, text, start) {
+  let list = thoughtStore.get(m);
+  if (!list) { list = []; thoughtStore.set(m, list); }
+  let t = list[list.length - 1];
+  if (start || !t || t.at !== m.blocks.length) { t = { at: m.blocks.length, text: '', open: false }; list.push(t); }
+  t.text = (t.text + text).slice(-50000);
+}
+function renderThought(t) {
+  const box = el('div', 'think-block' + (t.open ? ' open' : ''));
+  box.dataset.testid = 'thinking-block';
+  const head = el('button', 'think-toggle', `${icon('spark')}<span>思考过程</span>`);
+  head.dataset.testid = 'thinking-toggle';
+  const body = el('div', 'think-body');
+  body.dataset.testid = 'thinking-body';
+  body.textContent = t.text;
+  head.onclick = (e) => { e.stopPropagation(); t.open = !t.open; box.classList.toggle('open', t.open); };
+  box.append(head, body);
+  return box;
+}
+
 function renderMessage(s, m, index, keep) {
   if (m.role === 'user') {
     const w = el('div', 'msg user');
     w.dataset.index = index;
+    w.dataset.testid = 'message-user';
     if (m.files && m.files.length) {
       const f = el('div', 'msg-files');
       for (const file of m.files) {
@@ -1065,25 +1093,30 @@ function renderMessage(s, m, index, keep) {
   }
   const w = el('div', 'msg assistant');
   w.dataset.index = index;
-  for (const b of m.blocks) {
+  const thoughts = thoughtsOf(m);
+  m.blocks.forEach((b, bi) => {
+    for (const t of thoughts) if (t.at === bi) w.appendChild(renderThought(t));
     if (b.type === 'text') {
       const old = keep && keep.get(b);
       if (old && old._crText === b.text) {
         const ph = document.createComment('');
         ph._keep = old;
         w.appendChild(ph);
-        continue;
+        return;
       }
       const node = renderMarkdown(b.text);
       node._crBlock = b;
       node._crText = b.text;
+      node.dataset.testid = 'message-assistant';
+      if (m.anchor) node.dataset.messageUuid = m.anchor;
       w.appendChild(node);
     }
     else if (b.type === 'tool') {
       w.appendChild(renderTool(b, (m.tasks || []).find((t) => t.toolId === b.id)));
       if (b.perm && typeof renderPerm === 'function') w.appendChild(renderPerm(b));
     }
-  }
+  });
+  for (const t of thoughts) if (t.at >= m.blocks.length) w.appendChild(renderThought(t));
   const isLast = index === s.messages.length - 1;
   // 后台任务可能是之前的回复启动的：整个对话一起算
   const running = s.messages.flatMap((x) => x.tasks || []).filter((t) => t.status === 'running');
@@ -1106,7 +1139,11 @@ function renderMessage(s, m, index, keep) {
     else if (!asking && (!last || last.type !== 'text' || live[s.id].thinking || live[s.id].draft || idle || running.length)) w.appendChild(liveStatus(s, last, idle || running.length > 0, keep));
   }
   if (m.outputs && m.outputs.length) w.appendChild(renderOutputs(m.outputs));
-  if (m.stopped) w.appendChild(el('div', 'note', '已停止'));
+  if (m.gap) { const g = el('div', 'note gap-notice', '有一段输出没收到'); g.dataset.testid = 'gap-notice'; w.appendChild(g); }
+  if (m.omitted) w.appendChild(el('div', 'note', m.omitted > 1 ? `有 ${m.omitted} 条消息太大没有显示` : '有一条消息太大没有显示'));
+  if (m.stopped) { const n = el('div', 'note', '已停止'); n.dataset.testid = 'turn-stopped'; w.appendChild(n); }
+  // 一轮结束后的花费（美元）
+  if (m.doneAt && typeof m.cost === 'number') { const c = el('div', 'turn-cost', '$' + m.cost.toFixed(4)); c.dataset.testid = 'turn-cost'; c.title = '这一轮的花费'; w.appendChild(c); }
   if (m.error) {
     w.appendChild(el('div', 'err-box', `${icon('alert')}<span>${esc(m.error)}</span>`));
   }
@@ -1418,6 +1455,8 @@ function renderToolCard(b, task) {
   const status = task ? (task.status === 'running' ? 'running' : task.status === 'done' ? 'ok' : 'err') : b.status;
   const isAgent = b.name === 'Agent' || b.name === 'Task';
   const w = el('div', 'tool' + (status === 'ok' ? ' ok' : status === 'err' ? ' err' : '') + (isAgent ? ' agent' : ''));
+  w.dataset.testid = 'tool-call';
+  w.dataset.tool = b.name || '';
   const head = el('div', 'tool-head');
   const state = status === 'running' ? '<span class="spin"></span>' : status === 'err' ? icon('alert') : icon('check');
   const steps = (b.sub || []).filter((x) => x.type === 'tool');
@@ -1460,19 +1499,25 @@ function renderToolCard(b, task) {
     w.appendChild(body);
   } else {
     const body = el('div', 'tool-body' + (ch ? ' has-diff' : ''));
-    let detail = '';
-    if (b.name === 'Bash' && b.input) detail = '$ ' + b.input.command + '\n\n';
-    if (task) detail += task.status === 'running' ? '在后台运行，可以在「后台任务」里查看实时输出或停止\n\n' : '';
-    detail += b.preview || (b.status === 'running' ? '执行中…' : '');
     if (ch) {
       body.appendChild(renderDiff(ch));
       // 结果（成功一般只是一句「已更新」，出错时是原因）放在差异下面
       if (b.preview && !/^(The file .* has been (updated|created) successfully|File (created|updated) successfully)/i.test(b.preview.trim())) { const r = el('div', 'tres'); r.textContent = b.preview; body.appendChild(r); }
       w.classList.add('open'); // 改动默认展开，和终端一致
-    } else body.textContent = detail;
+    } else {
+      // 命令和结果分开放：命令原文（Bash）在上，结果在下
+      if (b.name === 'Bash' && b.input) { const c = el('div', 'tin'); c.dataset.testid = 'tool-input'; c.textContent = '$ ' + b.input.command; body.appendChild(c); }
+      if (task && task.status === 'running') body.appendChild(el('div', 'tnote', '在后台运行，可以在「后台任务」里查看实时输出或停止'));
+      const r = el('div', 'tout');
+      r.dataset.testid = 'tool-result';
+      r.textContent = b.preview || (b.status === 'running' ? '执行中…' : '');
+      body.appendChild(r);
+      // Bash 默认展开（和终端一样看得到命令和输出），点标题收起，记在这一块上
+      if (b.name === 'Bash' && b.open !== false) w.classList.add('open');
+    }
     w.appendChild(body);
   }
-  head.onclick = (e) => { e.stopPropagation(); w.classList.toggle('open'); };
+  head.onclick = (e) => { e.stopPropagation(); w.classList.toggle('open'); if (b.name === 'Bash') b.open = w.classList.contains('open'); };
   return w;
 }
 
@@ -1639,7 +1684,41 @@ function openSession(id) {
   $('#input').focus();
 }
 
+// 新对话页上选的设置（发第一条消息时用来开会话）：工作目录、模型、思考强度；权限模式和计划模式沿用 side 的 newChatPerm、newChatPlan
+let newChatOpts = { cwd: '', model: '', effort: null };
+const NC_PERM = [['auto', 'auto', '自动'], ['default', 'manual', '默认'], ['bypassPermissions', 'bypass', '全部放行']];
+function renderNewChatOpts() {
+  const box = $('#new-chat-opts');
+  if (!box) return;
+  box.classList.toggle('hidden', !!currentId);
+  if (currentId) return;
+  const cwd = $('#nc-cwd');
+  if (document.activeElement !== cwd) cwd.value = newChatOpts.cwd;
+  const model = newChatOpts.model || newChatModel();
+  const opts = [['default', '默认']];
+  const seen = new Set(['default']);
+  const add = (v, name) => { if (!v || seen.has(modelBase(v))) return; seen.add(modelBase(v)); opts.push([v, name]); };
+  for (const [v, name] of modelChoices()) add(v, name);
+  for (const v of ['opus', 'sonnet', 'haiku']) add(v, v.charAt(0).toUpperCase() + v.slice(1));
+  add(model, modelLabel(model));
+  $('#nc-model').innerHTML = opts.map(([v, name]) => `<option value="${esc(v)}"${modelBase(v) === modelBase(model) ? ' selected' : ''}>${esc(name)}</option>`).join('');
+  const effort = newChatOpts.effort !== null ? newChatOpts.effort : data.settings.effort || '';
+  $('#nc-effort').innerHTML = [['', '默认'], ...Object.entries(EFFORT_LABEL)].map(([v, name]) => `<option value="${v}"${v === effort ? ' selected' : ''}>${esc(name)}</option>`).join('');
+  const perm = typeof side !== 'undefined' ? side.permOf(null) : 'auto';
+  $('#nc-perm').innerHTML = NC_PERM.map(([v, k, name]) => `<option value="${v}"${k === perm ? ' selected' : ''}>${esc(name)}</option>`).join('');
+  $('#nc-plan').checked = typeof side !== 'undefined' && !!side.newChatPlan;
+}
+$('#nc-cwd').oninput = (e) => { newChatOpts.cwd = e.target.value.trim(); };
+$('#nc-model').onchange = (e) => { newChatOpts.model = e.target.value === 'default' ? '' : e.target.value; renderModel(); };
+$('#nc-effort').onchange = (e) => { newChatOpts.effort = e.target.value; };
+$('#nc-perm').onchange = (e) => {
+  const x = NC_PERM.find((p) => p[0] === e.target.value);
+  if (x && typeof side !== 'undefined') { side.newChatPerm = x[1]; side.renderButtons(); }
+};
+$('#nc-plan').onchange = (e) => { if (typeof side !== 'undefined') { side.newChatPlan = e.target.checked; side.renderButtons(); } };
+
 function startNewChat(groupId) {
+  newChatOpts = { cwd: '', model: '', effort: null };
   if (typeof showView === 'function') showView('chat');
   useDraftFor(null);
   if (typeof newChatCwd !== 'undefined') newChatCwd = null;
@@ -1798,7 +1877,7 @@ function defaultModel() {
 // 强度同理：对话用它自己记的（没记就是默认档），新对话页用「新对话的默认」
 const effortOf = (s) => (s ? s.effort || '' : data.settings.effort || '');
 // 这个对话实际要传给 Claude 的强度：模型不支持这一档就不传
-const runEffort = (s) => (effortLevels(s.model).includes(s.effort || '') ? s.effort : '');
+const runEffort = (s) => (!s.effort ? '' : effortLevels(s.model).includes(s.effort) || !modelInfo(s.model) ? s.effort : '');
 // 还不知道以前用什么模型的对话（导入后没在这边跑过）：去服务器上它的会话记录里查。查到就记在对话上
 const modelAsking = new Map(); // 对话 → 'asking' 正在查 / 'unknown' 查过了没查到
 async function settleSessionModel(s, forSend) {
@@ -1963,6 +2042,18 @@ function syncRunModelUi(s) {
   if (!live[s.id]) return;
   syncRunModel(s).then((ok) => { if (!ok && live[s.id]) toast(`「${s.title}」这一轮还在跑，它用的 Claude Code 不支持中途换模型：这一轮结束后才会换成 ${modelLabel(s.model)}`, 7000); });
 }
+// 对话已经开了会话：切换发给中转端（下一次调用模型起生效）。失败时恢复成原来的设置并明说
+function pushControl(s, call, revert, what) {
+  if (!s || !s.moorSid) return;
+  call().then((r) => {
+    if (r && r.ok) return;
+    revert();
+    save(s.id);
+    if (s.id === currentId) { renderModel(); if (typeof side !== 'undefined') side.renderButtons(); }
+    toast(`${what}切换失败：${(r && r.message) || '中转端没有回应'}，仍用原来的设置`, 6000);
+  }, () => {});
+}
+
 function setModel(id, sid) {
   const s = modelTarget(sid);
   if (s === false) return toast('这个对话已经不在了');
@@ -1970,22 +2061,30 @@ function setModel(id, sid) {
   if (id === 'default') { const d = modelInfo('default'); id = d && d.resolved ? with1m(d.resolved) : defaultModel(); }
   const cur = effortOf(s);
   const lost = cur && !effortLevels(id).includes(cur);
+  const prev = s ? s.model : null;
   if (s) s.model = id;
   else data.settings.model = id;
   save();
   renderModel();
-  if (s) syncRunModelUi(s);
+  if (s && s.moorSid) {
+    pushControl(s, () => api.setRunModel({ sessionId: s.id, model: id }), () => { if (s.model === id) s.model = prev; }, '模型');
+    if (live[s.id]) { live[s.id].model = id; live[s.id].modelStale = false; }
+  } else if (s) syncRunModelUi(s);
   toast(`${s ? (s.id === currentId ? '这个对话' : `「${s.title}」`) : '以后新建的对话'}改用 ${modelLabel(id)}${lost ? '（这个模型不支持当前的思考强度，按默认处理）' : ''}`);
 }
 
 function setEffort(id, quiet, sid) {
   const s = modelTarget(sid);
   if (s === false) return toast('这个对话已经不在了');
+  const prev = s ? s.effort : null;
   if (s) s.effort = id;
   else data.settings.effort = id;
   save();
   renderModel();
-  if (s) syncRunModelUi(s);
+  if (s && s.moorSid) {
+    pushControl(s, () => api.setRunEffort({ sessionId: s.id, effort: id }), () => { if (s.effort === id) s.effort = prev; }, '思考强度');
+    if (live[s.id]) live[s.id].effort = id;
+  } else if (s) syncRunModelUi(s);
   if (!quiet) toast(id ? `${s ? '这个对话' : '以后新建的对话'}的思考强度改为「${EFFORT_LABEL[id] || id}」，从下一条消息开始生效` : '思考强度恢复默认');
 }
 
@@ -2155,6 +2254,16 @@ async function sendMessage(payload) {
     renderSegs();
   }
 
+  // 没连上 VM：不发，输入框里的内容留着（排队的消息等连上后再发）
+  if (vmState !== 'connected') {
+    if (!payload) toast('没连上 VM，消息没有发出去：等连上后再发', 4000);
+    else {
+      // 排队的消息出队时没连上：放回队首，下一轮结束或重新发送时再发
+      const qs = findSession(payload.sid);
+      if (qs) { qs.queue = [{ id: uid(), text: payload.text || '', files: payload.files || [] }, ...(qs.queue || [])]; save(qs.id); }
+    }
+    return;
+  }
   let s = findSession(payload ? payload.sid : currentId);
   // 在「历史版本」里的对话接着发消息：说明还要用，回到原来的分组
   if (s && s.history) { delete s.history; delete s.order; renderSidebar(); }
@@ -2205,11 +2314,11 @@ async function sendMessage(payload) {
       started: false,
       claudeId: null,
       serverId: data.currentServer || null,
-      cwd: (typeof chatCwd === 'function' && chatCwd()) || null,
+      cwd: newChatOpts.cwd || (typeof chatCwd === 'function' && chatCwd()) || null,
       caps: newChatCaps ? JSON.parse(JSON.stringify(newChatCaps)) : null,
-      // 模型和强度在建出来这一刻就定下（新对话页上显示的那一组），之后默认再怎么改都不影响它
-      model: with1m(newChatModel()),
-      effort: data.settings.effort || '',
+      // 模型和强度在建出来这一刻就定下（新对话页上选的那一组），之后默认再怎么改都不影响它
+      model: newChatOpts.model || with1m(newChatModel()),
+      effort: newChatOpts.effort !== null ? newChatOpts.effort : data.settings.effort || '',
       messages: [],
     };
     s.claudeId = s.id;
@@ -2218,6 +2327,7 @@ async function sendMessage(payload) {
     if (typeof side !== 'undefined') { s.permMode = side.newChatPerm || side.defaultPerm(); side.newChatPerm = null; }
     if (s.cwd) rememberCwd(s.cwd);
     newChatCwd = null;
+    newChatOpts = { cwd: '', model: '', effort: null };
     data.sessions.push(s);
     currentId = s.id;
     clearDraft(null);
@@ -2250,12 +2360,6 @@ async function sendMessage(payload) {
     save(s.id); // 可能不是正在看的对话：显式标这个对话，否则错误信息存不下来
     if (s.id === currentId) renderAll(); else renderSidebar();
   };
-  // 对话在哪台服务器就在哪台跑（排队的消息可能在切到别的服务器之后才发出）
-  const srv = s.serverId && (data.servers || []).find((x) => x.id === s.serverId);
-  if (!srv || srv.id === data.currentServer) {
-    const c = await api.connect();
-    if (!c.ok) return fail('连接服务器失败：' + c.message);
-  }
   // 没记模型的老对话 / 导入的对话：按它自己以前实际用的定下来（本地记过上一轮的用那个，否则去服务器的会话记录里查），
   // 都查不到才用新对话的默认，并且明说
   if (!knownModel(s.model)) await settleSessionModel(s, true);
@@ -2266,8 +2370,9 @@ async function sendMessage(payload) {
   live[s.id].model = s.model;
   live[s.id].effort = effort;
   const r = await api.run({
-    server: srv ? pickServer(srv) : null,
     sessionId: s.id,
+    moorSid: s.moorSid || null,
+    lastSeq: s.lastSeq || 0,
     claudeId: s.claudeId || s.id,
     isNew: !s.started && !s.pendingFork,
     fork: s.pendingFork || null,
@@ -2291,14 +2396,63 @@ async function sendMessage(payload) {
     toast('上一轮还在收尾，这条已排队，结束后自动发出', 4000);
     return;
   }
+  if (!r.ok && r.offline) {
+    // 刚好断开了：撤回刚加的这两条，内容放回输入框
+    s.messages = s.messages.filter((m) => m !== userMsg && m !== replyMsg);
+    if (prevLive) live[s.id] = prevLive; else delete live[s.id];
+    if (!payload && !$('#input').value) { $('#input').value = text; autoGrow(); }
+    save(s.id);
+    if (s.id === currentId) renderAll(); else renderSidebar();
+    toast(r.message || '没连上 VM，消息没有发出去：等连上后再发', 4000);
+    return;
+  }
   if (!r.ok) fail(r.message);
 }
 
-function onRunEventInner({ sessionId, ev }) {
+// 卡片在别处结束（settled）：本窗口回答的标已回答，别处回答的标「已在别处回答」，作废的标「已作废」
+function settleCard(s, ev) {
+  const state = ev.byMe ? 'answered' : ev.outcome === 'cancelled' ? 'cancelled' : 'answered-elsewhere';
+  for (const m of s.messages) {
+    for (const b of m.blocks || []) {
+      for (const c of [b.ask, b.plan, b.perm]) {
+        if (!c || c.requestId !== ev.requestId) continue;
+        if (c.state === 'pending' || c.state === 'answering') c.state = state;
+        else if (!ev.byMe && c.state !== state && !/^(answered|allowed|denied|approved|rejected|skipped)$/.test(c.state)) c.state = state;
+      }
+    }
+  }
+}
+
+function onRunEventInner({ sessionId, ev, seq }) {
   // tmux 模式读到的事件（都带 tline）：先交给 tmux.js，它处理完的不再往下走
   if (ev && ev.tline !== undefined && typeof tmuxUi !== 'undefined' && tmuxUi.onEvent(sessionId, ev)) return;
   const s = findSession(sessionId);
   if (!s) return;
+  // 收到的最后一个事件序号：重启后从这里接着订阅（p1c design.md 决策 5「本机记录」）
+  if (typeof seq === 'number' && seq > (s.lastSeq || 0)) { s.lastSeq = seq; markDirty(sessionId); }
+  // 开了会话：记下中转端的会话 sid
+  if (ev.type === 'bound') {
+    if (s.moorSid !== ev.sid) { s.moorSid = ev.sid; s.lastSeq = 0; }
+    save(s.id);
+    if (sessionId === currentId) renderSidebar();
+    return;
+  }
+  // 不是这个窗口发起的一轮（claude 自己开的、接回时正在进行的）：像自己发起时一样开始显示
+  if (ev.type === 'turn') {
+    if (live[sessionId]) return;
+    s.messages.push({ role: 'assistant', blocks: [], ts: Date.now() });
+    live[sessionId] = { thinking: true, since: Date.now() };
+    s.updatedAt = Date.now();
+    save(s.id);
+    if (sessionId === currentId) renderAll(); else renderSidebar();
+    return;
+  }
+  if (ev.type === 'settled') {
+    settleCard(s, ev);
+    save(s.id);
+    if (sessionId === currentId) scheduleLiveRender();
+    return;
+  }
   // 输出 token 的实时计数：只给状态行用，不存盘、不重画
   if (ev.type === 'toks') { const lv = live[sessionId]; if (lv) { lv.tokAll = ev.n; lv.tok = Math.max(0, ev.n - (lv.tokBase || 0)); lv.lastAt = Date.now(); } return; }
   // 思考的文字、正在写的操作：只给画面上的状态用，不存盘
@@ -2307,7 +2461,12 @@ function onRunEventInner({ sessionId, ev }) {
     if (!lv) return;
     lv.lastAt = Date.now();
     lv.idleShown = false;
-    if (ev.type === 'thinkdelta') { lv.thinking = true; lv.thinkText = ((lv.thinkText || '') + ev.text).slice(-20000); }
+    if (ev.type === 'thinkdelta') {
+      lv.thinking = true;
+      lv.thinkText = ((lv.thinkText || '') + ev.text).slice(-20000);
+      const last = s.messages[s.messages.length - 1];
+      if (last && last.role === 'assistant') addThought(last, ev.text, false);
+    }
     else { endThink(lv); lv.draft = { name: ev.name, chars: ev.chars || 0, hint: ev.hint || '', tail: ev.tail || '' }; }
     if (sessionId === currentId) scheduleLiveRender();
     return;
@@ -2355,6 +2514,7 @@ function onRunEventInner({ sessionId, ev }) {
       }
       break;
     case 'thinking':
+      addThought(msg, '', true);
       lv.thinking = true;
       lv.thinkAt = Date.now();
       if (lv.thinkText) lv.lastThought = lv.thinkText; // 上一段想完的摘要留着，新的一段还没有文字时先显示它
@@ -2413,6 +2573,10 @@ function onRunEventInner({ sessionId, ev }) {
       break;
     case 'stopped':
       msg.stopped = true;
+      break;
+    case 'notice':
+      if (ev.kind === 'gap') msg.gap = true;
+      else msg.omitted = (msg.omitted || 0) + 1;
       break;
     case 'sub': {
       const b = findToolBlockIn(s, ev.parent);

@@ -39,7 +39,12 @@ const side = {
 
   setPlan(on) {
     const s = findSession(currentId);
-    if (s) { s.planMode = !!on; save(); } else this.newChatPlan = !!on;
+    if (s) {
+      const prev = !!s.planMode;
+      s.planMode = !!on;
+      save();
+      if (typeof pushControl === 'function') pushControl(s, () => api.setRunPermissionMode({ sessionId: s.id, perm: this.permOf(s), plan: !!on }), () => { s.planMode = prev; }, '计划模式');
+    } else this.newChatPlan = !!on;
     this.renderButtons();
     toast(on ? '计划模式：Claude 先调研、写方案，你批准后才动手（从下一条消息开始）' : '已退出计划模式', 3500);
   },
@@ -63,8 +68,14 @@ const side = {
     if (!this.MODES.some((m) => m[0] === mode)) return;
     const s = findSession(currentId);
     const plan = mode === 'plan';
-    if (s) { s.planMode = plan; if (!plan) s.permMode = mode; save(s.id); }
-    else { this.newChatPlan = plan; if (!plan) this.newChatPerm = mode; }
+    if (s) {
+      const prev = { planMode: s.planMode, permMode: s.permMode };
+      s.planMode = plan;
+      if (!plan) s.permMode = mode;
+      save(s.id);
+      // 已经开了会话：发给中转端（session.setPermissionMode），失败时恢复
+      if (typeof pushControl === 'function') pushControl(s, () => api.setRunPermissionMode({ sessionId: s.id, perm: this.permOf(s), plan }), () => { s.planMode = prev.planMode; s.permMode = prev.permMode; }, '权限模式');
+    } else { this.newChatPlan = plan; if (!plan) this.newChatPerm = mode; }
     this.renderButtons();
     const m = this.MODES.find((x) => x[0] === mode);
     if (!quiet) toast(`${m[1]}模式：${m[2]}${s && live[s.id] ? '（从下一条消息开始）' : ''}`, 3500);
@@ -333,23 +344,29 @@ function renderPlan(b) {
   const text = (plan && plan.text) || (b.input && b.input.plan) || '';
   const state = plan ? plan.state : 'done';
   const w = el('div', 'plan-card' + (state === 'pending' ? ' pending' : ''));
-  const tag = { approved: '已批准，开始执行', rejected: '已打回修改', expired: '已失效' }[state];
-  w.appendChild(el('div', 'ask-head', `${icon('list')}<span>${state === 'pending' ? 'Claude 写好了计划，等你批准' : 'Claude 的计划'}</span>${tag ? `<span class="ask-state ${state}">${tag}</span>` : ''}`));
+  w.dataset.testid = 'plan-card';
+  if (plan) { w.dataset.requestId = plan.requestId; w.dataset.cardState = cardStateOf(state); }
+  const tag = { approved: '已批准，开始执行', rejected: '已打回修改', expired: '已失效', 'answered-elsewhere': '已在别处回答', cancelled: '已作废' }[state];
+  w.appendChild(el('div', 'ask-head', `${icon('list')}<span>${state === 'pending' ? 'Claude 写好了计划，等你批准' : 'Claude 的计划'}</span>${tag ? `<span class="ask-state ${state}" data-testid="card-status">${tag}</span>` : ''}`));
   const body = el('div', 'plan-body');
+  body.dataset.testid = 'plan-body';
   body.appendChild(renderMarkdown(text || '（计划是空的）'));
   w.appendChild(body);
   if (state === 'pending') {
     const fb = el('textarea', 'plan-fb');
+    fb.dataset.testid = 'plan-feedback';
     fb.rows = 1;
     fb.placeholder = '想改哪里？写在这里再点「打回修改」（也可以不写）';
     const bar = el('div', 'plan-bar');
     const go = el('button', 'btn primary', '按计划开始做');
+    go.dataset.testid = 'plan-approve';
     const no = el('button', 'btn', '打回修改');
+    no.dataset.testid = 'plan-reject';
     const answer = async (approve) => {
       go.disabled = no.disabled = true;
       const r = await api.planAnswer({ sessionId: plan.sid, requestId: plan.requestId, approve, feedback: fb.value });
-      if (!r.ok) { plan.state = 'expired'; toast(r.message, 5000); }
-      else {
+      if (!r.ok) { if (plan.state === 'pending') plan.state = 'expired'; toast(r.message, 5000); }
+      else if (plan.state === 'pending' || plan.state === 'answered') {
         plan.state = approve ? 'approved' : 'rejected';
         // 批准后这个对话退出计划模式；打回则留在计划模式里接着改
         const s = findSession(plan.sid);
@@ -385,21 +402,29 @@ function renderPerm(b) {
   const state = perm.state;
   const [, label] = TOOL_LABELS[b.name] || mcpLabel(b.name) || ['', b.name];
   const w = el('div', 'perm-card' + (state === 'pending' ? ' pending' : ''));
-  const tag = { allowed: '已允许', denied: '已拒绝', expired: '已失效' }[state];
-  w.appendChild(el('div', 'ask-head', `${icon('alert')}<span>${state === 'pending' ? `Claude 想要「${esc(label)}」，等你允许` : `Claude 请求「${esc(label)}」`}</span>${tag ? `<span class="ask-state ${state === 'allowed' ? 'approved' : state === 'denied' ? 'rejected' : 'expired'}">${tag}</span>` : ''}`));
+  w.dataset.testid = 'permission-card';
+  w.dataset.requestId = perm.requestId;
+  w.dataset.tool = b.name || '';
+  w.dataset.cardState = cardStateOf(state);
+  const tag = { allowed: '已允许', denied: '已拒绝', expired: '已失效', answered: '已回答', 'answered-elsewhere': '已在别处回答', cancelled: '已作废' }[state];
+  w.appendChild(el('div', 'ask-head', `${icon('alert')}<span>${state === 'pending' ? `Claude 想要「${esc(label)}」，等你允许` : `Claude 请求「${esc(label)}」`}</span>${tag ? `<span class="ask-state ${state === 'allowed' ? 'approved' : state === 'denied' ? 'rejected' : 'expired'}" data-testid="card-status">${tag}</span>` : ''}`));
   const d = permDetail(b);
   if (d) w.appendChild(el('pre', 'perm-detail', esc(d)));
   if (perm.reason) w.appendChild(el('div', 'perm-reason', esc(perm.reason)));
   if (state === 'pending') {
     const bar = el('div', 'plan-bar');
     const no = el('button', 'btn', '拒绝');
+    no.dataset.testid = 'permission-deny';
     const ok = el('button', 'btn primary', '允许');
+    ok.dataset.testid = 'permission-allow';
     const always = el('button', 'btn', '本次对话总是允许');
+    always.dataset.testid = 'permission-always-allow';
     always.title = b.name === 'Bash' ? '这个对话里，同类命令不再询问' : '这个对话里，这类操作不再询问';
     const answer = async (allow, alw) => {
       ok.disabled = no.disabled = always.disabled = true;
       const r = await api.permAnswer({ sessionId: perm.sid, requestId: perm.requestId, allow, always: !!alw });
-      perm.state = !r.ok ? 'expired' : allow ? 'allowed' : 'denied';
+      // 回答期间卡片可能已经在别处结束（settled 先到）：那时以它为准
+      if (perm.state === 'pending' || perm.state === 'answered') perm.state = !r.ok ? 'expired' : allow ? 'allowed' : 'denied';
       if (!r.ok) toast(r.message, 5000);
       save(perm.sid);
       renderSidebar();

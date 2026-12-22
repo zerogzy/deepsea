@@ -37,7 +37,7 @@
           <span class="brand-mark" aria-hidden="true"></span>
           <span>Claude 远程助手</span>
         </div>
-        <button id="btn-new" class="new-chat">
+        <button id="btn-new" class="new-chat" data-testid="new-conversation">
           <span class="ico" data-ico="plus"></span>新对话
         </button>
         <div class="search">
@@ -72,9 +72,17 @@
           <div class="empty-mark" aria-hidden="true"></div>
           <h1 id="greeting">有什么可以帮你？</h1>
           <p class="empty-sub">把文件直接拖到下面的输入框，就会传到服务器上让 Claude 查看</p>
+          <div id="new-chat-opts" class="new-chat-opts hidden">
+            <label>工作目录<input id="nc-cwd" data-testid="new-chat-cwd" placeholder="默认工作目录" spellcheck="false" /></label>
+            <label>模型<select id="nc-model" data-testid="new-chat-model"></select></label>
+            <label>思考强度<select id="nc-effort" data-testid="new-chat-effort"></select></label>
+            <label>权限模式<select id="nc-perm" data-testid="new-chat-permission-mode"></select></label>
+            <label class="nc-check"><input id="nc-plan" type="checkbox" data-testid="new-chat-plan-mode" />计划模式</label>
+          </div>
         </div>
       </section>
       <footer id="composer-wrap" class="chat-part">
+        <div id="task-strip" class="task-strip hidden" data-testid="task-list"></div>
         <div id="composer" class="composer">
           <div id="composer-body" class="composer-body">
             <div id="quotes" class="composer-quotes"></div>
@@ -83,18 +91,18 @@
           </div>
           <div class="composer-bar">
             <button id="btn-attach" class="icon-btn" title="添加文件"><span class="ico" data-ico="clip"></span></button>
-            <button id="btn-model" class="model-btn" title="切换模型"><span id="model-name"></span><span class="ico" data-ico="chevDown"></span></button>
+            <button id="btn-model" class="model-btn" data-testid="chat-model" title="切换模型"><span id="model-name"></span><span class="ico" data-ico="chevDown"></span></button>
             <button id="btn-caps" class="model-btn" title="这个对话可以用的 MCP 和 Skill"><span class="ico" data-ico="plug"></span><span>能力</span></button>
-            <button id="btn-plan" class="model-btn toggle" title="计划模式：Claude 先调研、写方案，你批准后才动手（/plan）"><span class="ico" data-ico="list"></span><span>计划</span></button>
+            <button id="btn-plan" class="model-btn toggle" data-testid="chat-permission-mode" title="计划模式：Claude 先调研、写方案，你批准后才动手（/plan）"><span class="ico" data-ico="list"></span><span>计划</span></button>
             <button id="btn-btw" class="model-btn toggle" title="旁问：带着对话上下文插问一句，不进入对话、不打断 Claude（/btw）"><span class="ico" data-ico="chat"></span><span>旁问</span></button>
             <button id="btn-tmux" class="model-btn toggle hidden" title="tmux 模式"><span class="ico" data-ico="terminal"></span><span>tmux</span><i class="tm-dot"></i></button>
             <button id="btn-tasks" class="model-btn tasks-btn hidden" title="后台运行的命令和派出的助手"><span class="ico" data-ico="terminal"></span><span class="tk-label">后台任务</span></button>
             <div class="spacer"></div>
-            <span id="run-timer" class="run-timer hidden"></span>
+            <span id="run-timer" class="run-timer hidden" data-testid="composer-running"></span>
             <span id="ctx-meter" class="ctx-meter no-data"><span class="ring"></span><span class="ctx-text">上下文 —</span></span>
             <span class="send-slot">
-              <button id="btn-send" class="send" title="发送"><span class="ico" data-ico="arrowUp"></span></button>
-              <button id="btn-stop" class="send stop hidden" title="停止（Esc）"><span class="ico" data-ico="stop"></span></button>
+              <button id="btn-send" class="send" data-testid="composer-send" title="发送"><span class="ico" data-ico="arrowUp"></span></button>
+              <button id="btn-stop" class="send stop hidden" data-testid="composer-stop" title="停止（Esc）"><span class="ico" data-ico="stop"></span></button>
             </span>
           </div>
           <div class="run-strip" aria-hidden="true"><i></i></div>
@@ -132,7 +140,7 @@
 
   <div id="menu" class="menu hidden"></div>
   <div id="modal-root"></div>
-  <div id="toast" class="toast hidden"></div>
+  <div id="toast" class="toast hidden" data-testid="toast"></div>
 
   <script src="vendor/marked.js"></script>
   <script src="vendor/purify.js"></script>

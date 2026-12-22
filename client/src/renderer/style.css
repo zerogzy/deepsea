@@ -1464,8 +1464,8 @@ input.secret { -webkit-text-security: disc; }
 
 /* 发送 / 停止按钮：固定在一个 34×34 的位置里，两者原地淡入淡出 + 轻微缩放切换，不再跟着左边文字宽度跳动 */
 .send-slot { position: relative; flex: none; width: 34px; height: 34px; margin-left: 6px; }
-.send-slot .send { position: absolute; inset: 0; transition: opacity .2s ease, transform .15s ease, background-color .15s ease, box-shadow .15s ease; }
-.send-slot .send.hidden { display: inline-flex !important; opacity: 0; transform: scale(.55) rotate(-30deg); pointer-events: none; }
+.send-slot .send { position: absolute; inset: 0; transition: opacity .2s ease, transform .15s ease, background-color .15s ease, box-shadow .15s ease, visibility .2s; }
+.send-slot .send.hidden { display: inline-flex !important; opacity: 0; visibility: hidden; transform: scale(.55) rotate(-30deg); pointer-events: none; }
 /* 用时和上下文的数字宽度会变：给固定的最小宽度并右对齐，免得把旁边的东西挤来挤去 */
 .run-timer { min-width: 8.6em; text-align: right; }
 .ctx-meter .ctx-text { display: inline-block; min-width: 6.4em; text-align: left; font-variant-numeric: tabular-nums; }
@@ -1783,3 +1783,22 @@ body.moor-booting #app, body.moor-booting #login-page { visibility: hidden; }
 .conn-status { opacity: 0.8; }
 .conn-status[data-state="reconnecting"], .conn-status[data-state="agent_offline"] { color: #c0392b; opacity: 1; }
 .conn-logout { font-size: 12px; }
+
+/* ---------- p1c：新对话的设置、思考块、花费、后台任务列表 ---------- */
+.new-chat-opts { pointer-events: auto; display: flex; flex-wrap: wrap; gap: 10px 14px; justify-content: center; margin-top: 18px; font-size: 12px; color: var(--text-2); }
+.new-chat-opts label { display: flex; align-items: center; gap: 6px; }
+.new-chat-opts input:not([type="checkbox"]), .new-chat-opts select { font: inherit; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+.new-chat-opts #nc-cwd { width: 220px; font-family: var(--mono); }
+.think-block { margin: 6px 0; border-left: 2px solid var(--line); padding-left: 10px; }
+.think-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); background: none; border: 0; padding: 2px 0; cursor: pointer; }
+.think-body { display: none; white-space: pre-wrap; font-size: 12px; color: var(--text-2); margin-top: 4px; max-height: 320px; overflow: auto; }
+.think-block.open .think-body { display: block; }
+.turn-cost { font-size: 11px; color: var(--text-3, var(--text-2)); margin-top: 4px; }
+.tool-body .tin { color: var(--text); margin-bottom: 6px; }
+.tool-body .tnote { margin-bottom: 6px; }
+.task-strip { display: flex; flex-direction: column; gap: 2px; margin: 0 auto 6px; max-width: var(--composer-w, 760px); font-size: 12px; }
+.ts-item { display: flex; align-items: center; gap: 8px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text-2); }
+.ts-item .ts-desc { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.ts-item .ts-st { color: var(--text-2); }
+.ts-item.running .ts-st { color: var(--accent, var(--text)); }
+.mp-foot .mp-custom { flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
