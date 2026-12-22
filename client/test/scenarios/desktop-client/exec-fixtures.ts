@@ -100,6 +100,34 @@ export function useAccountFixtures(sb: UiSandbox): string {
   return useFixtureDir(sb, (name, text) => (name === 'models.jsonl' ? withAccountEmail(text) : text), {});
 }
 
+/**
+ * 复制全部录制到临时目录，models.jsonl 初始化响应的 commands 末尾加上 extra（模拟 VM 上的 claude 返回这些斜杠命令），
+ * 沙箱的 bin/claude 改指向这个目录。返回新的录制目录。之后再取模型列表（和斜杠命令）时用的就是这一份。
+ */
+export function useExtraCommandFixtures(sb: UiSandbox, extra: Array<{ name: string; description: string }>): string {
+  return useFixtureDir(sb, (name, text) => (name === 'models.jsonl' ? withExtraCommands(text, extra) : text), {});
+}
+
+/** models.jsonl 的全文，初始化响应的 commands 末尾加上 extra（其余不变）。 */
+function withExtraCommands(text: string, extra: Array<{ name: string; description: string }>): string {
+  let replaced = 0;
+  const lines = text.split('\n').map((l) => {
+    if (l.trim() === '') return l;
+    const rec = JSON.parse(l) as Json;
+    if (rec.dir !== 'out') return l;
+    const msg = JSON.parse(String(rec.line)) as Json;
+    const res = msg?.response?.response as Json | undefined;
+    if (msg.type !== 'control_response' || res === undefined || !Array.isArray(res.models)) return l;
+    // 录制的形态：初始化响应里有 commands 数组
+    expect(Array.isArray(res.commands)).toBe(true);
+    res.commands = [...(res.commands as Json[]), ...extra];
+    replaced++;
+    return JSON.stringify({ ...rec, line: JSON.stringify(msg) });
+  });
+  expect(replaced).toBe(1);
+  return lines.join('\n');
+}
+
 /** 旁问的录制改出来的一份：参数去掉 --resume <ID> 和 --fork-session（对话还没开始时的旁问），其余照录制。 */
 export const BTW_UNSTARTED_FIXTURE = 'moor-test-btw-unstarted.jsonl';
 

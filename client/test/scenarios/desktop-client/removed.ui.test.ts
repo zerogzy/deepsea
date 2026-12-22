@@ -12,9 +12,12 @@
 // - 主菜单、设置页、斜杠命令列表都按 Esc 或关闭按钮收起，不影响下一个用例。
 import type { Page } from 'playwright';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { startSharedUi } from '../../ui-kit/index.ts';
+import type { ReplayScript } from '../../../../packages/test-kit/src/index.ts';
+import { assertSandboxPython, startSharedUi } from '../../ui-kit/index.ts';
 import type { SharedUi } from '../../ui-kit/index.ts';
-import { ATTRS, expectCommandsNotSent, hidden, ids, newChat, recording, UI_WAIT_MS, userInputText, visible } from './chat-helpers.ts';
+import { ATTRS, expectCommandsNotSent, hidden, ids, newChat, recording, send, UI_WAIT_MS, userInputText, visible, waitTurnEnd } from './chat-helpers.ts';
+import type { Json } from './chat-helpers.ts';
+import { useExtraCommandFixtures } from './exec-fixtures.ts';
 
 let ui: SharedUi | undefined;
 
@@ -178,6 +181,71 @@ test('删掉的功能 / 设置页和菜单：斜杠命令列表', async () => {
     await input.fill(cmd, { timeout: UI_WAIT_MS });
     const names = await dataNames(w, ids.composer.slashItem);
     expect(names, `输入 ${cmd} 时斜杠命令列表里不应有 ${cmd}`).not.toContain(cmd);
+  }
+
+  await w.keyboard.press('Escape');
+  await input.fill('', { timeout: UI_WAIT_MS });
+  await hidden(menu);
+});
+
+/** 录制的副本：system/init 的 slash_commands 换成 names（模拟 claude 初始化时报告这些命令）。 */
+function withInitSlashCommands(script: ReplayScript, names: string[]): ReplayScript {
+  let replaced = 0;
+  const lines = script.lines.map((l) => {
+    if (l.dir !== 'out') return l;
+    let obj: Json;
+    try {
+      obj = JSON.parse(l.line) as Json;
+    } catch {
+      return l;
+    }
+    if (obj?.type !== 'system' || obj?.subtype !== 'init') return l;
+    expect(Array.isArray(obj.slash_commands)).toBe(true);
+    replaced++;
+    return { ...l, line: JSON.stringify({ ...obj, slash_commands: names }) };
+  });
+  expect(replaced, `${script.name} 里的 system/init`).toBe(1);
+  return { ...script, name: `${script.name}-moor-test-slash`, lines };
+}
+
+// 审查第 1 轮 R9：VM 上的 claude 真的返回 login、logout、upgrade 时（取模型列表的初始化响应里有，会话的 init 里也有），
+// 斜杠命令列表里也不出现。另加一条 moor-test-marker 作对照：它出现在列表里，说明列表确实是用这份命令刷新过的。
+test('删掉的功能 / 设置页和菜单：claude 返回 login、logout、upgrade 时斜杠命令列表里也没有', async () => {
+  const s = shared();
+  const { w } = s;
+  const accountCmds = [
+    { name: 'login', description: 'Sign in with your Anthropic account' },
+    { name: 'logout', description: 'Sign out from your Anthropic account' },
+    { name: 'upgrade', description: 'Upgrade to Max for higher rate limits' },
+  ];
+  const marker = { name: 'moor-test-marker', description: 'moor test marker command' };
+  assertSandboxPython(s.be.sandbox);
+  useExtraCommandFixtures(s.be.sandbox, [...accountCmds, marker]);
+  const script = withInitSlashCommands(recording('single'), [...accountCmds, marker].map((c) => c.name));
+  s.beginCase(script);
+  await newChat(w);
+  // 跑一轮：init 里有列表里还没有的命令，应用重新向 VM 上的 claude 取命令列表
+  await send(w, userInputText(script));
+  await waitTurnEnd(w);
+
+  const input = w.getByTestId(ids.composer.input);
+  const menu = w.getByTestId(ids.composer.slashMenu);
+  await input.fill('/', { timeout: UI_WAIT_MS });
+  await visible(menu);
+  // 前提：列表已经按新的命令刷新（对照的命令出现了）
+  await expect
+    .poll(async () => {
+      await input.fill('', { timeout: UI_WAIT_MS });
+      await input.fill('/', { timeout: UI_WAIT_MS });
+      return (await dataNames(w, ids.composer.slashItem)).includes(`/${marker.name}`) ? 'ok' : `斜杠命令列表里还没有 /${marker.name}`;
+    }, { timeout: UI_WAIT_MS, interval: 300 })
+    .toBe('ok');
+  const all = await dataNames(w, ids.composer.slashItem);
+  for (const c of accountCmds) expect(all, `斜杠命令列表里不应有 /${c.name}`).not.toContain(`/${c.name}`);
+  expect(removedHits(await entryText(w, ids.composer.slashMenu)), '斜杠命令列表不应有删掉的功能的命令').toEqual([]);
+  for (const c of accountCmds) {
+    await input.fill(`/${c.name}`, { timeout: UI_WAIT_MS });
+    expect(await dataNames(w, ids.composer.slashItem), `输入 /${c.name} 时斜杠命令列表里不应有它`).not.toContain(`/${c.name}`);
   }
 
   await w.keyboard.press('Escape');
