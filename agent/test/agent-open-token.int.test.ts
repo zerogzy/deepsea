@@ -71,6 +71,8 @@ test('同一个流 ID 的第二个打开请求登记失败：打开中的第一�
   await waitUntil(() => response('r1') !== undefined && response('r2') !== undefined, 5000, 'both responses');
   // 前提：第二个确实是因 ID 重复被拒（不是别的原因）
   expect(response('r2').error?.code).toBe('BAD_REQUEST');
+  // 前提：r2 失败时 r1 还在打开中（中转端发出 r1 的结果之后才把它标为已打开），所以 r2 的响应排在 r1 前面（第 3 轮 F3-3）
+  expect(mgr.texts.findIndex((f) => f.id === 'r2')).toBeLessThan(mgr.texts.findIndex((f) => f.id === 'r1'));
   expect(response('r1'), JSON.stringify(response('r1'))).toEqual({ ch: 'rpc', id: 'r1', result: {} });
   await waitUntil(() => mgr.streams.some((f) => f.op === 'end' || f.op === 'error'), 5000, 'terminal frame');
   const out = Buffer.concat(mgr.streams.filter((f) => f.op === 'data').map((f) => (f as { data: Uint8Array }).data)).toString();
