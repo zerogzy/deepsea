@@ -23,7 +23,11 @@ import type { StreamHandle } from './streams.ts';
 
 export type ExecStreamOptions = Pick<ExecOptions, 'shell' | 'shellArgs'>;
 
-/** Windows 上只能结束 shell 本身，留下的子进程可能还拿着管道；超时后等这么久直接断开管道（同 exec.ts）。 */
+/**
+ * Windows 上只能结束 shell 本身，留下的子进程（或 Linux 上自己 setsid 逃出进程组的）可能还拿着管道；超时后管道
+ * 空闲这么久就直接断开（同 exec.ts）。"空闲"指没有正在发的数据、也没读到新数据：等额度、等积压下降期间不计时，
+ * 免得丢掉已经产生、还没送完的输出（统一审查第 1 轮 F-agent-1）。
+ */
 const PIPE_FALLBACK_MS = 1000;
 
 /** 打开一个执行流。stream 是处理函数一开始就登记好的流（方向 'out'）。 */
@@ -80,14 +84,27 @@ export async function runExecStream(
   stream.throwIfCancelled();
 
   let timedOut = false;
+  /** 交给 stream.write、还没发完的块数。 */
+  let writing = 0;
+  let closed = false;
+  const disarmFallback = (): void => {
+    if (fallback !== undefined) clearTimeout(fallback);
+    fallback = undefined;
+  };
+  /** 超时后管道空闲时开始计时（见 PIPE_FALLBACK_MS）。 */
+  const armFallback = (): void => {
+    disarmFallback();
+    if (!timedOut || writing > 0 || closed) return;
+    fallback = setTimeout(() => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    }, PIPE_FALLBACK_MS);
+  };
   if (params.timeoutMs !== undefined) {
     timer = setTimeout(() => {
       timedOut = true;
       kill();
-      fallback = setTimeout(() => {
-        child.stdout?.destroy();
-        child.stderr?.destroy();
-      }, PIPE_FALLBACK_MS);
+      armFallback();
     }, params.timeoutMs);
   }
 
@@ -95,8 +112,13 @@ export async function runExecStream(
   const pump = (pipe: Readable, stderr: boolean): void => {
     pipe.on('data', (chunk: Buffer) => {
       pipe.pause();
+      writing++;
+      disarmFallback();
       void stream.write(chunk, { stderr }).then((ok) => {
-        if (ok) pipe.resume();
+        writing--;
+        if (!ok) return;
+        pipe.resume();
+        armFallback();
       });
     });
     pipe.on('error', () => {
@@ -112,6 +134,7 @@ export async function runExecStream(
 
   // 进程退出、两路管道都读完后发 END；END 排在已经交给 write 的数据之后
   child.on('close', (code, signal) => {
+    closed = true;
     clearTimers();
     if (stream.ended) return;
     void stream.end({ exitCode: code, signal: code === null ? (signal ?? null) : null, timedOut });
