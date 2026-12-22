@@ -17,6 +17,12 @@
 // 测试观察管理端的积压来确认这一条：截住管理端 TLS 服务器接受的连接，按对端端口找到发给 c1 的那条，每 20 ms
 // 读一次它的 writableLength（ws 的 bufferedAmount 就是它，本测试不用压缩）。只读，不改任何东西。
 // 开发 VM 实测（任务 5.1）：读速约 1.6 MiB/s 时积压停了约 1.9 秒没变。
+//
+// 上面说的"不动"只指积压已经减少过之后：同一需求的「积压不动时照常超时」说，从来没有积压减少过时心跳超时后就
+// 断开。所以第一次减少之前，c1 不能停止发数据太久。开发 VM 实测：开始慢读后第一次减少在约 650 ms，整套并行、
+// 负载高时会晚于心跳超时，连接按那一支被断开。因此第一个用例里 c1 的小请求一直发到采样看到第一次减少才停，
+// "第一次减少不晚于 c1 最后发数据之后心跳超时减一个检查间隔"作为前提断言；"不动"的最长一段从第一次减少算起，
+// "数据比心跳超时更久才送完"从 c1 最后一次发数据算起。
 import { Server as TlsServer } from 'node:tls';
 import type { TLSSocket } from 'node:tls';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
@@ -140,8 +146,11 @@ describe('gateway-routing / 发送积压在减少的连接不按心跳判超时 
    * 准备：c1 暂停读取，中转端每 10 ms 推一条 256 KiB 的事件，直到管理端报出对 c1 的积压；c2 的探测请求得到响应
    * 说明管理端已经处理完推来的全部事件。准备期间 c1 每 100 ms 发一个小请求，免得准备阶段就被心跳超时断开，
    * 准备完最后发一个后停止——之后 c1 不发任何数据（autoPong 也关了）。然后开始采样管理端这一侧的积压。
+   *
+   * keepSending 为 true 时，准备完不停这个小请求，由调用方用 stopKeepalive() 停下（返回 c1 最后一次发数据的时间）。
    */
-  async function prepare(): Promise<Prepared> {
+  async function prepare(opts: { keepSending?: boolean } = {}): Promise<Prepared & { stopKeepalive(): number }> {
+    const keepSending = opts.keepSending === true;
     gw = await startTestGateway({
       clients: [
         { name: 'c1', agentId: 'agent-a' },
@@ -168,6 +177,7 @@ describe('gateway-routing / 发送积压在减少的连接不按心跳判超时 
       lastClientData = performance.now();
     };
     const timer = setInterval(keepalive, 100);
+    cleanups.push(() => clearInterval(timer));
     let events = 0;
     let pushed = 0;
     try {
@@ -182,9 +192,9 @@ describe('gateway-routing / 发送积压在减少的连接不按心跳判超时 
       sendRpc(c2, 'probe', 'session.list', {});
       await c2.next(isResponse('probe'), 10_000);
     } finally {
-      clearInterval(timer);
+      if (!keepSending) clearInterval(timer);
     }
-    keepalive();
+    if (!keepSending) keepalive();
     // 前提：管理端这一侧对 c1 的积压达到过 8 MiB（管理端自己报的），而 c1 一帧也没读到
     expect(A.frames.some(isClientFlow(cid, true)), `推了 ${pushed} 字节，管理端仍没报出对 c1 的积压`).toBe(true);
     expect(pushed).toBeGreaterThanOrEqual(CLIENT_FLOW_PAUSE_BYTES);
@@ -206,43 +216,73 @@ describe('gateway-routing / 发送积压在减少的连接不按心跳判超时 
     }, 20);
     cleanups.push(() => clearInterval(sampler));
 
-    return { A, c1, cid, events, framesAtPause, lastClientData, samples, stopSampling: () => clearInterval(sampler), goneAt: () => goneAt };
+    const stopKeepalive = (): number => {
+      clearInterval(timer);
+      return lastClientData;
+    };
+    return { A, c1, cid, events, framesAtPause, lastClientData, samples, stopSampling: () => clearInterval(sampler), goneAt: () => goneAt, stopKeepalive };
   }
 
   test('使用端慢读、不回心跳也不发数据：积压在减少期间连接不断开，数据全部送达', async () => {
-    const { c1, events, samples, stopSampling, goneAt } = await prepare();
+    const { c1, events, samples, stopSampling, goneAt, stopKeepalive } = await prepare({ keepSending: true });
 
-    // 从这里起 c1 不发任何数据（autoPong 也关了），只慢慢读：每 10 ms 读一块（约 16 KiB）
+    // 开始慢读：每 10 ms 读一块（约 16 KiB）。c1 的小请求先接着发，直到采样里看到管理端这一侧的积压第一次减少
     const t0 = performance.now();
     const stop = readChunkByChunk(c1, 10, 16 * KiB);
 
     const got: number[] = [];
     let receiveError: unknown;
-    try {
-      for (let i = 0; i < events; i++) got.push((await c1.next(isEvent('s1'), 30_000)).seq as number);
-    } catch (e) {
-      receiveError = e;
-    }
-    const endAt = performance.now();
+    let receiving = true;
+    const received = (async () => {
+      try {
+        for (let i = 0; i < events; i++) got.push((await c1.next(isEvent('s1'), 30_000)).seq as number);
+      } catch (e) {
+        receiveError = e;
+      }
+      receiving = false;
+      return performance.now();
+    })();
+    const isDecrease = (i: number): boolean => i > 0 && samples[i]![0] > t0 && samples[i]![1] < samples[i - 1]![1];
+    const firstDecreaseIndex = (): number => samples.findIndex((_, i) => isDecrease(i));
+    const waitDeadline = t0 + 20_000;
+    while (firstDecreaseIndex() < 0 && receiving && performance.now() < waitDeadline) await sleep(5);
+    // 从这里起 c1 不发任何数据（autoPong 也关了），只慢慢读
+    const lastClientData = stopKeepalive();
+    const endAt = await received;
     stopSampling();
     stop();
 
-    // 前提（规格 WHEN）：积压不动的最长一段不超过 4 倍心跳超时。从开始慢读算到送完（或连接断开）为止，
-    // 两次减少之间、以及最后一次减少到结束，都算"不动"的一段
+    // 前提（规格「积压不动时照常超时」的后半句：从来没有积压减少过时，心跳超时后就断开）：c1 停止发数据之后，
+    // 管理端最迟要在心跳超时到时之前已经记下过一次积压减少，否则就是那一支，不是本场景。管理端每 intervalMs
+    // 才检查一次，减少最晚在发生后一个检查间隔被记下，所以要求第一次减少不晚于 c1 最后发数据之后
+    // 心跳超时减一个检查间隔（采样看到的时间只会比实际晚，按它算更严）。按上面的做法，第一次减少在 c1 停止
+    // 发数据之前，这一条必然成立；这里显式检查，免得输入被改坏
+    const firstIdx = firstDecreaseIndex();
+    expect(firstIdx, `慢读 ${Math.round(performance.now() - t0)} ms 内管理端的积压没有减少，输入不符合场景`).toBeGreaterThan(0);
+    const firstDecrease = samples[firstIdx]![0];
+    expect(
+      firstDecrease - lastClientData,
+      `管理端的积压第一次减少在 c1 停止发数据之后 ${Math.round(firstDecrease - lastClientData)} ms，可能晚于心跳超时，输入不符合场景`,
+    ).toBeLessThan(heartbeat.timeoutMs - heartbeat.intervalMs);
+
+    // 前提（规格 WHEN）：积压不动的最长一段不超过 4 倍心跳超时。从第一次减少算到送完（或连接断开）为止，
+    // 两次减少之间、以及最后一次减少到结束，都算"不动"的一段（第一次减少之前 c1 一直在发数据，受心跳超时约束，
+    // 由上一条前提管）。管理端按"最近一次减少"计 4 倍心跳超时，从第一次减少算起覆盖了 c1 停止发数据之后的全部时间
     expect(samples.length).toBeGreaterThan(10);
-    let lastDecrease = t0;
+    let lastDecrease = firstDecrease;
     let longestStall = 0;
-    for (let i = 1; i < samples.length; i++) {
-      if (samples[i]![1] < samples[i - 1]![1]) {
+    for (let i = firstIdx + 1; i < samples.length; i++) {
+      if (isDecrease(i)) {
         longestStall = Math.max(longestStall, samples[i]![0] - lastDecrease);
         lastDecrease = samples[i]![0];
       }
     }
     longestStall = Math.max(longestStall, endAt - lastDecrease);
     expect(longestStall, '积压不动的一段超过了 4 倍心跳超时，输入不符合场景').toBeLessThanOrEqual(STALLED_BACKLOG_TIMEOUT_FACTOR * heartbeat.timeoutMs);
-    // 前提：数据要比心跳超时更久才送完（留一倍余量）。没送完就断开时，至少到断开还没送完，这一条不另外判
+    // 前提：c1 停止发数据之后，数据要比心跳超时更久才送完（留一倍余量）。没送完就断开时，至少到断开还没送完，
+    // 这一条不另外判
     if (receiveError === undefined) {
-      expect(endAt - t0, '数据送得太快，覆盖不到心跳超时').toBeGreaterThan(2 * (heartbeat.timeoutMs + heartbeat.intervalMs));
+      expect(endAt - lastClientData, '停止发数据之后数据送得太快，覆盖不到心跳超时').toBeGreaterThan(2 * (heartbeat.timeoutMs + heartbeat.intervalMs));
     }
 
     // 数据全部送达，按顺序
