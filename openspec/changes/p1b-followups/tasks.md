@@ -87,6 +87,8 @@
     - 输出里有一行 `test:vm: VM 目录 ~/moor-vm/moor-p1b-followups-<8 位十六进制>`，在测试输出之前；
     - `ssh moor-dev ls ~/moor-vm/<slug>` 能看到 `work`、`lock`、`deps-stamp`；
     - `test-vm-remote.linux.test.ts` 的新用例通过。
+
+  结果：`pnpm test:related scripts/lib/vm-sync.ts scripts/test-vm.ts scripts/lib/vm-sync.test.ts` 退出码 0（97 个文件 709 个用例）；`pnpm exec tsc --noEmit -p .` 退出码 0；`pnpm test:vm` 退出码 0，第一行输出 `test:vm: VM 目录 ~/moor-vm/moor-p1b-followups-5184c844`，21 个文件 71 个用例通过（`test-vm-remote.linux.test.ts` 13 个，含新的 2 个）；`ssh moor-dev ls -a ~/moor-vm/moor-p1b-followups-5184c844` 有 `work`、`lock`、`deps-stamp`。见提交 d385603。
 - [x] 3.2 改文档和注释里写着 `~/moor-vm/work` 的地方：
   - `docs/dev-vm.md`：
     - 第 1 节表格「VM 里的工作区」一行，改成 `~/moor-vm/<slug>/work`，写明 `<slug>` 的组成，以及 `pnpm test:vm` 开始时会打印它；
