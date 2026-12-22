@@ -29,6 +29,9 @@
 //                                                把第 line 行的 control_response 换成 claude 拒绝的格式
 //                                                {"type":"control_response","response":{"subtype":"error","request_id":..,"error":..}}
 //                                                （格式取自录制 controls-reject，request_id 照常换成 SDK 发来的）
+//   { kind: 'replace', line, with: 'rate_limit_rejected', resetsAt }
+//                                                把第 line 行的 rate_limit_event 的 rate_limit_info.status 改成
+//                                                rejected、resetsAt 改成给定值，其余字段不变（p1c design.md 决策 14）
 // 行号是录制文件里的行号（从 1 数，第 1 行是 meta）。
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
@@ -53,7 +56,8 @@ export type ReplayFault =
   | { kind: 'exit'; beforeLine: number; code: number | null; signal?: NodeJS.Signals }
   | { kind: 'delay'; beforeLine: number; ms: number }
   | { kind: 'replace'; line: number; with: 'too_large' | 'too_deep' }
-  | { kind: 'replace'; line: number; with: 'control_error'; error: string; error_code?: string };
+  | { kind: 'replace'; line: number; with: 'control_error'; error: string; error_code?: string }
+  | { kind: 'replace'; line: number; with: 'rate_limit_rejected'; resetsAt: number };
 
 export interface ReplayScript {
   name: string;
@@ -121,6 +125,11 @@ export function withFaults(script: ReplayScript, faults: ReplayFault[], name = s
       const obj = parse(script.lines.find((l) => l.fileLine === at)!.line);
       if (obj?.type !== 'control_response') throw new Error(`${name}: control_error fault refers to line ${at}, which is not a control_response`);
       if (typeof f.error !== 'string' || f.error === '') throw new Error(`${name}: control_error fault needs an error text`);
+    }
+    if (f.kind === 'replace' && f.with === 'rate_limit_rejected') {
+      const obj = parse(script.lines.find((l) => l.fileLine === at)!.line);
+      if (obj?.type !== 'rate_limit_event') throw new Error(`${name}: rate_limit_rejected fault refers to line ${at}, which is not a rate_limit_event`);
+      if (!Number.isInteger(f.resetsAt)) throw new Error(`${name}: rate_limit_rejected fault needs an integer resetsAt`);
     }
   }
   return { ...script, name, faults: [...script.faults, ...faults] };
@@ -318,6 +327,11 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
       const response: Record<string, unknown> = { subtype: 'error', request_id: requestId, error: replace.error };
       if (replace.error_code !== undefined) response.error_code = replace.error_code;
       return JSON.stringify({ type: 'control_response', response });
+    }
+    if (replace !== undefined && replace.kind === 'replace' && replace.with === 'rate_limit_rejected') {
+      const o = parse(text) ?? {};
+      o.rate_limit_info = { ...(o.rate_limit_info ?? {}), status: 'rejected', resetsAt: replace.resetsAt };
+      return JSON.stringify(o);
     }
     if (replace !== undefined && replace.kind === 'replace') {
       const o = parse(text) ?? {};

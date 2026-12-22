@@ -68,7 +68,7 @@
   都脱敏后提交。验证：
   - 扫描这两个目录查不到邮箱和 token 形式的字符串：把 `recordings.test.ts` 的扫描范围扩到这两个目录；
   - VM 上 `~/.claude.json` 里的 `mcpServers` 和录制前相同。
-- [ ] 2.4 加故障脚本 `faults/stop-task-rejected`、`faults/quota-rejected`，做法照决策 14「故障脚本」。README 写明依据。验证：两个脚本能用 `loadFaultScript` 加载，回放时分别出现 `stop_task` 的拒绝回应和 `status: 'rejected'` 的 `rate_limit_event`（单元测试）。
+- [x] 2.4 加故障脚本 `faults/stop-task-rejected`、`faults/quota-rejected`，做法照决策 14「故障脚本」。README 写明依据。验证：两个脚本能用 `loadFaultScript` 加载，回放时分别出现 `stop_task` 的拒绝回应和 `status: 'rejected'` 的 `rate_limit_event`（单元测试）。
 
 ## 3. 中转端：轮次的开始和结束（agent-session「轮次的开始和结束」）
 

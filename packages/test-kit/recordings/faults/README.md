@@ -17,3 +17,5 @@
 | `too-deep-message.json` | `single` | assistant 消息加一个嵌套超过协议深度的字段 |
 | `control-rejected.json` | `controls` | `set_model` 的成功回应换成 claude 拒绝的格式（取自 `controls-reject`） |
 | `control-delayed.json` | `controls` | `apply_flag_settings` 的成功回应之前等 3000 毫秒 |
+| `stop-task-rejected.json` | `stop-tasks` | 第一个任务 `stop_task` 的成功回应换成 claude 拒绝的格式（取自 `controls-reject`）；真实的 claude 不拒绝 `stop_task` |
+| `quota-rejected.json` | `single` | `rate_limit_event` 的状态改成 `rejected`、带 `resetsAt`（依据 SDK 0.3.330 `sdk.d.ts` 的 `SDKRateLimitEvent`）；真实环境难以触发额度用完 |
