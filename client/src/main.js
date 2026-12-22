@@ -70,7 +70,8 @@ function logError(kind, err) {
 process.on('uncaughtException', (err) => {
   logError('uncaughtException', err);
   if (BENIGN_ERR.test(String(err && err.message))) return;
-  if (app.isReady()) dialog.showErrorBox('出了点问题', String((err && err.stack) || err).slice(0, 1500));
+  // 对话框里的堆栈同样走脱敏层（p1c 审查意见 M8）
+  if (app.isReady()) dialog.showErrorBox('出了点问题', logRedactor.redact(String((err && err.stack) || err)).slice(0, 1500));
 });
 process.on('unhandledRejection', (err) => logError('unhandledRejection', err));
 const starting = new Map(); // 正在开会话、还没发出消息的对话：sessionId -> { cancelled }
