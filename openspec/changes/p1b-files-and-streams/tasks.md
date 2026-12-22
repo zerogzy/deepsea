@@ -252,7 +252,7 @@
   - 第 9 个流排队，前一个结束后才发出；
   - 打开超时后发出了 CANCEL；
   - 收到 `subscription_lost` 后以 `oldestSeq - 1` 重新订阅
-- [ ] 9.4 `isUsableLocalName`：从 orca `src/main/filesystem/windows-entry-name.ts` 摘用，按决策 11 改动；文件头写明来源和改动，`THIRD_PARTY_NOTICES` 登记。验证：
+- [x] 9.4 `isUsableLocalName`：从 orca `src/main/filesystem/windows-entry-name.ts` 摘用，按决策 11 改动；文件头写明来源和改动，`THIRD_PARTY_NOTICES` 登记。验证：
   - 单元测试覆盖保留设备名（含带扩展名、带尾随空格和点、`com¹`）、结尾的点和空格、`<>:"|?*`、`/` 和 `\`、控制字符、`.` 和 `..`、空名字、超过 255 字节，以及一组普通名字（含中文）能通过；
   - 在 Linux 上（`pnpm test:vm`）结果相同
 
