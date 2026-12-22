@@ -8,7 +8,10 @@
 // 每个会话有一个 SessionEvents（编号、缓冲、订阅者），在会话的整个生命里不变；会话当前的 claude 进程是一个
 // ClaudeRun：一个用户消息队列、一次 query()、一个读循环，读循环把 SDK 吐出的每条消息交给 SessionEvents。
 // 会话状态（p1a design.md 决策 4）：
-//   - 有进程时，pendingTurns > 0 为 running：send 加 1，读到 result 减 1（中断那一轮也以 result 结束），否则 idle；
+//   - 有进程时，pendingTurns > 0 为 running，否则 idle（p1c design.md 决策 6「轮次判定」）：进程是否在一轮中
+//     （inTurn）在 send 和观察到 system/init 时置为 true，观察到 result 时置为 false（中断那一轮也以 result 结束）。
+//     一轮进行中再发的消息由 claude 合进当前这一轮、只有一个 result，所以不能按 send 计数；result 之后 claude 又
+//     发出 system/init 是 claude 自己开了新的一轮（例如后台任务完成后）。回收中积下的消息另算；
 //   - 空闲满时长，或者只在等回答、没人订阅满等待上限时回收：结束进程，转为 dormant，追加休眠事件。
 //     回收中仍显示原来的状态；回收中收到的消息等旧进程退出后交给新进程。dormant 的会话收到消息时以
 //     resume 启动新进程，沿用会话当前的设置（决策 5），事件序号接着编；
@@ -134,8 +137,8 @@ class ClaudeRun {
   readonly queue: ClaudeUserMessageQueue;
   readonly q: Query;
   readonly delivery: DeliveryOrder;
-  /** 交给这个进程、还没以 result 结束的轮次。 */
-  turns = 0;
+  /** 这个进程在一轮中：send 或 system/init 之后、result 之前（p1c design.md 决策 6）。 */
+  inTurn = false;
   /** 读循环结束时 resolve。 */
   done: Promise<void> = Promise.resolve();
 
@@ -185,7 +188,7 @@ class Session {
   }
 
   get pendingTurns(): number {
-    return (this.run?.turns ?? 0) + this.wake.length;
+    return (this.run?.inTurn === true ? 1 : 0) + this.wake.length;
   }
 
   get state(): SessionState {
@@ -380,10 +383,12 @@ export class SessionManager {
     })();
   }
 
-  /** 发布前从消息里取会话状态：轮次结束、后台任务、claude 报告的权限模式（design.md 决策 4、5）。 */
+  /** 发布前从消息里取会话状态：轮次的开始和结束、后台任务、claude 报告的权限模式（design.md 决策 4、5，p1c 决策 6）。 */
   private observe(s: Session, r: ClaudeRun, m: EventMsg): void {
-    if (m['type'] === 'result' && r.turns > 0) r.turns--;
+    if (m['type'] === 'result') r.inTurn = false;
     if (m['type'] !== 'system') return;
+    // 每一轮开始时 claude 都发 system/init；result 之后又出现，是 claude 自己开了新的一轮
+    if (m['subtype'] === 'init') r.inTurn = true;
     if (m['subtype'] === 'background_tasks_changed' && Array.isArray(m['tasks'])) {
       // 水平信号：每次用整条消息替换
       s.backgroundTasks = (m['tasks'] as unknown[]).filter((t) => (t as { ambient?: unknown } | null)?.ambient !== true).length;
@@ -447,7 +452,7 @@ export class SessionManager {
     this.startRun(s);
     const run = s.run!;
     for (const m of messages) {
-      run.turns++;
+      run.inTurn = true;
       run.queue.push(m).catch(() => {});
       s.conversationStarted = true;
     }
@@ -640,7 +645,7 @@ export class SessionManager {
     } else {
       if (s.run === undefined) this.wakeUp(s);
       const run = s.run!;
-      run.turns++;
+      run.inTurn = true;
       s.conversationStarted = true;
       // 进队列即返回成功（规格：消息进入输入队列后返回）；写给 claude 失败说明进程已退出，由读循环处理
       run.queue.push(message).catch(() => {});
@@ -654,7 +659,7 @@ export class SessionManager {
     this.touch(s);
     const run = s.run;
     // 休眠的、回收中的没有在进行的轮次可以中断
-    if (run === undefined || s.reclaiming !== undefined || run.turns === 0) return {};
+    if (run === undefined || s.reclaiming !== undefined || !run.inTurn) return {};
     try {
       await runClaudeControl('interrupt', () => run.q.interrupt(), this.opts.interruptTimeoutMs);
     } catch (err) {

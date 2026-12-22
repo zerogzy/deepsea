@@ -19,7 +19,24 @@ import { RpcFailure } from '../src/connection.ts';
 import { REPLAY_PAUSE_BYTES } from '../src/events.ts';
 import { backlogOnlyFlow } from '../src/flow-control.ts';
 import { MAX_ENDED_SESSIONS, SessionManager } from '../src/sessions.ts';
-import { call, Cleanups, fails, listSessions, ok, openSession, setup, sleep, subscribe, waitUntil } from './scenarios/session-helpers.ts';
+import {
+  call,
+  Cleanups,
+  controlRequestsGiven,
+  events,
+  expectNoReplayErrors,
+  fails,
+  isResult,
+  listSessions,
+  ok,
+  openSession,
+  send,
+  setup,
+  sleep,
+  subscribe,
+  waitForResults,
+  waitUntil,
+} from './scenarios/session-helpers.ts';
 
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
@@ -875,3 +892,28 @@ for (const how of ['close', 'unattended'] as const) {
     expect(sent.filter((e) => e.msg?.type === 'control_request')).toHaveLength(1);
   });
 }
+
+/** 中转端写给 claude 的用户消息。 */
+const usersGiven = (proc: ReplayProcess): unknown[] => proc.inputMessages.filter((m) => m?.type === 'user');
+
+// p1c design.md 决策 6「轮次判定」：一轮进行中再发的消息由 claude 合进当前这一轮，只有一个 result。
+// result 之后不在轮次中，session.interrupt 直接返回，不把中断请求交给 claude（按 send 计数时还剩一轮，会交给 claude）。
+test('两条消息合成一轮：result 之后调用 session.interrupt 不把中断请求交给 claude', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('midturn')]);
+  const { agent, client } = await setup(cleanups, { claude: seq });
+  const sid = await openSession(client, { permissionMode: 'bypassPermissions' });
+  await subscribe(client, sid, 0);
+  await send(client, sid, 'run sleep 8 in the foreground, then reply waited');
+  await waitUntil(() => seq.spawns.length === 1 && usersGiven(seq.spawns[0]!.proc).length === 1, 3000, 'first message');
+  await send(client, sid, 'also reply extra');
+  await waitForResults(client, sid, 1);
+  // 前提：两条消息都交给了 claude，只有一个 result
+  expect(usersGiven(seq.spawns[0]!.proc)).toHaveLength(2);
+  expect(events(client, sid).filter(isResult)).toHaveLength(1);
+
+  expect(await ok(client, 'session.interrupt', { sid })).toEqual({});
+  await sleep(200);
+  expect(controlRequestsGiven(seq.spawns[0]!.proc, 'interrupt')).toEqual([]);
+  expect(seq.errors).toEqual([]);
+  expectNoReplayErrors(agent);
+});

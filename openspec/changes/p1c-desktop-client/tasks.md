@@ -72,14 +72,16 @@
 
 ## 3. 中转端：轮次的开始和结束（agent-session「轮次的开始和结束」）
 
-- [ ] 3.1 列出断言了 `turns` 计数行为的测试：grep `turns`、`pendingTurns`、"轮次"，范围包括 `agent/test/`、`*.linux.test.ts` 和 P1a 的场景测试。把清单写进本任务下面，作为 3.3 的输入。验证：清单里每一项都写了文件和断言的位置（没有就写"无"）。
-- [ ] 3.2 派子代理按 `specs/agent-session` 的「轮次的开始和结束」写场景测试，放在 `agent/test/scenarios/agent-session/turns.int.test.ts`：
+- [x] 3.1 列出断言了 `turns` 计数行为的测试：grep `turns`、`pendingTurns`、"轮次"，范围包括 `agent/test/`、`*.linux.test.ts` 和 P1a 的场景测试。把清单写进本任务下面，作为 3.3 的输入。验证：清单里每一项都写了文件和断言的位置（没有就写"无"）。
+
+  清单：无。grep 范围是 `agent/test/`、`packages/cli/test/`、`packages/client-core/test/`、`manager/test/`、`scripts/`（含 `*.linux.test.ts`、e2e）。命中的 `turns`、"轮次"都是注释、用例名，或者是按 `result` 切轮次的测试辅助函数（`packages/cli/test/e2e/p0-acceptance.e2e.test.ts` 的 `splitTurns`、`packages/cli/test/scenarios/cli-client/helpers.ts` 的按轮拼文字）。用 `two-turn` 录制的 `agent-session/open-send.int.test.ts`「连续两轮对话」、`session-event-stream/subscribe.int.test.ts`、`client-gone.int.test.ts`、`cli-client/chat.int.test.ts` 都是等上一轮的 `result` 之后才发下一条，不依赖"一轮进行中连发两条要等两个 `result`"的旧计数。没有测试直接断言 `pendingTurns` 或 `turns` 的值。
+- [x] 3.2 派子代理按 `specs/agent-session` 的「轮次的开始和结束」写场景测试，放在 `agent/test/scenarios/agent-session/turns.int.test.ts`：
   - 用 test-kit 的 `startTestGateway`、`startTestAgent`、`createReplaySpawn`；
   - 用录制 `midturn` 和 `bg-after`，`reclaim.idleMs` 配得很短；
   - 子代理只读规格、design.md 决策 6、test-kit 的代码和 `recordings/README.md`，不读 `agent/src/`。
 
   验证：测试能运行，并且因为还没有实现而失败（"一轮进行中再发一条消息"的会话不休眠；"中断 claude 自己开的一轮"收不到中断）。
-- [ ] 3.3 实现决策 6「轮次判定」：`inTurn` 取代 `turns`，`pendingTurns` 和 `interrupt` 跟着改。同时按 3.1 的清单改旧测试（只改断言了旧计数行为的，其余不动），补单元测试。验证：
+- [x] 3.3 实现决策 6「轮次判定」：`inTurn` 取代 `turns`，`pendingTurns` 和 `interrupt` 跟着改。同时按 3.1 的清单改旧测试（只改断言了旧计数行为的，其余不动），补单元测试。验证：
   - `pnpm test:related agent/src/sessions.ts agent/test/scenarios/agent-session/` 通过；
   - 本组的场景测试全部通过；
   - 变异检查：把"观察到 `system/init` 置为 `true`"去掉，"claude 自己开的新一轮"失败；把"`result` 置为 `false`"改回计数，"一轮进行中再发一条消息"失败。
