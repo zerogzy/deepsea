@@ -8,7 +8,7 @@ import { EXEC_MAX_OUTPUT_BYTES, MAX_FRAME_BYTES, MAX_STREAMS_PER_CONNECTION, STR
 import { afterEach, expect, test } from 'vitest';
 import { WebSocket } from 'ws';
 import { CLIENT_FLOW_PAUSE_BYTES } from '../src/gateway.ts';
-import { startTestGateway } from '../../packages/test-kit/src/index.ts';
+import { startTestGateway, underlyingSocket } from '../../packages/test-kit/src/index.ts';
 import type { TestGateway } from '../../packages/test-kit/src/index.ts';
 import { isEvent, isRequest, isResponse, sendRpc, subscribe } from './scenarios/helpers.ts';
 
@@ -86,4 +86,31 @@ test('合法的最大突发：8 个流各送满额度，同时回一条近 16 Mi
   expect(client.ws.readyState).toBe(WebSocket.OPEN);
   expect(agent.ws.readyState).toBe(WebSocket.OPEN);
   expect(gw.logs().some((e) => e.event === 'send_buffer_full' || e.event === 'agent_offline' || e.event === 'client_disconnected')).toBe(false);
+}, 60_000);
+
+test('中转端在使用端暂停期间重新上线：新连接先收到这个 cid 的 client_flow paused: true，使用端恢复读取后收到 paused: false（统一审查第 1 轮 F-manager-1）', async () => {
+  gw = await startTestGateway({ heartbeat: { intervalMs: 1000, timeoutMs: 30_000 } });
+  const agent = await gw.connectAgent('agent-a');
+  const client = await gw.connectClient('client-agent-a');
+  const cid = await subscribe(client, agent, 's1');
+  // 使用端停止读取，中转端推大事件，直到管理端报出对这条连接的积压
+  underlyingSocket(client).pause();
+  const pad = 'p'.repeat(256 * 1024);
+  for (let seq = 1; !agent.frames.some((f) => isClientFlow(f) && (f as { paused?: unknown }).paused === true) && seq <= 200; seq++) {
+    agent.send({ ch: 'session', sid: 's1', seq, msg: { type: 'assistant', pad }, cid });
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  // 前提：已经暂停
+  expect(agent.frames.some((f) => isClientFlow(f) && (f as { paused?: unknown }).paused === true), '管理端没有报出积压').toBe(true);
+
+  // 中转端断开，再连上：新连接不知道之前的暂停状态
+  agent.ws.terminate();
+  await new Promise((r) => setTimeout(r, 100));
+  const agent2 = await gw.connectAgent('agent-a');
+  const first = await agent2.next((f) => isClientFlow(f), 5000);
+  expect(first).toMatchObject({ ch: 'ctl', type: 'client_flow', cid, paused: true });
+
+  // 使用端恢复读取：积压降下来后发 paused: false
+  underlyingSocket(client).resume();
+  await agent2.next((f) => isClientFlow(f) && (f as { paused?: unknown }).paused === false, 30_000);
 }, 60_000);
