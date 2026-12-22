@@ -7,6 +7,7 @@
 - 参考代码只从 `reference/` 读，不读 `C:\Users\12953\Desktop\orca` 或其他工作区。
 - 不对整个 `reference/` 跑 `du` 或不带路径的搜索，先定位到子目录。
 - 改中文或多行文本用 Edit；用 sed 改完要 grep 确认生效。
+- 宿主机的 `python3` 是商店占位程序，不执行也不报错：一次性改文件用 `node -e`，替换前查 `includes`，变异后先 `git diff` 确认生效。
 
 ## 测试脚本和 Node 进程
 

@@ -196,3 +196,9 @@
 - 现象：p1b-followups 任务 3.3 两个 worktree 同时跑 `pnpm test:vm`，`scripts/lib/e2e-vm-agent.linux.test.ts`「给了 reclaim」报 `Unexpected end of JSON input`。单独跑一直通过。
 - 原因：假中转端用 `copyFileSync` 把配置拷到测试轮询的路径；`copyFileSync` 先建出目标再写内容，测试 `expect.poll(() => existsSync(copy))` 一见到文件就 `JSON.parse`，负载高时读到空文件。
 - 做法：测试靠"文件出现"作为信号时，写方先写到同目录的临时文件，再 `renameSync` 到目标（同一文件系统里改名是原子的）。不要靠加重试、放宽超时，也不要改成"等文件非空"（内容仍可能写到一半）。
+
+## 2026-12-23 宿主机上用 python3 改代码做变异检查，什么都没改，测试照样通过
+
+- 现象：p1c 任务 3.3 的变异检查 2（把 result 改回按 send 计数），在 Git Bash 里用 `python3 - <<'EOF'` 改 `agent/src/sessions.ts`，命令退出码 0、没有输出，接着跑场景测试 3 个全过，差点记成"变异后测试仍通过、测试守不住"。查了才发现文件根本没变。
+- 原因：宿主机的 `python3` 是 `WindowsApps` 下的商店占位程序，不执行脚本也不报错（真正的 Python 只有 `python`）。替换脚本也没检查目标文本是否存在。
+- 做法：宿主机上改文件的一次性脚本用 `node -e`，每处替换先检查 `includes`，找不到就抛错；变异后先 `grep` 或 `git diff` 确认改动生效，再跑测试。开发 VM 上的 `python3` 是真的，只在 VM 上用。
