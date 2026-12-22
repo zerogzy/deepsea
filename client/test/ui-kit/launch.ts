@@ -1,0 +1,139 @@
+// launchMoor（p1c design.md 决策 14）：用 Playwright 的 _electron.launch 启动 buildOnce 打包好的应用。
+//
+//   const moor = await launchMoor({ stubs: { encryptionAvailable: false } });
+//   await moor.window.getByTestId(ids.login.url).fill(be.url);
+//   ...
+//   await moor.close();   // 有页面错误或 console.error 时在这里报错
+//
+// - 每次都设 MOOR_USERDATA（默认本次的临时目录），测试绝不写真实的 %APPDATA%；
+// - 收集所有窗口的 pageerror 和 console.error，close() 时有就判失败；
+// - stubs 在主进程里替换 Electron 的方法（stubs.cjs）；shell.openExternal 总是被替换，只记下调用；
+// - Electron 进程按 PID 登记，测试文件结束时没关掉的由 test-kit 结束。
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { _electron } from 'playwright';
+import type { ElectronApplication, Page } from 'playwright';
+import { makeTempDir, trackChild } from '../../../packages/test-kit/src/index.ts';
+import { buildOnce, CLIENT_ROOT } from './build.ts';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const STUBS = path.join(HERE, 'stubs.cjs');
+
+export interface MoorStubs {
+  /** dialog.showOpenDialog 返回这些路径；null 或空数组表示取消。不给时不替换。 */
+  openDialog?: string[] | null;
+  /** dialog.showSaveDialog 返回这个路径；null 表示取消。不给时不替换。 */
+  saveDialog?: string | null;
+  /** 为 true 时 Notification 的 show() 不显示，改为发出 failed 事件。 */
+  notificationFails?: boolean;
+  /** 为 false 时 safeStorage.isEncryptionAvailable() 返回 false。 */
+  encryptionAvailable?: false;
+}
+
+export interface StubCall {
+  name: string;
+  args: unknown[];
+}
+
+export interface LaunchOptions {
+  /** 数据目录（MOOR_USERDATA），默认新建一个临时目录；同一个目录再启动一次可以测"重启后"。 */
+  userData?: string;
+  stubs?: MoorStubs;
+  /** 额外的环境变量（MOOR_USERDATA、MOOR_TEST_STUBS、MOOR_TEST_PID_FILE 不能被覆盖）。 */
+  env?: Record<string, string>;
+}
+
+export interface MoorApp {
+  readonly app: ElectronApplication;
+  /** 第一个窗口（主窗口）。 */
+  readonly window: Page;
+  readonly userData: string;
+  /** 收集到的页面错误和 console.error。 */
+  readonly errors: string[];
+  /** 替换掉的方法被调用的记录。 */
+  stubCalls(): Promise<StubCall[]>;
+  /** 关闭应用；有页面错误时报错。 */
+  close(): Promise<void>;
+}
+
+/** 启动应用、等主窗口的期限：要比界面层单个用例的 60 秒短，失败时还来得及结束进程。 */
+const LAUNCH_TIMEOUT_MS = 30_000;
+
+function killFromPidFile(file: string): void {
+  let pid: number;
+  try {
+    pid = Number(readFileSync(file, 'utf8'));
+  } catch {
+    return; // 进程没起来，或者还没跑到 stubs.cjs
+  }
+  if (Number.isInteger(pid) && pid > 0) killQuietly(pid);
+}
+
+function killQuietly(pid: number): void {
+  try {
+    process.kill(pid);
+  } catch {
+    // 已经退出
+  }
+}
+
+const ELECTRON_PATH = createRequire(path.join(CLIENT_ROOT, 'package.json'))('electron') as string;
+
+/** 不交给应用的环境变量：会改变 Electron 的运行方式，或是 claude-remote 留下的开发开关。 */
+const DROPPED_ENV = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'CR_SELFTEST', 'CR_USERDATA', 'NODE_OPTIONS'];
+
+export async function launchMoor(options: LaunchOptions = {}): Promise<MoorApp> {
+  const appDir = await buildOnce();
+  const userData = options.userData ?? makeTempDir('userdata');
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !DROPPED_ENV.includes(k)) env[k] = v;
+  Object.assign(env, options.env, {
+    MOOR_USERDATA: userData,
+    MOOR_TEST_STUBS: JSON.stringify(options.stubs ?? {}),
+  });
+  // launch 失败（例如主进程加载出错）时拿不到进程对象：stubs.cjs 一开始就把主进程的 PID 写进这个文件，按它结束自己启动的进程
+  const pidFile = path.join(makeTempDir('electronpid'), 'electron.pid');
+  env.MOOR_TEST_PID_FILE = pidFile;
+  let app: ElectronApplication;
+  try {
+    app = await _electron.launch({ executablePath: ELECTRON_PATH, args: ['-r', STUBS, appDir], env, cwd: appDir, timeout: LAUNCH_TIMEOUT_MS });
+  } catch (err) {
+    killFromPidFile(pidFile);
+    throw err;
+  }
+  trackChild(app.process());
+  const errors: string[] = [];
+  const watched = new WeakSet<Page>();
+  const watch = (page: Page): void => {
+    if (watched.has(page)) return;
+    watched.add(page);
+    page.on('pageerror', (err) => errors.push(`pageerror: ${err.stack ?? err.message}`));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(`console.error: ${msg.text()}`);
+    });
+  };
+  app.on('window', watch);
+  for (const page of app.windows()) watch(page);
+  let window: Page;
+  try {
+    window = await app.firstWindow({ timeout: LAUNCH_TIMEOUT_MS });
+    watch(window);
+    await window.waitForLoadState('domcontentloaded');
+  } catch (err) {
+    killQuietly(app.process().pid ?? -1);
+    throw err;
+  }
+  return {
+    app,
+    window,
+    userData,
+    errors,
+    stubCalls: () => app.evaluate(() => (globalThis as { __moorTestStubCalls?: StubCall[] }).__moorTestStubCalls ?? []),
+    async close() {
+      await app.close();
+      if (errors.length > 0) throw new Error(`应用里有页面错误：\n${errors.join('\n')}`);
+    },
+  };
+}

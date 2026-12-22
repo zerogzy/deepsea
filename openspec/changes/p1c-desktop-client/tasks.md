@@ -164,7 +164,7 @@
 - [x] 7.5 按决策 14「界面测试层」改 `scripts/lib/test-layers.ts`、`package.json`，补 `test-layers.test.ts` 的用例。验证：
   - `pnpm test:related scripts/lib/test-layers.ts` 通过；
   - Linux 上不收集 `ui` 层（单元测试断言）。
-- [ ] 7.6 按决策 14 写测试工具：
+- [x] 7.6 按决策 14 写测试工具：
   - test-kit：`sandboxShell`、网关的 RPC 记录器、`startTestAgent` 的沙箱 exec；
   - `client/test/ui-kit/`：`buildOnce`、`startUiBackend`、`launchMoor`、`stubs`、假 claude 命令行、`python3` 转发。
 
