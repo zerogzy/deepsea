@@ -137,7 +137,9 @@
   验证：本轮没有采纳的意见。
 
   结果：第 1 轮采纳 F2、F3、S1（5b126f6、9ab8d84），不采纳 F1；第 2 轮只有 R2-1（可不改，不采纳），没有采纳的意见，通过。详见 review.md。
-- [ ] 4.2 用 merge 把最新的 main 合进分支，再跑 `pnpm test:full`。验证：全部通过。
+- [x] 4.2 用 merge 把最新的 main 合进分支，再跑 `pnpm test:full`。验证：全部通过。
+
+  结果：main 没有新提交（仍是 3c02782），merge 为 Already up to date。`pnpm test:full` 退出码 0，用时 113 秒：类型检查通过；宿主机 139 个文件 2078 个用例通过；`test:vm`（VM 目录 `~/moor-vm/moor-p1b-followups-5184c844`）21 个文件 71 个用例通过。
 - [ ] 4.3 向用户报告。内容：
   - 完成了哪些事；
   - 变异检查和并发验证的结果；
