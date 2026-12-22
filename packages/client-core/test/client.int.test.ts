@@ -858,7 +858,7 @@ describe('流：统一审查第 1 轮补的分支（p1b-files-and-streams 任务
       const req = opens(s, 'fs.download')[0]!;
       sendStream(s.last(), frame(req.params.streamId));
       // 前提：违规的 CREDIT 确实被当作违规（发了 CANCEL），不是被悄悄忽略（统一审查第 2 轮 F2-client-5）
-      if (what === '违规的 CREDIT') await waitUntil(() => s.streams[0]!.some((f) => f.op === 'cancel' && f.streamId === req.params.streamId), 2000, 'cancel for the violation');
+      if (what === '违规的 CREDIT') await waitUntil(() => s.streams[0]!.some((f) => f?.op === 'cancel' && f.streamId === req.params.streamId), 2000, 'cancel for the violation');
       await new Promise((r) => setTimeout(r, 50));
       s.last().send(JSON.stringify(rpcError(req.id)));
       const err = await outcome;
