@@ -3517,13 +3517,15 @@ let setupLogHandler = null;
 api.onSetupLog((p) => setupLogHandler && setupLogHandler(p));
 
 // ---------- 连接状态 ----------
-const STATE_TEXT = { connected: '已连接服务器', connecting: '正在连接…', disconnected: '未连接', error: '连接失败' };
+// 状态来自 agent-remote（connecting、connected、reconnecting、agent_offline、auth_failed、closed），message 是对应的文字；
+// 样式沿用原来的四种：connected、connecting、disconnected、error
+const STATE_CLASS = { connected: 'connected', connecting: 'connecting', reconnecting: 'connecting', closed: 'disconnected', agent_offline: 'error', auth_failed: 'error' };
 api.onState(({ state, message }) => {
   const c = $('#conn');
-  c.className = 'conn ' + state;
+  c.className = 'conn ' + (STATE_CLASS[state] || 'error');
   if (typeof newUi !== 'undefined') newUi.renderAcct();
-  c.querySelector('.conn-text').textContent = STATE_TEXT[state] || state;
-  c.title = message || (state === 'connected' ? `已连接：${typeof serverLabel === 'function' ? serverLabel(curServer()) : ''}` : '点击重新连接');
+  c.querySelector('.conn-text').textContent = message || state;
+  c.title = state === 'connected' ? '已连接' : '点击重新连接';
 });
 $('#conn').onclick = async () => {
   const r = await api.connect();

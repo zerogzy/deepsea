@@ -231,11 +231,18 @@ export class AgentRemote extends EventEmitter {
   private current: ConnectionState = 'closed';
   /** homeDir 的缓存：换了客户端就作废。 */
   private home: Promise<string> | null = null;
+  /** 界面的设置（工作文件夹、附加说明等），主进程原样读写，和 ssh.js 的 Remote 一样。 */
+  settings: Record<string, unknown> | null = null;
 
   constructor(options: AgentRemoteOptions = {}) {
     super();
     this.client = null;
     this.setClient(options.client ?? null);
+  }
+
+  /** 记下界面的设置；只有一台 VM，设置不影响连接。 */
+  configure(settings: Record<string, unknown>): void {
+    this.settings = settings;
   }
 
   /** 换成新的客户端（登录、退出登录时）。 */

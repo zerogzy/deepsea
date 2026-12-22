@@ -2,7 +2,6 @@ const { app, BrowserWindow, ipcMain, dialog, shell, Menu, net, screen, powerMoni
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { Remote } = require('./ssh');
 const { LocalHost } = require('./localhost');
 const { spawn } = require('child_process');
 const setup = require('./setup');
@@ -22,58 +21,10 @@ const { WriteQueue, cleanTmp } = require('./write-queue');
 pluginProtocol.registerSchemePrivileges();
 let plugins;
 
-// 当前连接：远程服务器走 SSH（ssh.js），「本机」直接起本地进程（localhost.js）；两者接口一致，按设置里的 mode 切换
-// 每台服务器一条连接（连接参数相同就共用）。界面上的操作用「当前服务器」的连接（remote）；
-// 每轮回复绑定它所在服务器的连接，切换服务器时那边照常跑完，用完且不是当前服务器才断开
-const pool = new Map();
-const stateListeners = [];
-let remoteImpl = null; // 当前服务器的连接；必须在 getConn 之前声明（它的事件回调会读这个变量）
-function connKey(s) {
-  if (!s) return '';
-  const v = s.vpn && s.vpn.on ? `${s.vpn.user}@${s.vpn.server}/${s.vpn.group || ''}` : '';
-  return s.mode === 'local' ? 'local' : `${s.user}@${s.host}:${s.port}|${s.keyPath}|${s.proxy || ''}|${s.bindDirect ? 1 : 0}|${v}`;
-}
-function getConn(s) {
-  const k = connKey(s);
-  let c = pool.get(k);
-  if (!c) {
-    c = s && s.mode === 'local' ? new LocalHost() : new Remote();
-    c.on('state', (st) => { if (c === remoteImpl) stateListeners.forEach((fn) => fn(st)); });
-    c.configure(s);
-    pool.set(k, c);
-  } else {
-    // 连接参数没变：只更新工作文件夹、附加说明等，不断开
-    c.settings = s;
-  }
-  return c;
-}
-// 切换服务器不是关闭：切走的那台连接留着（有保活心跳），切回来不用重新连。
-// 只有连接攒得太多时（改过很多次服务器设置、每次都是一条新连接），才把最早的、没在用的断掉
-const MAX_IDLE_CONNS = 6;
-function releaseIdle() {
-  const idle = [...pool].filter(([, c]) => c !== remoteImpl && ![...runs.values()].some((r) => r.conn === c));
-  for (const [k, c] of idle.slice(0, Math.max(0, idle.length - MAX_IDLE_CONNS))) {
-    c.disconnect();
-    pool.delete(k);
-  }
-}
-remoteImpl = getConn(null);
-const remote = new Proxy({}, {
-  get(_, k) {
-    if (k === 'configure') {
-      return (s) => {
-        remoteImpl = getConn(s);
-        if (remoteImpl.state !== 'connected' && remoteImpl.state !== 'connecting') remoteImpl.configure(s);
-        stateListeners.forEach((fn) => fn({ state: remoteImpl.state, message: '' }));
-        releaseIdle();
-      };
-    }
-    if (k === 'on') return (ev, fn) => { if (ev === 'state') stateListeners.push(fn); };
-    const v = remoteImpl[k];
-    return typeof v === 'function' ? v.bind(remoteImpl) : v;
-  },
-  set(_, k, v) { remoteImpl[k] = v; return true; },
-});
+// 到 VM 的连接（p1c design.md 决策 4）：只有一台 VM，命令和文件操作经网关转给中转端（agent-remote.ts）。
+// 登录后 ConnectionManager 把客户端交给它（见文件末尾「登录和到网关的连接」）
+const { AgentRemote } = require('./main/agent-remote.ts');
+const remote = new AgentRemote();
 // 自测入口只在开发环境生效，打包后的正式版不读这些环境变量
 const DEV = !app.isPackaged;
 const SELFTEST = DEV ? process.env.CR_SELFTEST : null;
@@ -361,7 +312,7 @@ async function thinkFlag(conn) {
 }
 async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effort, caps, cwd, server, plan, perm, subagentModel }) {
   if (runs.has(sessionId)) { const e = new Error('这个对话正在回复中'); e.busy = true; throw e; }
-  const conn = server ? getConn({ ...remote.settings, ...server }) : remoteImpl;
+  const conn = remote;
   // 从服务器导入的会话要在它原来的目录里继续（Claude Code 按目录保存会话）
   const wd = validCwd(cwd, conn) || (await workdirAbs(conn));
   const cid = claudeId || sessionId;
@@ -684,7 +635,6 @@ async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effo
       if (files.length) emit({ type: 'files', files });
     }
     runs.delete(sessionId);
-    releaseIdle();
     if (run.stopped) emit({ type: 'stopped' });
     else if (!gotResult) {
       emit({
@@ -773,7 +723,6 @@ async function stopClaude(sessionId) {
     run.forceEnded = true;
     try { run.stream.close(); } catch (_) {}
     runs.delete(sessionId);
-    releaseIdle();
     send('claude:event', { sessionId, ev: { type: 'stopped' } });
     send('claude:event', { sessionId, ev: { type: 'end' } });
   }, 8000);
@@ -846,7 +795,7 @@ function answerPerm({ sessionId, requestId, allow, always }) {
 const btws = new Map(); // btwId → 通道
 async function askBtw({ btwId, claudeId, started, question, model, cwd, server }) {
   if (!/^[\w-]{4,64}$/.test(btwId || '')) throw new Error('编号不合法');
-  const conn = server ? getConn({ ...remote.settings, ...server }) : remoteImpl;
+  const conn = remote;
   const wd = validCwd(cwd, conn) || (await workdirAbs(conn));
   const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--no-session-persistence', '--tools', '',
     '--append-system-prompt', '这是用户在对话进行中插问的一个旁支问题。只根据已有的对话内容和你的知识简短回答，不要调用任何工具，也不要继续之前的任务。'];
@@ -967,7 +916,7 @@ ipcMain.handle('ssh:connect', async () => {
     await remote.ensure();
     const wd = await workdirAbs();
     await remote.mkdirp(wd);
-    return { ok: true, workdir: wd, home: await remote.homeDir(), os: remote.host ? remote.host.os : '' };
+    return { ok: true, workdir: wd, home: await remote.homeDir(), os: 'linux' };
   } catch (e) {
     return { ok: false, message: e.message };
   }
@@ -1012,7 +961,7 @@ const tmuxMode = require('./tmuxmode').createTmuxMode({
   permArg: (p) => permArg(p),
   claudeEnv: 'export PATH="$HOME/.local/bin:$PATH"; [ -f ~/.claude-env ] && . ~/.claude-env;',
 });
-const tmuxConn = (server) => (server ? getConn({ ...remote.settings, ...server }) : remoteImpl);
+const tmuxConn = () => remote;
 // 接上这个对话的 tmux 窗口：start 时保证窗口里有 Claude 在跑；然后开始读它的会话记录（from = 上次读到第几行）
 ipcMain.handle('tmux:attach', async (_e, a) => {
   try {
@@ -1161,7 +1110,7 @@ async function uploadFolder(conn, localDir, remoteParent, onProgress) {
 // server：传到指定的那台服务器（手机远程发图时，对话可能不在电脑当前选中的服务器上）
 ipcMain.handle('files:upload', async (_e, { uploadId, localPath, server }) => {
   try {
-    const conn = server ? getConn({ ...remote.settings, ...server }) : remoteImpl;
+    const conn = remote;
     const day = new Date().toISOString().slice(0, 10);
     const dir = path.posix.join(await workdirAbs(conn), 'uploads', day);
     const st = fs.statSync(localPath);
@@ -1432,7 +1381,7 @@ ipcMain.handle('history:list', wrap(async (folder) => ({ items: await history.li
 // 会话记录文件现在多大：界面用它判断这个对话有没有在别处（终端、别的电脑、手机）接着聊过
 ipcMain.handle('history:stat', wrap(async (claudeId, server) => {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claudeId || '')) throw new Error('会话编号不合法');
-  const conn = server ? getConn({ ...remote.settings, ...server }) : remote;
+  const conn = remote;
   // 顺带取出这段对话最后实际用的模型（记录末尾 3 MB 里主线的最后一条回复；子助手的不算）：
   // 没记模型的对话（从服务器导入的、老版本留下的）接着聊时要用它原来的模型，不能跟着「新对话默认」走
   const r = await conn.exec(`f=$(ls "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/${claudeId}.jsonl 2>/dev/null | head -1); [ -n "$f" ] && { wc -c < "$f"; tail -c 3000000 "$f" 2>/dev/null | grep '"type":"assistant"' | grep -v '"isSidechain":true' | grep -o '"model":"claude-[a-zA-Z0-9.-]*"' | tail -n 1; }`);
@@ -1457,7 +1406,7 @@ ipcMain.handle('history:titles', wrap(async (ids) => {
   }
   return { titles };
 }));
-ipcMain.handle('history:load', wrap(async (sid, server) => history.loadSession(server ? getConn({ ...remote.settings, ...server }) : remote, sid)));
+ipcMain.handle('history:load', wrap(async (sid, server) => history.loadSession(remote, sid)));
 ipcMain.handle('history:folders', wrap(async () => ({ items: await history.listFolders(remote) })));
 
 // ---------- 全局能力：MCP 服务器、Skill、Claude Code 插件 ----------
@@ -1671,7 +1620,7 @@ ipcMain.handle('claude:rename', wrap(async ({ claudeId, title, auto, server }) =
   const t = String(title || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
   if (!t) throw new Error('名称是空的');
   const line = JSON.stringify(auto ? { type: 'ai-title', aiTitle: t, sessionId: claudeId } : { type: 'custom-title', customTitle: t, sessionId: claudeId }) + '\n';
-  const conn = server ? getConn({ ...remote.settings, ...server }) : remoteImpl;
+  const conn = remote;
   const r = await conn.exec(`f=$(ls "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/${claudeId}.jsonl 2>/dev/null | head -1); [ -n "$f" ] || exit 3; cat >> "$f"`, line);
   if (r.code === 3) throw new Error('服务器上还没有这个会话的记录');
   if (r.code !== 0) throw new Error((r.err || '写入失败').slice(-200));
@@ -1682,7 +1631,7 @@ ipcMain.handle('claude:rename', wrap(async ({ claudeId, title, auto, server }) =
 const projectDirOf = (cwd) => String(cwd).replace(/[^A-Za-z0-9]/g, '-');
 ipcMain.handle('claude:sessionHome', wrap(async ({ claudeId, server }) => {
   if (!UUID_RE.test(claudeId || '')) throw new Error('会话编号不合法');
-  const conn = server ? getConn({ ...remote.settings, ...server }) : remoteImpl;
+  const conn = remote;
   const r = await conn.exec(`f=$(ls "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/${claudeId}.jsonl 2>/dev/null | head -1); [ -n "$f" ] || exit 3; basename "$(dirname "$f")"; grep -m1 -o '"cwd":"[^"]*"' "$f" | head -1`);
   if (r.code === 3) return { exists: false };
   const [dir, cwdLine] = r.out.trim().split('\n');
@@ -1694,7 +1643,7 @@ ipcMain.handle('claude:sessionHome', wrap(async ({ claudeId, server }) => {
 ipcMain.handle('claude:moveSession', wrap(async ({ sessionId, claudeId, cwd, server }) => {
   if (!UUID_RE.test(claudeId || '')) throw new Error('会话编号不合法');
   if (sessionId && runs.has(sessionId)) throw new Error('这个对话正在回复，等它结束再挪');
-  const conn = server ? getConn({ ...remote.settings, ...server }) : remoteImpl;
+  const conn = remote;
   const target = validCwd(cwd, conn);
   if (!target) throw new Error('文件夹路径不合法');
   const dir = projectDirOf(conn.toShell(target));
@@ -1824,17 +1773,13 @@ ipcMain.handle('caps:skillAdd', wrap(async () => {
       if (ent.name === '.DS_Store') continue;
       const lp = path.join(local, ent.name);
       if (ent.isDirectory()) await upload(lp, path.posix.join(remoteDir, ent.name));
-      else if (ent.isFile()) {
-        const sftp = await remote.sftp();
-        await new Promise((ok, no) => sftp.fastPut(lp, path.posix.join(remoteDir, ent.name), (e) => (e ? no(e) : ok())));
-      }
+      else if (ent.isFile()) await remote.uploadFile(lp, path.posix.join(remoteDir, ent.name));
     }
   };
   if (st.isDirectory()) await upload(src, dest);
   else {
     await remote.mkdirp(dest);
-    const sftp = await remote.sftp();
-    await new Promise((ok, no) => sftp.fastPut(src, path.posix.join(dest, 'SKILL.md'), (e) => (e ? no(e) : ok())));
+    await remote.uploadFile(src, path.posix.join(dest, 'SKILL.md'));
   }
   return { name };
 }));
@@ -1920,7 +1865,7 @@ ipcMain.handle('preview:fetch', wrap(async (remotePath, opts) => {
     // 地址后面带上修改时间：文件改过之后地址就变了，重新预览时不会拿到界面里缓存的旧内容
     return { localPath: abs, url: pathToFileURL(abs).href + '?v=' + Number(st.mtime || 0) + '-' + st.size, page: null, size: st.size, cached: true, direct: true };
   }
-  const key = crypto.createHash('sha1').update(`${remote.settings.host || remote.settings.mode}|${remotePath}|${st.mtime}|${st.size}`).digest('hex').slice(0, 16);
+  const key = crypto.createHash('sha1').update(`vm|${remotePath}|${st.mtime}|${st.size}`).digest('hex').slice(0, 16);
   const dir = path.join(cacheDir(), key);
   const local = path.join(dir, path.posix.basename(remotePath));
   const cached = fs.existsSync(local) && fs.statSync(local).size === st.size;
@@ -2108,6 +2053,7 @@ function moorConnection() {
   if (moorConn) return moorConn;
   moorConn = new ConnectionManager({ store: createAuthStore({ dir: app.getPath('userData'), safeStorage }) });
   moorConn.on('change', (view) => send('auth:changed', view));
+  moorConn.on('client', (client) => remote.setClient(client));
   moorConn.start();
   return moorConn;
 }
