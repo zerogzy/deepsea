@@ -1,4 +1,6 @@
 // CLI 测试用的假中转端（不是测试文件）：test-kit 网关 + connectAgent，测试自己读请求、回响应、推事件。
+import { rpcError } from '@moor/protocol';
+import type { ErrorCode } from '@moor/protocol';
 import { startTestGateway } from '../../test-kit/src/index.ts';
 import type { ReceivedFrame, TestConnection } from '../../test-kit/src/index.ts';
 import { CLIENT, cliEnv, writeCaFile } from './scenarios/cli-client/helpers.ts';
@@ -29,6 +31,11 @@ export function request(agent: TestConnection, method: string, timeoutMs = 10_00
 
 export function reply(agent: TestConnection, req: ReceivedFrame, result: unknown): void {
   agent.send({ ch: 'rpc', id: req.id, result });
+}
+
+/** 回错误响应（形状见 @moor/protocol 的 RpcResponse、RpcError）；data 为 undefined 时不带 data 字段。 */
+export function replyError(agent: TestConnection, req: ReceivedFrame, code: ErrorCode, message: string, data?: unknown): void {
+  agent.send({ ch: 'rpc', id: req.id, error: rpcError(code, message, data) });
 }
 
 /** 一轮回复里的事件。 */

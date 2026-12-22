@@ -1,5 +1,16 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'vitest';
-import { finalOutcome, parseGitFileList, readRemoteScript, remoteCommand, SSH_OPTIONS } from './vm-sync.ts';
+import {
+  finalOutcome,
+  parseGitFileList,
+  readRemoteScript,
+  remoteCommand,
+  SSH_OPTIONS,
+  vmDirLabel,
+  VM_SLUG_RE,
+  vmScript,
+  vmSlug,
+} from './vm-sync.ts';
 
 describe('parseGitFileList', () => {
   test('按 \\0 切分，去掉末尾的空项', () => {
@@ -58,5 +69,115 @@ describe('finalOutcome', () => {
     const o = finalOutcome(2, 0);
     expect(o.code).toBe(1);
     expect(o.message).toContain('不算数');
+  });
+});
+
+// p1b-followups design.md 决策 4：每个 worktree 在开发 VM 里用自己的目录 ~/moor-vm/<slug>。
+describe('vmSlug', () => {
+  const sha8 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex').slice(0, 8);
+
+  test('普通目录名：名字部分是目录名，哈希是绝对路径 SHA-256 的前 8 位', () => {
+    expect(vmSlug('/home/u/moor-p1b-followups', 'linux')).toBe(`moor-p1b-followups-${sha8('/home/u/moor-p1b-followups')}`);
+  });
+
+  test('Windows 路径：哈希按转小写后的绝对路径算', () => {
+    const slug = vmSlug('C:\\Users\\12953\\Desktop\\moor-p1b-followups', 'win32');
+    expect(slug).toBe(`moor-p1b-followups-${sha8('c:\\users\\12953\\desktop\\moor-p1b-followups')}`);
+  });
+
+  test.each([
+    ['大写', '/w/Moor-P1C', 'moor-p1c'],
+    ['空格', '/w/my  work tree', 'my-work-tree'],
+    ['中文', '/w/工作区moor二', 'moor'],
+    ['点', '/w/moor.v2..x', 'moor-v2-x'],
+    ['首尾的非法字符', '/w/__moor__', 'moor'],
+    ['引号、$、反引号、分号', '/w/a"b$c`d;e', 'a-b-c-d-e'],
+  ])('含%s的目录名：转小写，非法字符换成 -，连续的合成一个，去掉首尾', (_what, dir, name) => {
+    const slug = vmSlug(dir, 'linux');
+    expect(slug).toBe(`${name}-${sha8(dir)}`);
+    expect(slug).toMatch(VM_SLUG_RE);
+  });
+
+  test('目录名含换行：换成 -，结果仍符合格式', () => {
+    const dir = '/w/a\nb';
+    expect(vmSlug(dir, 'linux')).toBe(`a-b-${sha8(dir)}`);
+  });
+
+  test.each([['全是中文', '/w/工作区'], ['全是符号', '/w/.._ _..'], ['根目录', '/']])('%s：名字部分用 wt', (_what, dir) => {
+    const slug = vmSlug(dir, 'linux');
+    expect(slug).toBe(`wt-${sha8(dir)}`);
+    expect(slug).toMatch(VM_SLUG_RE);
+  });
+
+  test('Windows 的盘符根目录：名字部分用 wt', () => {
+    expect(vmSlug('D:\\', 'win32')).toBe(`wt-${sha8('d:\\')}`);
+  });
+
+  test('超过 32 个字符：截到 32 个，截断后末尾的 - 去掉', () => {
+    const long = 'a'.repeat(40);
+    expect(vmSlug(`/w/${long}`, 'linux')).toBe(`${'a'.repeat(32)}-${sha8(`/w/${long}`)}`);
+    // 第 32 个字符正好是 -
+    const dashAt32 = `${'b'.repeat(31)}-${'c'.repeat(10)}`;
+    expect(vmSlug(`/w/${dashAt32}`, 'linux')).toBe(`${'b'.repeat(31)}-${sha8(`/w/${dashAt32}`)}`);
+  });
+
+  test('不同父目录下的同名目录：名字部分相同，slug 不同', () => {
+    const a = vmSlug('/x/moor', 'linux');
+    const b = vmSlug('/y/moor', 'linux');
+    expect(a.startsWith('moor-')).toBe(true);
+    expect(b.startsWith('moor-')).toBe(true);
+    expect(a).not.toBe(b);
+  });
+
+  test('Windows 上只差大小写的两个路径：slug 相同；Linux 上不同', () => {
+    expect(vmSlug('C:\\Work\\Moor', 'win32')).toBe(vmSlug('c:\\work\\moor', 'win32'));
+    expect(vmSlug('/Work/Moor', 'linux')).not.toBe(vmSlug('/work/moor', 'linux'));
+  });
+
+  test('末尾带分隔符和不带的是同一个目录', () => {
+    expect(vmSlug('/w/moor/', 'linux')).toBe(vmSlug('/w/moor', 'linux'));
+    expect(vmSlug('C:\\w\\moor\\', 'win32')).toBe(vmSlug('C:\\w\\moor', 'win32'));
+  });
+
+  test('默认按本机平台算，结果符合格式', () => {
+    expect(vmSlug(process.cwd())).toMatch(VM_SLUG_RE);
+    expect(vmSlug(process.cwd())).toBe(vmSlug(process.cwd(), process.platform));
+  });
+});
+
+describe('vmScript', () => {
+  test('第一行设 MOOR_VM_ROOT 为 $HOME/moor-vm/<slug>，后面是原脚本', () => {
+    const slug = vmSlug('/w/moor', 'linux');
+    const out = vmScript(slug, 'echo hi\n');
+    expect(out).toBe(`export MOOR_VM_ROOT="$HOME/moor-vm/${slug}"\necho hi\n`);
+  });
+
+  test('不给脚本时用 test-vm-remote.sh', () => {
+    const slug = vmSlug('/w/moor', 'linux');
+    expect(vmScript(slug)).toBe(`export MOOR_VM_ROOT="$HOME/moor-vm/${slug}"\n${readRemoteScript()}`);
+  });
+
+  test.each([
+    ['引号', 'a"b-0123abcd'],
+    ['$', 'a$b-0123abcd'],
+    ['反引号', 'a`b-0123abcd'],
+    ['空格', 'a b-0123abcd'],
+    ['换行', 'ab-0123abcd\nrm -rf ~'],
+    ['换行在前', 'x\nab-0123abcd'],
+    ['末尾换行', 'ab-0123abcd\n'],
+    ['非 ASCII', 'é-0123abcd'],
+    ['斜杠', '../x-0123abcd'],
+    ['大写', 'Moor-0123abcd'],
+    ['没有哈希', 'moor'],
+    ['哈希不是 8 位', 'moor-0123abc'],
+    ['哈希含非十六进制', 'moor-0123abcg'],
+    ['work', 'work'],
+    ['空', ''],
+  ])('<slug> 含%s或格式不对：抛错', (_what, slug) => {
+    expect(() => vmScript(slug, 'echo hi\n')).toThrow(/VM 目录名不合格/);
+  });
+
+  test('vmDirLabel：~/moor-vm/<slug>', () => {
+    expect(vmDirLabel('moor-0123abcd')).toBe('~/moor-vm/moor-0123abcd');
   });
 });

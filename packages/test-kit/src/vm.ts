@@ -36,7 +36,7 @@ import { getRunId } from './run.ts';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
-/** 端到端测试在 VM 里用的目录，和 test:vm 的 ~/moor-vm 分开，免得互相删文件、抢锁。 */
+/** 端到端测试在 VM 里用的目录，和 test:vm 的 ~/moor-vm/<slug>（每个 worktree 一个）分开，免得互相删文件、抢锁。 */
 export const E2E_VM_WORK = '$HOME/moor-e2e/work';
 
 /**
