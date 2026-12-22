@@ -1004,11 +1004,6 @@ ipcMain.handle('claude:moveSession', wrap(async ({ sessionId, claudeId, cwd, ser
   if (r.code !== 0 || !/ok/.test(r.out)) throw new Error((r.err || '挪动失败').slice(-200));
   return { moved: true, dir };
 }));
-// /update：让服务器上的 Claude Code 升级到最新版
-ipcMain.handle('claude:update', wrap(async () => {
-  const r = await remote.exec(`${CLAUDE} update 2>&1`);
-  return { out: r.out.trim().slice(-1500), code: r.code };
-}));
 // 附件缩略图（输入框上方、消息里的图片附件用）：小尺寸 JPEG data URL，存进对话里也不占地方
 ipcMain.handle('app:thumb', async (_e, file) => {
   try {

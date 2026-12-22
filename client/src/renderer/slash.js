@@ -1,4 +1,4 @@
-/* global api, modal, curServer, serverLabel, usageKey, windowLabel, msgText, el, esc, toast, data, save, modelsKey, remoteInfo, chatCwd, shortPath, pickFolder, startNewChatIn, openFile, openUsagePanel, openStatus, exportChat, copyLastReply, updateClaude, findSession, currentId, startNewChat, openSession, branchFrom, rewindTo, inlineRename, renameSession, openCapsPanel, showView, openSettings, fmtTime, modelList, modelInfo, effortLevels, effortFor, loadModels, customModel, EFFORT_LABEL, EFFORT_DESC, modelLabel, currentModel, currentEffort, renderModel, setModel, setEffort, caps, sendMessage, autoGrow, live */
+/* global api, modal, curServer, serverLabel, usageKey, windowLabel, msgText, el, esc, toast, data, save, modelsKey, remoteInfo, chatCwd, shortPath, pickFolder, startNewChatIn, openFile, openUsagePanel, openStatus, exportChat, copyLastReply, findSession, currentId, startNewChat, openSession, branchFrom, rewindTo, inlineRename, renameSession, openCapsPanel, showView, openSettings, fmtTime, modelList, modelInfo, effortLevels, effortFor, loadModels, customModel, EFFORT_LABEL, EFFORT_DESC, modelLabel, currentModel, currentEffort, renderModel, setModel, setEffort, caps, sendMessage, autoGrow, live */
 'use strict';
 
 // 输入框里的斜杠命令：打 / 弹出菜单，方向键选择，回车执行。
@@ -34,7 +34,6 @@ const SLASH_APP = [
   { cmd: 'permissions', alias: ['allowed-tools'], label: '查看权限规则（settings.json）', sub: 'cfgfiles' },
   { cmd: 'hooks', label: '查看钩子（settings.json 里的 hooks）', sub: 'cfgfiles' },
   { cmd: 'cd', label: '换个文件夹开新对话', run: async () => { const p = await pickFolder(chatCwd()); if (p) startNewChatIn(p); } },
-  { cmd: 'update', label: '把服务器上的 Claude Code 升级到最新版', run: () => updateClaude() },
   { cmd: 'btw', label: '旁问：带着对话上下文插问一句，不进入对话、不打断 Claude（后面不写问题就是开 / 关旁问模式）', arg: true },
   { cmd: 'plan', label: '计划模式：先调研、写方案，你批准后才动手（后面可以直接写任务）', arg: true },
   { cmd: 'fork', label: '从最新的回复分出一个新对话，在后台做后面写的事', arg: true },
@@ -383,13 +382,4 @@ async function copyLastReply() {
   if (!m) return toast('还没有可以复制的回复');
   await navigator.clipboard.writeText(msgText(m));
   toast('已复制 Claude 最后一条回复');
-}
-
-// /update：升级服务器上的 Claude Code
-async function updateClaude() {
-  toast('正在升级服务器上的 Claude Code…', 60000);
-  const r = await api.claudeUpdate();
-  const out = r.ok ? r.out : r.message;
-  toast(r.ok && r.code === 0 ? (/up to date|already/i.test(out) ? '已经是最新版' : '升级完成，下一条消息起用新版本') : '升级失败：' + String(out).slice(-200), 6000);
-  if (typeof loadModels === 'function') loadModels(true);
 }
