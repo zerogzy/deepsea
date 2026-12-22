@@ -378,7 +378,7 @@ moor exec --stream [连接选项] -- <命令...>
 ### 15. 新的测试手段
 
 - **测试连接收发流帧**：test-kit 网关脚手架的 `TestConnection` 增加 `sendStream(frame)` 和 `nextStream(pred)`，用协议包的编解码收发流帧。测试替身中转端也用它们回流帧。
-- **慢的对端**：沿用 P0 `send-buffer.int.test.ts` 的办法，暂停测试连接底层的 socket。test-kit 增加 `readSlowly(conn, { resumeMs, pauseMs })`：反复暂停、恢复，模拟慢链路，用于"积压在减少时不判超时"和"积压降下来后恢复"的场景。断言前先确认前提成立：积压确实超过了阈值（踩坑要点"依赖输入形态的测试先断言这个形态"）。
+- **慢的对端**：沿用 P0 `send-buffer.int.test.ts` 的办法，暂停测试连接底层的 socket。test-kit 增加 `readSlowly(conn, { resumeMs, pauseMs })`：反复暂停、恢复，模拟慢链路，用于"积压在减少时不判超时"和"积压降下来后恢复"的场景。实测（任务 5.1）：`readSlowly` 恢复的几毫秒里就能读走好几 MiB，在宿主机和开发 VM 上都慢不下来；需要真正慢读的场景改为在测试里按块读（每读到一小块就暂停 socket，过 10 ms 再恢复）。断言积压变化的场景（慢链路上的大量数据）放在 `*.linux.test.ts`，因为 Windows 内核一次收下整个 send，管理端看不到积压。断言前先确认前提成立：积压确实超过了阈值（踩坑要点"依赖输入形态的测试先断言这个形态"）。
 - **事件推送的场景**：在 `SessionEvents` 这一层测，用假的发送函数和假的 `FlowControl`：
   - 假的积压可以手动设置，也可以按已发字节累加、按时间减少；
   - 不需要模拟 claude 产生 4 MiB 的消息。
