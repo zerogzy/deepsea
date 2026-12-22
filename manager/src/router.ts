@@ -348,6 +348,11 @@ export class Router {
     if (utf8Length(text) > FORWARDED_FRAME_MAX_BYTES) {
       this.log.warn('frame_too_large', { path: '/agent', agentId: agent.agentId, what: 'response' });
       p.client.peer.send(encodeFrame(errorFrame(p.originalId, internalError())));
+      // 打开流的结果超限、改回了 INTERNAL：使用端当作打开失败，这里也注销，并替使用端让中转端收尾（统一审查第 1 轮 F-manager-3）
+      if (p.stream !== undefined && ok) {
+        this.unregisterStream(p.client, p.stream);
+        agent.peer.send(encodeStreamFrame({ op: 'cancel', streamId: p.stream.streamId }, p.client.cid));
+      }
       return;
     }
     // 订阅成功的响应确实送出去了才登记；超限改回 INTERNAL 的按失败处理（design.md 决策 6）

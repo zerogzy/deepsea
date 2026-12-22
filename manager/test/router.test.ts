@@ -349,6 +349,26 @@ describe('改写后超过转发上限（design.md 决策 7）', () => {
     expect(ap.closed).toEqual([]);
   });
 
+  test('打开流的结果超限：使用端收到 INTERNAL，中转端收到这条连接的 CANCEL，流注销', () => {
+    const { router } = setup();
+    const ap = new FakePeer();
+    const cp = new FakePeer();
+    const agent = router.attachAgent('a', ap);
+    const client = router.attachClient('c', 'a', cp);
+    router.handleClientMessage(client, req('r1', 'fs.download', { streamId: 3, path: 'a' }));
+    const [fwd] = ap.take();
+    router.handleAgentMessage(agent, { data: inflated(`{"ch":"rpc","id":"${fwd.id}","result":{"size":0,"mtimeMs":0,"x":[`, ']}}'), binary: false });
+    expect(cp.take()).toEqual([{ ch: 'rpc', id: 'r1', error: { code: 'INTERNAL', message: 'internal error' } }]);
+    expect(ap.binary.map((b) => decodeStreamFrame(b, { withCid: true }))).toEqual([
+      { ok: true, frame: { op: 'cancel', streamId: 3, cid: client.cid } },
+    ]);
+    // 已注销：中转端随后发来的这个流的帧不再转给使用端
+    router.handleAgentMessage(agent, { data: encodeStreamFrame({ op: 'data', streamId: 3, data: Uint8Array.of(1) }, client.cid), binary: true });
+    expect(cp.binary).toEqual([]);
+    expect(cp.closed).toEqual([]);
+    expect(ap.closed).toEqual([]);
+  });
+
   test('事件：丢弃并记日志', () => {
     const { router, lines } = setup();
     const ap = new FakePeer();
