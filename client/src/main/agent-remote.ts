@@ -188,6 +188,12 @@ export class UnusableLocalNameError extends Error {
   }
 }
 
+/**
+ * 在 VM 上跑 claude 的命令前缀（决策 4）：沿用 claude-remote 的 ~/.local/bin，再加上 ~/.npm-global/bin
+ * （开发 VM 上 claude 的位置）。不再读 ~/.claude-env：VM 上的 claude 由管理员装好、登录好。
+ */
+export const CLAUDE_PATH_PREFIX = 'export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"';
+
 /** exec 结果 truncated 时加在 err 末尾的说明。 */
 export const TRUNCATED_NOTE = '（输出太长，后面的部分没有显示）';
 

@@ -21,7 +21,7 @@ let plugins;
 
 // 到 VM 的连接（p1c design.md 决策 4）：只有一台 VM，命令和文件操作经网关转给中转端（agent-remote.ts）。
 // 登录后 ConnectionManager 把客户端交给它（见文件末尾「登录和到网关的连接」）
-const { AgentRemote } = require('./main/agent-remote.ts');
+const { AgentRemote, CLAUDE_PATH_PREFIX } = require('./main/agent-remote.ts');
 const remote = new AgentRemote();
 // 自测入口只在开发环境生效，打包后的正式版不读这些环境变量
 const DEV = !app.isPackaged;
@@ -298,7 +298,7 @@ async function thinkFlag(conn) {
   if (thinkFlagOf.has(conn)) return thinkFlagOf.get(conn);
   let ok = false;
   try {
-    const r = await conn.exec(`export PATH="$HOME/.local/bin:$PATH"; [ -f ~/.claude-env ] && . ~/.claude-env; c=$(command -v claude) && grep -q -a -- '--thinking-display' "$c" && echo __TD_YES__`);
+    const r = await conn.exec(`${CLAUDE_PATH_PREFIX}; c=$(command -v claude) && grep -q -a -- '--thinking-display' "$c" && echo __TD_YES__`);
     ok = /__TD_YES__/.test((r && r.out) || '');
     thinkFlagOf.set(conn, ok);
   } catch (_) { /* 这次没查成，下次再查 */ }
@@ -345,9 +345,7 @@ async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effo
   if (interactive) args.push('--input-format', 'stream-json', '--permission-prompt-tool', 'stdio');
   const cmd = [
     `mkdir -p ${shQuote(conn.toShell(wd))} && cd ${shQuote(conn.toShell(wd))}`,
-    // ~/.claude-env 放后面：里面可能指定了已有的 Claude Code（如 Homebrew 装的），要优先于 ~/.local/bin
-    `export PATH="$HOME/.local/bin:$PATH"`,
-    `[ -f ~/.claude-env ] && . ~/.claude-env`,
+    CLAUDE_PATH_PREFIX,
     // Windows（Git Bash）上要拿真正的 Windows 进程号，停止时用 taskkill 结束整个进程树
     `echo "__PID__$( [ -r /proc/$$/winpid ] && cat /proc/$$/winpid || echo $$ ) $(date +%s)"`,
     `exec claude ${args.map(shQuote).join(' ')}`,
@@ -792,7 +790,7 @@ async function askBtw({ btwId, claudeId, started, question, model, cwd, server }
     '--append-system-prompt', '这是用户在对话进行中插问的一个旁支问题。只根据已有的对话内容和你的知识简短回答，不要调用任何工具，也不要继续之前的任务。'];
   if (started && UUID_RE.test(claudeId || '')) args.push('--resume', claudeId, '--fork-session');
   if (model && model !== 'default' && /^[a-z0-9.\-\[\]]+$/i.test(model)) args.push('--model', model);
-  const cmd = `cd ${shQuote(conn.toShell(wd))}; export PATH="$HOME/.local/bin:$PATH"; [ -f ~/.claude-env ] && . ~/.claude-env; exec claude ${args.map(shQuote).join(' ')}`;
+  const cmd = `cd ${shQuote(conn.toShell(wd))}; ${CLAUDE_PATH_PREFIX}; exec claude ${args.map(shQuote).join(' ')}`;
   const ch = await conn.execStream(cmd, String(question || ''));
   btws.set(btwId, ch);
   let buf = '';
@@ -950,7 +948,7 @@ const tmuxMode = require('./tmuxmode').createTmuxMode({
   shQuote,
   previewOf,
   permArg: (p) => permArg(p),
-  claudeEnv: 'export PATH="$HOME/.local/bin:$PATH"; [ -f ~/.claude-env ] && . ~/.claude-env;',
+  claudeEnv: `${CLAUDE_PATH_PREFIX};`,
 });
 const tmuxConn = () => remote;
 // 接上这个对话的 tmux 窗口：start 时保证窗口里有 Claude 在跑；然后开始读它的会话记录（from = 上次读到第几行）
@@ -1453,7 +1451,7 @@ async function globalCaps(c = remote) {
 }
 
 const { PY } = require('./history');
-const CLAUDE = `export PATH="$HOME/.local/bin:$PATH"; [ -f ~/.claude-env ] && . ~/.claude-env; claude`;
+const CLAUDE = `${CLAUDE_PATH_PREFIX}; claude`;
 const MCP_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
 ipcMain.handle('caps:global', wrap(async () => globalCaps()));

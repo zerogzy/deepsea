@@ -5,7 +5,7 @@ import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RpcCallError, type ClientStatus, type MoorClient } from '../../packages/client-core/src/index.ts';
-import { AgentRemote, TIMED_OUT_NOTE, TRUNCATED_NOTE, UnusableLocalNameError } from '../src/main/agent-remote.ts';
+import { AgentRemote, CLAUDE_PATH_PREFIX, TIMED_OUT_NOTE, TRUNCATED_NOTE, UnusableLocalNameError } from '../src/main/agent-remote.ts';
 
 interface Call {
   method: string;
@@ -411,5 +411,12 @@ describe('连接状态', () => {
     const before = seen.length;
     fake.emit({ type: 'connected' } as ClientStatus);
     expect(seen.length).toBe(before);
+  });
+});
+
+describe('CLAUDE_PATH_PREFIX', () => {
+  it('把 ~/.local/bin 和 ~/.npm-global/bin 放到 PATH 前面，不读 ~/.claude-env', () => {
+    expect(CLAUDE_PATH_PREFIX).toBe('export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"');
+    expect(CLAUDE_PATH_PREFIX).not.toContain('claude-env');
   });
 });
