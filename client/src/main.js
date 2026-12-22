@@ -5,6 +5,22 @@ const os = require('os');
 const { spawn } = require('child_process');
 const execClaude = require('./main/exec-claude.ts');
 const { pathToFileURL } = require('url');
+// 日志脱敏（p1c design.md 决策 3）：主进程的 stdout、stderr 和 error.log 都经过这一层，
+// 已知的 token（登录时、自动连接读出保存的 token 时登记）原文换成 [REDACTED]。尽早装上，之后的输出都经过它
+const logRedactor = require('./main/log-redact.ts').createRedactor();
+const logFlushers = [];
+for (const stream of [process.stdout, process.stderr]) {
+  const raw = stream.write.bind(stream);
+  const w = logRedactor.writer((text) => raw(text));
+  logFlushers.push(w);
+  stream.write = (chunk, encoding, cb) => {
+    w.write(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+    const done = typeof encoding === 'function' ? encoding : cb;
+    if (typeof done === 'function') process.nextTick(done);
+    return true;
+  };
+}
+process.on('exit', () => { for (const w of logFlushers) { try { w.flush(); } catch (_) {} } });
 // 主进程打包成 out/main.js 运行（p1c design.md 决策 2）：__dirname 是 out/，preload 也在 out/；
 // 图标、渲染层这些静态文件仍在 src/ 下
 const SRC_DIR = path.join(__dirname, '..', 'src');
@@ -40,10 +56,13 @@ app.setPath('userData', require('./main/user-data.ts').userDataDir(process.env, 
 // 会抛「Invalid Zlib instance」之类的错（断开 / 切换服务器的一瞬间，对数据没有影响）——这类收尾小错只记日志不打扰；
 // 其他异常记日志后仍然提示一次，别悄悄吞掉真问题
 const BENIGN_ERR = /Invalid Zlib instance|write after end|Not connected|This socket has been ended/i;
+const errorLog = logRedactor.writer((text) => {
+  try { fs.appendFileSync(path.join(app.getPath('userData'), 'error.log'), text); } catch (_) {}
+});
+logFlushers.push(errorLog);
 function logError(kind, err) {
   try {
-    const line = `${new Date().toISOString()} ${kind}: ${(err && err.stack) || err}\n`;
-    fs.appendFileSync(path.join(app.getPath('userData'), 'error.log'), line);
+    errorLog.write(`${new Date().toISOString()} ${kind}: ${(err && err.stack) || err}\n`);
   } catch (_) {}
 }
 process.on('uncaughtException', (err) => {
@@ -1014,7 +1033,10 @@ const MAX_CA_BYTES = 1024 * 1024;
 let moorConn = null;
 function moorConnection() {
   if (moorConn) return moorConn;
-  moorConn = new ConnectionManager({ store: createAuthStore({ dir: app.getPath('userData'), safeStorage }) });
+  const authStore = createAuthStore({ dir: app.getPath('userData'), safeStorage });
+  // 自动连接读出的 token 先登记给日志脱敏层
+  const store = { ...authStore, load: () => { const saved = authStore.load(); if (saved && saved.token) logRedactor.addSecret(saved.token); return saved; } };
+  moorConn = new ConnectionManager({ store });
   moorConn.on('change', (view) => send('auth:changed', view));
   moorConn.on('client', (client) => {
     remote.setClient(client);
@@ -1044,7 +1066,11 @@ ipcMain.handle('auth:pickCa', async () => {
   return { ok: true };
 });
 ipcMain.handle('auth:clearCa', () => { moorConnection().clearCa(); return { ok: true }; });
-ipcMain.handle('auth:login', async (_e, url, token) => moorConnection().login(String(url || '').trim(), String(token || '').trim()));
+ipcMain.handle('auth:login', async (_e, url, token) => {
+  const t = String(token || '').trim();
+  logRedactor.addSecret(t); // 登录失败的 token 也算凭据，同样不进日志
+  return moorConnection().login(String(url || '').trim(), t);
+});
 ipcMain.handle('auth:logout', async () => { await moorConnection().logout(); return { ok: true }; });
 app.on('will-quit', () => { if (moorConn) void moorConn.close(); });
 
