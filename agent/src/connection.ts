@@ -10,7 +10,7 @@
 // - 收到的帧用 decodeAtAgent 解码，上限 FORWARDED_FRAME_MAX_BYTES（ws 的 maxPayload 也是它）：
 //   非法帧丢弃，连接保持；带合法 id 的非法请求回 BAD_REQUEST / UNKNOWN_METHOD；超大帧由 ws 关闭连接后重连。
 //   合格的流帧交给 onStreamFrame，和请求、client_gone 按收到的顺序处理（都排进微任务）；
-//   client_flow 在游标推送（任务 8.3）实现之前先丢弃。
+//   client_flow 交给 onClientFlow(cid, paused)，同样排进这条微任务队列。
 // - 打开流的请求（exec.stream、fs.download、fs.upload）：响应发出之后调 onStreamOpened(cid, streamId, ok)。
 // - 合法请求按 method 交给 handlers 里对应的函数，结果作为响应发回同一个 id：
 //   - 函数抛 RpcFailure：回它携带的错误（错误码、message、data 原样）；
@@ -32,7 +32,7 @@ import {
   isStreamMethod,
   resultFrame,
 } from '@moor/protocol';
-import type { AgentRpcRequest, AgentSessionEvent, AgentStreamFrame, Method, ParamsOf, ResultOf, RpcError, RpcResponse } from '@moor/protocol';
+import type { AgentRpcRequest, AgentSessionEvent, AgentStreamFrame, AgentSubscriptionLostCtl, Method, ParamsOf, ResultOf, RpcError, RpcResponse } from '@moor/protocol';
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
 import { DEFAULT_BACKOFF, backoffDelay } from '@moor/protocol';
@@ -73,6 +73,8 @@ export interface AgentConnectionOptions {
   token: string;
   handlers: Partial<MethodHandlers>;
   onClientGone?: (cid: string) => void;
+  /** 收到 client_flow 时调用（p1b design.md 决策 10），和请求、client_gone 按收到的顺序处理（都排进微任务）。 */
+  onClientFlow?: (cid: string, paused: boolean) => void;
   /**
    * 收到合格的流帧（带 cid）时调用，和请求、client_gone 按收到的顺序处理（都排进微任务）。
    */
@@ -111,6 +113,8 @@ export interface AgentConnection {
   sendEvent(event: AgentSessionEvent): boolean;
   /** 发一个流帧（二进制消息，带 cid）；没连上时不发，返回 false。积压超限的处理同 sendEvent。 */
   sendStream(frame: AgentStreamFrame): boolean;
+  /** 发 subscription_lost（带 cid，p1b design.md 决策 10）；没连上时不发，返回 false。积压超限的处理同 sendEvent。 */
+  sendSubscriptionLost(ctl: AgentSubscriptionLostCtl): boolean;
   /** 停止重连，关闭当前连接。 */
   close(): Promise<void>;
 }
@@ -239,7 +243,11 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
           const cid = frame.cid;
           later('client_gone', () => options.onClientGone?.(cid));
         }
-        // client_flow 在游标推送（任务 8.3）实现之前先丢弃
+        else {
+          // client_flow：同一条微任务队列，和 client_gone 的先后不乱
+          const { cid, paused } = frame;
+          later('client_flow', () => options.onClientFlow?.(cid, paused));
+        }
         return;
       }
       case 'stream': {
@@ -356,6 +364,11 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
       const sock = ws;
       if (!connected || sock === undefined || sock.readyState !== WebSocket.OPEN) return false;
       return transmit(sock, encodeStreamFrame(frame, frame.cid));
+    },
+    sendSubscriptionLost(ctl: AgentSubscriptionLostCtl): boolean {
+      const sock = ws;
+      if (!connected || sock === undefined || sock.readyState !== WebSocket.OPEN) return false;
+      return transmit(sock, encodeFrame(ctl));
     },
     async close() {
       stopped = true;

@@ -4,6 +4,7 @@ import type { AgentSessionEvent } from '@moor/protocol';
 import { describe, expect, test } from 'vitest';
 import { RpcFailure } from '../src/connection.ts';
 import { EventRing, REPLAY_PAUSE_BYTES, SessionEvents, toEventMsg } from '../src/events.ts';
+import { backlogOnlyFlow } from '../src/flow-control.ts';
 
 function nested(depth: number): Record<string, unknown> {
   // depth 层对象：{a:{a:...{}}}
@@ -194,7 +195,7 @@ describe('SessionEvents 按积压分批补发', () => {
   function setup(capacity = 100) {
     const sent: AgentSessionEvent[] = [];
     let backlog = 0;
-    const ev = new SessionEvents('sid-1', capacity, (e) => sent.push(e), () => backlog);
+    const ev = new SessionEvents('sid-1', capacity, (e) => sent.push(e), backlogOnlyFlow(() => backlog));
     const seqs = (cid: string) => sent.filter((e) => e.cid === cid).map((e) => e.seq);
     return { ev, sent, seqs, setBacklog: (n: number) => (backlog = n) };
   }
@@ -242,7 +243,7 @@ describe('SessionEvents 按积压分批补发', () => {
         sent.push(e);
         if (sent.length === 3) backlog = REPLAY_PAUSE_BYTES;
       },
-      () => backlog,
+      backlogOnlyFlow(() => backlog),
     );
     for (let i = 0; i < 6; i++) ev.publish({ i });
     const p = ev.subscribe('c1', 0);

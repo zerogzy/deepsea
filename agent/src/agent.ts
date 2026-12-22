@@ -58,6 +58,7 @@ import { runExec } from './exec.ts';
 import { runExecStream } from './exec-stream.ts';
 import { fsList, fsMkdir, fsRealpath, fsRemove, fsRename, fsStat, openDownload, openUpload } from './files.ts';
 import type { FilesOptions } from './files.ts';
+import { createFlowControl } from './flow-control.ts';
 import { StreamManager } from './streams.ts';
 import { DEFAULT_CONTROL_TIMEOUT_MS, DEFAULT_RECLAIM, SessionManager } from './sessions.ts';
 import type { FindConversation, ReclaimOptions } from './sessions.ts';
@@ -104,6 +105,8 @@ const NOOP_LOGGER: AgentLogger = { info: () => {}, warn: () => {}, error: () => 
 export function startAgent(options: AgentOptions): Agent {
   const logger = options.logger ?? NOOP_LOGGER;
   let connection: AgentConnection | undefined;
+  // 整个中转端共用的流控（p1b design.md 决策 10）：连接层按 client_flow 更新，client_gone、断开时清除
+  const flow = createFlowControl(() => connection?.bufferedAmount ?? 0);
   const sessions = new SessionManager({
     ...(options.claudePath === undefined ? {} : { claudePath: options.claudePath }),
     ...(options.spawnClaudeCodeProcess === undefined ? {} : { spawnClaudeCodeProcess: options.spawnClaudeCodeProcess }),
@@ -116,7 +119,10 @@ export function startAgent(options: AgentOptions): Agent {
     sendEvent: (event) => {
       connection?.sendEvent(event);
     },
-    sendBacklog: () => connection?.bufferedAmount ?? 0,
+    flow,
+    sendSubscriptionLost: (ctl) => {
+      connection?.sendSubscriptionLost(ctl);
+    },
     logger,
   });
   const shellArgs = options.shellArgs ?? ['-lc'];
@@ -158,12 +164,15 @@ export function startAgent(options: AgentOptions): Agent {
     onClientGone: (cid) => {
       streams.dropClient(cid);
       sessions.dropClient(cid);
+      flow.forget(cid);
     },
+    onClientFlow: (cid, paused) => flow.setPaused(cid, paused),
     onStreamFrame: (frame) => streams.handleFrame(frame),
     onStreamOpened: (cid, streamId, ok) => (ok ? streams.opened(cid, streamId) : streams.openFailed(cid, streamId)),
     onDisconnected: () => {
       streams.dropAll();
       sessions.dropAllSubscriptions();
+      flow.forgetAll();
     },
     ...(options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat }),
     ...(options.backoff === undefined ? {} : { backoff: options.backoff }),

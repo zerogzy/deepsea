@@ -23,3 +23,14 @@ export interface FlowControlUpdater {
   forget(cid: string): void;
   forgetAll(): void;
 }
+
+/** 只有积压、从不暂停的 FlowControl：没有管理端流控的场合（单元测试、只关心积压的调用方）用。 */
+export function backlogOnlyFlow(backlog: () => number): FlowControl {
+  return { isPaused: () => false, backlog, onResume: () => () => {} };
+}
+
+/** 整个中转端共用的流控对象：backlog 取到管理端的发送积压，暂停状态由连接层按 client_flow 更新。 */
+export function createFlowControl(backlog: () => number): FlowControl & FlowControlUpdater {
+  // 桩（任务 8.1）：暂停状态还没有实现，行为同 backlogOnlyFlow
+  return { ...backlogOnlyFlow(backlog), setPaused: () => {}, forget: () => {}, forgetAll: () => {} };
+}

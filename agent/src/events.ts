@@ -9,9 +9,28 @@
 //   由游标按序取到，所以不漏不重。等待期间游标指向的事件被淘汰时，取消订阅、以 STREAM_GAP 失败。
 //   同一 cid 重复订阅以最后一次为准：先取消旧的（旧的补发停止，它的 Promise 正常完成）。
 //   会话被释放时补发中的订阅以 NO_SUCH_SESSION 失败（规格 agent-session「已结束的会话最多保留 16 个」）。
+//
+// 游标推送（p1b-files-and-streams design.md 决策 10）：订阅有三种状态（SubscriptionState）：
+// - 'replaying' 补发中：游标逐条发，subscribe 的 Promise 在追上后完成；
+// - 'live' 实时：publish 时直接发；
+// - 'lagging' 落后：游标逐条发，没有 Promise。
+// publish 对每个实时订阅者先看 flow.isPaused(cid) 和 flow.backlog()：暂停或积压不低于 REPLAY_PAUSE_BYTES 时转为
+// 落后，游标停在这条事件。补发中和落后共用 pump：cid 暂停时停下等 flow.onResume，积压高时每 REPLAY_RETRY_MS
+// 再看，追上最新序号时转为实时。publish 追加之后检查淘汰：补发中的以 STREAM_GAP 失败；落后的取消订阅并调
+// onLost(cid, oldestSeq)，由调用方发 subscription_lost。
+//
+// 调用方依赖的前提（任务 8.1 grep 的结论，引入落后状态后仍成立）：
+// - publish 同步分配并返回序号：sessions.ts 的 publish() 用它记 event_omitted 日志。是否立即发给某个订阅者不影响返回值。
+// - session.subscribe 的响应在补发完成后才回：SessionManager.subscribe 等 subscribe 的 Promise。补发中被暂停只让
+//   游标停下，Promise 照样等到追上最新序号才完成；落后状态没有 Promise，不影响任何响应。
+// - subscriberCount（P1a 无人值守的计时）：实时、补发中、落后的都算。落后的因淘汰被取消（subscription_lost）后
+//   不再算，这时这个连接确实收不到事件，开始计时是对的。
+// - unsubscribe / unsubscribeAll（client_gone、和管理端断开、会话被释放）：三种状态一样取消；落后的没有 Promise 要完成。
 import { MAX_FRAME_BYTES, MAX_ID_LENGTH, MAX_JSON_DEPTH, encodeFrame, rpcError, valueDepthExceeds } from '@moor/protocol';
 import type { AgentSessionEvent, EventOmittedEvent } from '@moor/protocol';
 import { RpcFailure } from './connection.ts';
+import { backlogOnlyFlow } from './flow-control.ts';
+import type { FlowControl } from './flow-control.ts';
 
 export type EventMsg = Record<string, unknown>;
 
@@ -105,6 +124,12 @@ export class EventRing {
   }
 }
 
+/** 订阅的状态（决策 10）。 */
+export type SubscriptionState = 'replaying' | 'live' | 'lagging';
+
+/** 落后的订阅因下一条要发的事件被淘汰而取消时调用：oldestSeq 是当前保留的最早序号。 */
+export type SubscriptionLostListener = (cid: string, oldestSeq: number) => void;
+
 interface Replay {
   /** 下一条要补发的序号。 */
   cursor: number;
@@ -125,15 +150,36 @@ export class SessionEvents {
   private readonly replays = new Map<string, Replay>();
   private readonly send: (event: AgentSessionEvent) => void;
   private readonly backlog: () => number;
+  private readonly flow: FlowControl;
+  private readonly onLost: SubscriptionLostListener;
   /** 订阅者数（实时的加补发中的）变化时调用（p1a design.md 决策 4：无人值守的计时）。 */
   onSubscribersChanged: ((count: number) => void) | undefined;
   private notifiedCount = 0;
 
-  constructor(sid: string, capacity: number, send: (event: AgentSessionEvent) => void, backlog: () => number = () => 0) {
+  /**
+   * flow：整个中转端共用的流控（暂停的 cid、到管理端的积压），默认从不暂停、积压为 0。
+   * onLost：落后的订阅被淘汰时调用（见 SubscriptionLostListener）。
+   */
+  constructor(
+    sid: string,
+    capacity: number,
+    send: (event: AgentSessionEvent) => void,
+    flow: FlowControl = backlogOnlyFlow(() => 0),
+    onLost: SubscriptionLostListener = () => {},
+  ) {
     this.sid = sid;
     this.ring = new EventRing(capacity);
     this.send = send;
-    this.backlog = backlog;
+    this.flow = flow;
+    this.onLost = onLost;
+    this.backlog = () => flow.backlog();
+  }
+
+  /** cid 的订阅状态；没有订阅时为 undefined。 */
+  stateOf(cid: string): SubscriptionState | undefined {
+    if (this.subscribers.has(cid)) return 'live';
+    if (this.replays.has(cid)) return 'replaying';
+    return undefined;
   }
 
   get lastSeq(): number {

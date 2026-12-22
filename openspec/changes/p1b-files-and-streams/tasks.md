@@ -204,7 +204,7 @@
 
 ## 8. 中转端：游标推送（session-event-stream）
 
-- [ ] 8.1 主代理写接口定义：
+- [x] 8.1 主代理写接口定义：
   - `SessionEvents` 的构造参数改为接受 `FlowControl`；
   - "落后"状态的类型；
   - 连接层发 `subscription_lost` 的入口。

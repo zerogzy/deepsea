@@ -10,6 +10,7 @@ import { generateCa, issueServerCert } from '../../manager/src/tls.ts';
 import { RpcFailure, SEND_BUFFER_LIMIT_BYTES, startAgentConnection } from '../src/connection.ts';
 import type { AgentConnection, AgentConnectionOptions } from '../src/connection.ts';
 import { REPLAY_PAUSE_BYTES, SessionEvents } from '../src/events.ts';
+import { backlogOnlyFlow } from '../src/flow-control.ts';
 
 let ca: { certPem: string; keyPem: string };
 let cert: { certPem: string; keyPem: string };
@@ -331,7 +332,7 @@ describe('补发按积压分批', () => {
   async function filled() {
     const { mgr, ws, conn, logs } = await setup();
     await expect.poll(() => conn.connected).toBe(true);
-    const events = new SessionEvents('s1', 1000, (e) => conn.sendEvent(e), () => conn.bufferedAmount);
+    const events = new SessionEvents('s1', 1000, (e) => conn.sendEvent(e), backlogOnlyFlow(() => conn.bufferedAmount));
     for (let i = 0; i < TOTAL; i++) events.publish({ i, pad: PAD });
     const seqs: number[] = [];
     ws.on('message', (d) => seqs.push(JSON.parse(d.toString()).seq));
