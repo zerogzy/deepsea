@@ -40,6 +40,8 @@ const REMOVED_WORDS: ReadonlyArray<readonly [feature: string, words: readonly st
   ['VPN', ['VPN']],
   ['代理', ['代理地址', '绕过本机代理', 'socks5']],
   ['本机模式', ['本机模式']],
+  // SSH 连接设置留下的「测试连接」按钮（审查第 1 轮 R3）：连接状态看侧栏
+  ['SSH 连接设置的测试连接', ['测试连接']],
   // Claude 本身
   ['在 VM 里登录 Claude', ['登录 Claude', '/login', '/logout']],
   ['更新 claude', ['更新 Claude', '/upgrade']],
