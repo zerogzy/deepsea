@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const { LocalHost } = require('./localhost');
 const { spawn } = require('child_process');
-const setup = require('./setup');
+const { parseClaudeJson } = require('./main/claude-json.ts');
 const { pathToFileURL } = require('url');
 // 主进程打包成 out/main.js 运行（p1c design.md 决策 2）：__dirname 是 out/，preload 也在 out/；
 // 图标、渲染层这些静态文件仍在 src/ 下
@@ -116,7 +116,6 @@ const DEFAULT_SETTINGS = {
   host: '',
   port: 22,
   user: '',
-  keyPath: setup.APP_KEY,
   workdir: '~/workspace',
   proxy: '',
   bindDirect: false,
@@ -601,7 +600,7 @@ async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effo
       emit({
         type: 'result',
         isError,
-        text: isError ? explainResultError(raw, conn) : raw,
+        text: isError ? explainResultError(raw) : raw,
         subtype: d.subtype,
         durationMs: d.duration_ms,
       });
@@ -685,14 +684,11 @@ function previewOf(content) {
 }
 
 // Claude 一轮以错误结束时给出的原文（英文）→ 用户能看懂的说明
-const MAC_KEYCHAIN_TIP = '这台 Mac 上的 Claude 读不到你的登录信息：Claude Code 把登录信息存在 macOS 的钥匙串里，而通过 SSH 远程进来的会话没有权限读取钥匙串，所以即使你在这台 Mac 的终端里已经登录，这里也算没登录。点「登录 Claude」在这里单独授权一次就好：会生成一个长期令牌，只保存在这台 Mac 的 ~/.claude-env 里，不影响你在终端里用的 Claude。';
-function explainResultError(text, conn = remote) {
-  if (/Not logged in|Please run \/login/i.test(text)) {
-    if (conn.isLocal) return '这台电脑上的 Claude 还没有登录。点「登录 Claude」，在打开的终端里按提示登录一次就好。';
-    return conn.host && conn.host.os === 'darwin' ? MAC_KEYCHAIN_TIP : '这台服务器上的 Claude 还没有登录。点「登录 Claude」授权一次就好。';
-  }
+// Claude 由管理员在后台登录（p1c design.md 决策 11），使用端没有登录 Claude 的入口
+function explainResultError(text) {
+  if (/Not logged in|Please run \/login/i.test(text)) return 'VM 上的 Claude 还没有登录，请联系管理员。';
   if (/OAuth token (has )?expired|authentication_error|Invalid API key|invalid x-api-key|401/i.test(text)) {
-    return 'Claude 登录已失效，点「登录 Claude」重新授权。\n\n' + text.slice(0, 300);
+    return 'VM 上的 Claude 登录已失效，请联系管理员。\n\n' + text.slice(0, 300);
   }
   return text;
 }
@@ -1188,79 +1184,6 @@ ipcMain.handle('claude:btw', wrap(askBtw));
 ipcMain.handle('claude:btwStop', (_e, id) => { const ch = btws.get(id); if (ch) try { ch.close(); } catch (_) {} return true; });
 ipcMain.handle('tasks:output', wrap(taskOutput));
 ipcMain.handle('tasks:stop', wrap(stopTask));
-ipcMain.handle('setup:run', wrap(async (input) => {
-  const r = await setup.runSetup(input, (step, state, detail) => send('setup:log', { step, state, detail: detail || '' }));
-  remote.configure({ ...remote.settings, ...r.settings });
-  return r;
-}));
-// ---------- 本机模式 ----------
-const LOCAL_SETTINGS = { mode: 'local', host: '', port: 22, user: '', keyPath: '', workdir: '~/workspace', proxy: '', bindDirect: false };
-const localCli = new LocalHost(); // 专门给探测和配置用，不影响当前连接
-
-async function localAuthStatus() {
-  const r = await localCli.exec(`${setup.PATH_PREFIX}; [ -f ~/.claude-env ] && . ~/.claude-env; claude auth status 2>/dev/null`);
-  try { const j = JSON.parse(r.out.slice(r.out.indexOf('{'))); return { loggedIn: !!j.loggedIn, email: j.email || '', plan: planOf(j) }; } catch (_) { return { loggedIn: false }; }
-}
-
-// 这台电脑上有没有 Claude Code、登录了没有（配置向导第一页用来提示「直接用本机」）
-ipcMain.handle('local:probe', wrap(async () => {
-  const found = setup.parseFound((await localCli.exec(setup.FIND_CLAUDE)).out);
-  if (!found) return { installed: false };
-  return { installed: true, version: found.version, path: found.path, ...(await localAuthStatus()) };
-}));
-
-ipcMain.handle('setup:local', wrap(async ({ workdir }) => {
-  const log = (step, state, detail) => send('setup:log', { step, state, detail: detail || '' });
-  const step = async (name, fn) => {
-    log(name, 'run');
-    try { const d = await fn(); log(name, 'ok', typeof d === 'string' ? d : ''); return d; } catch (e) { log(name, 'fail', e.message); throw e; }
-  };
-  await step('检查 Claude Code', async () => {
-    let f = setup.parseFound((await localCli.exec(setup.FIND_CLAUDE)).out);
-    if (!f) {
-      log('安装 Claude Code（约 1~2 分钟）', 'run');
-      if (process.platform === 'win32') await localCli.execRaw('powershell -NoProfile -Command "irm https://claude.ai/install.ps1 | iex"');
-      else await localCli.exec('curl -fsSL https://claude.ai/install.sh | bash');
-      f = setup.parseFound((await localCli.exec(setup.FIND_CLAUDE)).out);
-      log('安装 Claude Code（约 1~2 分钟）', f ? 'ok' : 'fail', f ? f.version : '');
-      if (!f) throw new Error('Claude Code 安装失败，请检查网络能否访问 claude.ai');
-    }
-    // 版本最新的那个不在默认位置时，记进 ~/.claude-env，之后的命令优先用它
-    const dir = path.posix.dirname(f.path);
-    if (process.platform !== 'win32') await localCli.exec(setup.usePathCmd(dir === `${f.home}/.local/bin` ? null : dir));
-    return `${f.version}（${f.path}）`;
-  });
-  const wd = workdir || '~/workspace';
-  await step('准备工作文件夹', async () => { const p = await localCli.resolve(wd); await localCli.mkdirp(p); return p; });
-  const st = await step('检查 Claude 登录状态', async () => {
-    const a = await localAuthStatus();
-    return a.loggedIn ? `已登录${a.email ? '（' + a.email + '）' : ''}` : '还没登录';
-  });
-  const settings = { ...LOCAL_SETTINGS, workdir: wd };
-  remote.configure({ ...remote.settings, ...settings });
-  return { settings, needsAuth: !/^已登录/.test(st), local: true };
-}));
-
-// 本机还没登录：打开终端运行 claude，让用户按正常方式登录一次（登录信息存进系统，本机模式直接能用）
-ipcMain.handle('local:openLogin', wrap(async () => {
-  if (process.platform === 'darwin') {
-    spawn('osascript', ['-e', 'tell application "Terminal" to activate', '-e', 'tell application "Terminal" to do script "claude"']);
-  } else if (process.platform === 'win32') {
-    spawn('cmd.exe', ['/c', 'start', 'cmd', '/k', 'claude'], { detached: true, windowsHide: false });
-  } else {
-    throw new Error('请打开终端，输入 claude 回车，按提示登录一次');
-  }
-  return {};
-}));
-ipcMain.handle('local:authCheck', wrap(async () => localAuthStatus()));
-
-ipcMain.handle('setup:authStart', wrap(async () => {
-  if (remote.settings && remote.settings.mode === 'local') throw new Error('本机请用「打开终端登录」');
-  return { url: await setup.startAuth(remote.settings) };
-}));
-ipcMain.handle('setup:authCode', wrap((code) => setup.submitCode(remote.settings, code)));
-ipcMain.handle('setup:apiKey', wrap((key) => setup.saveApiKey(remote.settings, key)));
-ipcMain.handle('setup:cancel', () => setup.cancelAuth());
 ipcMain.handle('open:external', (_e, url) => {
   if (/^https:\/\//.test(url) && !SELFTEST) shell.openExternal(url);
 });
@@ -1272,7 +1195,7 @@ ipcMain.handle('claude:context', wrap(async ({ claudeId, cwd }) => {
   const wd = validCwd(cwd) || (await workdirAbs());
   const r = await remote.exec(`cd ${shQuote(remote.toShell(wd))} && ${CLAUDE} -p --no-session-persistence --output-format json --resume ${shQuote(claudeId)}`, '/context');
   let j;
-  try { j = setup.parseClaudeJson(r.out); } catch (_) { throw new Error((r.err || r.out || '读取失败').slice(-300)); }
+  try { j = parseClaudeJson(r.out); } catch (_) { throw new Error((r.err || r.out || '读取失败').slice(-300)); }
   if (j.is_error) throw new Error(String(j.result || '读取失败').slice(0, 300));
   return { text: j.result || '' };
 }));
@@ -1282,7 +1205,7 @@ ipcMain.handle('claude:title', wrap(async ({ user, reply }) => {
   const prompt = `给下面这段对话起一个简短的中文标题（不超过 14 个字，不要标点和引号），只输出标题本身。\n\n用户：${String(user || '').slice(0, 600)}\n\n助手：${String(reply || '').slice(0, 600)}`;
   const r = await remote.exec(`cd ${shQuote(remote.toShell(wd))} && ${CLAUDE} -p --no-session-persistence --model haiku --output-format json`, prompt);
   let j;
-  try { j = setup.parseClaudeJson(r.out); } catch (_) { throw new Error('起标题失败'); }
+  try { j = parseClaudeJson(r.out); } catch (_) { throw new Error('起标题失败'); }
   const title = String(j.result || '').split('\n')[0].replace(/^["'“”《]+|["'“”》。.]+$/g, '').trim().slice(0, 30);
   if (j.is_error || !title) throw new Error('起标题失败');
   return { title };
@@ -1300,7 +1223,7 @@ ipcMain.handle('usage:refresh', wrap(async () => {
   const wd = await workdirAbs();
   const u = await remote.exec(`cd ${shQuote(remote.toShell(wd))} && ${CLAUDE} -p --no-session-persistence --output-format json /usage`);
   let text = '';
-  try { text = String(setup.parseClaudeJson(u.out).result || ''); } catch (_) { /* 老版本 */ }
+  try { text = String(parseClaudeJson(u.out).result || ''); } catch (_) { /* 老版本 */ }
   const parsed = parseUsageText(text);
   if (Object.keys(parsed.windows).length) return { source: 'usage', ...parsed };
   return { source: 'probe', results: await probeUsage(wd), note: /rate limited/i.test(text) ? 'Claude Code 的用量接口暂时被限流' : '' };

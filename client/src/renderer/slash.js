@@ -10,7 +10,6 @@ const planLabel = (p) => (p ? String(p).replace(/^./, (c) => c.toUpperCase()) : 
 const SLASH_APP = [
   { cmd: 'resume', label: '切换到其他对话', sub: 'sessions' },
   { cmd: 'model', label: '切换模型', sub: 'models' },
-  { cmd: 'login', label: '登录 Claude（令牌过期或换账号时用）', run: () => openLogin() },
   { cmd: 'clear', alias: ['new'], label: '开始一个新对话', run: () => startNewChat(null) },
   { cmd: 'restart', alias: ['reload'], label: '重新加载 Claude Code（装了新插件、钩子、规则后用）', run: () => restartClaude() },
   { cmd: 'rename', label: '重命名当前对话（也可以直接输入 /rename 新名字）', run: () => {

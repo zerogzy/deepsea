@@ -1,4 +1,4 @@
-/* global api, data, save, openWizard */
+/* global api, data, save, toast */
 'use strict';
 
 // 只有一台 VM（p1c design.md 决策 4）：data.servers 固定为这一台，对话和分组都归它。
@@ -80,13 +80,6 @@ function sessionOnCurrentServer() {
   return true;
 }
 
-// 配置向导完成后：只记工作文件夹
-function applyServerResult(settings) {
-  if (settings && settings.workdir) data.settings.workdir = settings.workdir;
-  syncServerFromSettings();
-  save();
-}
-
 // 设置里改了工作文件夹：写回这台 VM 的记录
 function syncServerFromSettings() {
   const s = curServer();
@@ -110,7 +103,7 @@ function serverItems() {
 }
 function serverMenu() {}
 
-// 重新登录 Claude（令牌过期、换账号）：直接进入向导的登录步骤
+// Claude 由管理员在后台登录（p1c design.md 决策 11）：额度面板（第 12 组删）里还有这个按钮
 function openLogin() {
-  openWizard(true, { startAt: 'auth' });
+  toast('VM 上的 Claude 由管理员登录，请联系管理员', 4000);
 }
