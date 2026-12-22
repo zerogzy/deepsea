@@ -1,0 +1,372 @@
+# Tasks
+
+## 怎么做
+
+**每组的做法**
+
+每组是一个功能，组内按以下顺序做：
+1. 接口还没有时，先由主代理写接口定义；
+2. 再派子代理按规格写场景测试；
+3. 然后写实现和单元测试；
+4. 单项测试通过后一起提交，tasks.md 的勾选随这次提交，接着做下一组，不逐组审查。
+
+单项测试的命令是 `pnpm test:related <改动的文件...> <本组的场景测试目录>`。
+
+**审查和标"需用户"的任务**
+- 全部完成后在第 16 组统一审查，审查记录写进本变更目录的 `review.md`。
+- 标"需用户"的任务，要先经用户同意或由用户完成。
+
+**用户已事先同意的事**（2026-12-22），做到时不用再问：
+- 第 2 组用开发 VM 的订阅额度（haiku）录制 5 段回放和 claude 命令行的输出；
+- 第 16 组跑一次端到端测试（真实 claude 加 Moor 桌面应用）；
+- 第 1 组按"界面测试并入 test:full"修改 `docs/review-and-testing.md`。
+
+**开工前**
+- p1b-followups 必须已经合回 main。
+- 在本分支 `git merge main`（用 merge，不用 rebase）。
+- 在本 worktree 跑一次 `node scripts/dev-init.ts`。
+
+**怎么找代码**
+- 规格在本变更的 `specs/`，做法在 `design.md`，按决策编号引用。
+- claude-remote 的代码只从 `reference/claude-remote` 读。
+
+## 1. 设计文档（不写场景测试：这一组只改文档）
+
+- [ ] 1.1 按 design.md 决策 15 修改 `docs/architecture.md` 的 3.3、5.2、第 7 节，单独提交。验证：
+  - 这次提交只改了 `docs/architecture.md`；
+  - 3.3 的方法列表里有 `session.pendingRequests`；
+  - 5.2 的"新增"一行没有"分到多台 VM 时的选择页"；
+  - 5.2 的"品牌"一行没有"改更新源"。
+- [ ] 1.2 需用户（已事先同意）：按决策 15 修改 `docs/review-and-testing.md`「什么时候跑什么」，加上界面测试层和 `pnpm test:ui`，单独提交，提交说明写明依据是用户 2026-12-22 的决定。验证：
+  - 这次提交只改了这一个文件；
+  - 文件里写明 `*.ui.test.ts` 在宿主机 Windows 上跑；
+  - 文件里写明 `pnpm test:full` 包括 `pnpm test:ui`。
+
+## 2. 录制和测试数据（不写场景测试：这一组是测试数据，供第 3–15 组用）
+
+- [ ] 2.1 `scripts/sdk-spike.ts` 加 `midturn`、`bg-after`、`thinking`、`fork`、`stop-tasks` 五个场景，做法照决策 14「录制」：
+  - 选项和改好后的中转端一致，即 preset 系统提示、`thinking`、`settingSources`；
+  - 每个场景先断言进入了要测的状态，没进入就以非 0 退出。
+
+  验证：
+  - `npx tsc --noEmit -p .` 通过；
+  - 在宿主机运行这个脚本，以 2 退出并打印用法（不在开发 VM 里）；
+  - 在开发 VM 上以不存在的场景名运行，以 2 退出。
+- [ ] 2.2 需用户（已事先同意）：在开发 VM 上录制这五个场景，用 `redact-recording.ts` 脱敏后放进 `packages/test-kit/recordings/`，更新 `recordings/README.md`：
+  - 场景表；
+  - "SDK 依次写入"表；
+  - 录制时确认的事项：`midturn` 只有一个 `result`；`bg-after` 第一段 claude 自己开的一轮正常结束、第二段被中断；`thinking` 的思考文本非空；`fork-2` 的 `session_id` 等于指定的 ID；`stop-tasks` 两个任务都出现 `stopped`。
+
+  验证：
+  - `pnpm test:related packages/test-kit/test/recordings.test.ts` 通过（查不到邮箱和 token 形式的字符串）；
+  - 每段录制用 `createReplaySpawn` 按 README 写的顺序写入时，都以 README 写的退出码结束（在 `packages/test-kit/test/` 里加一个检查录制可回放的单元测试）。
+- [ ] 2.3 需用户（已事先同意）：录制会话记录和 claude 命令行的输出，做法照决策 14「录制」：
+  - 五个场景在 VM 上的会话记录文件，放进 `packages/test-kit/fixtures/transcripts/`；
+  - claude 命令行的输出，放进 `packages/test-kit/fixtures/claude-cli/`，每个文件头写明命令、录制时间和版本；
+  - `mcp`、`plugin`、`--version` 用临时的 `CLAUDE_CONFIG_DIR` 录。
+
+  都脱敏后提交。验证：
+  - 扫描这两个目录查不到邮箱和 token 形式的字符串：把 `recordings.test.ts` 的扫描范围扩到这两个目录；
+  - VM 上 `~/.claude.json` 里的 `mcpServers` 和录制前相同。
+- [ ] 2.4 加故障脚本 `faults/stop-task-rejected`、`faults/quota-rejected`，做法照决策 14「故障脚本」。README 写明依据。验证：两个脚本能用 `loadFaultScript` 加载，回放时分别出现 `stop_task` 的拒绝回应和 `status: 'rejected'` 的 `rate_limit_event`（单元测试）。
+
+## 3. 中转端：轮次的开始和结束（agent-session「轮次的开始和结束」）
+
+- [ ] 3.1 列出断言了 `turns` 计数行为的测试：grep `turns`、`pendingTurns`、"轮次"，范围包括 `agent/test/`、`*.linux.test.ts` 和 P1a 的场景测试。把清单写进本任务下面，作为 3.3 的输入。验证：清单里每一项都写了文件和断言的位置（没有就写"无"）。
+- [ ] 3.2 派子代理按 `specs/agent-session` 的「轮次的开始和结束」写场景测试，放在 `agent/test/scenarios/agent-session/turns.int.test.ts`：
+  - 用 test-kit 的 `startTestGateway`、`startTestAgent`、`createReplaySpawn`；
+  - 用录制 `midturn` 和 `bg-after`，`reclaim.idleMs` 配得很短；
+  - 子代理只读规格、design.md 决策 6、test-kit 的代码和 `recordings/README.md`，不读 `agent/src/`。
+
+  验证：测试能运行，并且因为还没有实现而失败（"一轮进行中再发一条消息"的会话不休眠；"中断 claude 自己开的一轮"收不到中断）。
+- [ ] 3.3 实现决策 6「轮次判定」：`inTurn` 取代 `turns`，`pendingTurns` 和 `interrupt` 跟着改。同时按 3.1 的清单改旧测试（只改断言了旧计数行为的，其余不动），补单元测试。验证：
+  - `pnpm test:related agent/src/sessions.ts agent/test/scenarios/agent-session/` 通过；
+  - 本组的场景测试全部通过；
+  - 变异检查：把"观察到 `system/init` 置为 `true`"去掉，"claude 自己开的新一轮"失败；把"`result` 置为 `false`"改回计数，"一轮进行中再发一条消息"失败。
+
+## 4. 中转端：开会话的新参数（agent-session「开会话」「接上一个旧对话」「同一个对话同时只有一个会话」「默认系统提示和思考摘要」「附加系统提示」「按对话禁用 Skill」「按对话禁用 MCP 服务器」「分叉对话」）
+
+- [ ] 4.1 主代理写接口定义，不含实现：
+  - `packages/protocol`：`session.open` 的新参数类型、决策 7 的常量、`normalizeMcpServerName` 的签名；schema 先写成拒绝一切新参数的占位；
+  - `agent`：`FindMessage` 类型和 `SessionManagerOptions.findMessage`；
+  - `test-kit`：`startTestAgent` 的 `findMessage` 选项。
+
+  验证：`pnpm typecheck` 通过。
+- [ ] 4.2 派子代理按 `specs/agent-session` 上面这八条需求写场景测试，放在 `agent/test/scenarios/agent-session/open-options.int.test.ts` 和 `fork.int.test.ts`：
+  - 断言 `ReplayProcess.args` 和 `inputs` 里的 initialize 请求；
+  - 分叉用录制 `fork-1`、`fork-2` 和注入的 `findConversation`、`findMessage`；
+  - 思考用录制 `thinking`；
+  - 参数校验的用例另放在 `packages/protocol/test/scenarios/agent-session/open-params.test.ts`。
+
+  「开会话」「接上一个旧对话」「同一个对话同时只有一个会话」原有的场景已有测试，只是描述改了，不重写，子代理核对这些测试的断言仍符合新文字。「分叉后还没发消息就休眠」里"claude 有没有写下记录"的真实情况，由第 16 组的端到端测试覆盖。
+
+  验证：新测试能运行，并且因为还没有实现而失败。
+- [ ] 4.3 实现 protocol 的 schema 和 `normalizeMcpServerName`，按决策 6「参数校验」，数组用 `failFastArray`。补单元测试，包括"帧上限内塞满非法元素"的解码耗时测试。验证：
+  - `pnpm test:related packages/protocol/src/ packages/protocol/test/scenarios/agent-session/` 通过；
+  - 解码耗时测试在 1 秒内完成。
+- [ ] 4.4 实现中转端：决策 6 的 SessionSettings、startRun 的默认选项、附加系统提示、禁用列表、分叉（含回收时现查记录），补单元测试。验证：
+  - `pnpm test:related agent/src/sessions.ts agent/test/scenarios/agent-session/` 通过；
+  - 本组的场景测试全部通过；
+  - 变异检查：去掉 `systemPrompt` 的 preset，"开新对话"失败；去掉回收时的现查，单元测试"分叉后已写下记录就改用 resume"失败。
+
+## 5. 中转端：停止、列出会话、列出待回答的请求（agent-session「停止时一并停掉后台任务」「列出会话」；session-approval「列出待回答的请求」）
+
+- [ ] 5.1 主代理写接口定义，不含实现：
+  - `session.interrupt` 的 `stopTasks`；
+  - `SessionInfo` 的新字段；
+  - `session.pendingRequests` 的方法名、参数和结果类型；
+  - 结果 schema 先写成占位。
+
+  验证：`pnpm typecheck` 通过。
+- [ ] 5.2 列出断言了 `session.list` 每项恰好有哪些字段的测试，以及测试替身手写的 `session.list` 回应：grep `pending:`、`claudeSessionId`、`toEqual` 和 `sessions`，范围包括 `packages/cli/test/`（含 `fake-agent.ts`）、`packages/client-core/test/`、`agent/test/`、`manager/test/`、`*.linux.test.ts`。把清单写进本任务下面，作为 5.4 的输入。验证：清单里每一项都写了文件和断言的位置。
+- [ ] 5.3 派子代理按规格写场景测试：
+  - `specs/agent-session`「停止时一并停掉后台任务」、「列出会话」新加的两个场景，放在 `agent/test/scenarios/agent-session/stop-and-list.int.test.ts`；
+  - `specs/session-approval`「列出待回答的请求」，放在 `agent/test/scenarios/session-approval/pending-requests.int.test.ts`；
+  - 用录制 `stop-tasks`、`background-stop`、`perm-allow` 和故障脚本 `stop-task-rejected`；
+  - 参数校验（`stopTasks` 不是布尔值）放在 protocol 的场景测试目录。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 5.4 实现 schema、中转端的停止流程、`list` 的新字段和 `pendingRequests`（决策 6、7）。同时按 5.2 的清单改旧测试，补单元测试；`pnpm test:vm` 当组就跑（lessons「改协议形状时……当组就跑 `pnpm test:vm`」）。验证：
+  - `pnpm test:related packages/protocol/src/ agent/src/sessions.ts agent/test/scenarios/agent-session/ agent/test/scenarios/session-approval/` 通过；
+  - `pnpm test:vm` 通过；
+  - 本组的场景测试全部通过。
+
+## 6. 导入 claude-remote（不写场景测试：这一组是原样导入）
+
+- [ ] 6.1 按决策 1 原样拷贝 claude-remote 9a6ab65 的桌面应用部分到 `client/`，在 `THIRD_PARTY_NOTICES` 登记。提交说明写明来源仓库和 commit，这个提交不改任何文件内容。验证：
+  - `client/` 下的文件和 `reference/claude-remote` 对应文件逐字节相同（用 `git diff --no-index --stat` 检查）；
+  - `client/LICENSE` 存在；
+  - `THIRD_PARTY_NOTICES` 里有 claude-remote 的仓库、commit 和版权声明。
+
+## 7. 使用端工程和界面测试脚手架（不写场景测试：这一组是工程和测试工具，供第 8–15 组用）
+
+- [ ] 7.1 按决策 2 把 `client/` 加进工作区：包名、依赖、Electron 44.7.x、放行构建脚本；在 `test:vm` 的远端脚本里设 `ELECTRON_SKIP_BINARY_DOWNLOAD=1`。验证：
+  - `pnpm install --frozen-lockfile` 在宿主机退出码为 0；
+  - `pnpm test:vm` 通过，VM 上没有下载 Electron（远端日志里没有 electron 的下载记录）。
+- [ ] 7.2 删掉三样东西，各一个提交。它们会在测试启动应用时联网、挂全局键盘钩子、挡住界面：
+  - `boot.js` 和 `updater.js`（软件更新），`main` 改指向打包产物；
+  - 快速输入：`quick*` 和 `uiohook-napi`；
+  - 新手引导 `tour.js`。
+
+  验证：每个提交后 `pnpm --filter @moor/client build` 退出码为 0，`git grep` 在 `client/src` 里找不到被删模块的引用。
+- [ ] 7.3 按决策 2 用 esbuild 打包主进程和 preload，加 `build`、`start` 命令；还没删的原生依赖（`ssh2`）暂时标为 external；根 `tsconfig.json` 加上 `client/` 的 TS 文件。验证：
+  - `pnpm --filter @moor/client build` 退出码为 0，产出 `out/main.js`、`out/preload.js`；
+  - `pnpm typecheck` 通过。
+- [ ] 7.4 数据目录改用 `MOOR_USERDATA`，取代 `CR_USERDATA`，路径计算写成纯函数（决策 13）。验证：`git grep CR_USERDATA client/` 没有结果；单元测试覆盖有 `MOOR_USERDATA` 和没有两种情况。
+- [ ] 7.5 按决策 14「界面测试层」改 `scripts/lib/test-layers.ts`、`package.json`，补 `test-layers.test.ts` 的用例。验证：
+  - `pnpm test:related scripts/lib/test-layers.ts` 通过；
+  - Linux 上不收集 `ui` 层（单元测试断言）。
+- [ ] 7.6 按决策 14 写测试工具：
+  - test-kit：`sandboxShell`、网关的 RPC 记录器、`startTestAgent` 的沙箱 exec；
+  - `client/test/ui-kit/`：`buildOnce`、`startUiBackend`、`launchMoor`、`stubs`、假 claude 命令行、`python3` 转发。
+
+  补单元测试：
+  - 沙箱里 `python3` 的 `expanduser('~')` 落在沙箱目录；
+  - 假 claude 匹配不到参数时以 2 退出；
+  - RPC 记录器记下方法和参数；
+  - 故意放一个失败的界面测试，确认 `pnpm test:ui` 的退出码不是 0（lessons），确认后删掉。
+
+  验证：`pnpm test:related packages/test-kit/src/ client/test/ui-kit/` 通过。
+- [ ] 7.7 主代理写 `client/test/ui/ids.ts`，作为界面测试的接口定义，列出第 8–15 组场景要断言的元素的 `data-testid`。另写冒烟测试 `client/test/ui/smoke.ui.test.ts`（决策 14）。验证：
+  - `pnpm typecheck` 通过；
+  - `pnpm test:ui` 里冒烟测试通过：主窗口出现，没有页面错误，没有写真实的 `%APPDATA%`（测试前后 `%APPDATA%\Moor` 和 `%APPDATA%\Claude 远程助手` 的存在状态不变）。
+
+## 8. 渲染进程隔离和数据目录（desktop-client「渲染进程隔离」「数据目录」）
+
+- [ ] 8.1 派子代理按这两条需求写场景测试，放在 `client/test/scenarios/desktop-client/isolation.ui.test.ts`：
+  - 用 `launchMoor` 和 `ids.ts`；
+  - 「数据目录」的"默认的数据目录"写成单元测试 `client/test/scenarios/desktop-client/userdata.test.ts`，测决策 13 的纯函数。
+
+  验证：测试能运行，并且因为还没有实现而失败：claude-remote 原来是 `sandbox: false`。
+- [ ] 8.2 按决策 12 打开 sandbox，preload 只用 `require('electron')`，加 `setWindowOpenHandler` 和 `will-navigate` 的处理。验证：
+  - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - 冒烟测试通过；
+  - 本组的场景测试全部通过。
+
+## 9. 连接和登录（desktop-client「必须先登录」「登录信息加密保存」）
+
+- [ ] 9.1 主代理写接口定义：`client/src/main/agent-remote.ts` 和 `auth-store.ts` 的导出签名（决策 3、4），不含实现。验证：`pnpm typecheck` 通过。
+- [ ] 9.2 派子代理按这两条需求写场景测试，放在 `client/test/scenarios/desktop-client/login.ui.test.ts`：
+  - 用 `startUiBackend`（测试网关的 CA、token）、`launchMoor`、`stubs`（`safeStorage.isEncryptionAvailable`、文件选择框）；
+  - "保存的 token 被拒绝"用 test-kit 网关重新配置 token。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 9.3 实现 `auth-store.ts` 和登录页，补单元测试：没有 safeStorage 时不写 token；退出登录删 token；写文件后 `chmod`。验证：`pnpm test:related client/src/main/auth-store.ts` 通过。
+- [ ] 9.4 实现 `agent-remote.ts`（决策 4），补单元测试：
+  - 每个方法映射到哪个 RPC；
+  - `exitCode` 为 `null` 时 `code` 为 -1；
+  - `truncated` 时 `err` 加说明；
+  - 下载前检查本机文件名。
+
+  验证：`pnpm test:related client/src/main/agent-remote.ts` 通过。
+- [ ] 9.5 用 agent-remote 取代 SSH，各一个提交：
+  - 删 `ssh.js`、`hostexec.js`、`netpick.js`、`proxy.js`、`localhost.js`、`vpn.js`、`vpn-ui.js`、`setup.js` 和 `setup:auth*`；
+  - `servers.js` 改成只有一台 VM；
+  - 删掉 `ssh2` 依赖和它的 external。
+
+  验证：
+  - 每个提交后 `pnpm --filter @moor/client build` 和冒烟测试都通过；
+  - 最后 `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - 本组的场景测试全部通过。
+
+## 10. 对话收发（desktop-client「新建对话」「流式显示回复」「显示思考摘要」「回复中追加消息」「一轮结束」「claude 自己开的新一轮」「停止」「审批、提问和计划卡片」「卡片在别处结束时收起」「切换模型、effort 和权限模式」「后台任务」「断线重连和补发」）
+
+- [ ] 10.1 主代理写 `client/src/main/session-bridge.ts` 的导出签名和新 ev 的类型（决策 5），不含实现。验证：`pnpm typecheck` 通过。
+- [ ] 10.2 派子代理按这十二条需求写场景测试，放在 `client/test/scenarios/desktop-client/chat-*.ui.test.ts`：
+  - 用 `startUiBackend` 加录制 `single`、`bash`、`thinking`、`midturn`、`bg-after`、`stop-tasks`、`perm-*`、`ask-question`、`plan-approve`、`controls`、`controls-reject`、`background-stop`；
+  - 用 RPC 记录器断言中转端收到的参数；
+  - 用第二个使用端模拟"另一个使用端回答了"；
+  - 断线用 `startUiBackend` 的断开和恢复。
+
+  "查看任务输出"读的是 Linux `/tmp` 下的输出文件，宿主机上跑不通：界面这一侧用沙箱里放好的输出文件测面板显示，读取脚本本身在 10.4 写成 `client/test/vm-scripts/task-output.linux.test.ts`。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 10.3 实现会话桥接：事件翻译、新 ev、一轮结束的合成、指令映射、卡片回答（决策 5），补单元测试：
+  - 3 秒计时被事件重置；
+  - `system/init` 取消计时；
+  - 计划批准的模式映射；
+  - `alwaysRule`；
+  - 中途插话不另算一轮。
+
+  验证：`pnpm test:related client/src/main/session-bridge.ts` 通过。
+- [ ] 10.4 改 `runClaude` 和相关 IPC，改用桥接；`tasks:stop` 改走 `session.stopTask`；写 `task-output.linux.test.ts`。验证：
+  - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - `pnpm test:vm` 通过；
+  - 本组的场景测试全部通过。
+
+## 11. 接回和历史（desktop-client「关掉应用对话不停」「事件超出保留范围时从会话记录重建」「历史对话」「分叉」「删除对话」）
+
+- [ ] 11.1 派子代理按这五条需求写场景测试，放在 `client/test/scenarios/desktop-client/resume-*.ui.test.ts`：
+  - 用 `launchMoor` 的退出和重启；
+  - 用 `startUiBackend` 的小事件缓冲和断开；
+  - 用沙箱里放好的 `fixtures/transcripts/`；
+  - 用录制 `fork-1`、`fork-2`。
+
+  历史对话的列表和读取脚本，另写 `client/test/vm-scripts/history.linux.test.ts`。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 11.2 实现启动接回、缺口重建、退出不停会话、删除对话、"从这里分叉"、`/fork`、`/subtask`（决策 5），补单元测试：
+  - 接回时按 `request_id` 去重；
+  - 列表里没有的 `sid` 被清掉；
+  - `window-all-closed` 不发 `interrupt`。
+
+  验证：
+  - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - `pnpm test:vm` 通过；
+  - 本组的场景测试全部通过。
+
+## 12. 经 exec 的 claude 功能和用量（desktop-client「自动起标题」「旁问」「本轮改过的文件」「上下文用量和明细」「花费和 token 统计」「不显示 Claude 账号信息和额度」）
+
+- [ ] 12.1 派子代理按这六条需求写场景测试，放在 `client/test/scenarios/desktop-client/exec-*.ui.test.ts`：
+  - 用假 claude 命令行和 `claude-calls.jsonl`；
+  - 额度用完用故障脚本 `quota-rejected`；
+  - 模型列表的 initialize 响应用录下的那份，把里面的邮箱换成 `moor-account@example.invalid`。
+
+  模型列表的 VM 端过滤脚本，另写 `client/test/vm-scripts/models.linux.test.ts`。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 12.2 实现决策 8、10：标题、旁问、改过的文件、`/context`、模型列表的过滤、`/status`、`/usage` 和 `/cost` 打开统计页、统计去掉服务器维度、删掉额度显示。删 `usage.js`，删 `claude:account`、`modelVersions`、`usage:refresh`、`claude:update`，各一个提交。验证：
+  - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - `pnpm test:vm` 通过；
+  - 本组的场景测试全部通过。
+
+## 13. 文件和能力管理（desktop-client「上传文件」「只上传用户选中的文件」「下载文件」「Skill、MCP 和插件管理」「MCP 凭据不经命令行、不回传」「按对话禁用 Skill 和 MCP 服务器」「附加说明」）
+
+- [ ] 13.1 派子代理按这七条需求写场景测试，放在 `client/test/scenarios/desktop-client/files-*.ui.test.ts` 和 `caps-*.ui.test.ts`：
+  - 用 `stubs` 的文件选择框和保存框；
+  - 拖放用 Playwright 构造 `DataTransfer`，带测试临时目录里的真实文件；
+  - 用沙箱的家目录和假 claude 命令行。
+
+  MCP 列表去掉值的 VM 端脚本，另写 `client/test/vm-scripts/caps.linux.test.ts`。
+
+  安全项（审查规则「凭据不出现在日志里」）在这一层测：exec 的命令行参数里没有 env 的值；传给渲染进程的数据里没有 env、headers 的值。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 13.2 实现 `upload-allowlist.ts` 并接进所有上传入口：去掉 `text/uri-list` 的退路，preload 登记 `pathForFile`（决策 12）。补单元测试：
+  - 集合外的路径被拒绝、没有读文件；
+  - 文件夹下的文件可以上传；
+  - 跳过符号链接。
+
+  验证：`pnpm test:related client/src/main/upload-allowlist.ts` 通过。
+- [ ] 13.3 实现决策 9：MCP 用 `add-json` 加 stdin、列表去值、按对话禁用的勾选框、附加说明的设置和本机记录。验证：
+  - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - `pnpm test:vm` 通过；
+  - 本组的场景测试全部通过。
+
+## 14. 删除其余功能（desktop-client「删掉的功能」）
+
+- [ ] 14.1 派子代理按「删掉的功能」写场景测试，放在 `client/test/scenarios/desktop-client/removed.ui.test.ts`，按 `ids.ts` 和规格里的功能名查设置页、主菜单、斜杠命令列表和 `window.api`。验证：测试能运行，并且因为还没有删完而失败。
+- [ ] 14.2 按决策 11 的表删掉剩下的模块，每个模块一个提交：
+  - 先处理别处对它的调用；
+  - `notes.js` 里的主题切换挪走；
+  - 汇率、防休眠、开机自启、模型版本列表、额度探测、Webhook、预览插件和商店、手机遥控、tmux 和终端视图一并删掉，连同 `preload.js` 里的函数和 `package.json` 里不再用的依赖、脚本。
+
+  验证：
+  - 每个提交后 `pnpm --filter @moor/client build` 和冒烟测试都通过；
+  - 最后 `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - 本组的场景测试全部通过。
+
+## 15. 安全、品牌、打包和通知（desktop-client「外部链接和授权链接」「凭据不进日志和数据文件」「便携版」「通知」）
+
+- [ ] 15.1 派子代理按这四条需求写场景测试，放在 `client/test/scenarios/desktop-client/`：
+  - `links.ui.test.ts`：用 `stubs` 的 `shell.openExternal`；
+  - `secrets.ui.test.ts`：扫描数据目录和日志；
+  - `notify.ui.test.ts`：用 `stubs` 的 `Notification` 失败；
+  - `package.ui.test.ts`：跑 `dist`，产物放到 `moor-test-*` 临时目录。
+
+  安全项「凭据不出现在日志和审计记录里」在 `secrets.ui.test.ts` 测：使用端这一侧的日志和数据文件；审计是 P2 的事。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 15.2 实现决策 12 的外链和授权卡片、决策 3 的日志脱敏层，补单元测试：脱敏层按已知 token 精确替换；跨两次写入拼起来的 token 也被替换。验证：`pnpm test:related client/src/` 通过。
+- [ ] 15.3 实现决策 13：
+  - 品牌：产品名、`appId`、图标从 `openspec/changes/p1c-desktop-client/icon/` 拷进 `client/build/`；
+  - `dist` 出 zip；
+  - 删 `nsis` 和 `publish` 配置；
+  - `setAppUserModelId`；
+  - 通知的退路。
+
+  验证：
+  - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - 本组的场景测试全部通过。
+
+## 16. 收尾
+
+- [ ] 16.1 派子代理写端到端测试，放在 `packages/cli/test/e2e/p1c-agent.e2e.test.ts` 和 `client/test/e2e/desktop.e2e.test.ts`。照 `packages/cli/test/e2e/` 下 P0–P1b 端到端测试的做法，用真实 claude（haiku），覆盖以下几类：
+  - **中转端**：
+    - 工作目录的 `CLAUDE.md` 要求回复末尾带 `MOOR-CLAUDE-MD`，回复里有它（证明默认系统提示和 project 设置生效）；
+    - `appendSystemPrompt` 要求带 `MOOR-APPEND`，回复里有它；
+    - 思考文本非空；
+    - 中途插话后会话能休眠；
+    - 后台任务完成后 claude 自己开的一轮显示为 `running`；
+    - `stopTasks` 停掉真实的后台任务；
+    - 分叉：真实的 `getSessionMessages` 找得到分叉点、找不到时报 `NO_SUCH_CONVERSATION`；
+    - 分叉后还没发消息就休眠，再发消息能正常回复；
+    - 用工作目录的 `.mcp.json` 配一个 stdio 测试 MCP 服务器，`disabledMcpServers` 禁用它后 `init.tools` 里没有它的工具，另一个对话里有。
+  - **桌面应用**：登录、收到回复、批准一次 Bash、上传和下载一个文件、切模型、停止、退出后重开接回、从一条回复分叉、继续一个历史对话。
+
+  验证：在 `MOOR_E2E=1` 下能运行；不设时不收集。
+- [ ] 16.2 统一审查：按 `docs/review-and-testing.md`「审查循环」做功能审查和安全审查。改动从提案提交算起（`git diff <提案提交>..HEAD`），按模块拆给多个审查子代理：
+  - `agent` 加 `packages/protocol`；
+  - `client/src/main`；
+  - `client/src/renderer`；
+  - 测试和测试工具。
+
+  安全审查还要查本变更特有的几项：上传白名单有没有绕过的入口；sandbox 是否在所有窗口都开着；exec 命令拼接有没有注入（MCP 名、插件名、Skill 名、工作目录）；MCP 凭据会不会进命令行和日志；token 的保存和日志。
+
+  验证：本轮没有采纳的意见；`review.md` 记了每一轮。
+- [ ] 16.3 用 merge 把最新的 main 合进分支，再跑 `pnpm test:full`。验证：全部通过。
+- [ ] 16.4 需用户（已事先同意）：跑 `MOOR_E2E=1 pnpm test:e2e`。同一时间只跑一个端到端测试：开发 VM 上有别的变更在跑就等它跑完。发现问题要改代码的，改完再过单项测试和审查。验证：全部通过。
+- [ ] 16.5 收尾说明：向用户报告，内容包括：
+  - 完成了哪些功能；
+  - 全量测试和端到端测试的结果；
+  - 审查记录的位置；
+  - 范围外发现的问题；
+  - 便携版 zip 的位置。
+
+  验证：报告已发出，等用户确认。
+
+## Workflow follow-up
+
+- 用户确认后，在分支上归档变更（`/openspec-archive-change`）。
+- 用 `git merge --no-ff` 合回 main。合并提交写明三样：变更名、包含的功能、全量测试和端到端测试的结果和审查记录的位置。
+- 合并后删除分支和 worktree。
