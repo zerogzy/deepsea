@@ -988,9 +988,17 @@ ipcMain.on('app:badge', (_e, n) => { try { app.setBadgeCount(Math.max(0, Number(
 const shownNotifs = new Set(); // 留着引用，不然通知还没点就被回收，点了没反应
 // 系统通知发不出来（不支持，或者发了报 failed）：任务栏图标闪烁，并告诉界面，回到前台时在应用内提示（决策 13）。
 // 便携版没有开始菜单快捷方式，Windows 很可能不显示通知，这条退路是常态
+// 回到前台时停止闪烁的监听：连续失败多次也只挂一个（p1c 审查意见 M10）
+let flashing = false;
 function notifyFallback(kind, sid) {
   try {
-    if (win && !win.isDestroyed() && !win.isFocused()) { win.flashFrame(true); win.once('focus', () => win.flashFrame(false)); }
+    if (win && !win.isDestroyed() && !win.isFocused()) {
+      win.flashFrame(true);
+      if (!flashing) {
+        flashing = true;
+        win.once('focus', () => { flashing = false; win.flashFrame(false); });
+      }
+    }
   } catch (_) {}
   send('notify:failed', { kind: String(kind || ''), sid: sid || null });
 }
