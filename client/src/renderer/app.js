@@ -1365,6 +1365,8 @@ function branchFrom(sid, index) {
     caps: s.caps ? clone(s.caps) : null,
     // 分支接着原对话的模型、强度，在原对话的文件夹里跑（以前都没带：模型会变成「新对话默认」，文件夹不一样时还续不上）
     cwd: s.cwd || null,
+    // 额外说明也沿用原对话开对话时记下的那一份（原对话没记就记下现在设置里的）
+    appendPrompt: typeof s.appendPrompt === 'string' ? s.appendPrompt : String(data.settings.appendPrompt || ''),
     model: knownModel(s.model) ? s.model : lastUsedModel(s) || '',
     effort: s.effort || '',
     messages: clone(s.messages.slice(0, index + 1)),
@@ -2383,6 +2385,8 @@ async function sendMessage(payload) {
   const effort = runEffort(s);
   live[s.id].model = s.model;
   live[s.id].effort = effort;
+  // 没记额外说明的对话（升级前建的）：第一次开会话时记下现在设置里的，以后改设置不再影响它
+  if (typeof s.appendPrompt !== 'string') { s.appendPrompt = String(data.settings.appendPrompt || ''); save(s.id); }
   const r = await api.run({
     sessionId: s.id,
     moorSid: s.moorSid || null,

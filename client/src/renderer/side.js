@@ -247,6 +247,8 @@ const side = {
       started: true,
       claudeId: null,
       cwd: s.cwd || null,
+      // 额外说明沿用原对话开对话时记下的那一份（原对话没记就记下现在设置里的）
+      appendPrompt: typeof s.appendPrompt === 'string' ? s.appendPrompt : String(data.settings.appendPrompt || ''),
       // 跟原对话用同一个模型和强度（以前没带，会变成「新对话默认」）
       model: (s.model && s.model !== 'default' ? s.model : typeof lastUsedModel === 'function' ? lastUsedModel(s) : '') || '',
       effort: s.effort || '',

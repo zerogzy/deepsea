@@ -210,6 +210,8 @@ const historyView = {
       cwd: r.cwd || x.cwd || null,
       serverId: data.currentServer || null,
       imported: true,
+      // 额外说明只对新对话生效：导入时记下现在设置里的这一份，之后接上会话一直用它
+      appendPrompt: String(data.settings.appendPrompt || ''),
       // 接着聊时用它在终端里原来的模型（记录里最后一条回复用的），不是「新对话默认」
       model: /^claude-[a-z0-9.\-]+$/i.test(r.model || '') && typeof with1m === 'function' ? with1m(r.model) : '',
       messages: r.messages,
