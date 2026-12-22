@@ -719,6 +719,42 @@ describe('上传、执行和取消（p1b-files-and-streams 任务 9.3）', () =>
     expect(s.frames[0]!.filter((f) => f.method === 'fs.upload')).toHaveLength(MAX_STREAMS_PER_CONNECTION);
   });
 
+  test('closed：cancel() 之后要等终止帧到了才完成；正常结束、排队中被取消、连接断开时也完成', async () => {
+    const s = await startServer();
+    s.reply = (req) =>
+      req.method === 'fs.download' || req.method === 'exec.stream' ? { ch: 'rpc', id: req.id, result: { size: 1, mtimeMs: 0 } } : undefined;
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const settled = (p: Promise<void>) => {
+      const box = { done: false };
+      void p.then(() => (box.done = true));
+      return box;
+    };
+    const handles = await Promise.all(Array.from({ length: MAX_STREAMS_PER_CONNECTION }, (_, i) => c.download(`/f${i}`)));
+    const ids = downloads(s).map((f) => f.params.streamId as number);
+    // 取消：result 立即失败，closed 等中转端的 ERROR
+    const first = settled(handles[0]!.closed);
+    handles[0]!.cancel();
+    await expect(handles[0]!.result).rejects.toMatchObject({ kind: 'cancelled' });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(first.done).toBe(false);
+    sendStream(s.last(), streamErrorFrame(ids[0]!, { code: 'CANCELLED', message: 'stream cancelled' }));
+    await handles[0]!.closed;
+    // 正常结束：END 到了就完成
+    sendStream(s.last(), { op: 'end', streamId: ids[1]!, payload: Buffer.from(JSON.stringify({ bytes: 0 })) });
+    await handles[1]!.closed;
+    await expect(handles[1]!.result).resolves.toEqual({ bytes: 0 });
+    // 名额占满后排队中的被取消：立即完成（上传没有外层 Promise，可以在排队时拿到 handle）
+    await Promise.all([c.download('/g1'), c.download('/g2')]);
+    const queued = c.upload('/queued', chunks(10, 10));
+    queued.cancel();
+    await queued.closed;
+    // 连接断开：其余的都完成
+    const rest = handles.slice(2);
+    s.last().terminate();
+    await Promise.all(rest.map((h) => h.closed));
+  });
+
   test('连接断开：未结束的流和排队中的流以 disconnected 失败；重连后流 ID 从 1 起', async () => {
     const s = await startServer();
     s.reply = (req) => (req.method === 'fs.download' ? { ch: 'rpc', id: req.id, result: { size: 1, mtimeMs: 0 } } : undefined);

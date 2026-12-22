@@ -20,6 +20,8 @@
 //   再等中转端的 END。source 抛错时发 CANCEL，result 以该错误失败。
 // - cancel()：还没结束的流发 CANCEL（排队中的直接移出队列），result（以及还没完成的外层 Promise）立即以
 //   ClientError('cancelled') 失败，之后收到的这个流的数据丢弃；ID 和名额照上面的规则释放。已结束的流什么也不做。
+// - closed：ID 和名额释放时完成（终止帧、打开失败、排队中被取消、断开、关闭），不会失败。cancel() 之后用它等
+//   中转端回应 CANCEL 的终止帧。
 import { Readable } from 'node:stream';
 import {
   MAX_STREAMS_PER_CONNECTION,
@@ -52,6 +54,8 @@ export interface ExecStreamHandle {
   stdout: Readable;
   stderr: Readable;
   result: Promise<ExecStreamResult>;
+  /** 这个流的 ID 和名额释放时完成，不会失败（见文件头）。 */
+  closed: Promise<void>;
   cancel(): void;
 }
 
@@ -60,6 +64,8 @@ export interface DownloadHandle {
   mtimeMs: number;
   data: Readable;
   result: Promise<{ bytes: number }>;
+  /** 这个流的 ID 和名额释放时完成，不会失败（见文件头）。 */
+  closed: Promise<void>;
   cancel(): void;
 }
 
@@ -72,6 +78,8 @@ export interface UploadOptions {
 export interface UploadHandle {
   /** 打开失败时也以它失败（上传没有外层的 Promise）。 */
   result: Promise<{ bytes: number }>;
+  /** 这个流的 ID 和名额释放时完成，不会失败（见文件头）。 */
+  closed: Promise<void>;
   cancel(): void;
 }
 
@@ -115,6 +123,7 @@ export function createStreamTable(transport: StreamTransport): StreamTable {
   /** 释放 ID 和名额，按顺序发出排队的打开请求。 */
   const release = (e: Entry): void => {
     if (e.id !== 0 && active.get(e.id) === e) active.delete(e.id);
+    e.markClosed();
     while (queue.length > 0 && active.size < MAX_STREAMS_PER_CONNECTION) startOpen(queue.shift()!);
   };
 
@@ -201,6 +210,7 @@ export function createStreamTable(transport: StreamTransport): StreamTable {
     for (const e of all) {
       e.awaitingTerminal = false;
       e.fail(new ClientError(kind), true);
+      e.markClosed();
     }
   };
 
@@ -215,6 +225,7 @@ export function createStreamTable(transport: StreamTransport): StreamTable {
           const i = queue.indexOf(e);
           if (i >= 0) queue.splice(i, 1);
           e.fail(new ClientError('cancelled'), true);
+          e.markClosed();
           return;
         }
         // 打开中的：打开成功后再发 CANCEL（见 startOpen）；已打开的：现在发
@@ -231,12 +242,12 @@ export function createStreamTable(transport: StreamTransport): StreamTable {
     async execStream(params) {
       const e = open('exec.stream', { ...params }, 'out');
       await e.openedPromise;
-      return { stdout: e.stdout, stderr: e.stderr, result: e.result as Promise<ExecStreamResult>, cancel: () => e.cancel() };
+      return { stdout: e.stdout, stderr: e.stderr, result: e.result as Promise<ExecStreamResult>, closed: e.closed, cancel: () => e.cancel() };
     },
     async download(path) {
       const e = open('fs.download', { path }, 'out');
       const r = (await e.openedPromise) as { size: number; mtimeMs: number };
-      return { size: r.size, mtimeMs: r.mtimeMs, data: e.stdout, result: e.result as Promise<{ bytes: number }>, cancel: () => e.cancel() };
+      return { size: r.size, mtimeMs: r.mtimeMs, data: e.stdout, result: e.result as Promise<{ bytes: number }>, closed: e.closed, cancel: () => e.cancel() };
     },
     upload(path, source, options = {}) {
       const params: Record<string, unknown> = { path };
@@ -246,7 +257,7 @@ export function createStreamTable(transport: StreamTransport): StreamTable {
         () => void pumpUpload(e, source, options.onProgress),
         () => {},
       );
-      return { result: e.result as Promise<{ bytes: number }>, cancel: () => e.cancel() };
+      return { result: e.result as Promise<{ bytes: number }>, closed: e.closed, cancel: () => e.cancel() };
     },
     handleFrame,
     disconnected: () => failAll('disconnected'),
@@ -324,6 +335,9 @@ class Entry {
   readonly stderr: Readable;
   readonly result: Promise<unknown>;
   readonly openedPromise: Promise<unknown>;
+  /** ID 和名额释放时完成。 */
+  readonly closed: Promise<void>;
+  private resolveClosed!: () => void;
   private resolveResult!: (v: unknown) => void;
   private rejectResult!: (e: Error) => void;
   private resolveOpened!: (v: unknown) => void;
@@ -346,6 +360,7 @@ class Entry {
       this.resolveOpened = res;
       this.rejectOpened = rej;
     });
+    this.closed = new Promise((res) => (this.resolveClosed = res));
     // 调用方不看的 Promise 不算未处理的拒绝
     this.result.catch(() => {});
     this.openedPromise.catch(() => {});
@@ -356,6 +371,10 @@ class Entry {
 
   cancel(): void {
     this.hooks.cancel();
+  }
+
+  markClosed(): void {
+    this.resolveClosed();
   }
 
   opened(result: Record<string, unknown>): void {
