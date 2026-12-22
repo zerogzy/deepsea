@@ -207,7 +207,7 @@
   - 下载前检查本机文件名。
 
   验证：`pnpm test:related client/src/main/agent-remote.ts` 通过。
-- [ ] 9.5 用 agent-remote 取代 SSH，各一个提交：
+- [x] 9.5 用 agent-remote 取代 SSH，各一个提交：
   - 删 `ssh.js`、`hostexec.js`、`netpick.js`、`proxy.js`、`localhost.js`、`vpn.js`、`vpn-ui.js`、`setup.js` 和 `setup:auth*`；
   - `servers.js` 改成只有一台 VM；
   - 删掉 `ssh2` 依赖和它的 external。
