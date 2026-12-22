@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0" stop-color="#1A4C7A"/>
+      <stop offset="0.55" stop-color="#11506B"/>
+      <stop offset="1" stop-color="#0A7C7A"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.3" cy="0.18" r="0.75">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="post" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DCEAF2"/>
+    </linearGradient>
+    <clipPath id="tile">
+      <rect x="64" y="64" width="896" height="896" rx="200"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <rect x="64" y="64" width="896" height="896" fill="url(#bg)"/>
+    <rect x="64" y="64" width="896" height="896" fill="url(#glow)"/>
+    <!-- 水面：两道波，下方压暗 -->
+    <path d="M64 742 C150 708 236 708 322 742 S494 776 580 742 S752 708 838 742 S960 776 960 760 V960 H64 Z" fill="#0A5E66" opacity="0.55"/>
+    <path d="M64 742 C150 708 236 708 322 742 S494 776 580 742 S752 708 838 742 S960 776 960 760" fill="none" stroke="#7BE6DA" stroke-width="30" stroke-linecap="round" opacity="0.9"/>
+    <path d="M150 842 C222 816 294 816 366 842 S510 868 582 842 S726 816 798 842 S880 862 900 852" fill="none" stroke="#7BE6DA" stroke-width="22" stroke-linecap="round" opacity="0.45"/>
+  </g>
+
+  <!-- 缆绳：两根柱顶之间垂下的弧线 -->
+  <path d="M352 384 C408 676 616 676 672 384" fill="none" stroke="#FFFFFF" stroke-width="72" stroke-linecap="round"/>
+
+  <!-- 两根系船柱（柱身 + 蘑菇形柱帽） -->
+  <rect x="300" y="360" width="104" height="372" rx="40" fill="url(#post)"/>
+  <rect x="268" y="300" width="168" height="92" rx="46" fill="#FFFFFF"/>
+  <rect x="620" y="360" width="104" height="372" rx="40" fill="url(#post)"/>
+  <rect x="588" y="300" width="168" height="92" rx="46" fill="#FFFFFF"/>
+
+  <!-- 柱身落水处的一圈阴影，让柱子"立"在水里 -->
+  <ellipse cx="352" cy="736" rx="78" ry="16" fill="#073F48" opacity="0.35"/>
+  <ellipse cx="672" cy="736" rx="78" ry="16" fill="#073F48" opacity="0.35"/>
+</svg>

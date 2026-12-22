@@ -24,6 +24,8 @@ process.on('exit', () => { for (const w of logFlushers) { try { w.flush(); } cat
 // 主进程打包成 out/main.js 运行（p1c design.md 决策 2）：__dirname 是 out/，preload 也在 out/；
 // 图标、渲染层这些静态文件仍在 src/ 下
 const SRC_DIR = path.join(__dirname, '..', 'src');
+// 窗口和托盘用同一张图标（p1c design.md 决策 13）；放在 src/renderer/ 下，打包时随渲染层一起进 asar
+const APP_ICON = path.join(SRC_DIR, 'renderer', 'img', 'moor-icon.png');
 const crypto = require('crypto');
 const pageProtocol = require('./page-protocol');
 const history = require('./history');
@@ -90,7 +92,7 @@ let tray = null;
 function ensureTray() {
   if (process.platform === 'darwin' || tray) return;
   const { Tray, nativeImage } = require('electron');
-  tray = new Tray(nativeImage.createFromPath(path.join(SRC_DIR, 'icon.png')).resize({ width: 16, height: 16 }));
+  tray = new Tray(nativeImage.createFromPath(APP_ICON).resize({ width: 16, height: 16 }));
   tray.setToolTip('Claude 远程助手');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开 Claude 远程助手', click: () => showMain() },
@@ -213,7 +215,7 @@ function createWindow() {
     minHeight: 500,
     backgroundColor: windowBg(),
     title: 'Claude 远程助手',
-    icon: path.join(SRC_DIR, 'icon.png'),
+    icon: APP_ICON,
     autoHideMenuBar: true,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 16, y: 18 },
