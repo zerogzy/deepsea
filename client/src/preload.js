@@ -2,6 +2,13 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   platform: process.platform,
+  // 登录和连接状态（p1c design.md 决策 3）
+  authView: () => ipcRenderer.invoke('auth:view'),
+  authPickCa: () => ipcRenderer.invoke('auth:pickCa'),
+  authClearCa: () => ipcRenderer.invoke('auth:clearCa'),
+  authLogin: (url, token) => ipcRenderer.invoke('auth:login', url, token),
+  authLogout: () => ipcRenderer.invoke('auth:logout'),
+  onAuthChanged: (cb) => ipcRenderer.on('auth:changed', (_e, view) => cb(view)),
   haptic: (kind) => ipcRenderer.send('haptic', kind),
   notifySend: (cfg, event) => ipcRenderer.invoke('notify:send', { cfg, event }),
   setBadge: (n) => ipcRenderer.send('app:badge', n),

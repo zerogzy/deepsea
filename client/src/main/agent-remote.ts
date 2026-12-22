@@ -16,7 +16,9 @@
 // - 下载到本地之前用 isUsableLocalName 检查文件名，不能用就抛 UnusableLocalNameError，不写文件。
 // 连接状态：'state' 事件，参数 {state, message}，message 是给界面看的文字（CONNECTION_STATE_TEXT）。
 import { EventEmitter } from 'node:events';
-import type { ClientStatus, MoorClient } from '../../../packages/client-core/src/index.ts';
+import tls from 'node:tls';
+import { createClient } from '../../../packages/client-core/src/index.ts';
+import type { ClientOptions, ClientStatus, MoorClient } from '../../../packages/client-core/src/index.ts';
 
 // ---------- 登录 ----------
 
@@ -38,25 +40,62 @@ export interface GatewayLogin {
 }
 
 /** 地址是否以 wss:// 开头且能解析。 */
-export function isGatewayUrl(_url: string): boolean {
-  throw new Error('not implemented');
+export function isGatewayUrl(url: string): boolean {
+  if (!url.startsWith('wss://')) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'wss:' && u.hostname !== '' && u.username === '' && u.password === '';
+  } catch {
+    return false;
+  }
 }
 
 /** 交给 createClient 的 ca：给了 CA 就用它，否则是 Node 自带的根证书。 */
-export function trustedCa(_caPem: string | null): string {
-  throw new Error('not implemented');
+export function trustedCa(caPem: string | null): string {
+  return caPem ?? tls.rootCertificates.join('\n');
 }
 
 export interface OpenGatewayOptions {
   /** 等握手的期限，默认 15000。 */
   timeoutMs?: number;
+  /** 传给 createClient 的其余选项（测试里调快重连）。 */
+  client?: Partial<Omit<ClientOptions, 'url' | 'token' | 'ca'>>;
 }
 
 export type OpenGatewayResult = { ok: true; client: MoorClient } | { ok: false; failure: LoginFailure };
 
 /** 连一次网关：握手成功返回已连上的客户端；失败时关掉客户端，返回原因。 */
-export function openGateway(_login: GatewayLogin, _options?: OpenGatewayOptions): Promise<OpenGatewayResult> {
-  throw new Error('not implemented');
+export async function openGateway(login: GatewayLogin, options: OpenGatewayOptions = {}): Promise<OpenGatewayResult> {
+  if (!isGatewayUrl(login.url)) return { ok: false, failure: 'bad_url' };
+  let client: MoorClient;
+  try {
+    client = createClient({ ...options.client, url: login.url, token: login.token, ca: trustedCa(login.caPem) });
+  } catch {
+    // CA 不是 PEM 证书等：当作证书问题
+    return { ok: false, failure: 'tls' };
+  }
+  const timeoutMs = options.timeoutMs ?? 15_000;
+  const failure = await new Promise<LoginFailure | null>((resolve) => {
+    let lastError: LoginFailure = 'unreachable';
+    const done = (r: LoginFailure | null): void => {
+      clearTimeout(timer);
+      off();
+      resolve(r);
+    };
+    const timer = setTimeout(() => done(lastError), timeoutMs);
+    const off = client.onStatus((st) => {
+      if (st.type === 'connected') done(null);
+      else if (st.type === 'auth_failed') done('auth_failed');
+      // 证书校验失败重试也不会好：第一次就结束
+      else if (st.type === 'connect_error' && st.reason === 'tls') done('tls');
+      else if (st.type === 'connect_error') lastError = 'unreachable';
+    });
+    // onStatus 注册之前已经连上（极快的本机连接）
+    if (client.connected) done(null);
+  });
+  if (failure === null) return { ok: true, client };
+  await client.close();
+  return { ok: false, failure };
 }
 
 // ---------- 连接状态 ----------
@@ -74,8 +113,22 @@ export const CONNECTION_STATE_TEXT: Record<ConnectionState, string> = {
 };
 
 /** 按 client-core 的状态事件推出连接状态（纯函数，单元测试测它）。 */
-export function nextConnectionState(_current: ConnectionState, _status: ClientStatus): ConnectionState {
-  throw new Error('not implemented');
+export function nextConnectionState(current: ConnectionState, status: ClientStatus): ConnectionState {
+  if (current === 'closed' || current === 'auth_failed') return current;
+  switch (status.type) {
+    case 'connected':
+      return 'connected';
+    case 'disconnected':
+    case 'reconnect_scheduled':
+    case 'connect_error':
+      return 'reconnecting';
+    case 'auth_failed':
+      return 'auth_failed';
+    case 'agent_status':
+      // 断线期间不会收到；连着时按网关报告的中转端上下线切换
+      if (current === 'reconnecting' || current === 'connecting') return current;
+      return status.online ? 'connected' : 'agent_offline';
+  }
 }
 
 // ---------- AgentRemote ----------

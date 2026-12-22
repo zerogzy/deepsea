@@ -194,12 +194,12 @@
 ## 9. 连接和登录（desktop-client「必须先登录」「登录信息加密保存」）
 
 - [x] 9.1 主代理写接口定义：`client/src/main/agent-remote.ts` 和 `auth-store.ts` 的导出签名（决策 3、4），不含实现。验证：`pnpm typecheck` 通过。
-- [ ] 9.2 派子代理按这两条需求写场景测试，放在 `client/test/scenarios/desktop-client/login.ui.test.ts`：
+- [x] 9.2 派子代理按这两条需求写场景测试，放在 `client/test/scenarios/desktop-client/login.ui.test.ts`：
   - 用 `startUiBackend`（测试网关的 CA、token）、`launchMoor`、`stubs`（`safeStorage.isEncryptionAvailable`、文件选择框）；
   - "保存的 token 被拒绝"用 test-kit 网关重新配置 token。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 9.3 实现 `auth-store.ts` 和登录页，补单元测试：没有 safeStorage 时不写 token；退出登录删 token；写文件后 `chmod`。验证：`pnpm test:related client/src/main/auth-store.ts` 通过。
+- [x] 9.3 实现 `auth-store.ts` 和登录页，补单元测试：没有 safeStorage 时不写 token；退出登录删 token；写文件后 `chmod`。验证：`pnpm test:related client/src/main/auth-store.ts` 通过。
 - [ ] 9.4 实现 `agent-remote.ts`（决策 4），补单元测试：
   - 每个方法映射到哪个 RPC；
   - `exitCode` 为 `null` 时 `code` 为 -1；

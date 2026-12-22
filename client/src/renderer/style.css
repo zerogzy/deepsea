@@ -1795,3 +1795,23 @@ body.win-hidden *, body.win-hidden *::before, body.win-hidden *::after { animati
 /* 宽弹窗但高度跟着内容走（没那么多内容时按钮不会离得老远） */
 .modal.xl.fit { height: auto; max-height: calc(100vh - 60px); }
 .modal.xl.fit .modal-body { flex: 0 1 auto; min-height: 0; } /* 内容多（带着更新说明）时这一块自己滚动，按钮始终紧跟在下面 */
+
+/* ---------- 登录页和连接状态（p1c design.md 决策 3）---------- */
+body.moor-booting #app, body.moor-booting #login-page { visibility: hidden; }
+#app.hidden { display: none !important; }
+.login-page { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--bg, #fff); z-index: 1000; }
+.login-page.hidden { display: none; }
+.login-card { width: min(440px, 90vw); display: flex; flex-direction: column; gap: 14px; padding: 28px; border-radius: 12px; border: 1px solid var(--line, #ddd); }
+.login-title { margin: 0 0 4px; font-size: 20px; font-weight: 600; }
+.login-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.login-field input { padding: 8px 10px; border-radius: 6px; border: 1px solid var(--line, #ccc); font: inherit; }
+.login-ca { display: flex; align-items: center; gap: 8px; }
+.login-ca-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: 0.8; }
+.login-ca button.hidden { display: none; }
+.login-error { color: #c0392b; font-size: 13px; }
+.login-error.hidden { display: none; }
+.login-submit { padding: 9px; border-radius: 6px; font: inherit; cursor: pointer; }
+.conn-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; font-size: 12px; }
+.conn-status { opacity: 0.8; }
+.conn-status[data-state="reconnecting"], .conn-status[data-state="agent_offline"] { color: #c0392b; opacity: 1; }
+.conn-logout { font-size: 12px; }

@@ -3654,7 +3654,8 @@ document.addEventListener('DOMContentLoaded', async function init() {
   if (typeof remoteCtl !== 'undefined') remoteCtl.start();
   api.closeToBg(data.settings.closeToBg !== false);
   api.autoStart(data.settings.autoStart !== false); // 默认开；每次启动都同步一次，升级后老用户也会被登记上
-  if (!curServer()) return openWizard(false);
+  // Moor 经网关连 VM，不用 SSH 配置向导（p1c design.md 决策 4；任务 9.5 把服务器改成固定的一台）
+  if (!curServer()) return;
   $('#input').focus();
   const r = await refreshRemoteInfo();
   if (!r.ok) toast(r.message, 5000);
