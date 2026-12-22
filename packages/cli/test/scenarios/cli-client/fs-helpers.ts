@@ -43,6 +43,7 @@ export const MiB = 1024 * 1024;
  * - upstreamBytes()：已经从中转端转发到管理端的字节数；
  * - holdAfter(n)：从中转端转发到管理端的字节数达到 n 之后不再转发（暂停读中转端那一侧的 socket），
  *   用来让下载确定地停在中途；
+ * - release()：取消 holdAfter，把卡住期间攒下的数据按顺序转发出去，恢复读中转端那一侧；
  * - dropAll()：断开所有连接（中转端离线）。
  */
 export interface GateProxy extends TcpProxy {
@@ -50,6 +51,7 @@ export interface GateProxy extends TcpProxy {
   holdAfter(limit: number): void;
   /** 是否已经因为 holdAfter 卡住。 */
   holding(): boolean;
+  release(): void;
 }
 
 export async function startGateProxy(targetPort: number): Promise<GateProxy> {
@@ -58,16 +60,27 @@ export async function startGateProxy(targetPort: number): Promise<GateProxy> {
   let held = false;
   let blackholed = false;
   const pairs = new Set<[net.Socket, net.Socket]>();
+  /** 每条连接卡住时的放行函数：转发攒下的数据，恢复读。 */
+  const releasers = new Set<() => void>();
   const server = net.createServer((inbound) => {
     const outbound = net.connect(targetPort, '127.0.0.1');
     const pair: [net.Socket, net.Socket] = [inbound, outbound];
     pairs.add(pair);
+    const pending: Buffer[] = [];
+    const releaser = (): void => {
+      for (const d of pending.splice(0)) {
+        forwarded += d.length;
+        outbound.write(d);
+      }
+      inbound.resume();
+    };
+    releasers.add(releaser);
     const cleanup = (): void => {
       pairs.delete(pair);
+      releasers.delete(releaser);
       inbound.destroy();
       outbound.destroy();
     };
-    const pending: Buffer[] = [];
     inbound.on('data', (d: Buffer) => {
       if (blackholed) return;
       if (held || (limit !== undefined && forwarded >= limit)) {
@@ -113,6 +126,11 @@ export async function startGateProxy(targetPort: number): Promise<GateProxy> {
       limit = n;
     },
     holding: () => held,
+    release: () => {
+      limit = undefined;
+      held = false;
+      for (const r of [...releasers]) r();
+    },
     async close() {
       dropAll();
       await new Promise<void>((r) => server.close(() => r()));
