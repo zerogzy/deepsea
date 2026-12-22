@@ -22,6 +22,8 @@ let plugins;
 // 到 VM 的连接（p1c design.md 决策 4）：只有一台 VM，命令和文件操作经网关转给中转端（agent-remote.ts）。
 // 登录后 ConnectionManager 把客户端交给它（见文件末尾「登录和到网关的连接」）
 const { AgentRemote, CLAUDE_PATH_PREFIX } = require('./main/agent-remote.ts');
+const { SessionBridge } = require('./main/session-bridge.ts');
+const { TASK_ID_RE, taskFile, readTaskOutput } = require('./main/task-output.ts');
 const remote = new AgentRemote();
 // 自测入口只在开发环境生效，打包后的正式版不读这些环境变量
 const DEV = !app.isPackaged;
@@ -41,24 +43,13 @@ function logError(kind, err) {
     fs.appendFileSync(path.join(app.getPath('userData'), 'error.log'), line);
   } catch (_) {}
 }
-// 对话进程的收尾记录（run.log）：关闭输入、进程退出时还有哪些后台任务、各是什么状态。
-// 「后台任务被莫名结束」「消息明明能发却排队」这类问题，靠它直接查到当时的真实情况；超过 1 MB 从头写
-function logRun(sessionId, run, what) {
-  try {
-    const f = path.join(app.getPath('userData'), 'run.log');
-    try { if (fs.statSync(f).size > 1 << 20) fs.writeFileSync(f, ''); } catch (_) {}
-    const tasks = [...run.tasks.entries()].map(([id, t]) => `${id}:${t.type || '?'}:${t.status || (t.running ? 'running' : 'done')}`).join(' ');
-    fs.appendFileSync(f, `${new Date().toISOString()} ${String(sessionId).slice(0, 8)} ${what} | 输入${run.inputClosed ? '已关' : '开着'} 提问${run.asks.size} 任务[${tasks}]\n`);
-  } catch (_) {}
-}
 process.on('uncaughtException', (err) => {
   logError('uncaughtException', err);
   if (BENIGN_ERR.test(String(err && err.message))) return;
   if (app.isReady()) dialog.showErrorBox('出了点问题', String((err && err.stack) || err).slice(0, 1500));
 });
 process.on('unhandledRejection', (err) => logError('unhandledRejection', err));
-const runs = new Map(); // sessionId -> { stream, pid, stopped }
-const starting = new Map(); // 正在启动、还没登记进 runs 的对话：sessionId -> { cancelled }
+const starting = new Map(); // 正在开会话、还没发出消息的对话：sessionId -> { cancelled }
 let win;
 // 只允许开一个：后台运行时再点图标，把已有的窗口叫出来，不开第二个（两个同时写同一份对话数据会互相覆盖）
 if (!app.requestSingleInstanceLock()) app.exit(0);
@@ -274,7 +265,8 @@ async function workdirAbs(c = remote) {
 function validCwd(cwd, c = remote) {
   if (!cwd) return null;
   const p = c.toSftp(String(cwd));
-  return /^\/[^\0\n]*$/.test(p) ? p : null;
+  // VM 上是 Linux 的绝对路径；测试里中转端跑在 Windows 宿主机上，也认盘符开头的绝对路径
+  return /^(\/|[A-Za-z]:[\\/])[^\0\n]*$/.test(p) ? p : null;
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -291,353 +283,94 @@ const planOf = (j) => (/20x/i.test(j.planTier || '') ? 'ultra' : j.subscriptionT
 // 权限模式（界面上的叫法 → Claude Code 的参数）：默认 = 改文件、跑命令前问你；自动 = Claude 自己判断，拿不准才问；危险 = 全部放行
 const PERM_MODES = { manual: 'default', auto: 'auto', bypass: 'bypassPermissions' };
 const permArg = (perm) => PERM_MODES[perm] || 'auto';
-// 思考过程的文字：新版 Claude Code 默认不往外传（只给一段加密内容），要带 --thinking-display summarized 才给摘要。
-// 老版本不认这个参数会直接报错，所以每个连接先查一次它的 claude 程序里有没有这个参数，查不出来就不带（和以前一样）
-const thinkFlagOf = new WeakMap();
-async function thinkFlag(conn) {
-  if (thinkFlagOf.has(conn)) return thinkFlagOf.get(conn);
-  let ok = false;
-  try {
-    const r = await conn.exec(`${CLAUDE_PATH_PREFIX}; c=$(command -v claude) && grep -q -a -- '--thinking-display' "$c" && echo __TD_YES__`);
-    ok = /__TD_YES__/.test((r && r.out) || '');
-    thinkFlagOf.set(conn, ok);
-  } catch (_) { /* 这次没查成，下次再查 */ }
-  return ok;
+// ---------- 对话：经中转端的会话（session-bridge.ts，p1c design.md 决策 5） ----------
+const MODEL_RE = /^[a-z0-9.\-\[\]]+$/i;
+const EFFORT_RE = /^[a-z]{2,10}$/;
+const MOOR_SID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+// 这个窗口发起的一轮：认领本轮产出的文件要用开始时 VM 上的时间、工作目录、工具调用和返回里出现过的文件名
+const turns = new Map(); // sessionId -> { wd, startedAt: Promise<秒|null>, startedLocal, names }
+function noteTurn(sessionId, ev) {
+  const t = turns.get(sessionId);
+  if (!t) return;
+  const e = ev.type === 'sub' ? ev.ev : ev;
+  if (!e) return;
+  if (e.type === 'tool') noteNames(t.names, e.input);
+  else if (e.type === 'tool_result') noteNames(t.names, e.preview);
 }
-async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effort, caps, cwd, server, plan, perm, subagentModel }) {
-  if (runs.has(sessionId)) { const e = new Error('这个对话正在回复中'); e.busy = true; throw e; }
+// 一轮结束后报这一轮改过的文件（在 end 之后发，界面把它挂到最后一条回复上）
+async function reportFiles(sessionId, t) {
+  const startedAt = await t.startedAt;
+  if (!startedAt) return;
+  // 修改时间晚于「现在」的（相机、别的机器拷来的文件时钟不对）不算本轮的；startedAt 是 VM 的时钟，按本机经过的时间推算 VM 的现在
+  const until = startedAt * 1000 + (Date.now() - t.startedLocal) + 10000;
+  const files = (await changedFiles(t.wd, startedAt).catch(() => [])).filter((f) => f.mtime <= until);
+  // 同一目录里可能同时有别的对话在产出文件：这一轮的工具调用和返回里没提到过名字的，归到「来源不确定」
+  for (const f of files) {
+    const b = path.posix.basename(f.rel);
+    if (!t.names.has(b) && !t.names.has(b.split(/\s/).pop())) f.unsure = true;
+  }
+  if (files.length) send('claude:event', { sessionId, ev: { type: 'files', files } });
+}
+const bridge = new SessionBridge({
+  explainResultError: (text) => explainResultError(text),
+  emit: (out) => {
+    noteTurn(out.sessionId, out.ev);
+    send('claude:event', out);
+    if (out.ev.type === 'end') {
+      const t = turns.get(out.sessionId);
+      turns.delete(out.sessionId);
+      if (t) reportFiles(out.sessionId, t).catch((e) => logError('reportFiles', e));
+    }
+  },
+});
+const connected = () => !!(moorConn && moorConn.client && moorConn.view().state === 'connected');
+function offlineError() {
+  const e = new Error('没连上 VM，消息没有发出去：等连上后再发');
+  e.offline = true;
+  return e;
+}
+// 发一条消息：没有可用的会话先开会话（新对话带所选设置；接上带 resume；分叉带 resume 和 forkAt），再发
+// sessionId 是本地对话 id（事件按它分发）；claudeId 是 VM 上 claude 的对话 ID；moorSid / lastSeq 是本机记下的中转端会话和收到的最后序号
+// caps = { mcpOff: [名称], skillsOff: [名称] }：这个对话里关掉的 MCP 和 Skill
+async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effort, caps, cwd, plan, perm, subagentModel, moorSid, lastSeq }) {
+  if (!connected()) throw offlineError();
   const conn = remote;
-  // 从服务器导入的会话要在它原来的目录里继续（Claude Code 按目录保存会话）
   const wd = validCwd(cwd, conn) || (await workdirAbs(conn));
   const cid = claudeId || sessionId;
-  if (!UUID_RE.test(cid)) throw new Error('会话编号不合法');
-  const args = [
-    '-p',
-    '--output-format', 'stream-json',
-    '--verbose',
-    '--include-partial-messages',
-    '--permission-mode', plan ? 'plan' : permArg(perm),
-  ];
-  if (fork && UUID_RE.test(fork.from) && UUID_RE.test(fork.at)) args.push('--resume', fork.from, '--resume-session-at', fork.at, '--fork-session');
-  else args.push(isNew ? '--session-id' : '--resume', cid);
-  // default = 用 Claude Code 自己的默认模型，不传 --model
-  if (model && model !== 'default' && /^[a-z0-9.\-\[\]]+$/i.test(model)) args.push('--model', model);
-  if (/^[a-z]{2,10}$/.test(effort || '')) args.push('--effort', effort);
-  const mcpOff = (caps && caps.mcpOff) || [];
-  const skillsOff = ((caps && caps.skillsOff) || []).filter((x) => SKILL_RE.test(x));
-  if (mcpOff.length) {
-    const g = await globalCaps(conn).catch(() => null);
-    const servers = {};
-    for (const m of (g && g.mcp) || []) if (!mcpOff.includes(m.name)) servers[m.name] = m.config;
-    args.push('--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: servers }));
-  }
-  if (skillsOff.length) args.push('--disallowedTools', skillsOff.map((x) => `Skill(${x})`).join(' '));
+  if (!isNew && !UUID_RE.test(cid)) throw new Error('会话编号不合法');
+  if (!bridge.sessionOf(sessionId)) await conn.mkdirp(wd);
   const extras = [conn.settings.appendPrompt];
   // 设置里指定了子代理的模型：每次对话都附一句要求，Claude 派子代理时照着填 model 参数
   if (/^[a-z0-9.\-\[\]]{2,60}$/i.test(subagentModel || '')) extras.push(`分派子代理（Agent / Task 工具）时，必须把 model 参数设为 "${subagentModel}"，不要省略，也不要换成别的模型；用户在对话里明确指定了别的模型时除外。`);
   const extra = extras.filter((x) => x && x.trim()).map((x) => x.trim()).join('\n');
-  if (extra) args.push('--append-system-prompt', extra);
-  // 交互模式：消息走 JSON 输入，权限请求走标准输入输出，Claude 才能用「向你提问」工具（AskUserQuestion）
-  // 弹出可点击的选项。Windows 主机的命令要整段从标准输入喂给 Git Bash，没法边跑边写，仍用普通模式
-  await conn.ensure();
-  if (await thinkFlag(conn)) args.push('--thinking-display', 'summarized');
-  const interactive = !conn.isWindows();
-  if (interactive) args.push('--input-format', 'stream-json', '--permission-prompt-tool', 'stdio');
-  const cmd = [
-    `mkdir -p ${shQuote(conn.toShell(wd))} && cd ${shQuote(conn.toShell(wd))}`,
-    CLAUDE_PATH_PREFIX,
-    // Windows（Git Bash）上要拿真正的 Windows 进程号，停止时用 taskkill 结束整个进程树
-    `echo "__PID__$( [ -r /proc/$$/winpid ] && cat /proc/$$/winpid || echo $$ ) $(date +%s)"`,
-    `exec claude ${args.map(shQuote).join(' ')}`,
-  ].join('; ');
-
-  const input = interactive ? JSON.stringify({ type: 'user', message: { role: 'user', content: prompt } }) + '\n' : prompt;
-  const stream = await conn.execStream(cmd, input, interactive);
-  const run = { perm: PERM_MODES[perm] ? perm : 'auto', conn, stream, pid: null, startedAt: null, startedLocal: 0, names: new Set(), stopped: false, claudeSid: null, tasks: new Map(), asks: new Map(), interactive, inputClosed: !interactive };
-  run.write = (obj) => { if (!run.inputClosed) stream.write(JSON.stringify(obj) + '\n'); };
-  // 一轮结束（且没有在跑的后台任务、没有等待回答的提问）时关闭输入，Claude 处理完就退出。
-  // 不在一轮结束的那一刻就关：子助手会先报一次「完成」、过一会儿又接着干（自己开的后台命令结束时被叫醒），
-  // 刚好卡在这个空当关掉的话，这时发的消息写不进去只能排队，还没干完的后台活也会随进程退出被带走。
-  // 所以等后台任务安静下来（一段时间没有任何任务动静）再确认一次；这期间发来的消息照常写进去，关闭作废。
-  const CLOSE_QUIET_MS = 15000;
-  run.lastTaskAt = 0;
-  run.closeTimer = null;
-  run.maybeCloseInput = () => {
-    clearTimeout(run.closeTimer);
-    const check = () => {
-      run.closeTimer = null;
-      if (run.inputClosed || run.stopped || run.asks.size) return;
-      if ([...run.tasks.values()].some((t) => t.running)) return;
-      const quiet = Date.now() - run.lastTaskAt;
-      if (quiet < CLOSE_QUIET_MS) { run.closeTimer = setTimeout(check, CLOSE_QUIET_MS - quiet + 50); return; }
-      run.inputClosed = true;
-      logRun(sessionId, run, '后台安静了，关闭输入');
-      stream.end();
-    };
-    run.closeTimer = setTimeout(check, CLOSE_QUIET_MS);
+  const t = {
+    wd,
+    startedAt: conn.exec('date +%s').then((r) => Number(String(r.out).trim()) || null, () => null),
+    startedLocal: Date.now(),
+    names: new Set(),
   };
-  run.cancelClose = () => { clearTimeout(run.closeTimer); run.closeTimer = null; };
-  runs.set(sessionId, run);
-  const emit = (ev) => send('claude:event', { sessionId, ev });
-  // 这一轮输出了多少 token（和终端的算法一样：思考用 Claude 报的估算，文字和操作按字符数 ÷ 4，写完一条换成真实数）。最多每 150 毫秒报一次
-  const tk = { kept: 0, cur: 0, at: 0, timer: null };
-  const countTok = (op, n) => {
-    if (op === 'start') { tk.kept += tk.cur; tk.cur = 0; } else if (op === 'set') tk.cur = n; else tk.cur += n;
-    if (tk.timer) return;
-    tk.timer = setTimeout(() => { tk.timer = null; emit({ type: 'toks', n: Math.round(tk.kept + tk.cur) }); }, Math.max(0, 150 - (Date.now() - tk.at)));
-    tk.at = Date.now();
-  };
-
-  let buf = '';
-  let stderr = '';
-  let gotResult = false;
-
-  const handleLine = (line) => {
-    if (!line.trim()) return;
-    if (run.pid === null && line.startsWith('__PID__')) {
-      const [pid, ts] = line.slice(7).split(' ');
-      run.pid = Number(pid) || 0;
-      run.startedAt = Number(ts) || null;
-      run.startedLocal = Date.now();
-      return;
-    }
-    let d;
-    try {
-      d = JSON.parse(line);
-    } catch (_) {
-      return;
-    }
-    // 子助手（Agent 工具）内部的步骤：挂到派出它的那个工具调用下面
-    if (d.parent_tool_use_id) {
-      const parent = d.parent_tool_use_id;
-      if (d.type === 'assistant' && d.message && Array.isArray(d.message.content)) {
-        for (const c of d.message.content) {
-          if (c.type === 'tool_use') emit({ type: 'sub', parent, ev: { type: 'tool', id: c.id, name: c.name, input: c.input } });
-          else if (c.type === 'text' && c.text && c.text.trim()) emit({ type: 'sub', parent, ev: { type: 'text', text: c.text } });
-        }
-      } else if (d.type === 'user' && d.message && Array.isArray(d.message.content)) {
-        for (const c of d.message.content) {
-          if (c.type === 'tool_result') emit({ type: 'sub', parent, ev: { type: 'tool_result', id: c.tool_use_id, isError: !!c.is_error, preview: previewOf(c.content) } });
-        }
-      }
-      return;
-    }
-    // 后台任务：后台运行的命令（local_bash）和派出的助手（local_agent）
-    if (d.type === 'system' && /^task_/.test(d.subtype || '')) {
-      run.lastTaskAt = Date.now();
-      if (d.task_id) {
-        const t = run.tasks.get(d.task_id) || { type: d.task_type || null, outputFile: null, running: true };
-        if (d.task_type) t.type = d.task_type;
-        if (d.output_file) t.outputFile = d.output_file;
-        const st = d.status || (d.patch && d.patch.status);
-        // 结束过的任务（比如子助手）可能又被叫起来接着干：开始 / 进展 / 状态回到运行中，都算重新在跑
-        // 暂停（paused）的任务之后还会接着跑，也算在跑；只有完成 / 失败 / 被停 / 被杀才算结束
-        if (st) t.running = !/^(completed|failed|stopped|killed|cancelled|canceled|error|done)$/i.test(st);
-        else if (d.subtype === 'task_started' || d.subtype === 'task_progress') t.running = true;
-        t.status = st || (t.running ? 'running' : t.status) || null;
-        run.tasks.set(d.task_id, t);
-      }
-      const u = d.usage || null;
-      emit({
-        type: 'task',
-        subtype: d.subtype,
-        taskId: d.task_id,
-        taskType: d.task_type || null,
-        toolId: d.tool_use_id || null,
-        description: d.description || null,
-        status: d.status || (d.patch && d.patch.status) || null,
-        summary: typeof d.summary === 'string' ? d.summary.slice(0, 4000) : null,
-        usage: u ? { tokens: u.total_tokens || 0, tools: u.tool_uses || 0, ms: u.duration_ms || 0 } : null,
-      });
-      return;
-    }
-    // 我们发给 Claude 的控制指令（换模型、换思考强度）的回话
-    if (d.type === 'control_response' && d.response && run.ctl && run.ctl.has(d.response.request_id)) {
-      const done = run.ctl.get(d.response.request_id);
-      run.ctl.delete(d.response.request_id);
-      done(d.response);
-      return;
-    }
-    // 权限通道的请求：「向你提问」交给界面让用户选，其余工具直接放行（本来就是全自动放行模式）
-    if (d.type === 'control_request' && d.request_id) {
-      const r = d.request || {};
-      if (r.subtype === 'can_use_tool' && r.tool_name === 'AskUserQuestion') {
-        run.asks.set(d.request_id, r.input || {});
-        emit({ type: 'ask', requestId: d.request_id, toolId: r.tool_use_id || null, questions: (r.input && r.input.questions) || [] });
-      } else if (r.subtype === 'can_use_tool' && r.tool_name === 'ExitPlanMode') {
-        // 计划模式下方案写好了：等你批准才开始动手
-        run.asks.set(d.request_id, r.input || {});
-        emit({ type: 'plan', requestId: d.request_id, toolId: r.tool_use_id || null, plan: (r.input && r.input.plan) || '' });
-      } else if (r.subtype === 'can_use_tool' && run.perm === 'bypass') {
-        run.write({ type: 'control_response', response: { subtype: 'success', request_id: d.request_id, response: { behavior: 'allow', updatedInput: r.input || {} } } });
-      } else if (r.subtype === 'can_use_tool') {
-        // 默认 / 自动模式下 Claude 要做的事需要你点头：交给界面（电脑、手机都能点允许 / 拒绝）
-        run.asks.set(d.request_id, r.input || {});
-        (run.permTools = run.permTools || new Map()).set(d.request_id, r.tool_name || '');
-        emit({ type: 'perm', requestId: d.request_id, toolId: r.tool_use_id || null, name: r.tool_name || '', input: r.input || {}, reason: typeof r.decision_reason === 'string' ? r.decision_reason.slice(0, 500) : '' });
-      } else {
-        run.write({ type: 'control_response', response: { subtype: 'error', request_id: d.request_id, error: '客户端不支持这个请求' } });
-      }
-      return;
-    }
-    if (d.type === 'system' && d.subtype === 'init') {
-      run.claudeSid = d.session_id || null;
-      emit({
-        type: 'init',
-        model: d.model,
-        claudeId: d.session_id,
-        mcp: (d.mcp_servers || []).map((m) => ({ name: m.name, status: m.status })),
-        skills: d.skills || [],
-        plugins: (d.plugins || []).map((p) => p.name || p),
-        slashCommands: (d.slash_commands || []).slice(0, 500),
-        tools: (d.tools || []).length,
-        permissionMode: d.permissionMode || null,
-      });
-    } else if (d.type === 'rate_limit_event' && d.rate_limit_info) {
-      emit({ type: 'ratelimit', info: d.rate_limit_info });
-    } else if (d.type === 'system' && d.subtype === 'thinking_tokens') {
-      // 思考时的实时 token 估算（只给加密内容、没有文字时也有；旧版 Claude Code 没有这个事件）
-      if (d.parent_tool_use_id) return;
-      run.tokEst = true;
-      countTok('add', d.estimated_tokens_delta || 0);
-    } else if (d.type === 'system' && d.subtype === 'status') {
-      emit({ type: 'status', status: d.status || null });
-    } else if (d.type === 'system' && d.subtype === 'compact_boundary') {
-      emit({ type: 'compacted' });
-    } else if (d.type === 'stream_event') {
-      const e = d.event || {};
-      // 子助手的流式事件不管：画面上的状态只跟主线走
-      if (d.parent_tool_use_id) return;
-      if (e.type === 'content_block_delta' && e.delta && e.delta.type === 'text_delta') {
-        countTok('add', (e.delta.text || '').length / 4);
-        emit({ type: 'text', text: e.delta.text });
-      } else if (e.type === 'content_block_delta' && e.delta && e.delta.type === 'thinking_delta') {
-        // 思考的文字（Claude 不一定给，很多时候只有加密内容，这时就没有这个事件）
-        if (!run.tokEst) countTok('add', (e.delta.thinking || '').length / 4);
-        if (e.delta.thinking) emit({ type: 'thinkdelta', text: e.delta.thinking });
-      } else if (e.type === 'content_block_delta' && e.delta && e.delta.type === 'input_json_delta') {
-        // Claude 正在写一个操作（比如要写入的大文件）：整段写完才会出现工具卡片，这之前只报进度，最多每 300 毫秒一次
-        countTok('add', (e.delta.partial_json || '').length / 4);
-        const dr = run.draft;
-        if (dr) {
-          dr.len += (e.delta.partial_json || '').length;
-          if (dr.json.length < 4000) dr.json += e.delta.partial_json || '';
-          dr.tail = (dr.tail + (e.delta.partial_json || '')).slice(-600);
-          const now = Date.now();
-          if (now - dr.sent > 300) {
-            dr.sent = now;
-            if (!dr.hint) { const m = /"(?:file_path|notebook_path|description|command|pattern|url|query)"\s*:\s*"((?:[^"\\]|\\.){1,160})/.exec(dr.json.slice(0, 4000)); if (m) dr.hint = m[1].replace(/\\(.)/g, '$1'); }
-            emit({ type: 'tooldraft', name: dr.name, chars: dr.len, hint: dr.hint || '', tail: dr.tail });
-          }
-        }
-      } else if (e.type === 'content_block_start' && e.content_block && e.content_block.type === 'tool_use') {
-        run.draft = { name: e.content_block.name, json: '', tail: '', len: 0, sent: Date.now(), hint: '' };
-        emit({ type: 'tooldraft', name: e.content_block.name, chars: 0, hint: '' });
-      } else if (e.type === 'content_block_stop') {
-        run.draft = null;
-      } else if (e.type === 'content_block_start' && e.content_block && e.content_block.type === 'thinking') {
-        emit({ type: 'thinking' });
-      } else if (e.type === 'message_start') {
-        countTok('start', 0);
-        emit({ type: 'msgstart' });
-      } else if (e.type === 'message_delta' && e.usage && e.usage.output_tokens) {
-        countTok('set', e.usage.output_tokens); // 这一条写完了，换成真实的输出数
-      }
-    } else if (d.type === 'assistant' && d.message && Array.isArray(d.message.content)) {
-      if (d.uuid) emit({ type: 'anchor', uuid: d.uuid });
-      for (const c of d.message.content) {
-        if (c.type === 'tool_use') {
-          noteNames(run.names, c.input);
-          // SendMessage 把之前派出去的子助手叫起来接着干（收件人就是它的任务编号）：算它重新在跑，这一轮的输入先别关
-          if (c.name === 'SendMessage' && c.input && typeof c.input.to === 'string' && run.tasks.has(c.input.to)) run.tasks.get(c.input.to).running = true;
-          emit({ type: 'tool', id: c.id, name: c.name, input: c.input });
-        }
-      }
-    } else if (d.type === 'user' && d.message && Array.isArray(d.message.content)) {
-      for (const c of d.message.content) {
-        if (c.type === 'tool_result') {
-          noteNames(run.names, c.content);
-          // 子代理交回结果时带着它实际用的模型（resolvedModel）
-          const tr = d.tool_use_result && typeof d.tool_use_result === 'object' ? d.tool_use_result : {};
-          emit({ type: 'tool_result', id: c.tool_use_id, isError: !!c.is_error, preview: previewOf(c.content), model: tr.resolvedModel || null });
-        }
-      }
-    } else if (d.type === 'result') {
-      gotResult = true;
-      run.maybeCloseInput();
-      // 用量统计：各模型的 token 和 Claude Code 按 API 价格算的金额（是这个进程的累计值，续接的对话可能还带着以前的，
-      // 界面那边减掉上一次的数再记）；turn 是这一轮主模型自己的用量，用来判断有没有带着以前的
-      if (d.modelUsage && Object.keys(d.modelUsage).length) {
-        run.results = (run.results || 0) + 1;
-        const mu = {};
-        for (const [id, x] of Object.entries(d.modelUsage)) {
-          // 同一个模型可能有几个名字（带日期 / 带 [1m]），合在一起
-          const k = x.canonicalModel || id.replace(/\[.*\]$/, '').replace(/-\d{8}$/, '');
-          const m = mu[k] || (mu[k] = { in: 0, out: 0, cr: 0, cw: 0, cost: 0 });
-          m.in += x.inputTokens || 0; m.out += x.outputTokens || 0; m.cr += x.cacheReadInputTokens || 0; m.cw += x.cacheCreationInputTokens || 0; m.cost += x.costUSD || 0;
-        }
-        const tu = d.usage || {};
-        emit({ type: 'tokens', modelUsage: mu, turn: (tu.input_tokens || 0) + (tu.cache_read_input_tokens || 0) + (tu.cache_creation_input_tokens || 0) + (tu.output_tokens || 0), turnUsage: { in: tu.input_tokens || 0, out: tu.output_tokens || 0, cr: tu.cache_read_input_tokens || 0, cw: tu.cache_creation_input_tokens || 0 }, first: run.results === 1 });
-      }
-      // 用户主动停止时 Claude 会以错误结束，不当成出错展示
-      if (run.stopped) return;
-      // 上下文用量：最后一次请求的输入（含缓存）+ 输出；上限取模型的 contextWindow
-      const u = d.usage || {};
-      const it = Array.isArray(u.iterations) && u.iterations.length ? u.iterations[u.iterations.length - 1] : u;
-      const context = (it.input_tokens || 0) + (it.cache_read_input_tokens || 0) + (it.cache_creation_input_tokens || 0) + (it.output_tokens || 0);
-      const mu = Object.values(d.modelUsage || {});
-      const window = mu.reduce((m, x) => Math.max(m, x.contextWindow || 0), 0);
-      if (context) emit({ type: 'usage', context, window, cost: d.total_cost_usd || 0 });
-      const isError = !!d.is_error || (d.subtype && d.subtype !== 'success');
-      const raw = typeof d.result === 'string' ? d.result : '';
-      emit({
-        type: 'result',
-        isError,
-        text: isError ? explainResultError(raw) : raw,
-        subtype: d.subtype,
-        durationMs: d.duration_ms,
-      });
-    }
-  };
-
-  stream.on('data', (chunk) => {
-    buf += chunk.toString('utf8');
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      handleLine(buf.slice(0, i));
-      buf = buf.slice(i + 1);
-    }
-  });
-  stream.stderr.on('data', (d) => (stderr += d.toString('utf8')));
-  stream.on('close', async (code) => {
-    if (run.forceEnded) return; // 停止时连接没有回音，已经强行收尾过了
-    if (run.cancelClose) run.cancelClose();
-    if ([...run.tasks.values()].some((t) => t.running)) logRun(sessionId, run, `进程退出时还有后台任务没结束（退出码 ${code}${run.stopped ? '，用户停止' : ''}）`);
-    if (buf) handleLine(buf);
-    if (run.startedAt) {
-      // 修改时间晚于「现在」的（相机、别的机器拷来的文件时钟不对）不算本轮的；startedAt 是服务器时钟，按本机经过的时间推算服务器的现在
-      const until = run.startedAt * 1000 + (Date.now() - run.startedLocal) + 10000;
-      const files = (await changedFiles(wd, run.startedAt, conn).catch(() => [])).filter((f) => f.mtime <= until);
-      // 同一目录里可能同时有别的对话在产出文件：这一轮的工具调用和返回里没提到过名字的，归到「来源不确定」，不当成本轮的成果
-      for (const f of files) {
-        const b = path.posix.basename(f.rel);
-        // 名字里带空格的，提取时只取到最后一个空格之后那段
-        if (!run.names.has(b) && !run.names.has(b.split(/\s/).pop())) f.unsure = true;
-      }
-      if (files.length) emit({ type: 'files', files });
-    }
-    runs.delete(sessionId);
-    if (run.stopped) emit({ type: 'stopped' });
-    else if (!gotResult) {
-      emit({
-        type: 'error',
-        message: explainFailure(stderr, code),
-        sessionExists: /already in use/i.test(stderr),
-        sessionMissing: /No conversation found/i.test(stderr),
-      });
-    }
-    emit({ type: 'end' });
-  });
+  if (!turns.has(sessionId)) turns.set(sessionId, t);
+  try {
+    return await bridge.run({
+      sessionId,
+      prompt: String(prompt),
+      moorSid: MOOR_SID_RE.test(moorSid || '') ? moorSid : null,
+      lastSeq: Number.isSafeInteger(lastSeq) && lastSeq >= 0 ? lastSeq : undefined,
+      resume: isNew ? null : cid,
+      fork: fork && UUID_RE.test(fork.from) && UUID_RE.test(fork.at) ? { from: fork.from, at: fork.at } : null,
+      cwd: wd,
+      model: model && model !== 'default' && MODEL_RE.test(model) ? model : null,
+      effort: EFFORT_RE.test(effort || '') ? effort : null,
+      perm: perm === 'manual' || perm === 'bypass' ? perm : 'auto',
+      plan: !!plan,
+      appendSystemPrompt: extra || undefined,
+      disabledSkills: ((caps && caps.skillsOff) || []).filter((x) => SKILL_RE.test(x)),
+      disabledMcpServers: ((caps && caps.mcpOff) || []).filter((x) => typeof x === 'string' && x),
+    });
+  } catch (e) {
+    if (turns.get(sessionId) === t) turns.delete(sessionId);
+    throw e;
+  }
 }
 
 // 本轮开始后工作目录里新建/修改过的文件（排除上传目录、隐藏目录和依赖缓存）
@@ -686,97 +419,23 @@ function explainResultError(text) {
   return text;
 }
 
-function explainFailure(stderr, code) {
-  const s = stderr.trim();
-  if (/command not found|claude: not found/i.test(s)) return '服务器上没有安装 Claude，请联系管理员';
-  if (/permission-mode/i.test(s) && /invalid|choices/i.test(s)) return '服务器上的 Claude 版本太旧，不支持这个权限模式（「自动」需要较新的版本）。在服务器上运行 claude update 升级，或者在输入框下面换成「默认」模式。';
-  if (/No conversation found|not found.*session/i.test(s)) return '服务器上找不到这个对话的记录，请新建一个对话';
-  if (/already in use/i.test(s)) return '对话编号冲突，请重试一次';
-  if (/login|auth|401|OAuth|API key/i.test(s)) return 'Claude 登录已失效，请联系管理员重新授权\n\n' + s.slice(-400);
-  return `Claude 异常退出（代码 ${code}）${s ? '\n\n' + s.slice(-600) : ''}`;
-}
-
+// 停止：session.interrupt 带 stopTasks，返回后桥接发 stopped。连接断了没有回音时，界面那边到点会强行收尾
 async function stopClaude(sessionId) {
-  const run = runs.get(sessionId);
   const st = starting.get(sessionId);
   if (st) st.cancelled = true;
-  if (!run) {
-    // 这一轮在主进程这边已经没有了（连接断了、启动卡住过）但界面还显示在回复：通知界面强制收尾，否则按停止没有任何反应
-    send('claude:event', { sessionId, ev: { type: 'forceEnd' } });
-    return;
+  try {
+    await bridge.stop(sessionId);
+  } catch (e) {
+    logError('stop', e);
   }
-  run.stopped = true;
-  // 连接已经死了的话，下面这些命令会一直没有回音：到点还没收尾就强行结束这一轮，别让界面一直卡在「回复中」
-  const giveUp = setTimeout(() => {
-    if (runs.get(sessionId) !== run) return;
-    run.forceEnded = true;
-    try { run.stream.close(); } catch (_) {}
-    runs.delete(sessionId);
-    send('claude:event', { sessionId, ev: { type: 'stopped' } });
-    send('claude:event', { sessionId, ev: { type: 'end' } });
-  }, 8000);
-  if (run.pid) {
-    if (run.conn.isWindows()) await run.conn.execRaw(`taskkill /T /F /PID ${Number(run.pid)}`).catch(() => {});
-    else await run.conn.exec(`kill -INT ${run.pid} 2>/dev/null; sleep 2; kill -TERM ${run.pid} 2>/dev/null; true`).catch(() => {});
-  } else {
-    run.stream.close();
-  }
-  if (runs.get(sessionId) !== run) clearTimeout(giveUp); // 正常收尾了，不用再强行结束
 }
 
-// 用户回答了 Claude 的提问。answers：{ 问题原文: 选中的选项（多选用逗号隔开，或自己填的内容） }；
-// skip：不回答，告诉 Claude 用户跳过了
-function answerAsk({ sessionId, requestId, answers, skip }) {
-  const run = runs.get(sessionId);
-  if (!run || !run.asks.has(requestId)) throw new Error('这个问题已经失效（这一轮回复已经结束）');
-  const input = run.asks.get(requestId);
-  run.asks.delete(requestId);
-  const response = skip
-    ? { behavior: 'deny', message: '用户跳过了这个问题，没有选择。请按你的判断继续，或者用文字说明需要用户决定的事。' }
-    : { behavior: 'allow', updatedInput: { ...input, answers: answers || {} } };
-  run.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
-  return {};
-}
-
-// 计划批准 / 打回：批准后这一轮接着动手，并切回全自动放行；打回时把你的意见带给 Claude，它会接着改计划
-function answerPlan({ sessionId, requestId, approve, feedback }) {
-  const run = runs.get(sessionId);
-  if (!run || !run.asks.has(requestId)) throw new Error('这个计划已经失效（这一轮回复已经结束）');
-  const input = run.asks.get(requestId);
-  run.asks.delete(requestId);
-  const fb = String(feedback || '').trim();
-  const response = approve
-    ? { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode: permArg(run.perm), destination: 'session' }] }
-    : { behavior: 'deny', message: fb ? `用户还不想按这个计划执行，修改意见：${fb}\n请按意见修改计划后再给用户确认。` : '用户还不想按这个计划执行，想先调整。请停下来等用户说明要怎么改，不要开始执行。' };
-  run.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
-  return {};
-}
-
-// 「本次对话总是允许」要加的规则：Bash 取命令的前两个词（命令里带管道、分号等就只认这一整条），其余工具放行这一类
-function alwaysRule(tool, input) {
-  if (!tool) return null;
-  if (tool !== 'Bash') return { toolName: tool };
-  const cmd = String((input && input.command) || '').trim();
-  if (!cmd) return null;
-  if (/[;&|`$<>\n(){}]/.test(cmd)) return { toolName: 'Bash', ruleContent: cmd };
-  const w = cmd.split(/\s+/);
-  return { toolName: 'Bash', ruleContent: w.length > 2 ? `${w[0]} ${w[1]}:*` : cmd };
-}
-
-// 允许 / 拒绝 Claude 要做的一步操作（默认、自动模式下才会问）；always = 允许并且这个对话里同类操作不再问
-function answerPerm({ sessionId, requestId, allow, always }) {
-  const run = runs.get(sessionId);
-  if (!run || !run.asks.has(requestId)) throw new Error('这个请求已经失效（这一轮回复已经结束）');
-  const input = run.asks.get(requestId);
-  const tool = run.permTools && run.permTools.get(requestId);
-  run.asks.delete(requestId);
-  if (run.permTools) run.permTools.delete(requestId);
-  const response = allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: '用户拒绝了这一步操作。不要重试同样的操作；如果这一步是必须的，停下来向用户说明原因。' };
-  const rule = allow && always ? alwaysRule(tool, input) : null;
-  if (rule) response.updatedPermissions = [{ type: 'addRules', rules: [rule], behavior: 'allow', destination: 'session' }];
-  run.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
-  return {};
-}
+// 用户回答了 Claude 的提问。answers：{ 问题原文: 选中的选项（多选用逗号隔开，或自己填的内容） }；skip：不回答
+const answerAsk = ({ sessionId, requestId, answers, skip }) => bridge.answerAsk(sessionId, requestId, answers && typeof answers === 'object' ? answers : null, !!skip);
+// 计划批准 / 打回：批准后切回这个对话的基础权限模式；打回时把意见带给 Claude
+const answerPlan = ({ sessionId, requestId, approve, feedback }) => bridge.answerPlan(sessionId, requestId, !!approve, String(feedback || ''));
+// 允许 / 拒绝 Claude 要做的一步操作；always = 允许并且这个对话里同类操作不再问
+const answerPerm = ({ sessionId, requestId, allow, always }) => bridge.answerPerm(sessionId, requestId, !!allow, !!always);
 
 // ---------- 旁问（/btw） ----------
 // 带着当前对话的上下文问一个旁支问题：从这个会话分叉一份（--fork-session）且不保存（--no-session-persistence），
@@ -825,49 +484,17 @@ async function askBtw({ btwId, claudeId, started, question, model, cwd, server }
 }
 
 // ---------- 后台任务 ----------
-// Claude Code 把后台任务的输出写在 <临时目录>/claude-<uid>/<目录>/<会话>/tasks/<任务>.output
-const TASK_RE = /^[A-Za-z0-9_-]{4,64}$/;
-async function taskFile(claudeSid, taskId, known, conn = remote) {
-  if (!TASK_RE.test(taskId || '')) throw new Error('任务编号不合法');
-  if (known && /^\/[^\0\n]*\/tasks\/[A-Za-z0-9_-]+\.output$/.test(known)) return known;
-  if (!UUID_RE.test(claudeSid || '')) throw new Error('找不到这个任务的输出');
-  const tail = `${claudeSid}/tasks/${taskId}.output`;
-  const r = await conn.exec(`for f in "\${TMPDIR:-/tmp}"/claude*/*/${tail} /tmp/claude*/*/${tail} "\${TEMP:-/nonexistent}"/claude*/*/${tail}; do [ -f "$f" ] && { echo "$f"; break; }; done`);
-  const f = r.out.trim().split('\n')[0];
-  if (!f) throw new Error('找不到这个任务的输出（可能已被系统清理）');
-  return f;
-}
-
+// 读输出走 exec（脚本见 main/task-output.ts）；停止走 session.stopTask，由中转端结束任务
+const taskExec = (cmd) => remote.exec(cmd);
 async function taskOutput({ sessionId, taskId, claudeId }) {
-  const run = runs.get(sessionId);
-  const conn = (run && run.conn) || remote;
-  const t = run && run.tasks.get(taskId);
-  const f = await taskFile((run && run.claudeSid) || claudeId, taskId, t && t.outputFile, conn);
-  const r = await conn.exec(`f=${shQuote(f)}; wc -c < "$f"; echo ---; tail -c 16000 -- "$f"`);
-  const i = r.out.indexOf('---\n');
-  return { size: Number(r.out.slice(0, i).trim()) || 0, text: i >= 0 ? r.out.slice(i + 4) : '' };
+  const s = bridge.sessionOf(sessionId);
+  const f = await taskFile(taskExec, (s && s.claudeSessionId) || claudeId, taskId, bridge.taskOutputFile(sessionId, taskId));
+  return readTaskOutput(taskExec, f);
 }
 
-// 单独停止一个后台命令：结束打开着它输出文件的进程（就是那条命令和它的子进程），Claude 本身不受影响
-async function stopTask({ sessionId, taskId, claudeId }) {
-  const run = runs.get(sessionId);
-  const conn = (run && run.conn) || remote;
-  if (!run) throw new Error('这一轮已经结束，任务也随之结束了');
-  const t = run.tasks.get(taskId);
-  if (t && t.type === 'local_agent') throw new Error('派出的助手不能单独停止，可以停止整轮回复');
-  if (conn.isWindows()) throw new Error('Windows 电脑上暂不支持单独停止后台命令，可以停止整轮回复');
-  const f = await taskFile(run.claudeSid || claudeId, taskId, t && t.outputFile, conn);
-  const script = [
-    `f=${shQuote(f)}; me=$$; keep=${Number(run.pid) || 0}`,
-    `if [ -d /proc/self/fd ]; then pids=$(for p in /proc/[0-9]*; do ls -l "$p/fd" 2>/dev/null | grep -qF -- "$f" && echo "\${p#/proc/}"; done); else pids=$(lsof -t -- "$f" 2>/dev/null); fi`,
-    `pids=$(echo "$pids" | grep -vx -e "$me" -e "$keep" -e '' | tr '\\n' ' ')`,
-    `[ -z "$pids" ] && { echo NONE; exit 0; }`,
-    `kids=$(for p in $pids; do pgrep -P "$p" 2>/dev/null; done | tr '\\n' ' ')`,
-    `kill -TERM $pids $kids 2>/dev/null; sleep 1; kill -KILL $pids $kids 2>/dev/null`,
-    `printf '\\n[这个后台命令已被用户在 Claude 远程助手里手动停止]\\n' >> "$f"; echo "KILLED $pids"`,
-  ].join('\n');
-  const r = await conn.exec(script);
-  if (/NONE/.test(r.out)) return { already: true };
+async function stopTask({ sessionId, taskId }) {
+  if (!TASK_ID_RE.test(taskId || '')) throw new Error('任务编号不合法');
+  await bridge.stopTask(sessionId, taskId);
   return { killed: true };
 }
 
@@ -911,36 +538,36 @@ ipcMain.handle('ssh:connect', async () => {
   }
 });
 
-// 启动一轮回复：连接、取环境、启动 Claude 任何一步卡住（比如电脑睡眠后连接已经死了但还没被发现），
-// 界面就会一直显示「思考中」、停止也停不掉。这里给启动限时，超时就放弃并告诉界面，晚到的结果直接丢掉
+// 发一条消息：开会话、订阅、发送任何一步卡住（比如电脑睡眠后连接已经死了但还没被发现），
+// 界面就会一直显示「思考中」。这里给启动限时，超时就放弃并告诉界面
 const START_TIMEOUT = 120000;
 ipcMain.handle('claude:run', async (_e, args) => {
   const sid = args && args.sessionId;
-  // 同一个对话上一轮还没收尾（还在扫描产出文件、等进程退出），或者正在启动：告诉界面「忙」，由界面转成排队
-  if (runs.has(sid) || starting.has(sid)) return { ok: false, busy: true, message: '这个对话正在回复中' };
+  // 正在开会话：告诉界面「忙」，由界面转成排队
+  if (starting.has(sid)) return { ok: false, busy: true, message: '这个对话正在回复中' };
   if (claudeTermOf.has(sid)) return { ok: false, message: '这个对话正在「终端」视图里使用：切回「聊天」后再发' };
   const st = { cancelled: false };
   starting.set(sid, st);
   let timer;
-  const work = runClaude(args).then(() => {
-    if (st.cancelled) stopClaude(sid); // 已经放弃了才启动起来的：关掉，别留一个没人管的进程
-    return { ok: true };
+  const work = runClaude(args).then((r) => {
+    if (st.cancelled) bridge.stop(sid).catch(() => {}); // 已经放弃了才发出去的：停掉，别留一轮没人管
+    return { ok: true, sid: r.sid, claudeSessionId: r.claudeSessionId };
   });
   try {
     return await Promise.race([
       work,
-      new Promise((resolve) => { timer = setTimeout(() => { st.cancelled = true; resolve({ ok: false, message: `启动超过 ${START_TIMEOUT / 1000} 秒还没有响应（和服务器的连接可能已经断了）：重新发送一次，还不行就在设置里重新连接服务器` }); }, START_TIMEOUT); }),
+      new Promise((resolve) => { timer = setTimeout(() => { st.cancelled = true; resolve({ ok: false, message: `发送超过 ${START_TIMEOUT / 1000} 秒还没有响应（和 VM 的连接可能已经断了）：重新发送一次` }); }, START_TIMEOUT); }),
     ]);
   } catch (e) {
-    return { ok: false, message: e.message, busy: !!e.busy };
+    return { ok: false, message: e.message, busy: !!e.busy, offline: !!e.offline };
   } finally {
     clearTimeout(timer);
     starting.delete(sid);
   }
 });
 ipcMain.handle('claude:stop', (_e, sessionId) => stopClaude(sessionId));
-// 主进程这边还管着的回复（含正在启动的、tmux 模式下正在看着的）：界面用它核对「思考中」的对话是不是真的还在跑
-ipcMain.handle('claude:alive', () => [...new Set([...runs.keys(), ...starting.keys(), ...tmuxMode.watching()])]);
+// 主进程这边认为还在一轮中的对话（含正在发送的、tmux 模式下正在看着的）：界面用它核对「思考中」的对话是不是真的还在跑
+ipcMain.handle('claude:alive', () => [...new Set([...bridge.alive(), ...starting.keys(), ...tmuxMode.watching()])]);
 
 // ---------- tmux 模式（实验功能，见 tmuxmode.js） ----------
 const tmuxMode = require('./tmuxmode').createTmuxMode({
@@ -982,7 +609,7 @@ ipcMain.handle('tmux:term:open', async (_e, a) => {
     let stream;
     let isNew = false;
     if (a.mode === 'claude') {
-      if (runs.has(a.sessionId) || starting.has(a.sessionId)) throw new Error('这个对话还在回复，等这一轮结束再切到终端');
+      if (bridge.alive().includes(a.sessionId) || starting.has(a.sessionId)) throw new Error('这个对话还在回复，等这一轮结束再切到终端');
       if (claudeTermOf.has(a.sessionId)) throw new Error('这个对话的终端已经开着');
       const conn = tmuxConn(a.server);
       const r = await tmuxMode.claudeTerminal({ conn, cwd: a.cwd ? conn.toShell(a.cwd) : null, claudeId: a.claudeId, model: a.model, perm: a.perm, rows: a.rows, cols: a.cols });
@@ -1015,41 +642,46 @@ ipcMain.handle('tmux:detach', async (_e, sessionId, opts) => {
   tmuxMode.unwatch(sessionId);
   return { ok: true, exit };
 });
-// 这一轮的主回复已经结束、后台任务还在跑：新消息直接写进正在运行的 Claude，马上开始新的一轮（后台任务不受影响）
-// （wrap 在后面才定义，这里不能用）
-// 给正在跑的 Claude 发一条控制指令并等它回话
-function runControl(run, request, ms = 8000) {
-  return new Promise((resolve) => {
-    const id = 'cr-' + crypto.randomBytes(6).toString('hex');
-    run.ctl = run.ctl || new Map();
-    const timer = setTimeout(() => { run.ctl.delete(id); resolve(null); }, ms);
-    run.ctl.set(id, (res) => { clearTimeout(timer); resolve(res); });
-    try { run.write({ type: 'control_request', request_id: id, request }); } catch (_) { clearTimeout(timer); run.ctl.delete(id); resolve(null); }
-  });
-}
-// 对话的 Claude 进程还活着（正在回复，或回复完了在等后台任务）时用户换了模型 / 思考强度：
-// 进程是带着旧模型启动的，之后交给它的消息还是旧模型在处理。这里让它当场换过去（实测 2.1.337：下一条消息起就是新模型）。
-// 换不了（很老的 Claude Code 不认这条指令、Windows 主机没有输入通道）返回失败，界面要明说
+// 回复中途换模型 / 思考强度 / 权限模式：发给中转端的会话，下一次调用模型起生效。还没开会话的，下次开会话时带上
 ipcMain.handle('claude:setModel', async (_e, { sessionId, model, effort }) => {
-  const run = runs.get(sessionId);
-  if (!run || !run.interactive || run.inputClosed || run.stopped) return { ok: false, message: '这一轮已经结束' };
-  if (!model || model === 'default' || !/^[a-z0-9.\-\[\]]+$/i.test(model)) return { ok: false, message: '这个模型不能在回复中途切换' };
-  const a = await runControl(run, { subtype: 'set_model', model });
-  if (!a || a.subtype !== 'success') return { ok: false, message: (a && typeof a.error === 'string' && a.error) || 'Claude Code 没有回应换模型的请求' };
-  const b = await runControl(run, { subtype: 'apply_flag_settings', settings: { effortLevel: /^[a-z]{2,10}$/.test(effort || '') ? effort : null } });
-  if (!b || b.subtype !== 'success') return { ok: false, message: '模型换过去了，思考强度没换成', modelOk: true };
-  return { ok: true, model: (a.response && a.response.model) || '' };
+  try {
+    if (!connected()) throw offlineError();
+    if (model && model !== 'default' && !MODEL_RE.test(model)) throw new Error('模型名不合法');
+    await bridge.setModel(sessionId, model && model !== 'default' ? model : null);
+    if (effort !== undefined) await bridge.setEffort(sessionId, EFFORT_RE.test(effort || '') ? effort : null);
+    return { ok: true, model: model || '' };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+});
+ipcMain.handle('claude:setEffort', async (_e, { sessionId, effort }) => {
+  try {
+    if (!connected()) throw offlineError();
+    await bridge.setEffort(sessionId, EFFORT_RE.test(effort || '') ? effort : null);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+});
+ipcMain.handle('claude:setPermissionMode', async (_e, { sessionId, perm, plan }) => {
+  try {
+    if (!connected()) throw offlineError();
+    await bridge.setPermissionMode(sessionId, perm === 'manual' || perm === 'bypass' ? perm : 'auto', !!plan);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
 });
 
-ipcMain.handle('claude:input', (_e, { sessionId, prompt }) => {
-  const run = runs.get(sessionId);
-  if (!run || !run.interactive || run.inputClosed || run.stopped) {
-    if (run) logRun(sessionId, run, '消息写不进去（输入已关闭）');
-    return { ok: false, message: '这一轮已经结束' };
+// 回复中追加一条消息：发到同一个会话，claude 在下一次调用模型前读到
+ipcMain.handle('claude:input', async (_e, { sessionId, prompt }) => {
+  try {
+    if (!connected()) throw offlineError();
+    await bridge.input(sessionId, String(prompt));
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e.message, offline: !!e.offline };
   }
-  if (run.cancelClose) run.cancelClose();
-  run.write({ type: 'user', message: { role: 'user', content: String(prompt) } });
-  return { ok: true };
 });
 
 ipcMain.handle('files:pick', async (_e, kind) => {
@@ -1550,7 +1182,7 @@ ipcMain.handle('claude:sessionHome', wrap(async ({ claudeId, server }) => {
 // 把会话记录挪到某个文件夹对应的项目目录：之后在那个文件夹的终端里 claude --resume 就能列出它。会话正在回复时不挪
 ipcMain.handle('claude:moveSession', wrap(async ({ sessionId, claudeId, cwd, server }) => {
   if (!UUID_RE.test(claudeId || '')) throw new Error('会话编号不合法');
-  if (sessionId && runs.has(sessionId)) throw new Error('这个对话正在回复，等它结束再挪');
+  if (sessionId && bridge.alive().includes(sessionId)) throw new Error('这个对话正在回复，等它结束再挪');
   const conn = remote;
   const target = validCwd(cwd, conn);
   if (!target) throw new Error('文件夹路径不合法');
@@ -1939,7 +1571,10 @@ function moorConnection() {
   if (moorConn) return moorConn;
   moorConn = new ConnectionManager({ store: createAuthStore({ dir: app.getPath('userData'), safeStorage }) });
   moorConn.on('change', (view) => send('auth:changed', view));
-  moorConn.on('client', (client) => remote.setClient(client));
+  moorConn.on('client', (client) => {
+    remote.setClient(client);
+    bridge.setClient(client);
+  });
   moorConn.start();
   return moorConn;
 }
@@ -1998,7 +1633,6 @@ app.whenReady().then(() => {
 // macOS 点程序坞图标：主窗口不在了就重新开一个，在就拿到前面来
 app.on('activate', () => showMain());
 app.on('window-all-closed', () => {
-  for (const id of runs.keys()) stopClaude(id);
   setTimeout(() => app.quit(), 300);
 });
 // 退出时清掉预览缓存（启动时也会清一次，防止上次异常退出留下）
