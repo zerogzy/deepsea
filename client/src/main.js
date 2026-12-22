@@ -13,7 +13,6 @@ const pluginProtocol = require('./plugin-protocol');
 const { PluginManager } = require('./plugins');
 const history = require('./history');
 const { haptic, stopHaptic } = require('./haptic');
-const { sendWebhook } = require('./notify');
 const { WriteQueue, cleanTmp } = require('./write-queue');
 
 pluginProtocol.registerSchemePrivileges();
@@ -1005,8 +1004,6 @@ ipcMain.handle('plugins:uninstall', wrap(async (id) => plugins.uninstall(id)));
 // 版本号读自己这份代码里的 package.json
 const OWN_VERSION = require('../package.json').version;
 const currentVersion = () => (DEV && process.env.CR_FAKE_VERSION) || OWN_VERSION;
-// Webhook 通知（飞书 / 通用 JSON），由界面在回复完成、出错、需要处理时调用
-ipcMain.handle('notify:send', wrap(async ({ cfg, event }) => ({ sent: await sendWebhook(cfg || {}, event || {}) })));
 // 未读的「刚完成」对话数：显示在 macOS 程序坞图标上
 ipcMain.on('app:badge', (_e, n) => { try { app.setBadgeCount(Math.max(0, Number(n) || 0)); } catch (_) {} });
 // 需要你做选择而软件不在前台：Mac 程序坞图标跳一下，Windows 任务栏按钮闪烁（回到软件就停）

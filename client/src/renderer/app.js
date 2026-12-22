@@ -2683,7 +2683,7 @@ function onRunEventInner({ sessionId, ev, seq }) {
       settle(msg.blocks);
       msg.blocks.forEach((b) => { if (b.ask && b.ask.state === 'pending') b.ask.state = 'expired'; if (b.plan && b.plan.state === 'pending') b.plan.state = 'expired'; if (b.perm && b.perm.state === 'pending') b.perm.state = 'expired'; });
       if (typeof side !== 'undefined') side.runEnded(s, msg);
-      // 完成标记和 webhook 通知（自己点了停止的不算）
+      // 完成标记和系统通知（自己点了停止的不算）
       if (!msg.stopped && typeof runFinished === 'function') runFinished(s, msg);
       // 这一轮结束时还没报告结束的后台任务：随这一轮一起结束了
       s.messages.forEach((x) => (x.tasks || []).forEach((t) => { if (t.status === 'running') { t.status = msg.stopped ? 'stopped' : 'ended'; t.end = Date.now(); } }));
@@ -3086,7 +3086,7 @@ function customRepoOf(s) {
 // ---------- 设置 ----------
 const PERM_DEFAULTS = [['auto', '自动', '自动：Claude 自己判断，拿不准才问你'], ['manual', '默认', '默认：改文件、运行命令前都先问你'], ['bypass', '危险', '危险：全部放行，什么都不问']];
 const SETTINGS_NAV = [
-  ['设置', [['general', '常规', 'gear', ''], ['theme', '主题', 'spark', '主题 外观 颜色 配色 雾灰 默认 对话列表 按时间 分组'], ['notify', '通知', 'bell', '通知 系统通知 飞书 Webhook 回复完成 出错 完成提醒']]],
+  ['设置', [['general', '常规', 'gear', ''], ['theme', '主题', 'spark', '主题 外观 颜色 配色 雾灰 默认 对话列表 按时间 分组'], ['notify', '通知', 'bell', '通知 系统通知 回复完成 出错 完成提醒']]],
   // skills、mcp、plugins 三页共用一个面板（caps.js 的 capsView），按页切换它显示的内容
   ['自定义', [['skills', 'Skill', 'spark', 'Skill 技能'], ['mcp', 'MCP 服务器', 'plug', 'MCP 服务器 环境变量 请求头'], ['plugins', 'Claude 插件', 'puzzle', '插件 Claude Code 插件'], ['ext', '拓展功能', 'plug', '拓展 PDF Word Excel PPT 预览 仓库']]],
   ['用量', [['stats', '用量统计', 'chart', '用量 统计 token 金额 模型 对话']]],

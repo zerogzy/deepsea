@@ -10,7 +10,6 @@ contextBridge.exposeInMainWorld('api', {
   authLogout: () => ipcRenderer.invoke('auth:logout'),
   onAuthChanged: (cb) => ipcRenderer.on('auth:changed', (_e, view) => cb(view)),
   haptic: (kind) => ipcRenderer.send('haptic', kind),
-  notifySend: (cfg, event) => ipcRenderer.invoke('notify:send', { cfg, event }),
   setBadge: (n) => ipcRenderer.send('app:badge', n),
   attention: () => ipcRenderer.send('app:attention'),
   notifySystem: (n) => ipcRenderer.send('notify:system', n),
