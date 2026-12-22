@@ -1,0 +1,273 @@
+# Tasks
+
+每组是一个功能，组内的做法：
+1. 先由子代理按规格写场景测试；
+2. 再写实现和单元测试；
+3. 单项测试（`pnpm test:related <改动的文件...> <本组的场景测试目录>`）通过后一起提交，tasks.md 的勾选随这次提交；
+4. 接着做下一组，不逐组审查。
+
+全部完成后在第 11 组统一审查。审查记录写进本变更目录的 `review.md`。标"需用户"的任务，要先经用户同意或由用户完成。
+
+## 1. 设计文档（不写场景测试：这一组只改文档）
+
+- [ ] 1.1 按 design.md 决策 16 修改 `docs/architecture.md`：
+  - 3.3 的信封和方法列表；
+  - 3.4 的方法列表和安全性一段；
+  - 4.3「exec 和文件」行，用决策 16 里的原文；
+  - 第 7 节 P1b 那行；
+  - 8.3 的删改和新增。
+
+  单独提交。验证：
+  - 这次提交只改了 `docs/architecture.md`；
+  - 3.3 列出的方法和 `ctl` 与 design.md 决策 13 一致；
+  - 4.3 的文字和决策 16 的引文逐字相同；
+  - 8.3 不再有"管理端转发给使用端不看使用端的积压"和"把一条实时事件推给多个订阅者时在同一次调用里连续写出"两条
+
+## 2. 协议包（wire-protocol；stream-channel 的帧格式）
+
+- [ ] 2.1 主代理写接口定义：
+  - `packages/protocol/src/stream-frames.ts`：操作码、`StreamFrame` 类型、`encodeStreamFrame`、`decodeStreamFrame` 的签名，以及决策 13 的常量；
+  - `METHODS` 和 `MethodSpec` 加决策 13 的九个方法，参数和结果的 schema 先写成拒绝一切的占位；
+  - 错误码加 `FS_FAILED`、`CANCELLED`，`FS_FAILED` 的 `data.reason` 类型；
+  - `ctl` 加 `client_flow`、`subscription_lost` 两种类型；
+  - 四个解码函数的返回值加 `kind: 'stream'`。
+
+  不含实现。验证：`pnpm typecheck` 通过
+- [ ] 2.2 列出断言了旧形状的测试：grep "二进制消息被丢弃""1008"（使用端限速）、错误码列表、`decodeAt*` 返回值的断言。范围包括 `*.linux.test.ts`、测试替身手写的回应（`packages/cli/test/fake-agent.ts` 等）和 P0、P1a 的场景测试。把清单写进本任务下面，作为 2.5 的输入。验证：清单里每一项都写了文件和断言的位置
+- [ ] 2.3 派子代理按 `specs/wire-protocol` 和 `specs/stream-channel` 写场景测试：
+  - `packages/protocol/test/scenarios/wire-protocol/`：
+    - 按 MODIFIED 改「二进制消息」；
+    - 新增「合法的流帧」「客户端认得新增的错误码」「FS_FAILED 带原因」，以及「连接层通知的种类」的三个场景（在解码函数这一层测）。
+  - `packages/protocol/test/scenarios/stream-channel/`：「格式不对的流帧」的编解码部分，每种不合格的情况各一个用例。
+  
+  stream-channel 其余场景的去处：
+  - 「合法的数据帧」「结束帧的载荷不合格」「中转端超出额度」「使用端断线」：第 9 组；
+  - 「管理端和中转端之间的帧带 cid」：第 4 组；
+  - 「格式不对的流帧」里"连接保持、其他流照常"的部分：第 4 组（管理端）和第 9 组（使用端）；
+  - 其余：第 6、7 组。
+  
+  验证：测试能运行，并且因为还没有实现而失败
+- [ ] 2.4 实现：
+  - 流帧的编解码；
+  - 九个方法的参数和结果 schema：路径规则按决策 7，`fs.list` 的 `entries` 用 `failFastArray`；
+  - 新错误码和 `ctl` 的 schema；
+  - 四个解码函数接受二进制消息。管理端、中转端、client-core 收到 `kind: 'stream'` 先按丢弃处理，分别到第 4、6、9 组再实现。
+  
+  补单元测试：
+  - 每个方法的合法参数，以及缺字段、取值不对、多余字段被去掉；
+  - `streamId` 为 0、超过 2³²−1；
+  - 路径含 NUL、超过 4096 字节；
+  - `timeoutMs` 超过 10 分钟。
+  
+  验证：
+  - 单项测试全部通过：协议包相关的单元测试，加上 wire-protocol、stream-channel 场景测试；
+  - 用"帧上限内塞满非法元素的 `fs.list` 结果"测解码耗时，和 P0 的同类测试用一样的上限；
+  - 对每种操作码，用长度刚好在上限、超过上限 1 字节的载荷各测一次
+- [ ] 2.5 按 2.2 的清单改旧断言：
+  - 派子代理按 MODIFIED 的 wire-protocol「二进制消息」，只改场景测试里的断言和公共辅助函数，不补新场景；
+  - 主代理改自己写的单元测试和测试替身里的旧形状。
+  
+  断言 1008 关闭的限速测试，在本组不受影响（网关到第 5 组才改），留到 5.1 按 MODIFIED 的规格改。验证：协议包、manager、agent、cli、client-core 的相关测试全部通过；`pnpm test:vm` 通过
+
+## 3. 测试工具（不写场景测试：测试工具）
+
+- [ ] 3.1 test-kit 的 `TestConnection`：
+  - 增加 `sendStream(frame)`、`nextStream(pred)`，用协议包的编解码收发流帧；
+  - 已有的 `next(pred)` 收到二进制消息时，仍按原样交出 Buffer。
+  
+  验证：单元测试经 test-kit 网关在两条测试连接之间收发每种操作码的流帧，编解码结果和发出的一致
+- [ ] 3.2 test-kit 增加 `readSlowly(conn, { resumeMs, pauseMs })`：反复暂停、恢复测试连接底层的 socket，返回停止函数。验证：单元测试确认开启后，这条连接收到 4 MiB 数据的时间比不开启时长，停止后恢复正常速度
+
+## 4. 网关：流的转发（gateway-routing；stream-channel 里管理端的部分）
+
+- [ ] 4.1 主代理写接口定义：
+  - 路由状态里流登记的类型；
+  - `Router.handleClientMessage`、`handleAgentMessage` 对二进制消息的分支（签名不变，只加注释说明行为）；
+  - `Peer` 加 `bufferedAmount`。
+  
+  验证：`pnpm typecheck` 通过
+- [ ] 4.2 派子代理按 `specs/gateway-routing` 写场景测试，放在 `manager/test/scenarios/gateway-routing/`：
+  - 「流只在打开它的使用端连接和中转端之间转发」「每条使用端连接的流有上限」「流帧的方向」「中转端离线时结束经过它的流」「事件丢失的通知只发给订阅了这个会话的连接」的全部场景；
+  - `specs/stream-channel` 的「管理端和中转端之间的帧带 cid」；
+  - 「格式不对的流帧」里管理端这一侧：连接保持，同一连接上的其他流照常。
+  
+  测试用 test-kit 网关、模拟中转端和使用端的测试连接，以及 3.1 的流帧收发。验证：测试能运行，并且因为还没有实现而失败
+- [ ] 4.3 实现 design.md 决策 4 里管理端的部分：
+  - 流登记；
+  - 满 8 个和 ID 重复时回 `BAD_REQUEST`；
+  - 按方向过滤操作码；
+  - 加 cid、去 cid；
+  - 终止帧、打开失败、使用端断开、中转端离线时注销；
+  - 中转端离线时发 ERROR `AGENT_OFFLINE`；
+  - 未登记的流帧悄悄丢弃，格式不对的记 `frame_dropped`；
+  - 转发 `subscription_lost` 并去掉订阅。
+  
+  验证：
+  - 本组的场景测试全部通过；
+  - 路由的单元测试覆盖"打开请求转发后、响应回来前流已登记""中转端被新连接替换时旧连接上的流都收到 `AGENT_OFFLINE`"；
+  - 日志里没有流的载荷
+
+## 5. 网关：流控（gateway-routing）
+
+- [ ] 5.1 派子代理按 `specs/gateway-routing` 修改和补充 `manager/test/scenarios/gateway-routing/`：
+  - 按 MODIFIED 改「使用端发帧过快」「中转端不读数据」；
+  - 新增「中转端连接积压时暂停读取使用端」「使用端连接积压时通知中转端」「发送积压在减少的连接不按心跳判超时」的场景。
+  
+  测试用 3.2 的 `readSlowly`、暂停 socket 的办法和调短的心跳配置，断言前先确认前提成立（积压确实超过了阈值）。验证：测试能运行，并且因为还没有实现而失败
+- [ ] 5.2 实现 design.md 决策 8：
+  - 使用端超限时暂停读取，和中转端共用排队逻辑；
+  - 改限速的默认值；
+  - 中转端拥塞时暂停读取绑定它的使用端；
+  - 使用端积压时发 `client_flow`；
+  - 心跳检查算上积压减少；
+  - 25 ms 的轮询只在拥塞或暂停期间运行。
+  
+  同时更新 `gateway.ts` 文件头的说明。验证：
+  - 本组的场景测试全部通过；
+  - 按踩坑要点"加'超过就断开'的上限前……"，列出所有往使用端连接和中转端连接写数据的路径，写进 `gateway.ts` 文件头；
+  - 测"合法的最大突发"不被误断：8 个流各送满 512 KiB 的同时，回一条 16 MiB 的响应，连接不断开，也不发 `client_flow`；
+  - 对决策 8 的第 2、3、4 条各做一次变异检查：去掉这一条，守着它的测试失败
+
+## 6. 中转端：流管理和流式执行（stream-channel 中转端的部分；agent-exec）
+
+- [ ] 6.1 主代理写接口定义：
+  - `agent/src/streams.ts` 的流登记、额度记账、发送函数（带积压检查）、取消和收尾的签名；
+  - `agent/src/exec-stream.ts` 的处理函数签名；
+  - 连接层发流帧、收流帧的入口；
+  - 共用的 `FlowControl` 接口（决策 10，第 8 组用）。
+  
+  验证：`pnpm typecheck` 通过
+- [ ] 6.2 派子代理写场景测试：
+  - `agent/test/scenarios/agent-exec/`：「流式执行命令」「流式执行的超时」的全部场景。「命令超时」里"两个 sleep 都已结束"写成 `*.linux.test.ts`。
+  - `agent/test/scenarios/stream-channel/`：
+    - 「接收方不补额度时发送方停下」「补回额度后接着发」：用流式执行；
+    - 「取消流式执行」「打开后不等结果立即取消」「流式执行中使用端断开」：进程是否结束要在 Linux 上查，写成 `*.linux.test.ts`；
+    - 「中转端和管理端断开」：用 test-kit 的 `startTcpProxy` 切断，进程是否结束写成 `*.linux.test.ts`；
+    - 「积压高时暂停发流数据」：用 `streams.ts` 的接口，配假的积压。
+  
+  集成测试用 test-kit 的网关、中转端和使用端测试连接（3.1）。验证：测试能运行，并且因为还没有实现而失败
+- [ ] 6.3 实现 design.md 决策 4 里中转端的部分：
+  - 连接层收发二进制消息，流帧和 RPC、`client_gone` 走同一条微任务队列；
+  - 流登记，打开中就登记；
+  - 两种额度违规的判断；
+  - 终止帧；
+  - `client_gone` 和断开时收尾；
+  - 发数据前看积压。
+  
+  验证：「积压高时暂停发流数据」通过；单元测试覆盖：
+  - 打开中收到 CANCEL；
+  - 未登记的流帧被丢弃；
+  - 已登记的流收到不该收的操作码，回 `BAD_REQUEST`
+- [ ] 6.4 实现 design.md 决策 5（`exec.stream`）。验证：本组的全部场景测试通过，含 `pnpm test:vm` 跑的 Linux 测试
+
+## 7. 中转端：文件操作（agent-files；stream-channel 里上传下载的部分）
+
+- [ ] 7.1 主代理写接口定义：`agent/src/files.ts` 的各处理函数签名、错误映射函数，以及家目录的注入方式（测试用临时目录当家目录）。验证：`pnpm typecheck` 通过
+- [ ] 7.2 派子代理写场景测试：
+  - `agent/test/scenarios/agent-files/`：`specs/agent-files` 的全部场景。以下几个写成 `*.linux.test.ts`：
+    - 「没有权限」：要求中转端不是 root，测试先断言这一点；
+    - 「名字不是合法 UTF-8」；
+    - 「下载管道」；
+    - 符号链接的场景（「列出各种条目」「跟随符号链接」「断开的符号链接」「删除符号链接不影响目标」「解析符号链接」）。
+  - `agent/test/scenarios/stream-channel/`：
+    - 「结果先于数据」「打开失败」「大量数据按顺序送达」「补回的额度超过收到的数据」「下载结束」；
+    - 「读文件中途出错」：写成 `*.linux.test.ts`，下载 `/proc/self/mem`，偏移 0 读出 EIO；
+    - 「上传时不等额度」「取消上传」「上传中使用端断开」；
+    - 「管理端读得慢时下载照常完成」：调低 test-kit 网关对中转端的限速。
+  
+  验证：测试能运行，并且因为还没有实现而失败
+- [ ] 7.3 实现 design.md 决策 7 的六个普通文件 RPC 和错误映射。验证：agent-files 里这六个方法的场景测试通过；单元测试确认 `FS_FAILED` 的 `message` 里不含路径和 errno 原文
+- [ ] 7.4 实现 design.md 决策 6（下载和上传）。验证：本组的全部场景测试通过，含 `pnpm test:vm` 跑的 Linux 测试；单元测试确认失败、取消、断开三种情况下目标目录里都没有 `.moor-` 开头的临时文件
+
+## 8. 中转端：游标推送（session-event-stream）
+
+- [ ] 8.1 主代理写接口定义：
+  - `SessionEvents` 的构造参数改为接受 `FlowControl`；
+  - "落后"状态的类型；
+  - 连接层发 `subscription_lost` 的入口。
+  
+  先 grep 出 `publish`、`subscribe`、`unsubscribe` 的全部调用方，确认它们依赖的前提在新设计下仍然成立：`publish` 同步返回序号；订阅的响应在补发完成后才回。把结论写进 `events.ts` 文件头。验证：`pnpm typecheck` 通过
+- [ ] 8.2 派子代理按 `specs/session-event-stream` 写场景测试，放在 `agent/test/scenarios/session-event-stream/`：三条新需求的全部场景。在 `SessionEvents` 这一层测，用假的发送函数和假的 `FlowControl`（design.md 决策 15）；「暂停太久」把保留上限设为 10。验证：测试能运行，并且因为还没有实现而失败
+- [ ] 8.3 实现 design.md 决策 10：
+  - 三种订阅状态，补发和落后共用 `pump`；
+  - `publish` 对每个订阅者看暂停和积压；
+  - 在 `publish` 时检查淘汰并发 `subscription_lost`；
+  - 连接层收到 `client_flow` 时更新 `FlowControl`，收到 `client_gone`、断开时清除。
+  
+  验证：
+  - session-event-stream 的全部场景测试通过，P0 和 P1a 的同目录测试也照常通过；
+  - `connection.int.test.ts` 补一个用例：经真实管理端收到 `client_flow` 后，这个 cid 不再收到事件；
+  - 无人值守计时的测试照常通过（落后的订阅者也算订阅者）
+
+## 9. client-core：流接口（stream-channel 里使用端的部分）
+
+- [ ] 9.1 主代理写接口定义：
+  - `MoorClient` 加 `execStream`、`download`、`upload`（design.md 决策 11）；
+  - `isUsableLocalName`；
+  - `subscription_lost` 的处理写进文件头的约定。
+  
+  验证：`pnpm typecheck` 通过
+- [ ] 9.2 派子代理写场景测试，放在 `packages/client-core/test/scenarios/stream-channel/`：
+  - 「合法的数据帧」「结束帧的载荷不合格」「中转端超出额度」「使用端断线」；
+  - 「格式不对的流帧」里使用端这一侧（连接保持，其他流照常）。
+  
+  中转端用测试连接模拟，经真实的 test-kit 网关。`isUsableLocalName` 不在场景里单独测，由 cli-client「远端名字不能用作本地文件名」（第 10 组）覆盖。验证：测试能运行，并且因为还没有实现而失败
+- [ ] 9.3 实现 design.md 决策 11：
+  - 流 ID 分配；
+  - 额度在 Readable 被读走时补；
+  - 超过 8 个流本地排队；
+  - 打开超时时发 CANCEL；
+  - 违规和断开的处理；
+  - 上传按额度从 `source` 取数据；
+  - `subscription_lost` 按 `STREAM_GAP` 处理。
+  
+  验证：本组的场景测试通过；`client.int.test.ts` 补用例：
+  - 第 9 个流排队，前一个结束后才发出；
+  - 打开超时后发出了 CANCEL；
+  - 收到 `subscription_lost` 后以 `oldestSeq - 1` 重新订阅
+- [ ] 9.4 `isUsableLocalName`：从 orca `src/main/filesystem/windows-entry-name.ts` 摘用，按决策 11 改动；文件头写明来源和改动，`THIRD_PARTY_NOTICES` 登记。验证：
+  - 单元测试覆盖保留设备名（含带扩展名、带尾随空格和点、`com¹`）、结尾的点和空格、`<>:"|?*`、`/` 和 `\`、控制字符、`.` 和 `..`、空名字、超过 255 字节，以及一组普通名字（含中文）能通过；
+  - 在 Linux 上（`pnpm test:vm`）结果相同
+
+## 10. 命令行客户端（cli-client）
+
+- [ ] 10.1 派子代理按 `specs/cli-client` 修改和补充 `packages/cli/test/scenarios/cli-client/`：
+  - 按 MODIFIED 补「收到事件丢失的通知」；
+  - 新增「上传文件」「下载文件」「列目录」「流式执行命令」的全部场景。「按 Ctrl+C」写成 `*.linux.test.ts`。
+  
+  测试以子进程方式运行 CLI，连 test-kit 启动的管理端和中转端，远端文件放在测试自己的临时目录。输出格式以 design.md 决策 14 为准。验证：测试能运行，并且因为还没有实现而失败
+- [ ] 10.2 实现 design.md 决策 14：
+  - `upload`、`download`、`ls`、`exec --stream` 的参数解析和执行；
+  - 下载的临时文件和改名；
+  - `ls` 名字的转义；
+  - SIGINT 时取消流；
+  - `subscription_lost` 的提示复用 `STREAM_GAP` 的那一行。
+  
+  同时更新 `main.ts` 文件头的约定和 `USAGE`。验证：
+  - cli-client 的全部场景测试通过，含 `pnpm test:vm` 跑的 Linux 测试；
+  - `args` 的单元测试覆盖新子命令：缺参数、多余参数以 2 退出，并打印用法
+
+## 11. 收尾
+
+- [ ] 11.1 派子代理在端到端测试里补 design.md 决策 15 的几项。验证：测试在 `MOOR_E2E=1` 下能运行，不设时不运行。几项如下：
+  - 上传、下载一个 50 MiB 的文件，比对哈希；
+  - `ls` 家目录；
+  - `exec --stream` 跑 `claude -p`，确认输出是边产生边显示的。
+- [ ] 11.2 统一审查：按 `docs/review-and-testing.md`「审查循环」做功能审查和安全审查，改动从提案提交算起（`git diff <提案提交>..HEAD`）。量大，按模块拆给多个审查子代理：protocol、manager、agent、client-core 和 cli、test-kit。记录写进 `review.md`。安全审查除了必查项，还要查：
+  - 流帧只在登记过的连接之间转发，cid 不能由使用端伪造，中转端不能把流帧发给别的连接；
+  - 二进制帧的解码对任意输入不抛异常、不越界读，耗时和长度成正比；
+  - 日志和错误响应里没有流的载荷、文件内容、路径和 errno 原文；
+  - `exec.stream` 的命令作为单个参数交给 shell，不经过拼接；
+  - 取消、断开、超时之后没有留下进程、文件描述符和临时文件；
+  - 下载落盘前用了 `isUsableLocalName`，临时文件和目标在同一目录；
+  - 流控的几条规则不会让一个使用端拖慢绑同一台中转端的其他使用端，除了"中转端连接拥塞"这一条（设计如此）。
+  
+  验证：本轮没有采纳的意见
+- [ ] 11.3 用 merge 把最新的 main 合进分支，再跑 `pnpm test:full`。验证：全部通过
+- [ ] 11.4 需用户：经用户同意后，在开发 VM 加真实 claude 的环境下跑 `MOOR_E2E=1 pnpm test:e2e`，会用到订阅额度。验证：全部通过。发现问题要改代码的，改完再过单项测试和审查
+- [ ] 11.5 向用户报告：完成了哪些功能、全量测试和端到端测试的结果、审查记录的位置、过程中改过的设计。验证：用户回复确认
+
+## Workflow follow-up
+
+- 用户确认后，在分支上归档变更（`/openspec-archive-change`），再用 `git merge --no-ff` 合回 main。
+- 合并提交的说明写明：变更名、包含的功能、全量测试和端到端测试的结果，以及审查记录的位置。
