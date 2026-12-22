@@ -2258,15 +2258,7 @@ async function sendMessage(payload) {
     if (r === true) return;
     if (typeof r === 'string') text = r;
   }
-  // 输入框里的引用卡片和前后写的文字：按在输入框里从上到下的顺序拼在一起，主输入框的文字在最后
-  if (!payload && composerSegs.length) {
-    if (!composerSegs.some((x) => x.k === 't' && x.text.trim()) && !text && !files.length) { toast('在引用下面写点内容再发送'); $('#input').focus(); return; }
-    text = composerText(text);
-    composerSegs = [];
-    renderSegs();
-  }
-
-  // 没连上 VM：不发，输入框里的内容留着（排队的消息等连上后再发）
+  // 没连上 VM：不发，输入框里的内容（包括引用卡片）留着，所以在拼引用之前查（p1c 审查意见 R6）；排队的消息等连上后再发
   if (vmState !== 'connected') {
     if (!payload) toast('没连上 VM，消息没有发出去：等连上后再发', 4000);
     else {
@@ -2275,6 +2267,14 @@ async function sendMessage(payload) {
       if (qs) { qs.queue = [{ id: uid(), text: payload.text || '', files: payload.files || [] }, ...(qs.queue || [])]; save(qs.id); }
     }
     return;
+  }
+
+  // 输入框里的引用卡片和前后写的文字：按在输入框里从上到下的顺序拼在一起，主输入框的文字在最后
+  if (!payload && composerSegs.length) {
+    if (!composerSegs.some((x) => x.k === 't' && x.text.trim()) && !text && !files.length) { toast('在引用下面写点内容再发送'); $('#input').focus(); return; }
+    text = composerText(text);
+    composerSegs = [];
+    renderSegs();
   }
   let s = findSession(payload ? payload.sid : currentId);
   // 在「历史版本」里的对话接着发消息：说明还要用，回到原来的分组
