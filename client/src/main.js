@@ -25,6 +25,7 @@ const { AgentRemote, CLAUDE_PATH_PREFIX } = require('./main/agent-remote.ts');
 const { SessionBridge } = require('./main/session-bridge.ts');
 const { TASK_ID_RE, taskFile, readTaskOutput } = require('./main/task-output.ts');
 const remote = new AgentRemote();
+const caps = require('./main/caps.ts');
 const localFiles = require('./main/files.ts');
 // 能上传的本机路径（p1c design.md 决策 12；13.0 的 S2）：只有主进程选择框选中的、粘贴存的临时文件、
 // 真实拖放进来的文件（preload 的 pathForFile 登记）。渲染层直接给的路径不认
@@ -833,144 +834,12 @@ ipcMain.handle('claude:close', wrap(async ({ sessionId, sid } = {}) => {
   await bridge.close(sessionId, MOOR_SID_RE.test(sid || '') ? sid : null);
 }));
 
-// ---------- 全局能力：MCP 服务器、Skill、Claude Code 插件 ----------
-const PY_FRONTMATTER = String.raw`
-def fm(t):
-    # 读 Markdown 开头的 --- 元数据：支持 description: >- / | 这种多行写法，以及缩进的续行
-    m = re.match(r'^---\s*\n(.*?)\n---\s*\n?', t, re.S)
-    if not m: return {}, t
-    meta = {}; key = None; buf = []
-    def done():
-        if key is not None:
-            v = ' '.join(x.strip() for x in buf if x.strip())
-            meta[key] = v.strip().strip('"').strip("'")
-    for line in m.group(1).splitlines():
-        if line and not line[0].isspace() and ':' in line:
-            done()
-            k, v = line.split(':', 1); key = k.strip(); v = v.strip()
-            buf = [] if re.match(r'^[|>][-+0-9]*$', v) else [v]
-        elif key is not None:
-            buf.append(line)
-    done()
-    return meta, t[m.end():]
-`;
-const CAPS_SCRIPT = String.raw`
-import json, os, glob, re, sys
-${PY_FRONTMATTER}
-home = os.path.expanduser('~'); wd = sys.argv[1]
-out = {'mcp': [], 'skills': [], 'plugins': []}
-try: cj = json.load(open(os.path.join(home, '.claude.json')))
-except Exception: cj = {}
-for n, c in (cj.get('mcpServers') or {}).items(): out['mcp'].append({'name': n, 'scope': 'user', 'config': c})
-for n, c in (((cj.get('projects') or {}).get(wd) or {}).get('mcpServers') or {}).items(): out['mcp'].append({'name': n, 'scope': 'local', 'config': c})
-try:
-    for n, c in (json.load(open(os.path.join(wd, '.mcp.json'))).get('mcpServers') or {}).items(): out['mcp'].append({'name': n, 'scope': 'project', 'config': c})
-except Exception: pass
-for p in sorted(glob.glob(os.path.join(home, '.claude', 'skills', '*', 'SKILL.md'))):
-    meta, _ = fm(open(p, encoding='utf-8', errors='replace').read(20000))
-    d = os.path.basename(os.path.dirname(p))
-    out['skills'].append({'name': meta.get('name') or d, 'dir': d, 'description': meta.get('description', '')[:300]})
-try:
-    ip = json.load(open(os.path.join(home, '.claude', 'plugins', 'installed_plugins.json')))
-    out['plugins'] = sorted((ip.get('plugins') or {}).keys())
-except Exception: pass
-print(json.dumps(out, ensure_ascii=False))
-`;
-
-// 点开一个 Skill / 插件看详情：Skill 给完整的 SKILL.md 和带的文件；插件给它带来的命令、Skill、子助手、钩子、MCP（只读）
-const CAPS_DETAIL_SCRIPT = String.raw`
-import json, os, glob, re, sys
-${PY_FRONTMATTER}
-home = os.path.expanduser('~'); kind = sys.argv[1]; name = sys.argv[2]
-SKIP = {'.git', 'node_modules', '.in_use', '__pycache__', '.venv', 'venv'}
-def files(root, limit=200):
-    out = []
-    for dp, dns, fns in os.walk(root):
-        dns[:] = sorted(d for d in dns if d not in SKIP and not d.startswith('.') or d == '.claude-plugin')
-        for f in sorted(fns):
-            if f.startswith('.') and f != '.mcp.json': continue
-            p = os.path.join(dp, f)
-            try: out.append({'rel': os.path.relpath(p, root), 'size': os.path.getsize(p)})
-            except Exception: pass
-            if len(out) >= limit: return out
-    return out
-def read(p, n=200000):
-    try: return open(p, encoding='utf-8', errors='replace').read(n)
-    except Exception: return ''
-def items(pattern, root, strip):
-    out = []
-    for p in sorted(glob.glob(os.path.join(root, pattern), recursive=True)):
-        meta, _ = fm(read(p, 20000))
-        out.append({'name': meta.get('name') or strip(os.path.relpath(p, root)), 'description': meta.get('description', '')[:400]})
-    return out
-res = {'kind': kind, 'name': name}
-if kind == 'skill':
-    d = os.path.join(home, '.claude', 'skills', name)
-    meta, body = fm(read(os.path.join(d, 'SKILL.md')))
-    res.update({'description': meta.get('description', ''), 'body': body, 'path': d, 'files': files(d)})
-else:
-    ip = json.load(open(os.path.join(home, '.claude', 'plugins', 'installed_plugins.json')))
-    ent = (ip.get('plugins') or {}).get(name) or []
-    ent = ent[0] if isinstance(ent, list) and ent else ent
-    root = (ent or {}).get('installPath') or ''
-    man = {}
-    try: man = json.load(open(os.path.join(root, '.claude-plugin', 'plugin.json')))
-    except Exception: pass
-    # 有的插件把说明、语言服务等写在插件市场的总清单里（strict: false），补上插件自己没写的
-    market = name.split('@', 1)[1] if '@' in name else ''
-    try:
-        mj = json.load(open(os.path.join(home, '.claude', 'plugins', 'marketplaces', market, '.claude-plugin', 'marketplace.json')))
-        for e in mj.get('plugins') or []:
-            if e.get('name') == name.split('@')[0]:
-                for k, v in e.items():
-                    if k not in man or not man[k]: man[k] = v
-    except Exception: pass
-    hooks = []
-    try:
-        hj = json.load(open(os.path.join(root, 'hooks', 'hooks.json')))
-        hooks = sorted((hj.get('hooks') or {}).keys()) + ['代码模块 ' + os.path.basename(x) for x in (hj.get('modules') or [])]
-    except Exception: pass
-    if isinstance(man.get('hooks'), dict): hooks = sorted(set(hooks) | set(man['hooks'].keys()))
-    mcp = []
-    try: mcp = sorted((json.load(open(os.path.join(root, '.mcp.json'))).get('mcpServers') or {}).keys())
-    except Exception: pass
-    if isinstance(man.get('mcpServers'), dict): mcp = sorted(set(mcp) | set(man['mcpServers'].keys()))
-    lsp = sorted(man['lspServers'].keys()) if isinstance(man.get('lspServers'), dict) else []
-    author = man.get('author')
-    res.update({
-        'path': root, 'version': (ent or {}).get('version') or man.get('version') or '',
-        'description': man.get('description') or '',
-        'author': author.get('name') if isinstance(author, dict) else (author or ''),
-        'homepage': man.get('homepage') or man.get('repository') or '',
-        'commands': items('commands/**/*.md', root, lambda r: '/' + r[len('commands/'):-3].replace('/', ':')),
-        'skills': items('skills/*/SKILL.md', root, lambda r: r.split('/')[1]),
-        'agents': items('agents/*.md', root, lambda r: os.path.basename(r)[:-3]),
-        'hooks': hooks, 'mcp': mcp, 'lsp': lsp,
-        'options': [{'key': k, 'title': (v or {}).get('title') or k, 'description': (v or {}).get('description') or '', 'default': (v or {}).get('default')} for k, v in (man.get('userConfig') or {}).items() if isinstance(v, dict)][:40],
-        'readme': read(os.path.join(root, 'README.md'), 30000),
-        'files': files(root),
-    })
-print(json.dumps(res, ensure_ascii=False))
-`;
-ipcMain.handle('caps:detail', wrap(async ({ kind, name }) => {
-  if (!['skill', 'plugin'].includes(kind) || !/^[\w.@:+-]{1,128}$/.test(String(name || ''))) throw new Error('参数不对');
-  const r = await remote.exec(`${PY} - ${shQuote(kind)} ${shQuote(name)}`, CAPS_DETAIL_SCRIPT);
-  if (r.code !== 0) throw new Error((r.err || '读取失败').slice(-300));
-  return JSON.parse(r.out);
-}));
-
-async function globalCaps(c = remote) {
-  const wd = await workdirAbs(c);
-  const r = await c.exec(`${PY} - ${shQuote(c.toShell(wd))}`, CAPS_SCRIPT);
-  if (r.code !== 0) throw new Error(/python3: command not found|not found|xcode-select|developer tools/i.test(r.err) ? '服务器上没有 python3，无法读取 MCP 和 Skill 列表（Mac 上可以运行 xcode-select --install 安装）' : (r.err || '读取失败').slice(-300));
-  return JSON.parse(r.out);
-}
-
-const { PY } = require('./history');
-const CLAUDE = `${CLAUDE_PATH_PREFIX}; claude`;
-const MCP_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
-
-ipcMain.handle('caps:global', wrap(async () => globalCaps()));
+// ---------- 全局能力：MCP 服务器、Skill、Claude Code 插件（p1c design.md 决策 9；实现在 main/caps.ts） ----------
+// 列表里 MCP 的环境变量和请求头只有名字，值在 VM 上就去掉了，不传回渲染层
+// cwd：对话的工作目录（local、project 范围的 MCP 跟着它）；没给时用工作文件夹
+const capsWd = async (cwd) => validCwd(cwd) || (await workdirAbs());
+ipcMain.handle('caps:detail', wrap(async ({ kind, name } = {}) => caps.capsDetail(remote, String(kind || ''), String(name || ''))));
+ipcMain.handle('caps:global', wrap(async (cwd) => caps.globalCaps(remote, await capsWd(cwd))));
 
 // 可选的模型和思考强度：向服务器上的 Claude Code 要（和 /model 里显示的是同一份），不在软件里写死。
 // 走 Claude Code 给程序用的控制协议发一个 initialize，不调用模型、不耗额度
@@ -1051,98 +920,22 @@ ipcMain.handle('app:saveText', wrap(async ({ name, text }) => {
 }));
 
 // ---------- Claude Code 插件（/plugin）：用 Claude Code 自带的 claude plugin 命令管理 ----------
-const PLUGIN_ID_RE = /^[\w.@:\/+-]{1,200}$/;
-ipcMain.handle('cplugins:list', wrap(async ({ available } = {}) => {
-  const r = await remote.exec(`${CLAUDE} plugin list --json${available ? ' --available' : ''} 2>&1`);
-  const i = r.out.search(/[[{]/);
-  let j = null;
-  try { j = JSON.parse(r.out.slice(i)); } catch (_) { /* 老版本没有 --json */ }
-  if (!j) throw new Error('读取插件列表失败（服务器上的 Claude Code 可能太旧，可以先更新）：' + r.out.slice(-200));
-  const installed = Array.isArray(j) ? j : j.installed || [];
-  return { installed, available: Array.isArray(j) ? null : j.available || [] };
-}));
-ipcMain.handle('cplugins:action', wrap(async ({ action, id, scope, projectPath }) => {
-  if (!['install', 'uninstall', 'enable', 'disable', 'update'].includes(action)) throw new Error('不支持的操作');
-  if (!PLUGIN_ID_RE.test(id || '')) throw new Error('插件名称不合法');
-  const sc = ['user', 'project', 'local'].includes(scope) && action !== 'install' && action !== 'update' ? ` --scope ${scope}` : '';
-  // 项目级插件要在那个项目目录里操作
-  const cd = projectPath && scope !== 'user' ? `cd ${shQuote(remote.toShell(remote.toSftp(projectPath)))} && ` : '';
-  const r = await remote.exec(`${cd}${CLAUDE} plugin ${action}${sc} ${shQuote(id)} 2>&1`);
-  if (r.code !== 0) throw new Error(r.out.trim().slice(-400) || '操作失败');
-  return { out: r.out.trim().slice(-400) };
-}));
-ipcMain.handle('caps:mcpStatus', wrap(async () => {
-  const wd = await workdirAbs();
-  const r = await remote.exec(`cd ${shQuote(remote.toShell(wd))} && ${CLAUDE} mcp list 2>&1`);
-  const status = {};
-  for (const line of r.out.split('\n')) {
-    // 形如 "name: 命令或地址 - ✔ Connected" / "- ✘ Failed to connect — 原因"（不同版本勾叉字符不同）
-    const m = /^([A-Za-z0-9_-]+):\s.*\s-\s([✓✔✗✘!⚠])\s*(.*)$/u.exec(line.trim());
-    if (m) status[m[1]] = { ok: /[✓✔]/.test(m[2]), text: m[3].split(/\s+[—-]\s+/)[0] };
-  }
-  return { status };
-}));
-ipcMain.handle('caps:mcpAdd', wrap(async (spec) => {
-  if (!MCP_NAME_RE.test(spec.name || '')) throw new Error('名称只能用字母、数字、下划线和短横线');
-  const parts = ['mcp', 'add', '-s', 'user'];
-  if (spec.transport === 'http' || spec.transport === 'sse') {
-    if (!/^https?:\/\//.test(spec.url || '')) throw new Error('请填写 http(s) 地址');
-    parts.push('--transport', spec.transport);
-    for (const [k, v] of Object.entries(spec.headers || {})) parts.push('--header', `${k}: ${v}`);
-    parts.push(spec.name, spec.url);
-  } else {
-    if (!spec.command) throw new Error('请填写启动命令');
-    for (const [k, v] of Object.entries(spec.env || {})) parts.push('-e', `${k}=${v}`);
-    parts.push(spec.name, '--', spec.command, ...(spec.args || []));
-  }
-  const r = await remote.exec(`${CLAUDE} ${parts.map(shQuote).join(' ')} 2>&1`);
-  if (r.code !== 0) throw new Error(r.out.trim().slice(-400) || '添加失败');
-}));
-ipcMain.handle('caps:mcpRemove', wrap(async (name, scope) => {
-  if (!MCP_NAME_RE.test(name || '')) throw new Error('名称不合法');
-  const wd = await workdirAbs();
-  const r = await remote.exec(`cd ${shQuote(remote.toShell(wd))} && ${CLAUDE} mcp remove -s ${shQuote(scope === 'local' || scope === 'project' ? scope : 'user')} ${shQuote(name)} 2>&1`);
-  if (r.code !== 0) throw new Error(r.out.trim().slice(-400) || '删除失败');
-}));
+ipcMain.handle('cplugins:list', wrap(async ({ available } = {}) => caps.pluginList(remote, { available: !!available })));
+ipcMain.handle('cplugins:action', wrap(async ({ action, id, scope, projectPath } = {}) =>
+  caps.pluginAction(remote, { action, id, scope, projectPath: projectPath ? remote.toSftp(String(projectPath)) : undefined })));
+ipcMain.handle('caps:mcpStatus', wrap(async (cwd) => ({ status: await caps.mcpStatus(remote, await capsWd(cwd)) })));
+// 配置（含环境变量、请求头的值）只经 stdin 交给 claude mcp add-json，不进命令行；出错信息里的值换成 ***
+ipcMain.handle('caps:mcpAdd', wrap(async (spec) => { await caps.mcpAdd(remote, spec); }));
+ipcMain.handle('caps:mcpRemove', wrap(async (name, scope, cwd) => { await caps.mcpRemove(remote, name, scope, await capsWd(cwd)); }));
+// Skill 只能从主进程自己的选择框选，选中的路径也登记进上传白名单（13.0 的 S2、S4）
 ipcMain.handle('caps:skillAdd', wrap(async () => {
   const r = await dialog.showOpenDialog(win, { title: '选择 Skill 文件夹（里面有 SKILL.md）或单个 SKILL.md', properties: ['openDirectory', 'openFile'], filters: [{ name: 'Skill', extensions: ['md'] }] });
   if (r.canceled || !r.filePaths[0]) return { canceled: true };
-  const src = r.filePaths[0];
-  const home = await remote.homeDir();
-  const base = path.posix.join(home, '.claude', 'skills');
-  const st = fs.statSync(src);
-  let name;
-  if (st.isDirectory()) {
-    if (!fs.existsSync(path.join(src, 'SKILL.md'))) throw new Error('这个文件夹里没有 SKILL.md');
-    name = path.basename(src);
-  } else {
-    const t = fs.readFileSync(src, 'utf8');
-    const m = /^---\s*\n[\s\S]*?^name:\s*["']?([^"'\n]+)["']?\s*$/m.exec(t);
-    name = m ? m[1].trim() : path.basename(src, path.extname(src));
-  }
-  if (!/^[A-Za-z0-9_.-]{1,80}$/.test(name)) throw new Error('Skill 名称只能用字母、数字、下划线、点和短横线：' + name);
-  const dest = path.posix.join(base, name);
-  const upload = async (local, remoteDir) => {
-    await remote.mkdirp(remoteDir);
-    for (const ent of fs.readdirSync(local, { withFileTypes: true })) {
-      if (ent.name === '.DS_Store') continue;
-      const lp = path.join(local, ent.name);
-      if (ent.isDirectory()) await upload(lp, path.posix.join(remoteDir, ent.name));
-      else if (ent.isFile()) await remote.uploadFile(lp, path.posix.join(remoteDir, ent.name));
-    }
-  };
-  if (st.isDirectory()) await upload(src, dest);
-  else {
-    await remote.mkdirp(dest);
-    await remote.uploadFile(src, path.posix.join(dest, 'SKILL.md'));
-  }
-  return { name };
+  const src = uploadAllowlist.allow(r.filePaths[0]);
+  if (!src) throw new Error('选中的路径不合法');
+  return caps.skillAdd(remote, src);
 }));
-ipcMain.handle('caps:skillRemove', wrap(async (dir) => {
-  if (!/^[A-Za-z0-9_.-]{1,80}$/.test(dir || '') || dir.startsWith('.')) throw new Error('名称不合法');
-  const home = await remote.homeDir();
-  await remote.remove(path.posix.join(home, '.claude', 'skills', dir));
-}));
+ipcMain.handle('caps:skillRemove', wrap(async (dir) => { await caps.skillRemove(remote, String(dir || '')); }));
 
 // ---------- 文件管理 ----------
 // 改动文件只允许在用户目录（或工作文件夹）以内；用户目录和工作文件夹本身不能删

@@ -186,7 +186,7 @@ sys.stdout.write(json.dumps({'models': models, 'commands': commands}) + '\n')
 `;
 
 /** VM 上找一个能用的 python 解释器，存进 $__p（和 history.js 的 PY 一样）。 */
-const FIND_PY = 'for __p in python3 python py; do "$__p" -c "import sys" >/dev/null 2>&1 && break; __p=; done; [ -n "$__p" ] || { echo "python3: command not found" >&2; exit 127; }';
+export const FIND_PY = 'for __p in python3 python py; do "$__p" -c "import sys" >/dev/null 2>&1 && break; __p=; done; [ -n "$__p" ] || { echo "python3: command not found" >&2; exit 127; }';
 
 const str = (x: unknown): string => (typeof x === 'string' ? x : '');
 
