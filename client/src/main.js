@@ -335,14 +335,15 @@ function offlineError() {
 // 发一条消息：没有可用的会话先开会话（新对话带所选设置；接上带 resume；分叉带 resume 和 forkAt），再发
 // sessionId 是本地对话 id（事件按它分发）；claudeId 是 VM 上 claude 的对话 ID；moorSid / lastSeq 是本机记下的中转端会话和收到的最后序号
 // caps = { mcpOff: [名称], skillsOff: [名称] }：这个对话里关掉的 MCP 和 Skill
-async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effort, caps, cwd, plan, perm, subagentModel, moorSid, lastSeq }) {
+// appendPrompt：开对话时记下的额外说明（附加说明只对新对话生效）；升级前建的对话没记，用设置里现在的
+async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effort, caps, appendPrompt, cwd, plan, perm, subagentModel, moorSid, lastSeq }) {
   if (!connected()) throw offlineError();
   const conn = remote;
   const wd = validCwd(cwd, conn) || (await workdirAbs(conn));
   const cid = claudeId || sessionId;
   if (!isNew && !UUID_RE.test(cid)) throw new Error('会话编号不合法');
   if (!bridge.sessionOf(sessionId)) await conn.mkdirp(wd);
-  const extras = [conn.settings.appendPrompt];
+  const extras = [typeof appendPrompt === 'string' ? appendPrompt : conn.settings.appendPrompt];
   // 设置里指定了子代理的模型：每次对话都附一句要求，Claude 派子代理时照着填 model 参数
   if (/^[a-z0-9.\-\[\]]{2,60}$/i.test(subagentModel || '')) extras.push(`分派子代理（Agent / Task 工具）时，必须把 model 参数设为 "${subagentModel}"，不要省略，也不要换成别的模型；用户在对话里明确指定了别的模型时除外。`);
   const extra = extras.filter((x) => x && x.trim()).map((x) => x.trim()).join('\n');

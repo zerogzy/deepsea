@@ -2318,6 +2318,8 @@ async function sendMessage(payload) {
       serverId: data.currentServer || null,
       cwd: newChatOpts.cwd || (typeof chatCwd === 'function' && chatCwd()) || null,
       caps: newChatCaps ? JSON.parse(JSON.stringify(newChatCaps)) : null,
+      // 设置里的额外说明只对新对话生效：开对话时记下这一份，之后接上会话一直用它
+      appendPrompt: String(data.settings.appendPrompt || ''),
       // 模型和强度在建出来这一刻就定下（新对话页上选的那一组），之后默认再怎么改都不影响它
       model: newChatOpts.model || with1m(newChatModel()),
       effort: newChatOpts.effort !== null ? newChatOpts.effort : data.settings.effort || '',
@@ -2382,6 +2384,7 @@ async function sendMessage(payload) {
     model: s.model,
     effort,
     caps: s.caps || null,
+    appendPrompt: typeof s.appendPrompt === 'string' ? s.appendPrompt : null,
     cwd: s.cwd || null,
     plan: !!s.planMode,
     perm: typeof side !== 'undefined' ? side.permOf(s) : 'auto',
@@ -3118,8 +3121,8 @@ async function openSettings(tab) {
     <div class="field"><label>VM 上的工作文件夹</label><input id="st-wd" value="${esc(s.workdir)}" />
       <div class="help">上传的文件会放在这里面的 uploads 文件夹</div>
     </div>
-    <div class="field"><label>给 Claude 的额外说明</label><textarea id="st-prompt" rows="4">${esc(s.appendPrompt || '')}</textarea>
-      <div class="help">每次对话都会附带这段话，比如让它用什么语气、文件放哪里</div>
+    <div class="field"><label>给 Claude 的额外说明</label><textarea id="st-prompt" data-testid="settings-append-system-prompt" rows="4">${esc(s.appendPrompt || '')}</textarea>
+      <div class="help" data-testid="settings-append-system-prompt-hint">只对新对话生效：新建的对话会附带这段话（比如让它用什么语气、文件放哪里），已有的对话继续用开始时的那一份</div>
     </div>`;
   const read = async () => ({
     workdir: body.querySelector('#st-wd').value.trim() || '~/workspace',
