@@ -122,6 +122,15 @@ describe('审批参数的 JSON（统一审查第 2 轮安全2-1、安全2-2）',
     expect(json).toContain(`"x${'\u0301'.repeat(8)}y"`);
   });
 
+  test('未分配的码位也算进长串空白；私用区不算（统一审查第 4 轮安全4-1）', () => {
+    const input = { a: `x${'        \u0378'.repeat(5)}y`, b: `x${'\ue000'.repeat(9)}y` };
+    const json = body(input);
+    expect(JSON.parse(json)).toEqual(input);
+    expect(json.split('\n').find((l) => l.includes('"a":'))).not.toMatch(/[ \u0378]{9,}/);
+    expect(json).not.toContain('\u0378');
+    expect(json).toContain(`"x${'\ue000'.repeat(9)}y"`);
+  });
+
   test('不可见的字符按类别写成转义：格式字符、默认可忽略的字符、韩文填充符、补充平面的标签字符', () => {
     const chars = ['\u2060', '\u2064', '\u00ad', '\u180e', '\u034f', '\ufe00', '\ufe0f', '\u115f', '\u1160', '\u3164', '\uffa0', '\u{e0041}', '\u206a', '\u2065'];
     const input = { s: chars.join('|') };
