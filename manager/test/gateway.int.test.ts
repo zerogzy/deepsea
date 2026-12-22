@@ -1,4 +1,4 @@
-// 网关在 WebSocket 层面的细节（场景测试之外的补充）：限速日志不含帧内容、心跳超时、未知路径、普通 HTTP 请求。
+// 网关在 WebSocket 层面的细节（场景测试之外的补充）：限速日志不含帧内容、超限暂停和恢复的日志、心跳超时、未知路径、普通 HTTP 请求。
 import https from 'node:https';
 import { afterEach, expect, test } from 'vitest';
 import { WebSocket } from 'ws';
@@ -12,39 +12,30 @@ afterEach(async () => {
   gw = undefined;
 });
 
-test('使用端超限的日志只有连接、路径和超限种类，没有帧内容', async () => {
+test('使用端超限的日志只有连接、路径和超限种类，没有帧内容；连接不关闭', async () => {
   gw = await startTestGateway({ limits: { client: { framesBurst: 2, framesPerSec: 0.5 } } });
   await gw.connectAgent('agent-a');
   const client = await gw.connectClient('client-agent-a');
   const marker = 'FRAME-CONTENT-MARKER';
   for (let i = 0; i < 3; i++) client.send({ ch: 'rpc', id: `r${i}`, method: 'session.send', params: { sid: 's', message: { type: 'user', message: { role: 'user', content: marker } } } });
-  expect((await client.closed).code).toBe(CLOSE_CODES.rateLimited);
   const entry = await gw.waitForLog('rate_limited');
   expect(entry).toMatchObject({ path: '/client', kind: 'frames', cid: expect.any(String) });
   expect(gw.logLines.join('\n')).not.toContain(marker);
+  expect(client.ws.readyState).toBe(WebSocket.OPEN);
 });
 
-// 统一审查第 1 轮功能-3（管理端）：超限后只发关闭帧的话，ws 在 CLOSING 状态下照常读、照常解析，
-// 不配合关闭的对端最多还能被读 30 秒（ws 默认的关闭超时）。
-test('使用端超限被 1008 关闭后不回关闭帧：管理端很快断开 TCP，不再读它', async () => {
-  gw = await startTestGateway({ limits: { client: { framesBurst: 2, framesPerSec: 0.5 } } });
-  await gw.connectAgent('agent-a');
+// p1b design.md 决策 8 第 1 条：使用端超限改为暂停读取（原来的 1008 关闭已由规格 MODIFIED 去掉）。
+test('使用端超限暂停后，令牌够了恢复读取：client_resumed 和 rate_limited 是同一条连接、同一种超限', async () => {
+  gw = await startTestGateway({ limits: { client: { framesBurst: 2, framesPerSec: 20 } } });
+  const agent = await gw.connectAgent('agent-a');
   const client = await gw.connectClient('client-agent-a');
-  // 不读 socket：收不到关闭帧，也就不会回关闭帧
-  (client.ws as unknown as { _socket: { pause(): void } })._socket.pause();
-  for (let i = 0; i < 3; i++) client.send({ ch: 'rpc', id: `r${i}`, method: 'session.list' });
-  await gw.waitForLog('rate_limited');
-  const t0 = Date.now();
-  // 不配合的对端继续发数据
-  const flood = setInterval(() => {
-    if (client.ws.readyState === WebSocket.OPEN) client.send({ ch: 'rpc', id: 'x', method: 'session.list' });
-  }, 20);
-  try {
-    await gw.waitForLog('client_disconnected', undefined, 5000);
-  } finally {
-    clearInterval(flood);
-  }
-  expect(Date.now() - t0).toBeLessThan(3000);
+  for (let i = 0; i < 4; i++) client.send({ ch: 'rpc', id: `r${i}`, method: 'session.list' });
+  const limited = await gw.waitForLog('rate_limited');
+  const resumed = await gw.waitForLog('client_resumed');
+  expect(resumed).toMatchObject({ cid: limited.cid, path: '/client', kind: limited.kind });
+  // 四个请求都转给了中转端，没有丢
+  for (let i = 0; i < 4; i++) expect(await agent.next()).toMatchObject({ ch: 'rpc', method: 'session.list' });
+  expect(client.ws.readyState).toBe(WebSocket.OPEN);
 });
 
 test('使用端不回 pong、也不发数据时，心跳超时后关闭连接', async () => {

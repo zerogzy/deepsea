@@ -1,4 +1,5 @@
-// RPC 方法：参数和结果的类型。P0 的方法见 p0-relay-poc，P1a 增加的见 p1a-session-interaction design.md 决策 8。
+// RPC 方法：参数和结果的类型。P0 的方法见 p0-relay-poc，P1a 增加的见 p1a-session-interaction design.md 决策 8，
+// P1b 增加的见 p1b-files-and-streams design.md 决策 2、7、13。
 
 /** 单帧大小上限（字节，按 UTF-8 计），默认 16 MiB。管理端接收用它；中转端和使用端接收转发帧用 FORWARDED_FRAME_MAX_BYTES。传输层（ws 的 maxPayload）必须和本端解码用的上限相同，否则超大消息在解码前已整条缓存进内存。 */
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -43,7 +44,30 @@ export const METHODS = [
   'session.setEffort',
   'session.setPermissionMode',
   'session.stopTask',
+  // P1b
+  'exec.stream',
+  'fs.download',
+  'fs.upload',
+  'fs.list',
+  'fs.stat',
+  'fs.mkdir',
+  'fs.rename',
+  'fs.remove',
+  'fs.realpath',
 ] as const;
+
+/** 打开流的方法（规格 stream-channel「用 RPC 打开流」）。参数里的 streamId 是 1 到 MAX_STREAM_ID 的整数。 */
+export const STREAM_METHODS = ['exec.stream', 'fs.download', 'fs.upload'] as const;
+export type StreamMethod = (typeof STREAM_METHODS)[number];
+
+export function isStreamMethod(value: unknown): value is StreamMethod {
+  return typeof value === 'string' && (STREAM_METHODS as readonly string[]).includes(value);
+}
+
+/** 文件操作路径按 UTF-8 的字节上限。路径还必须非空、不含 NUL。 */
+export const FS_PATH_MAX_BYTES = 4096;
+/** fs.list 最多返回的条目数，超过时 truncated 为 true。 */
+export const FS_LIST_MAX_ENTRIES = 10000;
 
 export type Method = (typeof METHODS)[number];
 
@@ -106,6 +130,37 @@ export interface SessionInfo {
   pending: number;
 }
 
+/** 文件条目的类型：按条目本身判断（fs.list 不跟随符号链接，fs.stat 跟随）。 */
+export type FsEntryType = 'file' | 'dir' | 'symlink' | 'other';
+
+export interface FsStat {
+  type: FsEntryType;
+  size: number;
+  /** 取整的毫秒时间戳。 */
+  mtimeMs: number;
+  atimeMs: number;
+}
+
+export interface FsEntry extends FsStat {
+  name: string;
+}
+
+/** FS_FAILED 错误 data.reason 的取值（规格 agent-files「文件操作失败时的错误」）。 */
+export const FS_FAIL_REASONS = ['not_found', 'exists', 'not_dir', 'is_dir', 'not_empty', 'permission', 'no_space', 'other'] as const;
+export type FsFailReason = (typeof FS_FAIL_REASONS)[number];
+
+/** FS_FAILED 错误的 data。 */
+export interface FsFailedData {
+  reason: FsFailReason;
+}
+
+/** 各打开流的方法在成功时 END 的载荷（design.md 决策 2）。 */
+export interface StreamEndSpec {
+  'exec.stream': { exitCode: number | null; signal: string | null; timedOut: boolean };
+  'fs.download': { bytes: number };
+  'fs.upload': { bytes: number };
+}
+
 export interface ExecResult {
   /** 被信号结束时为 null。 */
   exitCode: number | null;
@@ -127,6 +182,9 @@ export interface ExecResult {
  * - session.open 的 resume 是 UUID，permissionMode 取 PERMISSION_MODES，effort 取 EFFORT_LEVELS；
  * - requestId 和 sid 一样是 ID（MAX_ID_LENGTH、ID_PATTERN）；setModel 的 model 和 open 的一样，不带表示恢复默认；
  *   setEffort 的 effort 取 EFFORT_LEVELS 或 null（恢复默认）；taskId 是非空、不含 NUL、最长 MAX_TASK_ID_LENGTH 的字符串。
+ * - P1b：streamId 是 1 到 MAX_STREAM_ID 的整数；文件路径（path、from、to）非空、不含 NUL、按 UTF-8 不超过 FS_PATH_MAX_BYTES 字节；
+ *   exec.stream 的 command、cwd、stdin、timeoutMs 规则同 exec，但不给 timeoutMs 表示不超时；
+ *   overwrite、recursive 是布尔值，不给按 false。
  * 参数对象里多余的字段在校验时被去掉（UserMessage 内部的字段除外，原样保留）。
  */
 export interface MethodSpec {
@@ -152,6 +210,20 @@ export interface MethodSpec {
   'session.setEffort': { params: { sid: string; effort: EffortLevel | null }; result: Record<string, never> };
   'session.setPermissionMode': { params: { sid: string; mode: PermissionMode }; result: Record<string, never> };
   'session.stopTask': { params: { sid: string; taskId: string }; result: Record<string, never> };
+  // P1b
+  'exec.stream': {
+    params: { streamId: number; command: string; stdin?: string; cwd?: string; timeoutMs?: number };
+    result: Record<string, never>;
+  };
+  'fs.download': { params: { streamId: number; path: string }; result: { size: number; mtimeMs: number } };
+  'fs.upload': { params: { streamId: number; path: string; overwrite?: boolean }; result: Record<string, never> };
+  /** omitted：名字不是合法 UTF-8 而没有列出的条目数。 */
+  'fs.list': { params: { path: string }; result: { entries: FsEntry[]; truncated: boolean; omitted: number } };
+  'fs.stat': { params: { path: string }; result: FsStat };
+  'fs.mkdir': { params: { path: string; recursive?: boolean }; result: Record<string, never> };
+  'fs.rename': { params: { from: string; to: string; overwrite?: boolean }; result: Record<string, never> };
+  'fs.remove': { params: { path: string; recursive?: boolean }; result: Record<string, never> };
+  'fs.realpath': { params: { path: string }; result: { path: string } };
 }
 
 export type ParamsOf<M extends Method> = MethodSpec[M]['params'];

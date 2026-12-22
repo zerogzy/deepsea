@@ -1,17 +1,31 @@
 // 网关路由的单元测试（design.md 决策 6、7），连接用假的 Peer 代替 WebSocket。
-import { FORWARDED_FRAME_MAX_BYTES, MAX_FRAME_BYTES } from '@moor/protocol';
+import {
+  FORWARDED_FRAME_MAX_BYTES,
+  MAX_FRAME_BYTES,
+  decodeStreamFrame,
+  encodeStreamFrame,
+  parseStreamErrorPayload,
+  streamEndFrame,
+  streamErrorFrame,
+} from '@moor/protocol';
+import type { StreamFrame } from '@moor/protocol';
 import { describe, expect, test } from 'vitest';
 import { createLogger } from '../src/log.ts';
 import { CLOSE_REPLACED, CLOSE_TOO_LARGE, Router } from '../src/router.ts';
 import type { Peer } from '../src/router.ts';
 
 class FakePeer implements Peer {
+  /** 发出的文本消息。 */
   sent: string[] = [];
+  /** 发出的二进制消息（流帧）。 */
+  binary: Uint8Array[] = [];
   closed: Array<{ code: number; reason: string }> = [];
   throwOnSend: Error | undefined;
-  send(text: string): void {
+  bufferedAmount = 0;
+  send(data: string | Uint8Array): void {
     if (this.throwOnSend !== undefined) throw this.throwOnSend;
-    this.sent.push(text);
+    if (typeof data === 'string') this.sent.push(data);
+    else this.binary.push(data);
   }
   close(code: number, reason: string): void {
     this.closed.push({ code, reason });
@@ -335,6 +349,26 @@ describe('改写后超过转发上限（design.md 决策 7）', () => {
     expect(ap.closed).toEqual([]);
   });
 
+  test('打开流的结果超限：使用端收到 INTERNAL，中转端收到这条连接的 CANCEL，流注销', () => {
+    const { router } = setup();
+    const ap = new FakePeer();
+    const cp = new FakePeer();
+    const agent = router.attachAgent('a', ap);
+    const client = router.attachClient('c', 'a', cp);
+    router.handleClientMessage(client, req('r1', 'fs.download', { streamId: 3, path: 'a' }));
+    const [fwd] = ap.take();
+    router.handleAgentMessage(agent, { data: inflated(`{"ch":"rpc","id":"${fwd.id}","result":{"size":0,"mtimeMs":0,"x":[`, ']}}'), binary: false });
+    expect(cp.take()).toEqual([{ ch: 'rpc', id: 'r1', error: { code: 'INTERNAL', message: 'internal error' } }]);
+    expect(ap.binary.map((b) => decodeStreamFrame(b, { withCid: true }))).toEqual([
+      { ok: true, frame: { op: 'cancel', streamId: 3, cid: client.cid } },
+    ]);
+    // 已注销：中转端随后发来的这个流的帧不再转给使用端
+    router.handleAgentMessage(agent, { data: encodeStreamFrame({ op: 'data', streamId: 3, data: Uint8Array.of(1) }, client.cid), binary: true });
+    expect(cp.binary).toEqual([]);
+    expect(cp.closed).toEqual([]);
+    expect(ap.closed).toEqual([]);
+  });
+
   test('事件：丢弃并记日志', () => {
     const { router, lines } = setup();
     const ap = new FakePeer();
@@ -436,5 +470,128 @@ describe('未预料的异常（wire-protocol / 内部错误不泄露细节）', 
     router.handleAgentMessage(agent, text({ ch: 'rpc', id: fwd.id, result: { sessions: [] } }));
     expect(lines.join('\n')).not.toContain(SECRET_PATH);
     expect(ap.closed).toEqual([]);
+  });
+});
+
+describe('流（p1b-files-and-streams design.md 决策 4）', () => {
+  const bin = (bytes: Uint8Array) => ({ data: bytes, binary: true });
+  const fromClient = (f: StreamFrame) => bin(encodeStreamFrame(f));
+  const fromAgent = (f: StreamFrame, cid: string) => bin(encodeStreamFrame(f, cid));
+  const decodeAgentSide = (b: Uint8Array) => decodeStreamFrame(b, { withCid: true });
+  const decodeClientSide = (b: Uint8Array) => decodeStreamFrame(b, { withCid: false });
+  const payload = Uint8Array.from(Buffer.from('PAYLOAD-MARKER-7f3a'));
+
+  function opened() {
+    const { router, lines } = setup();
+    const ap = new FakePeer();
+    const cp = new FakePeer();
+    const agent = router.attachAgent('a', ap);
+    const client = router.attachClient('c', 'a', cp);
+    return { router, lines, ap, cp, agent, client };
+  }
+
+  test('打开请求转发后、响应回来前流已登记：使用端的帧加上 cid 转给中转端', () => {
+    const { router, ap, client } = opened();
+    router.handleClientMessage(client, req('r1', 'fs.upload', { streamId: 5, path: 'a' }));
+    const [fwd] = ap.take();
+    expect(fwd.method).toBe('fs.upload');
+    router.handleClientMessage(client, fromClient({ op: 'data', streamId: 5, data: payload }));
+    expect(ap.binary).toHaveLength(1);
+    expect(decodeAgentSide(ap.binary[0]!)).toEqual({ ok: true, frame: { op: 'data', streamId: 5, data: payload, cid: client.cid } });
+  });
+
+  test('中转端的帧去掉 cid 转给使用端；END 之后注销，后来的帧丢弃', () => {
+    const { router, ap, cp, agent, client } = opened();
+    router.handleClientMessage(client, req('r1', 'fs.download', { streamId: 2, path: 'a' }));
+    const [fwd] = ap.take();
+    router.handleAgentMessage(agent, text({ ch: 'rpc', id: fwd.id, result: { size: 3, mtimeMs: 0 } }));
+    router.handleAgentMessage(agent, fromAgent({ op: 'data', streamId: 2, data: payload }, client.cid));
+    router.handleAgentMessage(agent, fromAgent(streamEndFrame(2, { bytes: payload.byteLength }), client.cid));
+    router.handleAgentMessage(agent, fromAgent({ op: 'data', streamId: 2, data: payload }, client.cid));
+    expect(cp.binary.map((b) => decodeClientSide(b))).toEqual([
+      { ok: true, frame: { op: 'data', streamId: 2, data: payload } },
+      { ok: true, frame: streamEndFrame(2, { bytes: payload.byteLength }) },
+    ]);
+  });
+
+  test('中转端被新连接替换：旧连接上已打开的流收到 ERROR AGENT_OFFLINE，打开中的只回 RPC 错误', () => {
+    const { router, ap, cp, agent, client } = opened();
+    router.handleClientMessage(client, req('r1', 'fs.download', { streamId: 1, path: 'a' }));
+    router.handleClientMessage(client, req('r2', 'exec.stream', { streamId: 2, command: 'x' }));
+    router.handleClientMessage(client, req('r3', 'fs.upload', { streamId: 3, path: 'b' }));
+    const [f1, f2] = ap.take();
+    router.handleAgentMessage(agent, text({ ch: 'rpc', id: f1.id, result: { size: 1, mtimeMs: 0 } }));
+    router.handleAgentMessage(agent, text({ ch: 'rpc', id: f2.id, result: {} }));
+    cp.take();
+    const ap2 = new FakePeer();
+    router.attachAgent('a', ap2);
+    const errors = cp.binary.map((b) => decodeClientSide(b)).map((r) => (r.ok && r.frame.op === 'error' ? [r.frame.streamId, parseStreamErrorPayload(r.frame.payload)] : r));
+    expect(errors).toEqual([
+      [1, { ok: true, error: { code: 'AGENT_OFFLINE', message: 'agent offline' } }],
+      [2, { ok: true, error: { code: 'AGENT_OFFLINE', message: 'agent offline' } }],
+    ]);
+    expect(cp.frames()).toEqual(
+      expect.arrayContaining([{ ch: 'rpc', id: 'r3', error: { code: 'AGENT_OFFLINE', message: 'agent offline' } }]),
+    );
+    // 旧连接再发这些流的帧、新连接冒用这些流 ID：都丢弃
+    cp.binary = [];
+    router.handleAgentMessage(agent, fromAgent({ op: 'data', streamId: 1, data: payload }, client.cid));
+    expect(cp.binary).toEqual([]);
+    // 注销后 ID 可以再用
+    router.handleClientMessage(client, req('r4', 'fs.download', { streamId: 1, path: 'a' }));
+    expect(ap2.take().map((f) => f.method)).toEqual(['fs.download']);
+  });
+
+  test('打开时 RPC 内部异常：流不留在登记里', () => {
+    const { router, ap, client } = opened();
+    ap.throwOnSend = new Error('send failed');
+    router.handleClientMessage(client, req('r1', 'fs.download', { streamId: 1, path: 'a' }));
+    ap.throwOnSend = undefined;
+    router.handleClientMessage(client, req('r2', 'fs.download', { streamId: 1, path: 'a' }));
+    expect(ap.take().map((f) => f.method)).toEqual(['fs.download']);
+  });
+
+  test('日志里没有流的载荷', () => {
+    const { router, lines, ap, agent, client } = opened();
+    router.handleClientMessage(client, req('r1', 'fs.upload', { streamId: 5, path: 'a' }));
+    ap.take();
+    router.handleClientMessage(client, fromClient({ op: 'data', streamId: 5, data: payload }));
+    router.handleClientMessage(client, fromClient({ op: 'data', streamId: 6, data: payload })); // 没登记
+    router.handleClientMessage(client, bin(Uint8Array.from([1, 9, 0, 0, 0, 5, ...payload]))); // 操作码不对
+    router.handleAgentMessage(agent, fromAgent({ op: 'cancel', streamId: 5 }, client.cid)); // 方向不对
+    router.handleAgentMessage(agent, fromAgent({ op: 'data', streamId: 5, data: payload }, 'c999')); // cid 不对
+    router.handleAgentMessage(agent, fromAgent(streamErrorFrame(5, { code: 'FS_FAILED', message: 'PAYLOAD-MARKER-7f3a', data: { reason: 'other' } }), client.cid));
+    expect(lines.join('\n')).not.toContain('PAYLOAD-MARKER');
+    expect(lines.filter((l) => JSON.parse(l).event === 'frame_dropped')).toHaveLength(2);
+  });
+});
+
+describe('client_flow（p1b-files-and-streams design.md 决策 8 第 3 条）', () => {
+  test('发给使用端连接绑定的中转端，带这条连接的 cid', () => {
+    const { router } = setup();
+    const ap = new FakePeer();
+    const bp = new FakePeer();
+    router.attachAgent('a', ap);
+    router.attachAgent('b', bp);
+    const client = router.attachClient('c', 'a', new FakePeer());
+    expect(router.sendClientFlow(client, true)).toBe(true);
+    expect(router.sendClientFlow(client, false)).toBe(true);
+    expect(ap.take()).toEqual([
+      { ch: 'ctl', type: 'client_flow', cid: client.cid, paused: true },
+      { ch: 'ctl', type: 'client_flow', cid: client.cid, paused: false },
+    ]);
+    expect(bp.take()).toEqual([]);
+  });
+
+  test('中转端不在线、或使用端连接已断开时不发', () => {
+    const { router } = setup();
+    const client = router.attachClient('c', 'a', new FakePeer());
+    expect(router.sendClientFlow(client, true)).toBe(false);
+    const ap = new FakePeer();
+    router.attachAgent('a', ap);
+    router.detachClient(client);
+    ap.take(); // client_gone
+    expect(router.sendClientFlow(client, false)).toBe(false);
+    expect(ap.take()).toEqual([]);
   });
 });

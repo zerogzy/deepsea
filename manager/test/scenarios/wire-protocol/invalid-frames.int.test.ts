@@ -33,7 +33,7 @@ async function assertClientStillServed(a: TestConnection, A: TestConnection, id:
 
 const CLIENT_DROPS: Array<[string, (c: TestConnection) => void]> = [
   ['不是 JSON 的文本', (c) => c.sendRaw('{"ch":"rpc","id":"x1","method":')],
-  ['二进制消息（内容是合法请求）', (c) => c.sendRaw(Buffer.from(JSON.stringify({ ch: 'rpc', id: 'x2', method: 'session.list', params: {} })), { binary: true })],
+  ['不符合流帧格式的二进制消息（把合法的 JSON 请求原样作为二进制发送）', (c) => c.sendRaw(Buffer.from(JSON.stringify({ ch: 'rpc', id: 'x2', method: 'session.list', params: {} })), { binary: true })],
   ['不是对象', (c) => c.sendRaw('[1,2,3]')],
   ['null', (c) => c.sendRaw('null')],
   ['未知通道', (c) => c.sendRaw(JSON.stringify({ ch: 'nope', id: 'x3', method: 'session.list', params: {} }))],
@@ -45,7 +45,7 @@ const CLIENT_DROPS: Array<[string, (c: TestConnection) => void]> = [
 ];
 
 describe('wire-protocol / 收到的帧必须先校验再处理 / 非法帧之后连接保持（使用端 → 管理端）', () => {
-  // 对应场景：不是 JSON 的消息、二进制消息、嵌套过深的帧、id 含不允许的字符
+  // 对应场景：不是 JSON 的消息、二进制消息（不符合流帧格式的二进制消息）、嵌套过深的帧、id 含不允许的字符
   test.each(CLIENT_DROPS)('%s：丢弃，不转发、不回复，连接保持', async (_name, sendBad) => {
     gw = await startTestGateway();
     const A = await gw.connectAgent('agent-a');
@@ -69,7 +69,7 @@ describe('wire-protocol / 收到的帧必须先校验再处理 / 非法帧之后
 describe('wire-protocol / 收到的帧必须先校验再处理 / 非法帧之后连接保持（中转端 → 管理端）', () => {
   const AGENT_DROPS: Array<[string, (c: TestConnection, cid: string) => void]> = [
     ['不是 JSON 的文本', (c) => c.sendRaw('garbage{')],
-    ['二进制消息', (c, cid) => c.sendRaw(Buffer.from(JSON.stringify({ ch: 'session', sid: 's1', seq: 1, msg: { m: 'bin' }, cid })), { binary: true })],
+    ['不符合流帧格式的二进制消息（把合法的 JSON 会话事件原样作为二进制发送）', (c, cid) => c.sendRaw(Buffer.from(JSON.stringify({ ch: 'session', sid: 's1', seq: 1, msg: { m: 'bin' }, cid })), { binary: true })],
     ['不是对象', (c) => c.sendRaw('"str"')],
     ['未知通道', (c, cid) => c.sendRaw(JSON.stringify({ ch: 'nope', sid: 's1', seq: 1, msg: {}, cid }))],
     ['中转端发请求形状的帧', (c) => c.sendRaw(JSON.stringify({ ch: 'rpc', id: 'x1', method: 'session.list', params: {} }))],

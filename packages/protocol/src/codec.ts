@@ -15,23 +15,33 @@ import type {
   RpcResponse,
 } from './frames.ts';
 import { MAX_FRAME_BYTES, MAX_JSON_DEPTH, isMethod } from './methods.ts';
-import type { Method, ParamsOf, ResultOf, StreamGapData } from './methods.ts';
+import type { FsFailedData, Method, ParamsOf, ResultOf, StreamEndSpec, StreamGapData, StreamMethod } from './methods.ts';
+import { decodeStreamFrame } from './stream-frames.ts';
+import type { AgentStreamFrame, StreamFrame } from './stream-frames.ts';
 import {
   agentSessionEventSchema,
   agentStatusSchema,
+  agentSubscriptionLostSchema,
+  clientFlowSchema,
   clientGoneSchema,
+  fsFailedDataSchema,
   idSchema,
   paramSchemas,
   resultSchemas,
   rpcErrorSchema,
   sessionEventSchema,
+  streamEndSchemas,
   streamGapDataSchema,
+  subscriptionLostSchema,
 } from './schemas.ts';
+import * as z from 'zod';
 
 type Obj = Record<string, unknown>;
-type Fail = Exclude<DecodeResult<never>, { kind: 'ok' }>;
+type Fail = Exclude<DecodeResult<never, never>, { kind: 'ok' | 'stream' }>;
 
 const utf8 = new TextDecoder('utf-8', { fatal: true });
+const utf8Encoder = new TextEncoder();
+type StreamOk = { kind: 'stream'; frame: StreamFrame | AgentStreamFrame };
 
 /** 按 UTF-8 计的字节数；落单的代理项按替换字符的 3 个字节算，和 TextEncoder 一致。 */
 function byteLength(data: string | Uint8Array): number {
@@ -69,31 +79,22 @@ function nestingExceeds(text: string, limit: number): boolean {
   return false;
 }
 
-/**
- * 已解析的值嵌套（对象和数组）是否超过 limit 层：value 本身是对象或数组时算第 1 层。
- * 迭代实现，不会因深层嵌套栈溢出；查到超限立即返回，不遍历剩下的部分。
- * 中转端在编码 claude 的消息之前用它判断要不要换成占位事件（msg 放进帧后多 1 层，所以 limit 用 MAX_JSON_DEPTH - 1）。
- */
-export function valueDepthExceeds(value: unknown, limit: number): boolean {
-  const stack: Array<[unknown, number]> = [[value, 1]];
-  while (stack.length > 0) {
-    const [v, depth] = stack.pop()!;
-    if (typeof v !== 'object' || v === null) continue;
-    if (depth > limit) return true;
-    for (const child of Array.isArray(v) ? v : Object.values(v)) {
-      if (typeof child === 'object' && child !== null) stack.push([child, depth + 1]);
-    }
-  }
-  return false;
-}
+export { valueDepthExceeds } from './json-depth.ts';
 
-/** 大小、二进制、UTF-8、JSON、对象、通道的检查。通过时返回对象。 */
-function decodeObject(raw: RawMessage, channels: readonly string[], options?: DecodeOptions): Obj | Fail {
+/**
+ * 大小、二进制、UTF-8、JSON、对象、通道的检查。通过时返回对象；二进制消息按流帧解码
+ * （withCid 为 true 时按管理端⇄中转端的格式），合格的返回 kind 为 stream 的结果。
+ */
+function decodeObject(raw: RawMessage, channels: readonly string[], withCid: boolean, options?: DecodeOptions): Obj | Fail | StreamOk {
   const max = options?.maxBytes ?? MAX_FRAME_BYTES;
   // 配置写错（NaN、Infinity、负数）时 "大于上限" 恒为假，大小检查会悄悄失效，所以当作编程错误直接抛
   if (!Number.isSafeInteger(max) || max <= 0) throw new RangeError('maxBytes must be a positive integer');
   if (byteLength(raw.data) > max) return { kind: 'close', reason: 'frame too large' };
-  if (raw.binary) return { kind: 'drop', reason: 'binary message' };
+  if (raw.binary) {
+    const bytes = typeof raw.data === 'string' ? utf8Encoder.encode(raw.data) : raw.data;
+    const r = decodeStreamFrame(bytes, { withCid });
+    return r.ok ? { kind: 'stream', frame: r.frame } : { kind: 'drop', reason: r.reason };
+  }
   let text: string;
   if (typeof raw.data === 'string') text = raw.data;
   else {
@@ -120,7 +121,8 @@ function decodeObject(raw: RawMessage, channels: readonly string[], options?: De
   return obj;
 }
 
-function isFail(v: Obj | Fail): v is Fail {
+/** 不是 JSON 对象（失败或流帧）：调用方原样返回。JSON 对象一定有 ch 字段。 */
+function isFail(v: Obj | Fail | StreamOk): v is Fail | StreamOk {
   return !('ch' in v);
 }
 
@@ -161,41 +163,51 @@ function decodeResponse(obj: Obj): { kind: 'ok'; frame: RpcResponse } | Fail {
   return { kind: 'ok', frame: { ch: 'rpc', id: id.data, error: rpcError(error.data.code, error.data.message, error.data.data) } };
 }
 
-function fromSchema<F>(schema: { safeParse(v: unknown): { success: true; data: F } | { success: false } }, obj: Obj, what: string): DecodeResult<F> {
+function fromSchema<F>(schema: { safeParse(v: unknown): { success: true; data: F } | { success: false } }, obj: Obj, what: string): DecodeResult<F, never> {
   const r = schema.safeParse(obj);
   return r.success ? { kind: 'ok', frame: r.data } : { kind: 'drop', reason: `invalid ${what}` };
 }
 
 /** 管理端解码客户端发来的帧。只接受 rpc 请求。 */
-export function decodeFromClient(raw: RawMessage, options?: DecodeOptions): DecodeResult<ManagerFromClient> {
-  const obj = decodeObject(raw, ['rpc'], options);
-  if (isFail(obj)) return obj;
-  return decodeRequest(obj, false) as DecodeResult<ManagerFromClient>;
+export function decodeFromClient(raw: RawMessage, options?: DecodeOptions): DecodeResult<ManagerFromClient, StreamFrame> {
+  const obj = decodeObject(raw, ['rpc'], false, options);
+  if (isFail(obj)) return obj as DecodeResult<never, StreamFrame>;
+  return decodeRequest(obj, false) as DecodeResult<ManagerFromClient, never>;
 }
 
-/** 管理端解码中转端发来的帧。接受 rpc 响应和带 cid 的会话事件。 */
-export function decodeFromAgent(raw: RawMessage, options?: DecodeOptions): DecodeResult<ManagerFromAgent> {
-  const obj = decodeObject(raw, ['rpc', 'session'], options);
-  if (isFail(obj)) return obj;
+/** 管理端解码中转端发来的帧。接受 rpc 响应、带 cid 的会话事件、带 cid 的 subscription_lost 和带 cid 的流帧。 */
+export function decodeFromAgent(raw: RawMessage, options?: DecodeOptions): DecodeResult<ManagerFromAgent, AgentStreamFrame> {
+  const obj = decodeObject(raw, ['rpc', 'session', 'ctl'], true, options);
+  if (isFail(obj)) return obj as DecodeResult<never, AgentStreamFrame>;
   if (obj.ch === 'rpc') return decodeResponse(obj);
-  return fromSchema(agentSessionEventSchema, obj, 'session event');
+  if (obj.ch === 'session') return fromSchema(agentSessionEventSchema, obj, 'session event');
+  return fromSchema(agentSubscriptionLostSchema, obj, 'ctl frame');
 }
 
-/** 中转端解码管理端发来的帧。接受带 cid 的 rpc 请求和 client_gone。调用方要传 maxBytes: FORWARDED_FRAME_MAX_BYTES（转发帧比原帧大）。 */
-export function decodeAtAgent(raw: RawMessage, options?: DecodeOptions): DecodeResult<AgentInbound> {
-  const obj = decodeObject(raw, ['rpc', 'ctl'], options);
-  if (isFail(obj)) return obj;
-  if (obj.ch === 'rpc') return decodeRequest(obj, true) as DecodeResult<AgentInbound>;
-  return fromSchema(clientGoneSchema, obj, 'ctl frame');
+const agentCtlSchema = z.union([clientGoneSchema, clientFlowSchema]);
+const clientCtlSchema = z.union([agentStatusSchema, subscriptionLostSchema]);
+
+/**
+ * 中转端解码管理端发来的帧。接受带 cid 的 rpc 请求、client_gone、client_flow 和带 cid 的流帧。
+ * 调用方要传 maxBytes: FORWARDED_FRAME_MAX_BYTES（转发帧比原帧大）。
+ */
+export function decodeAtAgent(raw: RawMessage, options?: DecodeOptions): DecodeResult<AgentInbound, AgentStreamFrame> {
+  const obj = decodeObject(raw, ['rpc', 'ctl'], true, options);
+  if (isFail(obj)) return obj as DecodeResult<never, AgentStreamFrame>;
+  if (obj.ch === 'rpc') return decodeRequest(obj, true) as DecodeResult<AgentInbound, never>;
+  return fromSchema(agentCtlSchema, obj, 'ctl frame');
 }
 
-/** 客户端解码管理端发来的帧。接受 rpc 响应、不带 cid 的会话事件和 agent_status。调用方要传 maxBytes: FORWARDED_FRAME_MAX_BYTES（转发帧比原帧大）。 */
-export function decodeAtClient(raw: RawMessage, options?: DecodeOptions): DecodeResult<ClientInbound> {
-  const obj = decodeObject(raw, ['rpc', 'session', 'ctl'], options);
-  if (isFail(obj)) return obj;
+/**
+ * 客户端解码管理端发来的帧。接受 rpc 响应、不带 cid 的会话事件、agent_status、subscription_lost 和不带 cid 的流帧。
+ * 调用方要传 maxBytes: FORWARDED_FRAME_MAX_BYTES（转发帧比原帧大）。
+ */
+export function decodeAtClient(raw: RawMessage, options?: DecodeOptions): DecodeResult<ClientInbound, StreamFrame> {
+  const obj = decodeObject(raw, ['rpc', 'session', 'ctl'], false, options);
+  if (isFail(obj)) return obj as DecodeResult<never, StreamFrame>;
   if (obj.ch === 'rpc') return decodeResponse(obj);
   if (obj.ch === 'session') return fromSchema(sessionEventSchema, obj, 'session event');
-  return fromSchema(agentStatusSchema, obj, 'ctl frame');
+  return fromSchema(clientCtlSchema, obj, 'ctl frame');
 }
 
 /** 按方法校验参数；params 为 undefined 时按 {} 处理。返回去掉多余字段后的参数。 */
@@ -228,6 +240,19 @@ export function parseResult<M extends Method>(
 export function parseStreamGapData(data: unknown): { ok: true; data: StreamGapData } | { ok: false } {
   const r = streamGapDataSchema.safeParse(data);
   return r.success ? { ok: true, data: r.data } : { ok: false };
+}
+
+/** 校验 FS_FAILED 错误的 data：{reason}，reason 取 FS_FAIL_REASONS。 */
+export function parseFsFailedData(data: unknown): { ok: true; data: FsFailedData } | { ok: false } {
+  const r = fsFailedDataSchema.safeParse(data);
+  return r.success ? { ok: true, data: r.data } : { ok: false };
+}
+
+/** 使用端校验一个打开成功的流的 END 载荷（已由 parseStreamEndPayload 解析成对象）。 */
+export function parseStreamEnd<M extends StreamMethod>(method: M, value: unknown): { ok: true; end: StreamEndSpec[M] } | { ok: false } {
+  const schema = streamEndSchemas[method] as { safeParse(v: unknown): { success: true; data: StreamEndSpec[M] } | { success: false } };
+  const r = schema.safeParse(value);
+  return r.success ? { ok: true, end: r.data } : { ok: false };
 }
 
 /** 构造成功响应帧。result 不能是 undefined（编码后会丢掉，变成既无 result 也无 error 的帧）。 */

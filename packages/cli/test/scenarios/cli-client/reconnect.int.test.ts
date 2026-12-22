@@ -1,6 +1,7 @@
 // 场景测试：cli-client / 断线自动重连并补发
 // 依据：specs/cli-client/spec.md、specs/session-event-stream/spec.md（按序号订阅、STREAM_GAP）、
 // specs/gateway-routing/spec.md（中转端离线时明确告知客户端）；design.md 决策 9、14；
+// 「收到事件丢失的通知」：subscription_lost 按 STREAM_GAP 同样处理（client-core 的 onGap，提示和 STREAM_GAP 相同）；
 // 接口 packages/cli/src/main.ts 文件头（断线、重连、事件丢失、中转端离线和恢复的提示文字）、
 // packages/client-core/src/client.ts（重连后以 lastSeq 重新订阅；STREAM_GAP 时从 oldestSeq - 1 接着订阅）、
 // agent/src/agent.ts（与管理端断开时取消全部订阅，所以恢复后必须由客户端重新订阅才能再收到事件）。
@@ -34,6 +35,7 @@ import {
   turnTexts,
   waitUntil,
 } from './helpers.ts';
+import { fakeAgentEnv, msgs, reply, request } from '../../fake-agent.ts';
 
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
@@ -159,6 +161,67 @@ describe('cli-client / 断线自动重连并补发 / 断线太久超出保留范
     await cli.waitStdout((s) => s.split(END_MARK).length - 1 >= 2, 10_000, 'second end mark');
     expect(cli.stdout).toBe(turnOutput(texts[0]!) + turnOutput(texts[1]!));
     expectNoReplayErrors(agent);
+  }, 30_000);
+});
+
+describe('cli-client / 断线自动重连并补发 / 收到事件丢失的通知', () => {
+  // 中转端换成测试自己的连接（../../fake-agent.ts）：真实中转端只在流控暂停、事件被挤出缓冲时才发 subscription_lost，
+  // 这里要的是确定的 oldestSeq 120，由测试直接发（中转端到管理端带 cid，管理端去掉 cid 转给使用端）。
+  test('cli-client / 断线自动重连并补发 / 收到事件丢失的通知：subscription_lost oldestSeq 120，提示和 STREAM_GAP 相同，以 afterSeq 119 重新订阅，继续显示，不退出', async () => {
+    const { agent, args, env } = await fakeAgentEnv(cleanups);
+    const cli = runCli(['chat', ...args], env, cleanups);
+
+    const open = await request(agent, 'session.open');
+    reply(agent, open, { sid: 's1', claudeSessionId: '00000000-0000-4000-8000-000000000001', attached: false });
+    const sub = await request(agent, 'session.subscribe');
+    expect(sub.params).toMatchObject({ sid: 's1', afterSeq: 0 });
+    reply(agent, sub, {});
+    const ev = (seq: number, msg: object): void => agent.send({ ch: 'session', sid: 's1', seq, cid: sub.cid, msg });
+
+    cli.writeLine('hi');
+    const send = await request(agent, 'session.send');
+    reply(agent, send, {});
+    ev(1, msgs.start('m1'));
+    ev(2, msgs.delta('before '));
+    await cli.waitStdout((s) => s === 'before ', 10_000, 'text before the loss');
+
+    // 事件被挤出：当前保留的最早序号是 120
+    agent.send({ ch: 'ctl', type: 'subscription_lost', cid: sub.cid, sid: 's1', oldestSeq: 120 });
+
+    await cli.waitStderrLine('moor: events lost, resuming from seq 120', 10_000);
+    const resub = await request(agent, 'session.subscribe');
+    expect(resub.params).toMatchObject({ sid: 's1', afterSeq: 119 });
+    reply(agent, resub, {});
+    const ev2 = (seq: number, msg: object): void => agent.send({ ch: 'session', sid: 's1', seq, cid: resub.cid, msg });
+
+    // 继续显示后续事件：保留范围从一条新消息的开头开始（m1 剩下的部分丢了）
+    ev2(120, msgs.start('m2'));
+    ev2(121, msgs.delta('after'));
+    ev2(122, msgs.assistant('m2', 'after'));
+    ev2(123, msgs.stop());
+    ev2(124, msgs.result());
+    await cli.waitEndMarks(1, 10_000);
+    expect(cli.stdout).toBe(turnOutput('before after'));
+
+    // 不退出，之后的轮次照常
+    await sleep(300);
+    expect(cli.running).toBe(true);
+    cli.writeLine('again');
+    const send2 = await request(agent, 'session.send');
+    reply(agent, send2, {});
+    ev2(125, msgs.start('m3'));
+    ev2(126, msgs.delta('second'));
+    ev2(127, msgs.assistant('m3', 'second'));
+    ev2(128, msgs.stop());
+    ev2(129, msgs.result());
+    await cli.waitEndMarks(2, 10_000);
+    expect(cli.stdout).toBe(turnOutput('before after') + turnOutput('second'));
+    // 提示只有这一行，没有断线、重连的提示
+    expect(cli.countStderr('moor: events lost, resuming from seq 120')).toBe(1);
+    expect(cli.stderrLines()).not.toContain(DISCONNECTED);
+
+    cli.endInput();
+    expect((await cli.waitExit(10_000)).code).toBe(0);
   }, 30_000);
 });
 

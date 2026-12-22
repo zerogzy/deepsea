@@ -13,6 +13,9 @@ export const ERROR_CODES = [
   'NO_SUCH_CONVERSATION',
   'NO_SUCH_REQUEST',
   'CONTROL_FAILED',
+  // P1b
+  'FS_FAILED',
+  'CANCELLED',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

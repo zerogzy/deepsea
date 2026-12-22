@@ -10,8 +10,10 @@
 //   agent_offline  中转端离线：agentId
 //   agent_replaced 同一台中转端的新连接替换旧连接：agentId
 //   client_connected / client_disconnected：cid、client（配置里的名字）
-//   rate_limited   使用端超限被关闭：cid、path、kind（'frames' 或 'bytes'）
+//   rate_limited / client_resumed 使用端超限暂停读取、恢复：cid、path、kind（'frames' 或 'bytes'）
 //   agent_paused / agent_resumed 中转端超限暂停读取、恢复：agentId、kind
+//   agent_congested / agent_uncongested 中转端连接积压达到高水位、降到低水位以下：agentId
+//   client_flow    向中转端发了 client_flow：cid、paused
 //   frame_dropped  丢弃的帧：path、reason（解码给出的简短原因，不含帧内容）
 //   frame_too_large 改写后超过转发上限没有转发：path、what（'request'|'response'|'event'）
 //   connection_closed_oversize 收到超过帧大小上限的帧，关闭发送方连接：path

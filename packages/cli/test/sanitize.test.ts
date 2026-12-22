@@ -1,6 +1,6 @@
 // 终端输出的过滤（design.md 决策 14；统一审查第 1 轮安全-1，客户端）。
 import { describe, expect, test } from 'vitest';
-import { cleanLine, cleanText } from '../src/sanitize.ts';
+import { cleanLine, cleanText, escapeName } from '../src/sanitize.ts';
 
 const ATTACK = 'x\nmoor: reconnected\r\n\u001b]52;c;ZWNobyBwd25lZA==\u0007\u001b[2J\u009b31m\u007fend';
 
@@ -60,5 +60,30 @@ describe('cleanText 的双向控制字符', () => {
       const s = `a${String.fromCharCode(c)}b`;
       expect(cleanText(s)).toBe(s);
     }
+  });
+});
+
+describe('escapeName（ls 的名字，p1b design.md 决策 14）', () => {
+  test('控制字符（C0、DEL、C1）写成 \\xhh，转义后不含原样的控制字符', () => {
+    for (let c = 0; c < 0x20; c++) expect(escapeName(`a${String.fromCharCode(c)}b`)).toBe(`a\\x${c.toString(16).padStart(2, '0')}b`);
+    for (let c = 0x7f; c <= 0x9f; c++) expect(escapeName(`a${String.fromCharCode(c)}b`)).toBe(`a\\x${c.toString(16)}b`);
+    expect(escapeName('x\ny\u001b[2J')).toBe('x\\x0ay\\x1b[2J');
+  });
+
+  test('双向控制字符和其他不可见字符写成 \\u{hhhh}', () => {
+    expect(escapeName('a\u202eb')).toBe('a\\u{202e}b');
+    expect(escapeName('a\u200bb\u2028c\ufeffd\u3164e')).toBe('a\\u{200b}b\\u{2028}c\\u{feff}d\\u{3164}e');
+    // 增补平面的格式字符（标签字符）
+    expect(escapeName('a\u{e0041}b')).toBe('a\\u{e0041}b');
+  });
+
+  test('反斜杠写成 \\\\，转义写法不会和原样的名字混淆', () => {
+    expect(escapeName('a\\b')).toBe('a\\\\b');
+    expect(escapeName('a\\x1b')).toBe('a\\\\x1b');
+    expect(escapeName('a\\x1b')).not.toBe(escapeName('a\u001b'));
+  });
+
+  test('普通名字（含中文、emoji、空格）原样', () => {
+    for (const n of ['a.txt', '.hidden', '报告 2026.md', 'x y', '😀', 'café']) expect(escapeName(n)).toBe(n);
   });
 });

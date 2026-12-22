@@ -17,6 +17,7 @@ import type { ReplayProcess } from '../../packages/test-kit/src/index.ts';
 import { startAgent } from '../src/agent.ts';
 import { RpcFailure } from '../src/connection.ts';
 import { REPLAY_PAUSE_BYTES } from '../src/events.ts';
+import { backlogOnlyFlow } from '../src/flow-control.ts';
 import { MAX_ENDED_SESSIONS, SessionManager } from '../src/sessions.ts';
 import { call, Cleanups, fails, listSessions, ok, openSession, setup, sleep, subscribe, waitUntil } from './scenarios/session-helpers.ts';
 
@@ -233,7 +234,8 @@ test('补发中的会话被释放：订阅请求以 NO_SUCH_SESSION 失败', asy
     controlTimeoutMs: 5000,
     reclaim: { idleMs: 0, unattendedMs: 0 },
     sendEvent: (e) => sent.push(e),
-    sendBacklog: () => backlog,
+    flow: backlogOnlyFlow(() => backlog),
+    sendSubscriptionLost: noop,
     logger: { info: noop, warn: noop, error: noop },
   });
   cleanups.add(() => mgr.closeAll());
@@ -308,7 +310,8 @@ function approvalManager(
     controlTimeoutMs: 5000,
     reclaim,
     sendEvent: (e) => sent.push(e),
-    sendBacklog: () => 0,
+    flow: backlogOnlyFlow(() => 0),
+    sendSubscriptionLost: () => {},
     logger: { info: (...a: unknown[]) => (log(...a), onInfo?.(a[0])), warn: log, error: log },
     ...extra,
   });

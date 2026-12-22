@@ -62,9 +62,9 @@ export interface ManagerConfig {
   heartbeat: Heartbeat;
 }
 
-/** design.md 决策 11 的默认值。 */
+/** p0 design.md 决策 11 的默认值；使用端的改自 p1b design.md 决策 8 第 1 条。 */
 export const DEFAULT_LIMITS: Limits = {
-  client: { bytesPerSec: 1024 * 1024, bytesBurst: 32 * 1024 * 1024, framesPerSec: 20, framesBurst: 100, maxConnections: 8 },
+  client: { bytesPerSec: 4 * 1024 * 1024, bytesBurst: 32 * 1024 * 1024, framesPerSec: 200, framesBurst: 1000, maxConnections: 8 },
   agent: { bytesPerSec: 4 * 1024 * 1024, bytesBurst: 64 * 1024 * 1024, framesPerSec: 1000, framesBurst: 20000 },
 };
 

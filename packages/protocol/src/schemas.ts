@@ -2,7 +2,17 @@
 
 import * as z from 'zod';
 import { ERROR_CODES } from './errors.ts';
-import { EFFORT_LEVELS, EXEC_MAX_TIMEOUT_MS, ID_PATTERN, MAX_ID_LENGTH, MAX_TASK_ID_LENGTH, PERMISSION_MODES } from './methods.ts';
+import {
+  EFFORT_LEVELS,
+  EXEC_MAX_TIMEOUT_MS,
+  FS_FAIL_REASONS,
+  FS_LIST_MAX_ENTRIES,
+  FS_PATH_MAX_BYTES,
+  ID_PATTERN,
+  MAX_ID_LENGTH,
+  MAX_TASK_ID_LENGTH,
+  PERMISSION_MODES,
+} from './methods.ts';
 import type { Method, ParamsOf, ResultOf } from './methods.ts';
 
 export const idSchema = z.string().min(1).max(MAX_ID_LENGTH).regex(ID_PATTERN);
@@ -19,10 +29,10 @@ export const plainObjectSchema = z.custom<Record<string, unknown>>(
  * 帧上限内塞几百万个非法元素就能让解码卡十几秒、占几 GB 内存。先逐个预检、遇错即停，
  * 全部合格后再交给 z.array 生成输出（照常去掉 __proto__ 这类键）。
  */
-function failFastArray<T extends z.ZodType>(item: T) {
+function failFastArray<T extends z.ZodType>(item: T, maxLength = Infinity) {
   return z
     .custom<unknown[]>((v) => {
-      if (!Array.isArray(v)) return false;
+      if (!Array.isArray(v) || v.length > maxLength) return false;
       for (const e of v) if (!item.safeParse(e).success) return false;
       return true;
     })
@@ -62,6 +72,34 @@ const permissionAnswerSchema = z.discriminatedUnion('behavior', [
 /** 非空、不含 NUL 的字符串：命令、路径、模型名。Node 的 spawn 和 fs 遇到 NUL 会同步抛异常。 */
 const safeText = z.string().min(1).refine((v) => !v.includes('\0'));
 
+const utf8Encoder = new TextEncoder();
+
+/**
+ * 文件操作的路径（design.md 决策 7、12）：非空、不含 NUL、不含落单的代理项、按 UTF-8 不超过 FS_PATH_MAX_BYTES 字节。
+ * 落单的代理项会被 Node 的 fs 换成 U+FFFD，"a\ud800" 实际操作的是 "a\ufffd"，所以拒绝。
+ */
+const fsPathSchema = safeText.refine(
+  // 字符数已经超过字节上限的，字节数一定超过，不用编码
+  (v) => v.isWellFormed() && v.length <= FS_PATH_MAX_BYTES && utf8Encoder.encode(v).byteLength <= FS_PATH_MAX_BYTES,
+);
+
+/** 流 ID：1 到 2³²−1（和 stream-frames.ts 的 MAX_STREAM_ID 相同；这里不 import 它，免得两个模块循环依赖）。 */
+const streamIdSchema = z.number().int().min(1).max(0xffffffff);
+
+const timeoutMsSchema = z.number().int().min(1).max(EXEC_MAX_TIMEOUT_MS);
+
+/** 字节数、条目数：不小于 0 的整数。 */
+const countSchema = z.number().int().min(0);
+/** 取整的毫秒时间戳，可以是负数（1970 年以前）。 */
+const timeMsSchema = z.number().int();
+
+const fsStatSchema = z.object({
+  type: z.enum(['file', 'dir', 'symlink', 'other']),
+  size: countSchema,
+  mtimeMs: timeMsSchema,
+  atimeMs: timeMsSchema,
+});
+
 type ParamSchemas = { [M in Method]: z.ZodType<ParamsOf<M>> };
 type ResultSchemas = { [M in Method]: z.ZodType<ResultOf<M>> };
 
@@ -82,7 +120,7 @@ export const paramSchemas: ParamSchemas = {
     command: safeText,
     stdin: z.string().optional(),
     cwd: safeText.optional(),
-    timeoutMs: z.number().int().min(1).max(EXEC_MAX_TIMEOUT_MS).optional(),
+    timeoutMs: timeoutMsSchema.optional(),
   }),
   'session.answer': z.object({ sid: idSchema, requestId: idSchema, response: permissionAnswerSchema }) as z.ZodType<
     ParamsOf<'session.answer'>
@@ -91,6 +129,21 @@ export const paramSchemas: ParamSchemas = {
   'session.setEffort': z.object({ sid: idSchema, effort: effortSchema.nullable() }),
   'session.setPermissionMode': z.object({ sid: idSchema, mode: permissionModeSchema }),
   'session.stopTask': z.object({ sid: idSchema, taskId: safeText.max(MAX_TASK_ID_LENGTH) }),
+  'exec.stream': z.object({
+    streamId: streamIdSchema,
+    command: safeText,
+    stdin: z.string().optional(),
+    cwd: safeText.optional(),
+    timeoutMs: timeoutMsSchema.optional(),
+  }),
+  'fs.download': z.object({ streamId: streamIdSchema, path: fsPathSchema }),
+  'fs.upload': z.object({ streamId: streamIdSchema, path: fsPathSchema, overwrite: z.boolean().optional() }),
+  'fs.list': z.object({ path: fsPathSchema }),
+  'fs.stat': z.object({ path: fsPathSchema }),
+  'fs.mkdir': z.object({ path: fsPathSchema, recursive: z.boolean().optional() }),
+  'fs.rename': z.object({ from: fsPathSchema, to: fsPathSchema, overwrite: z.boolean().optional() }),
+  'fs.remove': z.object({ path: fsPathSchema, recursive: z.boolean().optional() }),
+  'fs.realpath': z.object({ path: fsPathSchema }),
 };
 
 const emptyResult = empty as z.ZodType<Record<string, never>>;
@@ -125,6 +178,19 @@ export const resultSchemas: ResultSchemas = {
   'session.setEffort': emptyResult,
   'session.setPermissionMode': emptyResult,
   'session.stopTask': emptyResult,
+  'exec.stream': emptyResult,
+  'fs.download': z.object({ size: countSchema, mtimeMs: timeMsSchema }),
+  'fs.upload': emptyResult,
+  'fs.list': z.object({
+    entries: failFastArray(fsStatSchema.extend({ name: z.string().min(1) }), FS_LIST_MAX_ENTRIES),
+    truncated: z.boolean(),
+    omitted: countSchema,
+  }),
+  'fs.stat': fsStatSchema,
+  'fs.mkdir': emptyResult,
+  'fs.rename': emptyResult,
+  'fs.remove': emptyResult,
+  'fs.realpath': z.object({ path: z.string().min(1) }),
 };
 
 export const rpcErrorSchema = z.object({
@@ -147,3 +213,23 @@ export const agentSessionEventSchema = sessionEventSchema.extend({ cid: idSchema
 export const agentStatusSchema = z.object({ ch: z.literal('ctl'), type: z.literal('agent_status'), online: z.boolean() });
 
 export const clientGoneSchema = z.object({ ch: z.literal('ctl'), type: z.literal('client_gone'), cid: idSchema });
+
+// P1b 的 ctl（design.md 决策 13）
+export const clientFlowSchema = z.object({ ch: z.literal('ctl'), type: z.literal('client_flow'), cid: idSchema, paused: z.boolean() });
+
+export const subscriptionLostSchema = z.object({
+  ch: z.literal('ctl'),
+  type: z.literal('subscription_lost'),
+  sid: idSchema,
+  oldestSeq: positiveSeqSchema,
+});
+
+export const agentSubscriptionLostSchema = subscriptionLostSchema.extend({ cid: idSchema });
+
+export const fsFailedDataSchema = z.object({ reason: z.enum(FS_FAIL_REASONS) });
+
+export const streamEndSchemas = {
+  'exec.stream': z.object({ exitCode: z.number().int().nullable(), signal: z.string().nullable(), timedOut: z.boolean() }),
+  'fs.download': z.object({ bytes: countSchema }),
+  'fs.upload': z.object({ bytes: countSchema }),
+};

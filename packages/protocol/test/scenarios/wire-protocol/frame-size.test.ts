@@ -60,7 +60,8 @@ describe('wire-protocol / 帧大小有上限', () => {
       expect(decode({ data, binary: true }, { maxBytes: data.length - 1 }).kind).toBe('close');
     });
 
-    it('未超过上限的二进制消息仍然丢弃', () => {
+    // wire-protocol / 收到的帧必须先校验再处理 / 二进制消息：未超过上限、但不符合流帧格式（JSON 请求原样作为二进制发送）的，丢弃
+    it('未超过上限、不符合流帧格式的二进制消息仍然丢弃', () => {
       const data = encoder.encode(execRequest('a', 200));
       expect(decodeFromClient({ data, binary: true }, { maxBytes: data.length }).kind).toBe('drop');
     });

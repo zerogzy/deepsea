@@ -4,6 +4,7 @@ import type { AgentSessionEvent } from '@moor/protocol';
 import { describe, expect, test } from 'vitest';
 import { RpcFailure } from '../src/connection.ts';
 import { EventRing, REPLAY_PAUSE_BYTES, SessionEvents, toEventMsg } from '../src/events.ts';
+import { backlogOnlyFlow } from '../src/flow-control.ts';
 
 function nested(depth: number): Record<string, unknown> {
   // depth 层对象：{a:{a:...{}}}
@@ -194,7 +195,7 @@ describe('SessionEvents 按积压分批补发', () => {
   function setup(capacity = 100) {
     const sent: AgentSessionEvent[] = [];
     let backlog = 0;
-    const ev = new SessionEvents('sid-1', capacity, (e) => sent.push(e), () => backlog);
+    const ev = new SessionEvents('sid-1', capacity, (e) => sent.push(e), backlogOnlyFlow(() => backlog));
     const seqs = (cid: string) => sent.filter((e) => e.cid === cid).map((e) => e.seq);
     return { ev, sent, seqs, setBacklog: (n: number) => (backlog = n) };
   }
@@ -242,7 +243,7 @@ describe('SessionEvents 按积压分批补发', () => {
         sent.push(e);
         if (sent.length === 3) backlog = REPLAY_PAUSE_BYTES;
       },
-      () => backlog,
+      backlogOnlyFlow(() => backlog),
     );
     for (let i = 0; i < 6; i++) ev.publish({ i });
     const p = ev.subscribe('c1', 0);
@@ -258,12 +259,17 @@ describe('SessionEvents 按积压分批补发', () => {
     for (let i = 0; i < 3; i++) ev.publish({ i });
     setBacklog(REPLAY_PAUSE_BYTES);
     const p = ev.subscribe('c1', 0);
-    for (let i = 0; i < 3; i++) ev.publish({ more: i });
-    setBacklog(0);
+    // p1b design.md 决策 10：淘汰在 publish 追加之后就检查（暂停期间没有 pump 在跑），第 1 条被挤出的那一刻
+    // 就失败，oldestSeq 是那时保留的最早序号 2（P1a 时在 pump 恢复后才检查，那时是 4）
+    ev.publish({ more: 0 });
+    expect(await settled(p)).toBe('rejected');
     const err = await p.then(() => undefined, (e: unknown) => e);
     expect(err).toBeInstanceOf(RpcFailure);
     expect((err as RpcFailure).error.code).toBe('STREAM_GAP');
-    expect((err as RpcFailure).error.data).toEqual({ oldestSeq: 4 });
+    expect((err as RpcFailure).error.data).toEqual({ oldestSeq: 2 });
+    for (let i = 1; i < 3; i++) ev.publish({ more: i });
+    setBacklog(0);
+    await new Promise((r) => setTimeout(r, 30));
     ev.publish({});
     expect(sent).toEqual([]);
   });

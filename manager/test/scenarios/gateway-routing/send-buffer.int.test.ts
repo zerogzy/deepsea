@@ -2,6 +2,8 @@
 // 依据：specs/gateway-routing/spec.md；design.md 决策 11「发送积压上限」（发帧前检查 bufferedAmount + 这一帧，
 // 超过 2 × MAX_FRAME_BYTES 就不发这一帧、terminate() 连接；日志 send_buffer_full：path，使用端连接加 cid，
 // 中转端连接加 agentId；中转端连接因此断开时按中转端掉线处理）。日志事件见 manager/src/log.ts。
+// 中转端不读数据：P1b design.md 决策 8 第 2 条（中转端拥塞时暂停读取使用端，积压到不了上限）、第 4 条（心跳），
+// 靠心跳超时断开。
 //
 // 怎样让对端"不读数据"：暂停测试连接底层的 TLS socket（ws 的 _socket）。暂停之后 ws 收不到任何数据，
 // 内核接收缓冲填满后 TCP 背压挡住管理端，管理端要发的数据就积在它自己的进程里。测试里断言前提：
@@ -11,6 +13,7 @@
 import type { Socket } from 'node:net';
 import { MAX_FRAME_BYTES } from '@moor/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
+import { CLOSE_CODES } from '../../../src/gateway.ts';
 import { startTestGateway } from '../../../../packages/test-kit/src/index.ts';
 import type { ReceivedFrame, TestConnection, TestGateway } from '../../../../packages/test-kit/src/index.ts';
 import { autoReply, execResult, isRequest, isResponse, isStatus, sendRpc, sleep, within } from '../helpers.ts';
@@ -136,72 +139,72 @@ describe('gateway-routing / 对端不读数据时断开 / 使用端连上后不�
 });
 
 describe('gateway-routing / 对端不读数据时断开 / 中转端不读数据', () => {
-  test('中转端停止读取：转给它的请求积压超过上限后中转端连接被断开，进行中的请求回 AGENT_OFFLINE', async () => {
+  // 中转端拥塞后管理端暂停读取绑定它的使用端（P1b design.md 决策 8 第 2 条），积压到不了上限，
+  // 所以中转端完全不读、也不回心跳时，靠心跳超时断开。心跳调短，让测试几秒内跑完。
+  const heartbeat = { intervalMs: 250, timeoutMs: 1500 };
+  const TIMER_SLACK_MS = 30;
+
+  test('中转端停止读取、不回心跳，使用端继续发请求：心跳超时后中转端连接被断开，进行中的请求回 AGENT_OFFLINE', async () => {
     gw = await startTestGateway({
       agents: ['agent-a', 'agent-b'],
       limits: { client: BIG_LIMITS, agent: BIG_LIMITS },
+      heartbeat,
     });
-    const A = await gw.connectAgent('agent-a');
+    const A = await gw.connectAgent('agent-a', { autoPong: false });
     const B = await gw.connectAgent('agent-b');
     autoReply(B);
     const a = await gw.connectClient('client-agent-a');
     const b = await gw.connectClient('client-agent-b');
 
-    // 对照：暂停前 A 正常收请求
+    // 对照：暂停前 A 正常收请求。A 回的这条响应是它最后一次给管理端发数据
     sendRpc(a, 'warm', 'exec', { command: 'warm' });
     const warm = await A.next(isRequest);
     A.send({ ch: 'rpc', id: warm.id, result: execResult('ok') });
+    const lastAgentData = performance.now();
     expect((await a.next(isResponse('warm'))).result.stdout).toBe('ok');
 
     const sock = rawSocket(A);
     sock.pause();
     const framesAtPause = A.frames.length;
 
-    // 使用端发 stdin 为 2 MiB 的 exec，直到管理端断开 A（或发出的数据超过 MAX_PUSH_BYTES）
+    // 使用端连续发 24 个 stdin 为 2 MiB 的 exec，合计 48 MiB
     const stdin = 'S'.repeat(2 * MiB);
     const ids: string[] = [];
-    let bytesToA = 0;
-    let bytesAtLog: number | undefined;
-    const agentGone = (): boolean => hasLog(gw!, 'send_buffer_full', (e) => e.path === '/agent');
-    while (bytesToA < MAX_PUSH_BYTES) {
-      if (agentGone()) {
-        bytesAtLog = bytesToA;
-        break;
-      }
-      const id = `in-${ids.length + 1}`;
+    let bytesSent = 0;
+    for (let i = 1; i <= 24; i++) {
+      const id = `in-${i}`;
       ids.push(id);
       const text = JSON.stringify({ ch: 'rpc', id, method: 'exec', params: { command: id, stdin } });
-      bytesToA += Buffer.byteLength(text);
+      bytesSent += Buffer.byteLength(text);
       a.sendRaw(text);
-      await sleep(15);
     }
-    if (bytesAtLog === undefined) {
-      await gw.waitForLog('send_buffer_full', (e) => e.path === '/agent', 2000).catch(() => undefined);
-      if (agentGone()) bytesAtLog = bytesToA;
-    }
-    // 前提：暂停期间 A 一帧也没收到（数据确实积在了管理端这一侧）
-    expect(A.frames.length).toBe(framesAtPause);
-    expect(bytesAtLog, `管理端收到 ${bytesToA} 字节要转给中转端的请求后仍没有断开它`).toBeDefined();
-    // 前提：断开时要转给 A 的数据确实超过了上限
-    expect(bytesAtLog!).toBeGreaterThan(SEND_BUFFER_LIMIT);
+    // 前提：要是管理端把这些请求全转给中转端，积压会超过发送积压上限（那样断开的原因就成了积压，不是心跳）
+    expect(bytesSent).toBeGreaterThan(SEND_BUFFER_LIMIT + 8 * MiB);
+    // 前提：中转端连接确实拥塞了，管理端因此暂停读取使用端
+    await gw.waitForLog('agent_congested', (e) => e.agentId === 'agent-a', 10_000);
 
-    const entry = await gw.waitForLog('send_buffer_full', (e) => e.path === '/agent');
-    expect(entry.agentId).toBe('agent-a');
+    // 心跳超时后中转端连接被断开，按中转端离线处理
+    await gw.waitForLog('agent_offline', (e) => e.agentId === 'agent-a', heartbeat.timeoutMs + heartbeat.intervalMs + 5000);
+    const offlineAt = performance.now();
+    expect(offlineAt - lastAgentData).toBeGreaterThanOrEqual(heartbeat.timeoutMs - TIMER_SLACK_MS);
+    // 前提：暂停期间 A 一帧也没收到
+    expect(A.frames.length).toBe(framesAtPause);
+    // 断开的原因是心跳超时，不是积压超限
+    expect(hasLog(gw, 'send_buffer_full', (e) => e.path === '/agent')).toBe(false);
     expect(gw.logLines.join('\n')).not.toContain('SSSSSSSS');
 
-    // 按中转端离线处理：每个请求都以 AGENT_OFFLINE 结束，使用端收到 online=false
+    // 进行中的请求都以 AGENT_OFFLINE 结束，使用端收到 online=false，使用端连接保持
     for (const id of ids) {
-      const res = await a.next(isResponse(id), 10_000);
+      const res = await a.next(isResponse(id), 20_000);
       expect(res.error?.code, `request ${id}`).toBe('AGENT_OFFLINE');
     }
     await a.next(isStatus(false), 10_000);
-    await gw.waitForLog('agent_offline', (e) => e.agentId === 'agent-a');
     expect(a.isOpen).toBe(true);
 
-    // 中转端恢复读取后看到连接已被断开（terminate，没有关闭帧）
+    // 中转端恢复读取后看到连接已被断开
     sock.resume();
     const info = await within(A.closed, 10_000, 'agent closed after resume');
-    expect(info.code).toBe(1006);
+    expect([CLOSE_CODES.heartbeatTimeout, 1006]).toContain(info.code);
 
     // 其他连接照常：另一台中转端和它的使用端不受影响
     sendRpc(b, 'b1', 'exec', { command: 'b1' });

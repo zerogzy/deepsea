@@ -30,6 +30,7 @@ import type { CanUseTool, PermissionResult, Query, SDKUserMessage, SpawnedProces
 import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, rpcError } from '@moor/protocol';
 import type {
   AgentSessionEvent,
+  AgentSubscriptionLostCtl,
   ControlFailedData,
   ControlRequestEvent,
   EffortLevel,
@@ -44,6 +45,7 @@ import type { AgentLogger } from './connection.ts';
 import { RpcFailure } from './connection.ts';
 import { SessionEvents, toEventMsg } from './events.ts';
 import type { EventMsg } from './events.ts';
+import type { FlowControl } from './flow-control.ts';
 import { ClaudeControlRequestTimeoutError, isClaudeQueryClosed, runClaudeControl } from './sdk/control.ts';
 import { DeliveryOrder } from './sdk/delivery-order.ts';
 import { createClaudeUserMessageQueue } from './sdk/user-message-queue.ts';
@@ -86,8 +88,13 @@ export interface SessionManagerOptions {
   findConversation?: FindConversation;
   /** 发一条事件帧；没连上时由调用方丢弃。 */
   sendEvent: (event: AgentSessionEvent) => void;
-  /** 到管理端连接的发送积压字节数，补发按它分批（design.md 决策 9）。必填，免得漏接后补发退回同步写出。 */
-  sendBacklog: () => number;
+  /**
+   * 整个中转端共用的流控（p1b design.md 决策 10）：到管理端的发送积压（补发、推送按它分批）和管理端暂停的 cid。
+   * 必填，免得漏接后补发退回同步写出、暂停的连接照常被推送。
+   */
+  flow: FlowControl;
+  /** 发 subscription_lost：按游标推送的订阅因事件被淘汰而取消（p1b design.md 决策 10）。 */
+  sendSubscriptionLost: (ctl: AgentSubscriptionLostCtl) => void;
   logger: AgentLogger;
 }
 
@@ -292,7 +299,9 @@ export class SessionManager {
       permissionMode: params.permissionMode ?? DEFAULT_PERMISSION_MODE,
     };
     const sid = randomUUID();
-    const events = new SessionEvents(sid, this.opts.eventBufferSize, this.opts.sendEvent, this.opts.sendBacklog);
+    const events = new SessionEvents(sid, this.opts.eventBufferSize, this.opts.sendEvent, this.opts.flow, (cid, oldestSeq) =>
+      this.opts.sendSubscriptionLost({ ch: 'ctl', type: 'subscription_lost', cid, sid, oldestSeq }),
+    );
     const s = new Session(sid, claudeSessionId, settings, events);
     events.onSubscribersChanged = (n) => {
       if (n > 0) s.everSubscribed = true;

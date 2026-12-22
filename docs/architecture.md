@@ -91,13 +91,17 @@ reference/          参考代码（不提交）
 { ch: 'session', sid, seq, msg }        事件，seq 用于补发
 { ch: 'rpc', id, method, params }        会话指令、exec、文件、会话列表等请求
 { ch: 'rpc', id, result | error }
-{ ch: 'ctl', type, ... }                 连接层通知，由管理端发出
-{ ch: 'stream', id, data | end }         exec 输出、文件传输分块
+{ ch: 'ctl', type, ... }                 连接层通知
+二进制流帧                                exec.stream 的输出、文件上传下载的数据（P1b 起）
 ```
+
+流帧以 WebSocket 二进制消息发送（P1b 起），其余三种是 JSON 文本消息。流帧的格式：1 字节版本（固定 1）、1 字节操作码（DATA、DATA_STDERR、CREDIT、END、ERROR、CANCEL）、4 字节流 ID（大端，不为 0），管理端和中转端之间再加 1 字节 cid 长度和 cid，然后是载荷。流用 RPC 打开，流 ID 由使用端选定；每个流有 512 KiB 的额度窗口，接收方消费后用 CREDIT 补回；每帧数据最多 64 KiB；每条使用端连接最多 8 个流。详见 p1b-files-and-streams 的 stream-channel 规格和 design.md 决策 1 到 4。
 
 P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`session.close`、`session.list`、`session.subscribe`、`exec`；P0 的 `ctl` 有发给使用端的 `agent_status`（中转端上下线）和发给中转端的 `client_gone`（使用端连接断开）。`stream` 通道和文件 RPC 不在 P0。
 
 P1a 增加的 RPC 方法：`session.answer`（回答审批和提问）、`session.setModel`、`session.setEffort`、`session.setPermissionMode`、`session.stopTask`；`session.open` 增加 `resume`、`permissionMode`、`effort` 参数，返回 `claudeSessionId` 和 `attached`。
+
+P1b 增加的 RPC 方法：打开流的 `exec.stream`、`fs.download`、`fs.upload`，普通文件操作 `fs.list`、`fs.stat`、`fs.mkdir`、`fs.rename`、`fs.remove`、`fs.realpath`。增加的 `ctl`：管理端发给中转端的 `client_flow`（某条使用端连接的积压过高，暂停或恢复向它推送会话事件）；中转端发给管理端、再由管理端去掉 cid 转给使用端的 `subscription_lost`（按游标推送时事件被挤出缓冲，订阅被取消）。
 
 管理端和中转端之间的请求和会话事件另带使用端的连接 ID `cid`，由管理端分配和改写，使用端发来的帧里的路由字段一律去掉（见 p0-relay-poc 设计决策 6）。
 
@@ -107,10 +111,13 @@ P1a 增加的 RPC 方法：`session.answer`（回答审批和提问）、`sessio
 
 claude-remote 有五十多处功能靠 `remote.exec(shell)` 和 `remote.sftp()` 实现，包括历史记录、MCP、插件、模型列表、改名、移动会话等。中转端提供：
 
-- `exec(command, stdin)`、`execStream`：以 claude 用户身份在 VM 里执行
-- `fs.list / stat / mkdir / rename / remove / read(分块) / write(分块) / realpath`
+- `exec`（一次性返回）、`exec.stream`（stdin 打开时一次给完，stdout、stderr 走流边产生边送）：以 claude 用户身份在 VM 里执行
+- `fs.upload`、`fs.download`：整文件上传下载，走流。上传先写同目录的临时文件，完成后再放到目标，默认不覆盖
+- `fs.list`、`fs.stat`、`fs.mkdir`、`fs.rename`、`fs.remove`、`fs.realpath`：普通 RPC。相对路径按中转端用户的家目录解析，不展开 `~`
 
 安全性：VM 本来就是分给这个子账号的沙箱，Claude 在里面默认以 `auto` 运行、可以切到 `bypassPermissions`，exec 并不比 Claude 自己能做的事权限更大。前提是管理端严格按分配关系路由，一个使用端只能碰到分给自己的 VM。
+
+文件操作的范围（p1b-files-and-streams design.md 决策 12）：中转端不限制能访问哪些目录，只校验路径的格式。exec 本来就能读写 VM 里的任何文件，VM 里的一切也按子账号读得到对待（见 8.4），在中转端限制目录不增加安全性。能访问哪些目录由使用端主进程决定（P1c 保留 claude-remote 的 `insideRoot`）。远端给的文件名要写到本地之前，使用端先校验它能不能用作本地文件名（`isUsableLocalName`，按 Windows 的规则），防被攻破的 VM 给出 `con`、`a:b`、`x.` 这样的名字，在 Windows 上打开设备、写进隐藏的数据流，或者留下删不掉的文件。
 
 ### 3.5 从 orca 摘取的代码（路径相对 `reference/orca`）
 
@@ -184,7 +191,7 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 | 管理操作 | 管理员登录、子账号增删和停用、VM 增删、分配和收回、Claude 授权 |
 | 登录 | 子账号登录和登出、IP、客户端版本、失败次数 |
 | 对话 | 用户发的每条消息、Claude 的完整回复、工具调用（命令、文件路径、参数）、审批和提问的答复（包括 `session.answer` 带的 `updatedInput`、`updatedPermissions`；批准计划时交回的整份参数，含 `allowedPrompts`）、中断、切模型 |
-| exec 和文件 | 使用端发起的每条 exec 命令；文件上传下载记路径、大小和哈希，不存文件内容 |
+| exec 和文件 | 使用端发起的每条 exec 命令，含流式执行；改名、删除、建目录记路径；上传下载每个流记一条：路径、大小和哈希。哈希由管理端按自己转发的数据计算，不用中转端报的。不存文件内容。列目录、stat、realpath 不记。 |
 
 - 对话只记完整消息，不记 `stream_event` 增量：增量量太大，且完整消息已经包含全部内容。
 - 审计以管理端的记录为准。VM 里虽然也有会话记录，但 Claude 在 VM 里有 root，可以改也可以删。
@@ -236,7 +243,7 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 |---|---|---|
 | P0 PoC | 中转端（`query()`、消息队列、WSS 反连、补发、exec RPC）；管理端只做路由（固定 token）；命令行客户端。可以先在本机跑，不需要 VM | 发消息、流式收回复、中途中断、断线重连后补发、执行一条 exec |
 | P1a 会话交互 | 中转端：会话 resume 和空闲回收、审批和提问、控制指令（切模型、effort、权限模式、停后台任务）；命令行客户端补上对应命令 | 用命令行客户端：接上一个旧会话；审批工具调用、回答提问、确认计划；切模型；会话空闲被回收后，再发消息能自动接上 |
-| P1b 文件和流 | 中转端：`stream` 通道、`execStream`、文件 RPC；命令行客户端补上对应命令 | 用命令行客户端：上传下载文件、流式看 exec 输出 |
+| P1b 文件和流 | 中转端：流通道、`exec.stream`、文件 RPC；管理端：流的转发和网关流控（使用端超过限速时暂停读取，按两个方向的发送积压暂停读取或通知中转端，积压在减少的连接不判心跳超时）；中转端事件推送按积压改为按游标推送；命令行客户端补上对应命令 | 用命令行客户端：上传下载文件、流式看 exec 输出 |
 | P1c 使用端 | 导入 claude-remote，写 `agent-remote.js`，替换 `runClaude`，加登录页（先用固定 token，P2 换成子账号登录），删掉多余模块 | 原有的聊天、上传下载、审批提问、切模型都正常 |
 | P2 管理端 | 子账号、VM 状态、分配、Claude 授权流程、审计、用量入库和报表 | 管理员建子账号、完成授权、分配 VM，子账号登录即可使用；审计里查得到对话 |
 | P3a VM 基础设施 | 黄金镜像、生成 cloud-init seed、Hyper-V 编排的 PowerShell 模块、路由 VM 和 VLAN 隔离。中转端凭据、管理端地址和 CA 证书作为参数传入，不依赖 P2 的代码 | 用脚本建一台 VM，自动起机，中转端用注入的凭据连回管理端；隔离测试通过 |
@@ -261,13 +268,12 @@ P1b 合回 main 后，P1c、P2、P3a 并行开发；P3b 等 P2 合回后再做�
 
 P0 只有一个使用端，下面几处只做了最小防护（p0-relay-poc design.md 决策 9、11，统一审查第 1 轮），有子账号之后要重新定：
 
-- 管理端的限速按单条连接计算，另外限制了每个使用端的并发连接数。被 1008 关闭后立即重连，新连接又拿到满的令牌桶。要按身份（token）合计限速。
+- 管理端的限速按单条连接计算，另外限制了每个使用端的并发连接数。P1b 起使用端超过限速时改为暂停读取，不再 1008 关闭；但一个使用端开多条连接，每条都有自己的令牌桶，按身份（token）合计限速仍待 P2。
 - 中转端的事件缓冲按条数限制（默认 10000 条，每条最大 16 MiB），没有按字节的上限；同时进行的会话数不设上限，每个会话一个 claude 进程，靠空闲回收释放不用的进程；休眠的会话个数也不设上限，事件缓冲一直留在内存里，有多个使用端之后再定。
 - exec 的进程组在中转端被 SIGKILL 或崩溃时没人结束；命令自己 `setsid` 的话，超时也杀不到它。用 systemd 托管中转端时，默认的 `KillMode=control-group` 可以兜底。
 - 非法帧每丢一帧写一行日志，日志量没有限流。
-- 发送积压上限（每条连接 32 MiB，超过就断开）假定正常的对端积压不超过一两帧。同一使用端短时间里连发几条最大的帧、中转端忙着解析时，管理端会断开中转端连接，绑定这台中转端的使用端都收到 `AGENT_OFFLINE`。P0 只有一个使用端，只是它打断自己；多个使用端绑同一台 VM 之后要改，例如超限后给一段宽限时间。
-- 管理端转发给使用端不看使用端的积压：中转端到管理端快、管理端到使用端慢时，补发里一条大事件（例如 8 MiB 的工具结果，使用端链路 1 MiB/s）在积压涨到 32 MiB 之前送不完，使用端每次重连续订都卡在这一条上，一直断开重连。P0 接受（用户决定，2026-12-21），以后在使用端积压偏高时暂停读中转端连接，或按使用端积压分批转发。
-- 中转端把一条实时事件推给多个订阅者时在同一次调用里连续写出，没有分批：订阅者数 × 事件大小超过 32 MiB（例如 8 条连接订阅同一个会话、claude 输出一条 4 MiB 以上的消息）时中转端断开重连，绑定这台 VM 的使用端都收到 `AGENT_OFFLINE`。P0 只是使用端打断自己；多个使用端共用一台 VM 时，实时推送也要按积压分批。
+- RPC 响应不受流控（P1b）：使用端同时发出几个大输出的 `exec`，又在慢链路上，积压可能超过 32 MiB 被断开，重连后重试又断。大输出改用 `exec.stream`，P1c 的 `agent-remote.js` 对已知输出大的命令（历史记录、jsonl）用流式。
+- 上传的临时文件（P1b）：中转端被 SIGKILL 或崩溃时，上传的临时文件 `.*.moor-*.part` 留在目标目录。名字以点开头，使用端默认过滤隐藏文件。和上面"exec 的进程组没人结束"一样，以后由中转端启动时清理。
 
 ### 8.4 VM 里能读到中转端的接入 token（已定，2026-12-21）
 

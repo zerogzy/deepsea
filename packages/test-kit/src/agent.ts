@@ -40,6 +40,8 @@ export interface TestAgentOptions {
   heartbeat?: { intervalMs?: number; timeoutMs?: number };
   /** 默认 { initialMs: 50, maxMs: 200, jitter: 0 }，让重连在测试里很快。 */
   backoff?: { initialMs?: number; maxMs?: number; jitter?: number };
+  /** 文件操作的家目录（相对路径的基准）；文件操作的测试传临时目录，默认中转端用 os.homedir()。 */
+  homeDir?: string;
   /** 经这个 TCP 代理连接网关（用来模拟断网）。 */
   via?: TcpProxy;
 }
@@ -100,6 +102,7 @@ export async function startTestAgent(gw: TestGateway, options: TestAgentOptions)
     ...(options.reclaim === undefined ? {} : { reclaim: options.reclaim }),
     ...(options.findConversation === undefined ? {} : { findConversation: options.findConversation }),
     ...(options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat }),
+    ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }),
   });
   const waitConnected = async (timeoutMs = 5000): Promise<void> => {
     const deadline = Date.now() + timeoutMs;

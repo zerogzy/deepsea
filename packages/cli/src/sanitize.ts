@@ -26,3 +26,21 @@ export function cleanLine(text: string): string {
 export function cleanText(text: string): string {
   return text.replace(CONTROLS_EXCEPT_NEWLINE_TAB, '').replace(BIDI, '');
 }
+
+const INVISIBLE_ONE = new RegExp(INVISIBLE.source, 'u');
+
+/**
+ * ls 输出的名字（p1b design.md 决策 14）：控制字符写成 `\xhh`，双向控制字符和其他不可见的字符写成 `\u{hhhh}`，
+ * 反斜杠写成 `\\`，其余原样。转义后只占一行，也看得出名字里有什么。
+ */
+export function escapeName(name: string): string {
+  let out = '';
+  for (const ch of name) {
+    const cp = ch.codePointAt(0)!;
+    if (ch === '\\') out += '\\\\';
+    else if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)) out += `\\x${cp.toString(16).padStart(2, '0')}`;
+    else if (INVISIBLE_ONE.test(ch)) out += `\\u{${cp.toString(16).padStart(4, '0')}}`;
+    else out += ch;
+  }
+  return out;
+}

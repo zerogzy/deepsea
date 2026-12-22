@@ -9,9 +9,28 @@
 //   由游标按序取到，所以不漏不重。等待期间游标指向的事件被淘汰时，取消订阅、以 STREAM_GAP 失败。
 //   同一 cid 重复订阅以最后一次为准：先取消旧的（旧的补发停止，它的 Promise 正常完成）。
 //   会话被释放时补发中的订阅以 NO_SUCH_SESSION 失败（规格 agent-session「已结束的会话最多保留 16 个」）。
+//
+// 游标推送（p1b-files-and-streams design.md 决策 10）：订阅有三种状态（SubscriptionState）：
+// - 'replaying' 补发中：游标逐条发，subscribe 的 Promise 在追上后完成；
+// - 'live' 实时：publish 时直接发；
+// - 'lagging' 落后：游标逐条发，没有 Promise。
+// publish 对每个实时订阅者先看 flow.isPaused(cid) 和 flow.backlog()：暂停或积压不低于 REPLAY_PAUSE_BYTES 时转为
+// 落后，游标停在这条事件。补发中和落后共用 pump：cid 暂停时停下等 flow.onResume，积压高时每 REPLAY_RETRY_MS
+// 再看，追上最新序号时转为实时。publish 追加之后检查淘汰：补发中的以 STREAM_GAP 失败；落后的取消订阅并调
+// onLost(cid, oldestSeq)，由调用方发 subscription_lost。
+//
+// 调用方依赖的前提（任务 8.1 grep 的结论，引入落后状态后仍成立）：
+// - publish 同步分配并返回序号：sessions.ts 的 publish() 用它记 event_omitted 日志。是否立即发给某个订阅者不影响返回值。
+// - session.subscribe 的响应在补发完成后才回：SessionManager.subscribe 等 subscribe 的 Promise。补发中被暂停只让
+//   游标停下，Promise 照样等到追上最新序号才完成；落后状态没有 Promise，不影响任何响应。
+// - subscriberCount（P1a 无人值守的计时）：实时、补发中、落后的都算。落后的因淘汰被取消（subscription_lost）后
+//   不再算，这时这个连接确实收不到事件，开始计时是对的。
+// - unsubscribe / unsubscribeAll（client_gone、和管理端断开、会话被释放）：三种状态一样取消；落后的没有 Promise 要完成。
 import { MAX_FRAME_BYTES, MAX_ID_LENGTH, MAX_JSON_DEPTH, encodeFrame, rpcError, valueDepthExceeds } from '@moor/protocol';
 import type { AgentSessionEvent, EventOmittedEvent } from '@moor/protocol';
 import { RpcFailure } from './connection.ts';
+import { backlogOnlyFlow } from './flow-control.ts';
+import type { FlowControl } from './flow-control.ts';
 
 export type EventMsg = Record<string, unknown>;
 
@@ -105,44 +124,74 @@ export class EventRing {
   }
 }
 
-interface Replay {
-  /** 下一条要补发的序号。 */
+/** 订阅的状态（决策 10）。 */
+export type SubscriptionState = 'replaying' | 'live' | 'lagging';
+
+/** 落后的订阅因下一条要发的事件被淘汰而取消时调用：oldestSeq 是当前保留的最早序号。 */
+export type SubscriptionLostListener = (cid: string, oldestSeq: number) => void;
+
+/** 按游标推送的订阅（补发中或落后）。 */
+interface Cursor {
+  state: 'replaying' | 'lagging';
+  /** 下一条要发的序号。 */
   cursor: number;
+  /** 积压高时再看一次的定时器。 */
   timer: NodeJS.Timeout | undefined;
-  resolve: () => void;
-  reject: (err: unknown) => void;
+  /** cid 暂停时等恢复的监听的取消函数。 */
+  offResume: (() => void) | undefined;
+  /** 补发中的订阅才有：subscribe 的 Promise。 */
+  resolve?: () => void;
+  reject?: (err: unknown) => void;
 }
 
 /**
- * 一个会话的事件：缓冲加订阅者。send 发一条事件帧给一个 cid；backlog 返回到管理端连接的发送积压字节数。
+ * 一个会话的事件：缓冲加订阅者。send 发一条事件帧给一个 cid；flow 给出暂停的 cid 和到管理端连接的发送积压。
  */
 export class SessionEvents {
   readonly sid: string;
   private readonly ring: EventRing;
   /** 实时订阅者。 */
   private readonly subscribers = new Set<string>();
-  /** 补发中的订阅。 */
-  private readonly replays = new Map<string, Replay>();
+  /** 按游标推送的订阅：补发中的和落后的。 */
+  private readonly cursors = new Map<string, Cursor>();
   private readonly send: (event: AgentSessionEvent) => void;
-  private readonly backlog: () => number;
-  /** 订阅者数（实时的加补发中的）变化时调用（p1a design.md 决策 4：无人值守的计时）。 */
+  private readonly flow: FlowControl;
+  private readonly onLost: SubscriptionLostListener;
+  /** 订阅者数（实时、补发中、落后的）变化时调用（p1a design.md 决策 4：无人值守的计时）。 */
   onSubscribersChanged: ((count: number) => void) | undefined;
   private notifiedCount = 0;
 
-  constructor(sid: string, capacity: number, send: (event: AgentSessionEvent) => void, backlog: () => number = () => 0) {
+  /**
+   * flow：整个中转端共用的流控（暂停的 cid、到管理端的积压），默认从不暂停、积压为 0。
+   * onLost：落后的订阅被淘汰时调用（见 SubscriptionLostListener）。
+   */
+  constructor(
+    sid: string,
+    capacity: number,
+    send: (event: AgentSessionEvent) => void,
+    flow: FlowControl = backlogOnlyFlow(() => 0),
+    onLost: SubscriptionLostListener = () => {},
+  ) {
     this.sid = sid;
     this.ring = new EventRing(capacity);
     this.send = send;
-    this.backlog = backlog;
+    this.flow = flow;
+    this.onLost = onLost;
+  }
+
+  /** cid 的订阅状态；没有订阅时为 undefined。 */
+  stateOf(cid: string): SubscriptionState | undefined {
+    if (this.subscribers.has(cid)) return 'live';
+    return this.cursors.get(cid)?.state;
   }
 
   get lastSeq(): number {
     return this.ring.lastSeq;
   }
 
-  /** 订阅者数：实时订阅和补发中的都算。 */
+  /** 订阅者数：实时、补发中、落后的都算。 */
   get subscriberCount(): number {
-    return this.subscribers.size + this.replays.size;
+    return this.subscribers.size + this.cursors.size;
   }
 
   private notify(): void {
@@ -152,11 +201,60 @@ export class SessionEvents {
     this.onSubscribersChanged?.(n);
   }
 
-  /** 编号、存入缓冲、推给当前的订阅者。返回分配的序号。 */
+  /** 这个 cid 现在能不能发：没有被暂停，积压低于 REPLAY_PAUSE_BYTES。 */
+  private canSend(cid: string): boolean {
+    return !this.flow.isPaused(cid) && this.flow.backlog() < REPLAY_PAUSE_BYTES;
+  }
+
+  /**
+   * 编号、存入缓冲，检查淘汰，再推给实时订阅者：每发一个之前看这个 cid 暂停没有、积压高不高，不能发的转为
+   * 落后，游标停在这条事件。返回分配的序号。
+   */
   publish(msg: EventMsg): number {
     const ev = this.ring.append(msg);
-    for (const cid of this.subscribers) this.send({ ch: 'session', sid: this.sid, seq: ev.seq, cid, msg: ev.msg });
+    // 暂停期间没有 pump 在跑，淘汰在这里检查
+    this.evict();
+    for (const cid of [...this.subscribers]) {
+      if (this.canSend(cid)) {
+        this.send({ ch: 'session', sid: this.sid, seq: ev.seq, cid, msg: ev.msg });
+        continue;
+      }
+      this.subscribers.delete(cid);
+      const c: Cursor = { state: 'lagging', cursor: ev.seq, timer: undefined, offResume: undefined };
+      this.cursors.set(cid, c);
+      this.pump(cid, c);
+    }
     return ev.seq;
+  }
+
+  /** 游标早于保留的最早序号的订阅：补发中的以 STREAM_GAP 失败，落后的取消并调 onLost。 */
+  private evict(): void {
+    const oldest = this.ring.oldestSeq;
+    let changed = false;
+    for (const [cid, c] of [...this.cursors]) {
+      if (c.cursor >= oldest) continue;
+      this.lose(cid, c, oldest);
+      changed = true;
+    }
+    if (changed) this.notify();
+  }
+
+  private lose(cid: string, c: Cursor, oldest: number): void {
+    this.stop(cid, c);
+    if (c.state === 'replaying') {
+      c.reject?.(new RpcFailure(rpcError('STREAM_GAP', 'requested events are no longer retained', { oldestSeq: oldest })));
+    } else {
+      this.onLost(cid, oldest);
+    }
+  }
+
+  /** 注销一个游标：停掉定时器和恢复监听。 */
+  private stop(cid: string, c: Cursor): void {
+    if (this.cursors.get(cid) === c) this.cursors.delete(cid);
+    if (c.timer !== undefined) clearTimeout(c.timer);
+    c.timer = undefined;
+    c.offResume?.();
+    c.offResume = undefined;
   }
 
   /**
@@ -172,44 +270,52 @@ export class SessionEvents {
     }
     this.drop(cid);
     const done = new Promise<void>((resolve, reject) => {
-      const replay: Replay = { cursor: afterSeq + 1, timer: undefined, resolve, reject };
-      this.replays.set(cid, replay);
-      this.pump(cid, replay);
+      const c: Cursor = { state: 'replaying', cursor: afterSeq + 1, timer: undefined, offResume: undefined, resolve, reject };
+      this.cursors.set(cid, c);
+      this.pump(cid, c);
     });
     this.notify();
     return done;
   }
 
-  private pump(cid: string, replay: Replay): void {
-    replay.timer = undefined;
-    if (this.replays.get(cid) !== replay) return;
+  /**
+   * 推进游标（补发中和落后共用）：逐条发；cid 暂停时停下等 onResume，积压高时每 REPLAY_RETRY_MS 再看；
+   * 追上最新序号时转为实时（补发中的完成 Promise）；游标指向的事件已被淘汰时按 lose 处理。
+   */
+  private pump(cid: string, c: Cursor): void {
+    c.timer = undefined;
+    c.offResume = undefined;
+    if (this.cursors.get(cid) !== c) return;
     for (;;) {
-      if (replay.cursor > this.ring.lastSeq) {
-        this.replays.delete(cid);
+      if (c.cursor > this.ring.lastSeq) {
+        this.cursors.delete(cid);
         this.subscribers.add(cid);
-        replay.resolve();
+        c.resolve?.();
         return;
       }
       const oldest = this.ring.oldestSeq;
-      if (replay.cursor < oldest) {
-        this.replays.delete(cid);
-        replay.reject(new RpcFailure(rpcError('STREAM_GAP', 'requested events are no longer retained', { oldestSeq: oldest })));
+      if (c.cursor < oldest) {
+        this.lose(cid, c, oldest);
         this.notify();
         return;
       }
-      if (this.backlog() >= REPLAY_PAUSE_BYTES) {
-        replay.timer = setTimeout(() => this.pump(cid, replay), REPLAY_RETRY_MS);
-        replay.timer.unref();
+      if (this.flow.isPaused(cid)) {
+        c.offResume = this.flow.onResume(cid, () => this.pump(cid, c));
         return;
       }
-      const ev = this.ring.get(replay.cursor);
-      replay.cursor++;
+      if (this.flow.backlog() >= REPLAY_PAUSE_BYTES) {
+        c.timer = setTimeout(() => this.pump(cid, c), REPLAY_RETRY_MS);
+        c.timer.unref();
+        return;
+      }
+      const ev = this.ring.get(c.cursor);
+      c.cursor++;
       this.send({ ch: 'session', sid: this.sid, seq: ev.seq, cid, msg: ev.msg });
     }
   }
 
   /**
-   * 取消 cid 的订阅（实时的或补发中的）；补发中的停止补发，它的 Promise 正常完成，给了 failure 时以它失败。
+   * 取消 cid 的订阅（三种状态都一样）；补发中的停止补发，它的 Promise 正常完成，给了 failure 时以它失败。
    */
   unsubscribe(cid: string, failure?: RpcFailure): void {
     this.drop(cid, failure);
@@ -218,19 +324,17 @@ export class SessionEvents {
 
   private drop(cid: string, failure?: RpcFailure): void {
     this.subscribers.delete(cid);
-    const replay = this.replays.get(cid);
-    if (replay !== undefined) {
-      this.replays.delete(cid);
-      if (replay.timer !== undefined) clearTimeout(replay.timer);
-      if (failure === undefined) replay.resolve();
-      else replay.reject(failure);
-    }
+    const c = this.cursors.get(cid);
+    if (c === undefined) return;
+    this.stop(cid, c);
+    if (failure === undefined) c.resolve?.();
+    else c.reject?.(failure);
   }
 
   /** 取消全部订阅；failure 的含义同 unsubscribe（会话被释放时，补发中的订阅以 NO_SUCH_SESSION 失败）。 */
   unsubscribeAll(failure?: RpcFailure): void {
     this.subscribers.clear();
-    for (const cid of [...this.replays.keys()]) this.drop(cid, failure);
+    for (const cid of [...this.cursors.keys()]) this.drop(cid, failure);
     this.notify();
   }
 }

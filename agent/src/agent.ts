@@ -42,15 +42,24 @@
 //   登记为实时订阅者，再回响应（events.ts，design.md 决策 9）；同一 cid 重复订阅以最后一次为准。
 // - 收到 client_gone(cid) 时取消该 cid 的全部订阅；与管理端的连接断开时取消全部订阅
 //   （管理端重启后 cid 会被重新分配，旧订阅不能留到新连接上）。
-// exec：交给 runExec，shell 和 shellArgs 来自选项。
+// exec：交给 runExec，shell 和 shellArgs 来自选项；exec.stream 交给 runExecStream，同样的 shell。
+// 流（streams.ts）：流帧交给 StreamManager；使用端断开（client_gone）、和管理端断开时结束对应的流。
+// 文件操作（files.ts）：fs.* 交给 files.ts，相对路径按 homeDir（默认 os.homedir()）解析；fs.download、fs.upload
+// 和 exec.stream 一样在处理函数一开始登记流。
 //
 // 中转端入口（main.ts）不支持录制：录制只在开发 VM 上用 scripts/sdk-spike.ts 进行，
 // 正式运行的中转端不会因为某个环境变量就把对话原文写到磁盘上（review.md 第 2 组第 1 轮的待办）。
+import os from 'node:os';
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import type { BackoffOptions } from '@moor/protocol';
 import { startAgentConnection } from './connection.ts';
 import type { AgentConnection, AgentLogger } from './connection.ts';
 import { runExec } from './exec.ts';
+import { runExecStream } from './exec-stream.ts';
+import { fsList, fsMkdir, fsRealpath, fsRemove, fsRename, fsStat, openDownload, openUpload } from './files.ts';
+import type { FilesOptions } from './files.ts';
+import { createFlowControl } from './flow-control.ts';
+import { StreamManager } from './streams.ts';
 import { DEFAULT_CONTROL_TIMEOUT_MS, DEFAULT_RECLAIM, SessionManager } from './sessions.ts';
 import type { FindConversation, ReclaimOptions } from './sessions.ts';
 
@@ -78,6 +87,8 @@ export interface AgentOptions {
   reclaim?: Partial<ReclaimOptions>;
   /** 查会话记录；测试时注入，默认用 SDK（design.md 决策 3）。 */
   findConversation?: FindConversation;
+  /** 文件操作的家目录（相对路径的基准），默认 os.homedir()；测试时注入临时目录（p1b design.md 决策 7）。 */
+  homeDir?: string;
   heartbeat?: { intervalMs?: number; timeoutMs?: number };
   backoff?: Partial<BackoffOptions>;
   logger?: AgentLogger;
@@ -94,6 +105,8 @@ const NOOP_LOGGER: AgentLogger = { info: () => {}, warn: () => {}, error: () => 
 export function startAgent(options: AgentOptions): Agent {
   const logger = options.logger ?? NOOP_LOGGER;
   let connection: AgentConnection | undefined;
+  // 整个中转端共用的流控（p1b design.md 决策 10）：连接层按 client_flow 更新，client_gone、断开时清除
+  const flow = createFlowControl(() => connection?.bufferedAmount ?? 0);
   const sessions = new SessionManager({
     ...(options.claudePath === undefined ? {} : { claudePath: options.claudePath }),
     ...(options.spawnClaudeCodeProcess === undefined ? {} : { spawnClaudeCodeProcess: options.spawnClaudeCodeProcess }),
@@ -106,10 +119,20 @@ export function startAgent(options: AgentOptions): Agent {
     sendEvent: (event) => {
       connection?.sendEvent(event);
     },
-    sendBacklog: () => connection?.bufferedAmount ?? 0,
+    flow,
+    sendSubscriptionLost: (ctl) => {
+      connection?.sendSubscriptionLost(ctl);
+    },
     logger,
   });
   const shellArgs = options.shellArgs ?? ['-lc'];
+  // 流（p1b design.md 决策 4）：处理函数一开始就同步登记；结果发出后由连接层通知 opened / openFailed
+  const streams = new StreamManager({
+    send: (frame) => connection?.sendStream(frame) ?? false,
+    backlog: () => connection?.bufferedAmount ?? 0,
+    logger,
+  });
+  const files: FilesOptions = { homeDir: options.homeDir ?? os.homedir() };
   connection = startAgentConnection({
     url: options.managerUrl,
     ca: options.ca,
@@ -127,9 +150,31 @@ export function startAgent(options: AgentOptions): Agent {
       'session.list': () => sessions.list(),
       'session.subscribe': (p, ctx) => sessions.subscribe(p, ctx.cid),
       exec: (p) => runExec(p, { shell: options.shell, shellArgs }),
+      // 流在处理函数一开始同步登记（register 在调用 runExecStream 之前求值）
+      'exec.stream': (p, ctx) => runExecStream(p, streams.register(ctx.cid, p.streamId, 'out', ctx.openToken), { shell: options.shell, shellArgs }),
+      'fs.download': (p, ctx) => openDownload(p, streams.register(ctx.cid, p.streamId, 'out', ctx.openToken), files),
+      'fs.upload': (p, ctx) => openUpload(p, streams.register(ctx.cid, p.streamId, 'in', ctx.openToken), files),
+      'fs.list': (p) => fsList(p, files),
+      'fs.stat': (p) => fsStat(p, files),
+      'fs.mkdir': (p) => fsMkdir(p, files),
+      'fs.rename': (p) => fsRename(p, files),
+      'fs.remove': (p) => fsRemove(p, files),
+      'fs.realpath': (p) => fsRealpath(p, files),
     },
-    onClientGone: (cid) => sessions.dropClient(cid),
-    onDisconnected: () => sessions.dropAllSubscriptions(),
+    onClientGone: (cid) => {
+      streams.dropClient(cid);
+      sessions.dropClient(cid);
+      flow.forget(cid);
+    },
+    onClientFlow: (cid, paused) => flow.setPaused(cid, paused),
+    onStreamFrame: (frame) => streams.handleFrame(frame),
+    onStreamOpened: (cid, streamId, ok, openToken) =>
+      ok ? streams.opened(cid, streamId, openToken) : streams.openFailed(cid, streamId, openToken),
+    onDisconnected: () => {
+      streams.dropAll();
+      sessions.dropAllSubscriptions();
+      flow.forgetAll();
+    },
     ...(options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat }),
     ...(options.backoff === undefined ? {} : { backoff: options.backoff }),
     logger,

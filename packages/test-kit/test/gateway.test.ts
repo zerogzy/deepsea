@@ -1,5 +1,6 @@
 // 网关测试脚手架本身（tasks 4.2）：能启动管理端、完成握手，连接和日志工具按说明工作。
 import { afterEach, expect, test } from 'vitest';
+import { DEFAULT_LIMITS } from '../../../manager/src/config.ts';
 import { startTestGateway } from '../src/index.ts';
 import type { TestGateway } from '../src/index.ts';
 
@@ -53,7 +54,7 @@ test('配置按选项生成：多台中转端、指定的使用端绑定、覆�
   expect(gw.config.agents.map((a) => a.id)).toEqual(['a1', 'a2']);
   expect(gw.config.clients).toEqual([expect.objectContaining({ name: 'c1', agentId: 'a2' })]);
   expect(gw.config.limits.client.framesBurst).toBe(3);
-  expect(gw.config.limits.client.framesPerSec).toBe(20);
+  expect(gw.config.limits.client.framesPerSec).toBe(DEFAULT_LIMITS.client.framesPerSec);
   expect(gw.config.heartbeat.intervalMs).toBe(100);
   // 配置里只有哈希
   expect(JSON.stringify(gw.config)).not.toContain(gw.agentToken('a1'));

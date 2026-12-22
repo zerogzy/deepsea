@@ -8,6 +8,8 @@ orca
     → agent/src/sdk/user-message-queue.ts
   - src/main/claude/sdk-transport/claude-agent-sdk-control-requests.ts（部分）
     → agent/src/sdk/control.ts
+  - src/main/filesystem/windows-entry-name.ts（部分：isWindowsUnusableEntryName、WINDOWS_RESERVED_DEVICE_NAME）
+    → packages/client-core/src/local-name.ts
 许可证：MIT
 
 MIT License

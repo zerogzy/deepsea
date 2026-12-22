@@ -2,10 +2,17 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { EFFORT_LEVELS, PERMISSION_MODES } from '@moor/protocol';
+import { isUsableLocalName } from '@moor/client-core';
 import type { EffortLevel, PermissionMode } from '@moor/protocol';
 
 export class UsageError extends Error {
   override name = 'UsageError';
+  /** 是否在错误之后打印用法。 */
+  readonly showUsage: boolean;
+  constructor(message: string, showUsage = true) {
+    super(message);
+    this.showUsage = showUsage;
+  }
 }
 
 export type Command =
@@ -19,8 +26,13 @@ export type Command =
       permissionMode?: PermissionMode;
       effort?: EffortLevel;
     }
-  | { kind: 'exec'; command: string }
-  | { kind: 'sessions' };
+  /** stream：exec --stream，用流式执行（p1b design.md 决策 14）。 */
+  | { kind: 'exec'; command: string; stream?: true }
+  | { kind: 'sessions' }
+  | { kind: 'upload'; local: string; remote: string; overwrite: boolean }
+  /** local：不给本地路径时是远端路径的最后一段（已经过 isUsableLocalName 校验），相对当前目录。 */
+  | { kind: 'download'; remote: string; local: string; overwrite: boolean }
+  | { kind: 'ls'; path: string };
 
 export interface Connection {
   url: string;
@@ -38,8 +50,11 @@ export interface ParsedArgs {
 export const USAGE = [
   'usage: moor chat [--session <sid> | --resume <conversation id>] [--cwd <dir>] [--model <model>]',
   '                 [--permission-mode <mode>] [--effort <level>] [options]',
-  '       moor exec [options] -- <command...>',
+  '       moor exec [--stream] [options] -- <command...>',
   '       moor sessions [options]',
+  '       moor upload [--overwrite] [options] <local file> <remote path>',
+  '       moor download [--overwrite] [options] <remote path> [<local path>]',
+  '       moor ls [options] <remote path>',
   'options: --url <wss://host:port/client> (MOOR_URL), --ca <file> (MOOR_CA), --token-file <file> (or MOOR_TOKEN)',
 ].join('\n');
 
@@ -60,6 +75,8 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
         resume: { type: 'string' },
         'permission-mode': { type: 'string' },
         effort: { type: 'string' },
+        overwrite: { type: 'boolean' },
+        stream: { type: 'boolean' },
       },
     });
   } catch {
@@ -106,12 +123,35 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     };
   }
   if (chatOnly) throw new UsageError('--session, --resume, --cwd, --model, --permission-mode and --effort are only for chat');
+  const overwrite = values.overwrite === true;
+  if (values.overwrite !== undefined && sub !== 'upload' && sub !== 'download') throw new UsageError('--overwrite is only for upload and download');
+  if (values.stream !== undefined && sub !== 'exec') throw new UsageError('--stream is only for exec');
   if (sub === 'exec') {
     // 命令必须放在 -- 之后，免得和选项混淆
     const dash = argv.indexOf('--');
     const words = dash < 0 ? [] : argv.slice(dash + 1);
     if (words.length === 0 || positionals.length !== 1 + words.length) throw new UsageError('exec needs a command after --');
-    return { command: { kind: 'exec', command: words.join(' ') }, ...conn };
+    return { command: { kind: 'exec', command: words.join(' '), ...(values.stream === true ? { stream: true as const } : {}) }, ...conn };
+  }
+  if (sub === 'upload') {
+    if (positionals.length !== 3) throw new UsageError('upload needs a local file and a remote path');
+    return { command: { kind: 'upload', local: positionals[1]!, remote: positionals[2]!, overwrite }, ...conn };
+  }
+  if (sub === 'download') {
+    if (positionals.length !== 2 && positionals.length !== 3) throw new UsageError('download needs a remote path and an optional local path');
+    const remote = positionals[1]!;
+    let local = positionals[2];
+    if (local === undefined) {
+      // 远端给的名字要写到本地（p1b design.md 决策 12）；不回显这个名字
+      const name = remote.slice(remote.lastIndexOf('/') + 1);
+      if (!isUsableLocalName(name)) throw new UsageError('remote name cannot be used as a local file name; give a local path', false);
+      local = name;
+    }
+    return { command: { kind: 'download', remote, local, overwrite }, ...conn };
+  }
+  if (sub === 'ls') {
+    if (positionals.length !== 2) throw new UsageError('ls needs a remote path');
+    return { command: { kind: 'ls', path: positionals[1]! }, ...conn };
   }
   if (sub === 'sessions') {
     if (positionals.length !== 1) throw new UsageError('sessions takes no positional arguments');

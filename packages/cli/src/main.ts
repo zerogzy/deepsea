@@ -3,27 +3,33 @@
 // 用法：
 //   node packages/cli/src/main.ts chat [--session <sid> | --resume <对话 ID>] [--cwd <目录>] [--model <模型>]
 //                                      [--permission-mode <模式>] [--effort <级别>] [连接选项]
-//   node packages/cli/src/main.ts exec [连接选项] -- <命令和参数...>
+//   node packages/cli/src/main.ts exec [--stream] [连接选项] -- <命令和参数...>
 //   node packages/cli/src/main.ts sessions [连接选项]
+//   node packages/cli/src/main.ts upload [--overwrite] [连接选项] <本地文件> <远端路径>
+//   node packages/cli/src/main.ts download [--overwrite] [连接选项] <远端路径> [<本地路径>]
+//   node packages/cli/src/main.ts ls [连接选项] <远端路径>
 // 连接选项：--url <wss://主机:端口/client>（或环境变量 MOOR_URL）、--ca <CA 证书文件>（或 MOOR_CA）、
 //   --token-file <文件>（或 MOOR_TOKEN 直接给 token）。两者都有时 --token-file 优先。
 //   没有 --token 之类从命令行传 token 的选项；出现 --token 按参数错误处理。也没有关闭证书校验的选项。
 //
 // 输出约定（场景测试按这些判断）：
-// - 标准输出只放内容：chat 的回复文字和结束标记、exec 的远端标准输出、sessions 的列表。
+// - 标准输出只放内容：chat 的回复文字和结束标记、exec 的远端标准输出、sessions 的列表、ls 的条目。
 // - 提示和错误都写标准错误，每条一行，以 "moor: " 开头。不出现 token。
 //   - 缺少 token：            moor: missing token (set MOOR_TOKEN or use --token-file)
 //   - 鉴权失败：              moor: authentication failed
 //   - 断线（之后自动重连）：  moor: disconnected, reconnecting
 //   - 重连成功：              moor: reconnected
-//   - 有事件丢失（STREAM_GAP）：moor: events lost, resuming from seq <oldestSeq>
+//   - 有事件丢失（STREAM_GAP，或收到当前会话的 subscription_lost）：moor: events lost, resuming from seq <oldestSeq>
 //   - 中转端离线 / 恢复：     moor: agent offline / moor: agent online
 //   - chat 开了新会话或接上会话后：moor: session <sid> conversation <claudeSessionId>；接上已有会话时
 //     （--session，或 --resume 的对话已经有未结束的会话）末尾加 " (attached)"（p1a design.md 决策 10）
 //   - 会话休眠：              moor: session dormant (<reason>)
 //   - 待回答的请求、控制指令：见下面 chat 的说明
-// - 退出码：参数错误（含不认识的权限模式和 effort）、缺少 token、配置文件读不出来为 2；鉴权失败、连接失败、RPC 失败为 1；
-//   exec 为远端命令的退出码（远端被信号结束或超时为 1，并在标准错误说明）；正常结束为 0。
+//   - 文件操作失败（FS_FAILED）：moor: FS_FAILED (<reason>)；其他 RPC 和流的错误：moor: <错误码>: <信息>
+//   - upload、download、ls、exec --stream 的提示：见下面各自的说明
+// - 退出码：参数错误（含不认识的权限模式和 effort）、缺少 token、配置文件读不出来、download 的远端名字不能用作本地文件名
+//   为 2；鉴权失败、连接失败、RPC 失败、本地文件读写失败为 1；exec 为远端命令的退出码（远端被信号结束或超时为 1，
+//   并在标准错误说明）；upload、download、exec --stream 按 Ctrl+C 为 130；正常结束为 0。
 //
 // chat：
 // - 不带 --session 时调 session.open（可带 --cwd、--model、--permission-mode、--effort，以及按 Claude 对话 ID
@@ -82,9 +88,28 @@
 //   远端标准错误原样写到本地标准错误；输出被截短时标准错误多一行 "moor: output truncated"。
 //
 // sessions：调 session.list，每个会话一行写到标准输出："<sid>\t<state>\t<lastSeq>\t<claudeSessionId>\t<pending>"，没有表头。
+//
+// 文件和流式执行（p1b design.md 决策 14，transfer.ts）。都不显示进度。
+// - upload：先打开本地文件，读不出来（含不是普通文件）时打印 moor: cannot read local file，以 1 退出，不连接；
+//   上传中途读失败同样打印这一行。成功时不输出，以 0 退出。远端已存在且没有 --overwrite：moor: FS_FAILED (exists)。
+// - download：不给本地路径时取远端路径最后一段（"/" 之后），过不了 isUsableLocalName 的打印
+//   moor: remote name cannot be used as a local file name; give a local path，以 2 退出（不打印用法）。
+//   本地目标已存在（任何类型）且没有 --overwrite：moor: local file exists (use --overwrite)，以 1 退出，不连接；
+//   查不了本地目标（lstat 的错误不是 ENOENT）：moor: cannot write local file，以 1 退出，不连接。
+//   先写到目标所在目录的 .<名字>.moor-<8 位十六进制>.part（名字太长时只取开头一段，不超过 255 字节），END 到了再放到
+//   目标：--overwrite 用 rename；不覆盖时 link 到目标再删临时文件，目标在下载期间被建出来时同样打印 local file exists，
+//   以 1 退出（不支持硬链接的文件系统先 lstat 再 rename）。失败、取消时删除临时文件。
+//   本地写失败：moor: cannot write local file，以 1 退出。成功时不输出。
+// - ls：每个条目一行 "<类型> <大小> <修改时间> <名字>"，类型 d 目录、- 文件、l 符号链接、? 其他；修改时间是 UTC 的
+//   ISO 8601；按名字的码点排序。名字里控制字符写成 \xhh、双向控制和其他不可见字符写成 \u{hhhh}、反斜杠写成 \\。
+//   截断时标准错误打印 moor: listing truncated；有名字不是 UTF-8 的条目没列出时打印
+//   moor: <n> entries with non-UTF-8 names omitted。
+// - exec --stream：远端输出边收边原样写到本地的标准输出和标准错误（不过滤），退出码规则同 exec。本地输出被关掉
+//   （EPIPE 等）时取消流，以 1 退出，不再输出。
+// - upload、download、exec --stream 按 Ctrl+C（SIGINT）：取消流，等中转端的终止帧（最多 5 秒）后以 130 退出。
 import { createInterface } from 'node:readline';
 import process from 'node:process';
-import { EXEC_MAX_TIMEOUT_MS } from '@moor/protocol';
+import { EXEC_MAX_TIMEOUT_MS, parseFsFailedData } from '@moor/protocol';
 import { ClientError, RpcCallError, createClient } from '@moor/client-core';
 import type { MoorClient } from '@moor/client-core';
 import { USAGE, UsageError, parseCliArgs, resolveConnection } from './args.ts';
@@ -93,6 +118,8 @@ import { HeldOutput } from './held.ts';
 import { ReplyRenderer } from './render.ts';
 import { RequestQueue } from './requests.ts';
 import { cleanLine } from './sanitize.ts';
+import { execExitCode, prepareDownload, prepareUpload, runExecStream, runLs } from './transfer.ts';
+import type { Prepared } from './transfer.ts';
 
 const CONNECT_TIMEOUT_MS = 30_000;
 
@@ -102,7 +129,13 @@ function say(text: string): void {
 
 /** 失败的说明：只用错误码和固定文字，不带 token。 */
 function describe(err: unknown): string {
-  if (err instanceof RpcCallError) return `${err.code}: ${cleanLine(err.message)}`;
+  if (err instanceof RpcCallError) {
+    if (err.code === 'FS_FAILED') {
+      const d = parseFsFailedData(err.data);
+      if (d.ok) return `FS_FAILED (${d.data.reason})`;
+    }
+    return `${err.code}: ${cleanLine(err.message)}`;
+  }
   if (err instanceof ClientError) {
     return err.kind === 'auth_failed' ? 'authentication failed' : err.kind === 'timeout' ? 'request timed out' : err.kind;
   }
@@ -169,15 +202,7 @@ async function runExec(client: MoorClient, command: string): Promise<number> {
   process.stdout.write(r.stdout);
   process.stderr.write(r.stderr);
   if (r.truncated) say('output truncated');
-  if (r.timedOut) {
-    say('command timed out');
-    return 1;
-  }
-  if (r.exitCode === null) {
-    say(`command terminated by ${r.signal === null ? 'signal' : cleanLine(r.signal)}`);
-    return 1;
-  }
-  return r.exitCode;
+  return execExitCode(r);
 }
 
 function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): Promise<number> {
@@ -482,8 +507,17 @@ async function main(): Promise<void> {
     conn = resolveConnection(args, process.env);
   } catch (err) {
     say(err instanceof UsageError ? err.message : 'invalid arguments');
-    if (!(err instanceof UsageError && err.message.startsWith('missing token'))) process.stderr.write(`${USAGE}\n`);
+    if (!(err instanceof UsageError && (!err.showUsage || err.message.startsWith('missing token')))) process.stderr.write(`${USAGE}\n`);
     process.exitCode = 2;
+    return;
+  }
+  // 连接之前的本地检查（upload、download）
+  const cmd = args.command;
+  let prepared: Prepared | undefined;
+  if (cmd.kind === 'upload') prepared = await prepareUpload(cmd);
+  else if (cmd.kind === 'download') prepared = await prepareDownload(cmd);
+  if (prepared !== undefined && 'code' in prepared) {
+    process.exitCode = prepared.code;
     return;
   }
   let client: MoorClient;
@@ -495,10 +529,11 @@ async function main(): Promise<void> {
   }
   let code = 1;
   try {
-    const cmd = args.command;
-    if (cmd.kind === 'sessions') code = await runSessions(client);
-    else if (cmd.kind === 'exec') code = await runExec(client, cmd.command);
-    else code = await runChat(client, cmd);
+    if (prepared !== undefined) code = await prepared.run(client);
+    else if (cmd.kind === 'sessions') code = await runSessions(client);
+    else if (cmd.kind === 'exec') code = cmd.stream === true ? await runExecStream(client, cmd.command) : await runExec(client, cmd.command);
+    else if (cmd.kind === 'ls') code = await runLs(client, cmd.path);
+    else if (cmd.kind === 'chat') code = await runChat(client, cmd);
   } catch (err) {
     say(describe(err));
     code = 1;
