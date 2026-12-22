@@ -22,6 +22,7 @@
 // - END、ERROR 的载荷只转发，不解析；日志里不记流的载荷。
 // - subscription_lost：cid 连在这台中转端上、并且订阅过（或正在订阅）这个会话时，去掉 cid 转给使用端，
 //   并把这个会话从这条连接的订阅里去掉；其余丢弃。
+// - client_flow：由网关调 sendClientFlow 发给使用端连接绑定的在线中转端；连接已断开时不发。
 import {
   FORWARDED_FRAME_MAX_BYTES,
   MAX_FRAME_BYTES,
@@ -41,6 +42,7 @@ import type {
   AgentStatusCtl,
   AgentStreamFrame,
   AgentSubscriptionLostCtl,
+  ClientFlowCtl,
   ClientGoneCtl,
   ClientSessionEvent,
   Method,
@@ -196,6 +198,20 @@ export class Router {
       const gone: ClientGoneCtl = { ch: 'ctl', type: 'client_gone', cid: state.cid };
       agent.peer.send(encodeFrame(gone));
     }
+  }
+
+  /**
+   * 向使用端连接绑定的中转端发 client_flow（p1b design.md 决策 8 第 3 条，由网关在积压越过水位时调用）。
+   * 连接已断开或中转端不在线时不发，返回是否发出。
+   */
+  sendClientFlow(conn: ClientConn, paused: boolean): boolean {
+    const state = conn as ClientState;
+    if (!state.open) return false;
+    const agent = this.agents.get(state.agentId);
+    if (agent === undefined) return false;
+    const ctl: ClientFlowCtl = { ch: 'ctl', type: 'client_flow', cid: state.cid, paused };
+    agent.peer.send(encodeFrame(ctl));
+    return true;
   }
 
   /** 是否在线（测试和状态查询用）。 */

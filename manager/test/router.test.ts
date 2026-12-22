@@ -545,3 +545,33 @@ describe('流（p1b-files-and-streams design.md 决策 4）', () => {
     expect(lines.filter((l) => JSON.parse(l).event === 'frame_dropped')).toHaveLength(2);
   });
 });
+
+describe('client_flow（p1b-files-and-streams design.md 决策 8 第 3 条）', () => {
+  test('发给使用端连接绑定的中转端，带这条连接的 cid', () => {
+    const { router } = setup();
+    const ap = new FakePeer();
+    const bp = new FakePeer();
+    router.attachAgent('a', ap);
+    router.attachAgent('b', bp);
+    const client = router.attachClient('c', 'a', new FakePeer());
+    expect(router.sendClientFlow(client, true)).toBe(true);
+    expect(router.sendClientFlow(client, false)).toBe(true);
+    expect(ap.take()).toEqual([
+      { ch: 'ctl', type: 'client_flow', cid: client.cid, paused: true },
+      { ch: 'ctl', type: 'client_flow', cid: client.cid, paused: false },
+    ]);
+    expect(bp.take()).toEqual([]);
+  });
+
+  test('中转端不在线、或使用端连接已断开时不发', () => {
+    const { router } = setup();
+    const client = router.attachClient('c', 'a', new FakePeer());
+    expect(router.sendClientFlow(client, true)).toBe(false);
+    const ap = new FakePeer();
+    router.attachAgent('a', ap);
+    router.detachClient(client);
+    ap.take(); // client_gone
+    expect(router.sendClientFlow(client, false)).toBe(false);
+    expect(ap.take()).toEqual([]);
+  });
+});
