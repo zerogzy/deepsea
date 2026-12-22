@@ -815,9 +815,11 @@ ipcMain.handle('claude:moveSession', wrap(async ({ sessionId, claudeId, cwd, ser
   return { moved: true, dir };
 }));
 // 附件缩略图（输入框上方、消息里的图片附件用）：小尺寸 JPEG data URL，存进对话里也不占地方
-ipcMain.handle('app:thumb', async (_e, file) => {
+// 附件的缩略图：只给用户选中的文件（上传白名单里的）做，渲染层不能借它读任意本地图片（p1c 审查意见 M4）
+ipcMain.handle('app:thumb', async (_e, p) => {
   try {
-    if (!/\.(png|jpe?g|gif|webp|bmp|heic|tiff?)$/i.test(String(file || '')) || !fs.existsSync(file)) return '';
+    const file = uploadAllowlist.check(p);
+    if (file === null || !/\.(png|jpe?g|gif|webp|bmp|heic|tiff?)$/i.test(file) || !fs.existsSync(file)) return '';
     const { nativeImage } = require('electron');
     let img = nativeImage.createFromPath(file);
     if (img.isEmpty() && nativeImage.createThumbnailFromPath) img = await nativeImage.createThumbnailFromPath(file, { width: 160, height: 160 });
