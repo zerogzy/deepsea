@@ -885,4 +885,81 @@ describe('流：统一审查第 1 轮补的分支（p1b-files-and-streams 任务
     sendStream(s.last(), streamErrorFrame(id, { code: 'CANCELLED', message: 'stream cancelled' }));
     await waitUntil(() => opens(s, 'fs.download').length === 1 + MAX_STREAMS_PER_CONNECTION, 2000, 'last open request');
   });
+
+  test('上传流收到 DATA：违规，发 CANCEL，result 以 bad_response 失败', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'fs.upload' ? { ch: 'rpc', id: req.id, result: {} } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const never = (async function* (): AsyncGenerator<Uint8Array> {
+      await new Promise(() => {});
+    })();
+    const h = c.upload('/u', never);
+    await waitUntil(() => opens(s, 'fs.upload').length === 1);
+    const id = opens(s, 'fs.upload')[0]!.params.streamId as number;
+    await new Promise((r) => setTimeout(r, 50));
+    sendStream(s.last(), { op: 'data', streamId: id, data: Buffer.from('x') });
+    await expect(h.result).rejects.toMatchObject({ kind: 'bad_response' });
+    await waitUntil(() => s.streams[0]!.some((f) => f?.op === 'cancel'));
+    expect(s.streams[0]!.filter((f) => f?.op === 'cancel')).toEqual([{ op: 'cancel', streamId: id }]);
+  });
+
+  test('上传流收到的额度合计超过已发的字节：违规，发 CANCEL，result 以 bad_response 失败', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'fs.upload' ? { ch: 'rpc', id: req.id, result: {} } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const src = (async function* (): AsyncGenerator<Uint8Array> {
+      yield new Uint8Array(100);
+      await gate;
+    })();
+    const h = c.upload('/u', src);
+    await waitUntil(() => s.streams[0]!.some((f) => f?.op === 'data'));
+    const id = opens(s, 'fs.upload')[0]!.params.streamId as number;
+    // 合计 100 不违规，再补 1 就超过已发的 100
+    sendStream(s.last(), { op: 'credit', streamId: id, credit: 100 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.streams[0]!.some((f) => f?.op === 'cancel')).toBe(false);
+    sendStream(s.last(), { op: 'credit', streamId: id, credit: 1 });
+    await expect(h.result).rejects.toMatchObject({ kind: 'bad_response' });
+    await waitUntil(() => s.streams[0]!.some((f) => f?.op === 'cancel'));
+    release();
+  });
+
+  test('ERROR 的载荷不合格：违规，发 CANCEL，result 以 bad_response 失败', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'fs.download' ? { ch: 'rpc', id: req.id, result: { size: 1, mtimeMs: 0 } } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const h = await c.download('/f');
+    const id = opens(s, 'fs.download')[0]!.params.streamId as number;
+    sendStream(s.last(), { op: 'error', streamId: id, payload: Buffer.from('{"code":"NOT_A_CODE"') });
+    await expect(h.result).rejects.toMatchObject({ kind: 'bad_response' });
+    await waitUntil(() => s.streams[0]!.length > 0);
+    expect(s.streams[0]).toEqual([{ op: 'cancel', streamId: id }]);
+  });
+
+  test('上传在打开中被取消：打开成功后才发 CANCEL，不发数据；终止帧到了才释放名额', async () => {
+    const s = await startServer();
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const h = c.upload('/u', bytes(10));
+    await waitUntil(() => opens(s, 'fs.upload').length === 1);
+    const req = opens(s, 'fs.upload')[0]!;
+    h.cancel();
+    await expect(h.result).rejects.toMatchObject({ kind: 'cancelled' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.streams[0]).toEqual([]);
+    s.last().send(JSON.stringify({ ch: 'rpc', id: req.id, result: {} }));
+    await waitUntil(() => s.streams[0]!.length > 0);
+    expect(s.streams[0]).toEqual([{ op: 'cancel', streamId: req.params.streamId }]);
+    let closed = false;
+    void h.closed.then(() => (closed = true));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(closed).toBe(false);
+    sendStream(s.last(), streamErrorFrame(req.params.streamId, { code: 'CANCELLED', message: 'stream cancelled' }));
+    await h.closed;
+  });
 });
