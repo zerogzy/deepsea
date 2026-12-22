@@ -14,7 +14,7 @@ import type { Page } from 'playwright';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { startSharedUi } from '../../ui-kit/index.ts';
 import type { SharedUi } from '../../ui-kit/index.ts';
-import { ATTRS, hidden, ids, newChat, recording, UI_WAIT_MS, visible } from './chat-helpers.ts';
+import { ATTRS, expectCommandsNotSent, hidden, ids, newChat, recording, UI_WAIT_MS, userInputText, visible } from './chat-helpers.ts';
 
 let ui: SharedUi | undefined;
 
@@ -186,7 +186,8 @@ test('删掉的功能 / 设置页和菜单：斜杠命令列表', async () => {
 test('删掉的功能 / 设置页和菜单：/usage 打开统计页，没有额度面板', async () => {
   const s = shared();
   const { w } = s;
-  s.beginCase(recording('single'));
+  const script = recording('single');
+  s.beginCase(script);
   await newChat(w);
   await w.getByTestId(ids.composer.input).fill('/usage', { timeout: UI_WAIT_MS });
   await w.getByTestId(ids.composer.send).click({ timeout: UI_WAIT_MS });
@@ -201,6 +202,8 @@ test('删掉的功能 / 设置页和菜单：/usage 打开统计页，没有额�
 
   await w.keyboard.press('Escape');
   await hidden(stats);
+  // 同步点：再发一条普通消息、等这一轮结束，之后确认 /usage 没有发出去（也没有为它开会话）
+  await expectCommandsNotSent(w, (m) => s.rpcs(m), userInputText(script), ['/usage']);
 });
 
 // ---------- 渲染进程拿不到这些接口 ----------

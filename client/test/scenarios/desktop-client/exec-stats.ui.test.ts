@@ -1,5 +1,6 @@
 // 场景测试（界面层）：desktop-client「花费和 token 统计」（p1c design.md 决策 10、14，tasks 12.1）。
-// 统计页的数字要从干净的统计算起，所以单独一个文件（自己的一套后端和应用）：整个文件只有一个用例跑一轮。
+// 统计页的数字要从干净的统计算起，所以单独一个文件（自己的一套后端和应用）：「一轮之后的统计」排在第一个，
+// 它之前没有别的用例跑过一轮；「输入 /usage 或 /cost」为了同步也跑一轮，排在它后面。
 // ev 里带的按模型数据在 exec-usage.int.test.ts。
 //
 // 造数据：
@@ -11,7 +12,7 @@
 // - 统计页没有关闭按钮的 testid：按 Esc 收起（假定 Esc 关闭统计页，见报告）。
 import type { Locator, Page } from 'playwright';
 import { expect, test } from 'vitest';
-import { ATTRS, byAttr, hidden, ids, newChat, recording, results, send, sessionSid, sharedChat, UI_WAIT_MS, userInputText, visible, waitTurnEnd } from './chat-helpers.ts';
+import { ATTRS, byAttr, expectCommandsNotSent, hidden, ids, newChat, recording, results, send, sessionSid, sharedChat, UI_WAIT_MS, userInputText, visible, waitTurnEnd } from './chat-helpers.ts';
 import type { Json } from './chat-recording.ts';
 
 const chat = sharedChat();
@@ -55,21 +56,6 @@ async function closeStats(w: Page): Promise<void> {
 
 // ---------- 花费和 token 统计 ----------
 
-test('花费和 token 统计 / 输入 /usage 或 /cost', async () => {
-  await chat([recording('single')], async ({ rpcs, w }) => {
-    await newChat(w);
-    await send(w, '/usage');
-    await visible(w.getByTestId(ids.stats.page));
-    expect(rpcs('session.send')).toEqual([]);
-    await closeStats(w);
-
-    await send(w, '/cost');
-    await visible(w.getByTestId(ids.stats.page));
-    expect(rpcs('session.send')).toEqual([]);
-    await closeStats(w);
-  });
-});
-
 test('花费和 token 统计 / 一轮之后的统计', async () => {
   const script = recording('single');
   const [result] = results(script);
@@ -109,5 +95,24 @@ test('花费和 token 统计 / 一轮之后的统计', async () => {
     const byConv = await rowNumbers(convRow);
     expect({ ...byConv, cost: byConv.cost.includes(want.cost) ? want.cost : byConv.cost }).toEqual(want);
     await closeStats(w);
+  });
+});
+
+// 放在「一轮之后的统计」后面：这里为了同步再跑一轮，排在前面会让那个用例的统计多出一轮
+test('花费和 token 统计 / 输入 /usage 或 /cost', async () => {
+  const script = recording('single');
+  await chat([script], async ({ rpcs, w }) => {
+    await newChat(w);
+    await send(w, '/usage');
+    await visible(w.getByTestId(ids.stats.page));
+    expect(rpcs('session.send')).toEqual([]);
+    await closeStats(w);
+
+    await send(w, '/cost');
+    await visible(w.getByTestId(ids.stats.page));
+    expect(rpcs('session.send')).toEqual([]);
+    await closeStats(w);
+    // 同步点：再发一条普通消息、等这一轮结束，之后确认前面两条命令都没有发出去（也没有为它们开会话）
+    await expectCommandsNotSent(w, rpcs, userInputText(script), ['/usage', '/cost']);
   });
 });

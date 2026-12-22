@@ -302,6 +302,27 @@ export async function waitTurnEnd(w: Page): Promise<void> {
   await hidden(w.getByTestId(ids.composer.stop));
 }
 
+/**
+ * 斜杠命令「不发给 claude」的同步点（第 1 轮审查 T1）：命令之后再发一条普通消息 text，等这一轮结束，
+ * 然后断言中转端只收到这一条 session.send、只有一次 session.open，消息里没有 commands 里的任何一条。
+ * 面板一出现就查 session.send 挡不住「先异步 session.open 再 send」的错误实现；这一轮从发出到结束（含 3 秒安静期）
+ * 要经网关往返多次，命令那条 send 如果发了，一定早于这一轮结束到达。
+ */
+export async function expectCommandsNotSent(
+  w: Page,
+  rpcs: (method: string) => Array<{ params: Record<string, unknown> }>,
+  text: string,
+  commands: string[],
+): Promise<void> {
+  await send(w, text);
+  await waitTurnEnd(w);
+  const sends = rpcs('session.send').map((r) => JSON.stringify(r.params.message));
+  expect(sends.length, `只应有普通消息那一条 session.send，实际：${JSON.stringify(sends)}`).toBe(1);
+  expect(sends[0]).toContain(JSON.stringify(text).slice(1, -1));
+  for (const cmd of commands) expect(sends[0], `${cmd} 不应发给 claude`).not.toContain(cmd);
+  expect(rpcs('session.open').length, '只应为普通消息开一次会话').toBe(1);
+}
+
 // ---------- 数据目录 ----------
 
 /** 递归列出目录下的所有普通文件：跳过符号链接（用 lstat，不跟随）。 */

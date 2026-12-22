@@ -18,6 +18,7 @@ import {
   ATTRS,
   byAttr,
   CONNECTION_STATE_TEXT,
+  expectCommandsNotSent,
   expectText,
   ids,
   newChat,
@@ -220,5 +221,7 @@ test('不显示 Claude 账号信息和额度 / /status', async () => {
     expect(cs.filter((c) => c.args.includes('auth'))).toEqual([]);
     expect(rpcs('session.send')).toEqual([]);
     await w.keyboard.press('Escape');
+    // 同步点：再发一条普通消息、等这一轮结束，之后确认 /status 没有发出去（也没有为它开会话）
+    await expectCommandsNotSent(w, rpcs, userInputText(script), ['/status']);
   });
 });
