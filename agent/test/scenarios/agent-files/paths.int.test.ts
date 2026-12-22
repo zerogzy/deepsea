@@ -38,6 +38,21 @@ describe('agent-files / 路径的解析', () => {
     await fails(client, 'fs.stat', { path: `${home}${path.sep}a\u0000b` }, 'BAD_REQUEST');
   }, 20_000);
 
+  test('agent-files / 路径的解析 / 路径含落单的代理项：fs.remove a\\ud800，家目录下有 a\\ufffd，返回 BAD_REQUEST，a\\ufffd 仍在', async () => {
+    const { client, home } = await setupFiles(cleanups);
+    const replaced = path.join(home, 'a�');
+    writeFileSync(replaced, 'keep');
+    // 前提：a� 确实建出来了（NTFS/ext4 都能存 U+FFFD 文件名）
+    expect(existsSync(replaced)).toBe(true);
+    const lone = 'a\ud800';
+    // 前提：发出去的 JSON 里是 \ud800 转义（TestConnection.send 用 JSON.stringify），对端解码后仍是落单的代理项
+    const wire = JSON.stringify({ path: lone });
+    expect(wire).toContain('\\ud800');
+    expect((JSON.parse(wire) as { path: string }).path).toBe(lone);
+    await fails(client, 'fs.remove', { path: lone }, 'BAD_REQUEST');
+    expect(existsSync(replaced)).toBe(true);
+  }, 20_000);
+
   test('agent-files / 路径的解析 / 波浪号不展开：fs.stat ~，家目录下没有 ~，返回 FS_FAILED not_found', async () => {
     const { client, home } = await setupFiles(cleanups);
     // 前提：家目录下没有名为 ~ 的条目；家目录本身存在（展开成家目录的话会成功）
