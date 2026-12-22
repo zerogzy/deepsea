@@ -3095,7 +3095,6 @@ async function openSettings(tab) {
   const body = el('div');
   body.innerHTML = `
     <div class="st-about"><div><b>Claude 远程助手</b><span id="st-ver"></span></div></div>
-    <div class="st-row"><div class="st-rt"><b>开机自动启动</b><span>登录电脑后在后台启动，不弹窗口；这样手机、手表随时能连上这台电脑。${api.platform === 'darwin' ? '点程序坞图标打开' : '点托盘图标打开'}</span></div><label class="st-sw"><input type="checkbox" id="st-autostart" ${s.autoStart === false ? '' : 'checked'} /></label></div>
     <div class="st-row"><div class="st-rt"><b>关闭窗口后在后台继续运行</b><span>点窗口的关闭按钮只是收起来，回复和后台任务照常进行；${api.platform === 'darwin' ? '点程序坞图标打开，⌘Q 退出' : '点屏幕右下角托盘里的图标打开，右键托盘图标退出'}。关掉后，点关闭就直接退出软件</span></div><label class="st-sw"><input type="checkbox" id="st-closebg" ${s.closeToBg === false ? '' : 'checked'} /></label></div>
     <div class="st-row"><div class="st-rt"><b>新对话默认权限模式</b><span id="st-perm-desc"></span></div>
       <select id="st-perm">${PERM_DEFAULTS.map(([k, t]) => `<option value="${k}"${(['auto', 'manual', 'bypass'].includes(s.defaultPermMode) ? s.defaultPermMode : 'auto') === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
@@ -3163,8 +3162,6 @@ async function openSettings(tab) {
   };
   const cbg = body.querySelector('#st-closebg');
   cbg.onchange = () => { data.settings.closeToBg = cbg.checked; api.closeToBg(cbg.checked); save(); };
-  const ast = body.querySelector('#st-autostart');
-  ast.onchange = () => { data.settings.autoStart = ast.checked; api.autoStart(ast.checked); save(); };
   const result = el('span', 'left test-result');
   const testBtn = el('button', 'btn', '测试连接');
   const left = el('span', 'left');
@@ -3474,7 +3471,6 @@ document.addEventListener('DOMContentLoaded', async function init() {
   }
   renderSidebar();
   api.closeToBg(data.settings.closeToBg !== false);
-  api.autoStart(data.settings.autoStart !== false); // 默认开；每次启动都同步一次，升级后老用户也会被登记上
   $('#input').focus();
   appStarted = true;
   vmReady();
