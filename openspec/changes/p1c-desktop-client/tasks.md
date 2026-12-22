@@ -281,14 +281,23 @@
 
 ## 11. 接回和历史（desktop-client「关掉应用对话不停」「事件超出保留范围时从会话记录重建」「历史对话」「分叉」「删除对话」）
 
-- [ ] 11.1 派子代理按这五条需求写场景测试，逐个场景写明放在哪一层（决策 14）：
+- [x] 11.1 派子代理按这五条需求写场景测试，逐个场景写明放在哪一层（决策 14）：
   - 集成层 `resume-*.int.test.ts`：接回时从哪个序号订阅、按 `request_id` 去重、缺口时从会话记录重建、退出时不发 `interrupt`、删除和分叉发给中转端的参数。用 `startUiBackend` 的小事件缓冲和断开、沙箱里的 `fixtures/transcripts/`、录制 `fork-1`、`fork-2`；
   - 界面层 `resume-*.ui.test.ts`：每条需求一般只留一两个用例，例如重启后对话还在并显示接回的回复（用 `launchMoor` 的退出和重启）、打开一个历史对话、"从这里分叉"的菜单、删除对话的确认。不测重启的用例用 10.5 的共用应用。
 
   历史对话的列表和读取脚本，另写 `client/test/vm-scripts/history.linux.test.ts`。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 11.2 实现启动接回、缺口重建、退出不停会话、删除对话、"从这里分叉"、`/fork`、`/subtask`（决策 5），补单元测试：
+
+  结果：集成层 10 个、界面层 8 个、Linux 6 个。实现前 18 个场景用例里 16 个失败；有 2 个已经通过：分叉的 `session.open` 参数（桥接在第 10 组已支持），以及界面上回复中退出不停会话（原本就不停会话）。场景和测试的对应：
+  - 关掉应用对话不停 / 回复中退出应用：resume-reattach.int、resume-restart.ui
+  - 关掉应用对话不停 / 重新启动后接回：resume-reattach.int（关闭期间结束、还在进行、cleared 三个细节）、resume-restart.ui
+  - 关掉应用对话不停 / 接回时有待回答的请求：resume-reattach.int（只有 pendingRequests 有、两边都有时去重）、resume-restart.ui
+  - 事件超出保留范围时从会话记录重建 / 缺口超出保留范围：resume-gap.int、resume-gap.ui
+  - 历史对话 / 列出历史对话、继续一个历史对话：resume-conversations.ui、`client/test/vm-scripts/history.linux.test.ts`
+  - 分叉 / 从一条回复分叉：resume-conversations.int、resume-conversations.ui
+  - 删除对话 / 删除一个对话：resume-conversations.int（会话在、不在两个细节）、resume-conversations.ui
+- [x] 11.2 实现启动接回、缺口重建、退出不停会话、删除对话、"从这里分叉"、`/fork`、`/subtask`（决策 5），补单元测试：
   - 接回时按 `request_id` 去重；
   - 列表里没有的 `sid` 被清掉；
   - `window-all-closed` 不发 `interrupt`。
@@ -297,7 +306,7 @@
   - 改代码时 `pnpm test:related <改动的文件...> client/test/scenarios/desktop-client/resume-*` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
-- [ ] 11.3 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
+- [x] 11.3 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
 
 ## 12. 经 exec 的 claude 功能和用量（desktop-client「自动起标题」「旁问」「本轮改过的文件」「上下文用量和明细」「花费和 token 统计」「不显示 Claude 账号信息和额度」）
 

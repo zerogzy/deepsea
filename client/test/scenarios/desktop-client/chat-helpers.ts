@@ -15,9 +15,9 @@ import type { MoorClient } from '../../../../packages/client-core/src/index.ts';
 import type { ReplayScript } from '../../../../packages/test-kit/src/index.ts';
 import { CONNECTION_STATE_TEXT } from '../../../src/main/agent-remote.ts';
 import { launchMoor, loginMoor, startSharedUi, startUiBackend } from '../../ui-kit/index.ts';
-import type { LaunchOptions, MoorApp, SharedUi, UiBackend } from '../../ui-kit/index.ts';
+import type { LaunchOptions, MoorApp, SharedUi, UiBackend, UiBackendOptions } from '../../ui-kit/index.ts';
 import { ATTRS, ids } from '../../ui/ids.ts';
-import { expectReplayClean, recording, trackedReplay, waitEmitted as waitEmittedWithin, waitEmittedNth as waitEmittedNthWithin, waitRpc as waitRpcWithin } from './chat-recording.ts';
+import { expectReplayClean, norm, recording, trackedReplay, waitEmitted as waitEmittedWithin, waitEmittedNth as waitEmittedNthWithin, waitRpc as waitRpcWithin } from './chat-recording.ts';
 import type { Emitted, Json, Rpc, RpcSource, TrackedReplay } from './chat-recording.ts';
 
 export * from './chat-recording.ts';
@@ -33,6 +33,8 @@ export interface UiCtx {
   be: UiBackend;
   replay: TrackedReplay;
   w: Page;
+  /** 应用的数据目录（MOOR_USERDATA）。 */
+  userData: string;
   /** 本用例中转端收到的 RPC。 */
   rpcs: RpcSource;
   /** 第二个使用端（client-core，直连网关），第一次调用时连上。 */
@@ -43,15 +45,25 @@ export interface ChatCtx extends UiCtx {
   moor: MoorApp;
   /** 关掉应用（之后 moor 不能再用）；finally 里不会再关一次。 */
   closeApp(): Promise<void>;
+  /**
+   * 重启应用：当前的应用还开着时先关掉，再用同一个数据目录启动，等到"已连接"（保存的登录信息自动连接，不再登录）。
+   * 返回新的应用（ctx.moor、ctx.w 仍是第一次启动的那个）；finally 里关掉最后一次启动的。
+   */
+  relaunch(): Promise<MoorApp>;
 }
 
 /**
  * 用例自己的后端和应用：启动后端（按 scripts 回放）和应用、登录到"已连接"，跑 body；finally 里先关应用再关后端。
- * 测登录、重启、断线的用例用它。body 正常结束时检查回放没有出错。
+ * 测登录、重启、断线的用例用它。body 正常结束时检查回放没有出错。backend 是后端的其他选项（例如中转端的 eventBufferSize）。
  */
-export async function chatScenario(scripts: ReplayScript[], body: (ctx: ChatCtx) => Promise<void>, launch: Omit<LaunchOptions, 'stubs'> = {}): Promise<void> {
+export async function chatScenario(
+  scripts: ReplayScript[],
+  body: (ctx: ChatCtx) => Promise<void>,
+  launch: Omit<LaunchOptions, 'stubs'> = {},
+  backend: Omit<UiBackendOptions, 'claude'> = {},
+): Promise<void> {
   const replay = trackedReplay(scripts);
-  const be = await startUiBackend({ claude: replay.seq });
+  const be = await startUiBackend({ ...backend, claude: replay.seq });
   let moor: MoorApp | undefined;
   let otherClient: MoorClient | undefined;
   try {
@@ -63,10 +75,20 @@ export async function chatScenario(scripts: ReplayScript[], body: (ctx: ChatCtx)
       replay,
       moor: app,
       w: app.window,
+      userData: app.userData,
       rpcs: (method) => be.gateway.rpcs.filter((r) => method === undefined || r.method === method).map((r): Rpc => ({ method: r.method, params: (r.params ?? {}) as Json })),
       async closeApp() {
         moor = undefined;
         await app.close();
+      },
+      async relaunch() {
+        const open = moor;
+        moor = undefined;
+        if (open !== undefined) await open.close();
+        moor = await launchMoor({ ...launch, userData: app.userData, stubs: { openDialog: [be.caPath] } });
+        await visible(moor.window.getByTestId(ids.main.shell));
+        await expectConnectionState(moor.window, CONNECTION_STATE_TEXT.connected);
+        return moor;
       },
       async other() {
         otherClient ??= await be.connectOtherClient();
@@ -88,12 +110,12 @@ export async function chatScenario(scripts: ReplayScript[], body: (ctx: ChatCtx)
  * 换上 scripts 的回放（RPC 从这里算起），跑 body（body 自己新建对话），正常结束时检查回放没有出错。
  * 应用有页面错误时，afterAll 里关应用会报错。
  */
-export function sharedChat(): (scripts: ReplayScript[], body: (ctx: UiCtx) => Promise<void>) => Promise<void> {
+export function sharedChat(backend: Omit<UiBackendOptions, 'claude'> = {}): (scripts: ReplayScript[], body: (ctx: UiCtx) => Promise<void>) => Promise<void> {
   let ui: SharedUi | undefined;
   let otherClient: MoorClient | undefined;
   beforeAll(async () => {
-    // 起应用时的回放不会被用到：每个用例换成自己的
-    ui = await startSharedUi({ claude: recording('single') });
+    // 起应用时的回放不会被用到：每个用例换成自己的；backend 是后端的其他选项，整个文件共用
+    ui = await startSharedUi({ ...backend, claude: recording('single') });
   });
   afterAll(async () => {
     await ui?.close();
@@ -106,6 +128,7 @@ export function sharedChat(): (scripts: ReplayScript[], body: (ctx: UiCtx) => Pr
       be: shared.be,
       replay,
       w: shared.w,
+      userData: shared.moor.userData,
       rpcs: (method) => shared.rpcs(method) as Rpc[],
       async other() {
         otherClient ??= await shared.be.connectOtherClient();
@@ -144,6 +167,36 @@ export function byAttr(scope: Page | Locator, testId: string, attr: string, valu
 
 export async function expectConnectionState(w: Page, text: string): Promise<void> {
   await expectText(w.getByTestId(ids.main.connectionStatus), (t) => t.trim() === text, `连接状态应为"${text}"`);
+}
+
+/** 同一个 testid 的各元素显示的文字（压掉多余空白，去掉空的），按顺序。 */
+export async function shownTexts(scope: Page | Locator, testId: string): Promise<string[]> {
+  return (await scope.getByTestId(testId).allTextContents()).map(norm).filter((t) => t !== '');
+}
+
+/** 等同一个 testid 的各元素显示的文字（见 shownTexts）正好是 expected。 */
+export async function expectShownTexts(scope: Page | Locator, testId: string, expected: string[], what: string): Promise<void> {
+  const want = expected.map(norm);
+  await expect
+    .poll(async () => {
+      const got = await shownTexts(scope, testId);
+      return JSON.stringify(got) === JSON.stringify(want) ? 'ok' : `${what}应为 ${JSON.stringify(want)}，实际是 ${JSON.stringify(got)}`;
+    }, { timeout: UI_WAIT_MS })
+    .toBe('ok');
+}
+
+/**
+ * 等同一个 testid 的元素正好有 expected.length 个，第 i 个的文字包含 expected[i]（都压掉多余空白）。
+ * 用户消息用它：元素里除了正文还有发送时间。
+ */
+export async function expectShownContaining(scope: Page | Locator, testId: string, expected: string[], what: string): Promise<void> {
+  const want = expected.map(norm);
+  await expect
+    .poll(async () => {
+      const got = (await scope.getByTestId(testId).allTextContents()).map(norm);
+      return got.length === want.length && got.every((t, i) => t.includes(want[i]!)) ? 'ok' : `${what}应依次包含 ${JSON.stringify(want)}，实际是 ${JSON.stringify(got)}`;
+    }, { timeout: UI_WAIT_MS })
+    .toBe('ok');
 }
 
 /** 等元素的某个属性等于期望值。 */

@@ -1,6 +1,7 @@
 // 对话收发的桥接集成测试（chat-*.int.test.ts，p1c design.md 决策 14「场景放在哪一层」）共用的准备和断言。
 //
 //   const env = bridgeEnv();                         // 同一个测试文件共用一套后端和一个 client-core 连接
+//                                                    // （bridgeEnv({ backend: { eventBufferSize: 4 } }) 给后端加选项）
 //   test('...', async () => {
 //     const c = env.begin([recording('single')], { quietMs: FAST_QUIET_MS });
 //     await c.run();                                 // 照录制的第一条用户输入发
@@ -22,7 +23,7 @@ import type { ReplayScript } from '../../../../packages/test-kit/src/index.ts';
 import { SessionBridge } from '../../../src/main/session-bridge.ts';
 import type { BridgeOutput, RunArgs, RunResult } from '../../../src/main/session-bridge.ts';
 import { startUiBackend } from '../../ui-kit/backend.ts';
-import type { UiBackend } from '../../ui-kit/backend.ts';
+import type { UiBackend, UiBackendOptions } from '../../ui-kit/backend.ts';
 import { recording, trackedReplay, userInputText, waitRpc } from './chat-recording.ts';
 import type { Json, Rpc, RpcSource, TrackedReplay } from './chat-recording.ts';
 
@@ -70,8 +71,13 @@ export interface BridgeEnv {
   begin(scripts: ReplayScript[], options?: { quietMs?: number }): BridgeCase;
 }
 
+export interface BridgeEnvOptions {
+  /** 后端的其他选项（中转端的 eventBufferSize、findConversation 等），整个测试文件共用。 */
+  backend?: Omit<UiBackendOptions, 'claude'>;
+}
+
 /** 注册 beforeAll、afterEach、afterAll：同一个测试文件共用一套后端和一个连接。 */
-export function bridgeEnv(): BridgeEnv {
+export function bridgeEnv(options: BridgeEnvOptions = {}): BridgeEnv {
   let be: UiBackend | undefined;
   let client: MoorClient | undefined;
   let other: MoorClient | undefined;
@@ -81,7 +87,7 @@ export function bridgeEnv(): BridgeEnv {
 
   beforeAll(async () => {
     // 起后端时的回放不会被用到：每个用例 begin 时换成自己的
-    be = await startUiBackend({ claude: recording('single') });
+    be = await startUiBackend({ ...options.backend, claude: recording('single') });
     client = createClient({ url: be.url, ca: be.ca, token: be.token, backoff: { initialMs: 50, maxMs: 200, jitter: 0 } });
     client.onStatus((s) => statuses.push(s));
     await client.waitConnected(5_000);
