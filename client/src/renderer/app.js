@@ -2125,6 +2125,9 @@ function renderAttachments() {
   renderComposerState();
 }
 
+// 附件传到对话的工作目录下（还没发出的新对话用新对话页上选的文件夹，见 cwd.js 的 chatCwd）
+const uploadCwd = () => (typeof chatCwd === 'function' && chatCwd()) || null;
+
 async function addFiles(paths) {
   paths = paths.filter(Boolean);
   if (!paths.length) return;
@@ -2140,7 +2143,7 @@ async function addFiles(paths) {
   // 图片附件做缩略图
   items.forEach((p) => api.thumb(p.localPath).then((t) => { if (t) { p.thumb = t; renderAttachments(); } }));
   await Promise.all(items.map((p) => (p.promise = (async () => {
-    const r = await api.upload(p.uploadId, p.localPath);
+    const r = await api.upload(p.uploadId, p.localPath, uploadCwd());
     if (r.ok) Object.assign(p, { status: 'done', remotePath: r.remotePath, promptPath: r.promptPath, size: r.size, isDir: !!r.isDir, count: r.count, local: !!r.local });
     else Object.assign(p, { status: 'error', message: r.message });
     renderAttachments();
@@ -2944,10 +2947,10 @@ $('#btn-attach').onclick = (e) => {
 
 // 粘贴 / 拖进来的东西变成本地路径：
 //   有路径的（从访达复制、拖进来的文件）直接用；
-//   没有路径的（截图、网页 / 微信 / 飞书里的图片）先存成临时文件；
-//   只给了文件链接（file://）的也换成路径
+//   没有路径的（截图、网页 / 微信 / 飞书里的图片）先存成临时文件。
+//   只给了文件链接（text/uri-list）的不认：那是渲染层能自己造的数据，不能当成用户选中的文件（p1c 13.0 的 S2）
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp', 'image/heic': 'heic', 'image/tiff': 'tiff', 'image/bmp': 'bmp', 'application/pdf': 'pdf', 'text/plain': 'txt' };
-async function filesToPaths(fileList, uriList) {
+async function filesToPaths(fileList) {
   const out = [];
   let n = 0;
   for (const f of [...(fileList || [])]) {
@@ -2959,12 +2962,6 @@ async function filesToPaths(fileList, uriList) {
     const name = f.name && f.name !== 'image.png' ? f.name : `粘贴的${/^image\//.test(f.type) ? '图片' : '文件'}-${stamp}${n > 1 ? '-' + n : ''}.${EXT[f.type] || (f.name && f.name.split('.').pop()) || 'bin'}`;
     const r = await api.saveTemp(name, new Uint8Array(await f.arrayBuffer()));
     if (r.ok) out.push(r.path); else toast(`${name}：${r.message}`, 4000);
-  }
-  if (!out.length && uriList) {
-    for (const u of String(uriList).split(/\r?\n/)) {
-      if (!/^file:\/\//i.test(u.trim())) continue;
-      try { out.push(decodeURIComponent(new URL(u.trim()).pathname).replace(/^\/([A-Za-z]:)/, '$1')); } catch (_) {}
-    }
   }
   return out;
 }
@@ -3003,7 +3000,7 @@ window.addEventListener('drop', async (e) => {
   dragDepth = 0;
   $('#drop').classList.add('hidden');
   $('#composer').classList.remove('dragover');
-  const dropped = await filesToPaths(e.dataTransfer.files, e.dataTransfer.getData('text/uri-list'));
+  const dropped = await filesToPaths(e.dataTransfer.files);
   if (!dropped.length) return toast('拖进来的东西读不到文件内容（有的软件只给预览），可以先存到电脑上再拖进来', 5000);
   if (document.body.dataset.view === 'files') return fm.upload(dropped);
   if (e.target.closest && e.target.closest('#filepane') && filePane.open) return filePane.browser.upload(dropped);

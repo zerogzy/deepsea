@@ -42,7 +42,8 @@ function setFixedCwd(p) {
 function chatCwd() {
   const s = findSession(currentId);
   if (s) return s.cwd || remoteInfo.workdir;
-  return newChatCwd || defaultCwd();
+  // 新对话页上填了工作目录时用它（发出第一条消息时对话就建在这里）
+  return (typeof newChatOpts !== 'undefined' && newChatOpts.cwd) || newChatCwd || defaultCwd();
 }
 
 function rememberCwd(p) {

@@ -25,6 +25,11 @@ const { AgentRemote, CLAUDE_PATH_PREFIX } = require('./main/agent-remote.ts');
 const { SessionBridge } = require('./main/session-bridge.ts');
 const { TASK_ID_RE, taskFile, readTaskOutput } = require('./main/task-output.ts');
 const remote = new AgentRemote();
+const localFiles = require('./main/files.ts');
+// 能上传的本机路径（p1c design.md 决策 12；13.0 的 S2）：只有主进程选择框选中的、粘贴存的临时文件、
+// 真实拖放进来的文件（preload 的 pathForFile 登记）。渲染层直接给的路径不认
+const { UploadAllowlist } = require('./main/upload-allowlist.ts');
+const uploadAllowlist = new UploadAllowlist();
 // 自测入口只在开发环境生效，打包后的正式版不读这些环境变量
 const DEV = !app.isPackaged;
 const SELFTEST = DEV ? process.env.CR_SELFTEST : null;
@@ -638,7 +643,13 @@ ipcMain.handle('claude:input', async (_e, { sessionId, prompt }) => {
 
 ipcMain.handle('files:pick', async (_e, kind) => {
   const r = await dialog.showOpenDialog(win, { properties: [kind === 'dir' ? 'openDirectory' : 'openFile', 'multiSelections'] });
-  return r.canceled ? [] : r.filePaths;
+  if (r.canceled) return [];
+  // 选中的才登记进上传白名单；返回给渲染层的仍是原样的路径
+  return r.filePaths.filter((p) => uploadAllowlist.allow(p) !== null);
+});
+// preload 的 pathForFile：真实拖放进来的 File 背后的本机路径。用 sendSync，登记完渲染层才接着调上传
+ipcMain.on('files:registerDropped', (e, p) => {
+  e.returnValue = typeof p === 'string' && p !== '' && uploadAllowlist.allow(p) !== null;
 });
 
 const UPLOAD_DIR_MAX_FILES = 5000;
@@ -680,12 +691,15 @@ async function uploadFolder(conn, localDir, remoteParent, onProgress) {
   return { remotePath: root, size: total, count: files.length };
 }
 
-// server：传到指定的那台服务器（手机远程发图时，对话可能不在电脑当前选中的服务器上）
-ipcMain.handle('files:upload', async (_e, { uploadId, localPath, server }) => {
+// 传到对话工作目录下的 uploads/<当天>/（cwd 是对话的工作目录，没给时用工作文件夹）。
+// 本机路径要在上传白名单里，否则不看这个路径（不 stat）直接拒绝
+ipcMain.handle('files:upload', async (_e, { uploadId, localPath, cwd } = {}) => {
   try {
+    localPath = uploadAllowlist.check(localPath);
+    if (!localPath) return { ok: false, message: '只能上传在选择框里选中、拖进来或粘贴的文件' };
     const conn = remote;
     const day = new Date().toISOString().slice(0, 10);
-    const dir = path.posix.join(await workdirAbs(conn), 'uploads', day);
+    const dir = path.posix.join(validCwd(cwd, conn) || (await workdirAbs(conn)), 'uploads', day);
     const st = fs.statSync(localPath);
     if (st.isDirectory()) {
       const r = await uploadFolder(conn, localPath, dir, (done, total) => send('files:progress', { uploadId, done, total }));
@@ -1018,17 +1032,12 @@ ipcMain.handle('app:thumb', async (_e, file) => {
   } catch (_) { return ''; }
 });
 // 粘贴 / 拖进来的内容没有本地路径（截图、网页或聊天软件里的图片）：先存成临时文件，再按普通文件上传
+// 存下的文件登记进上传白名单（13.0 的 S3：名字含 ..、/、\ 时也只写在临时目录里，见 main/files.ts）
 const pasteDir = () => path.join(app.getPath('temp'), 'claude-remote-paste');
-ipcMain.handle('app:saveTemp', wrap(async ({ name, data }) => {
-  const buf = Buffer.from(data || []);
-  if (!buf.length) throw new Error('内容是空的');
-  if (buf.length > 300 * 1024 * 1024) throw new Error('超过 300MB，请先存到本地再拖进来');
-  const safe = String(name || 'file').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').slice(0, 120) || 'file';
-  const dir = path.join(pasteDir(), Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
-  fs.mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, safe);
-  fs.writeFileSync(file, buf);
-  return { path: file };
+ipcMain.handle('app:saveTemp', wrap(async ({ name, data } = {}) => {
+  const r = await localFiles.saveTemp(pasteDir(), name, data);
+  if (uploadAllowlist.allow(r.path) === null) throw new Error('临时文件路径不合法');
+  return r;
 }));
 app.on('will-quit', () => { try { fs.rmSync(pasteDir(), { recursive: true, force: true }); } catch (_) {} });
 
@@ -1140,17 +1149,14 @@ ipcMain.handle('caps:skillRemove', wrap(async (dir) => {
 async function insideRoot(p) {
   const home = await remote.homeDir();
   const wd = await workdirAbs();
-  const n = path.posix.normalize(remote.toSftp(String(p || '')));
-  const inside = (r) => n === r || n.startsWith(r.replace(/\/$/, '') + '/');
-  if (!n.startsWith('/') || !(inside(home) || inside(wd))) throw new Error('只能操作你的用户目录里的文件');
-  return { root: n === home || n === wd ? n : null, n };
+  // VM 上是 Linux 的绝对路径；测试里中转端跑在 Windows 宿主机上，也认盘符开头的（同 validCwd），
+  // 盘符开头的把 \ 统一成 / 再比较（Linux 的路径不会以盘符开头，\ 在那里是文件名里的字符，不动）
+  const unify = (x) => { const s = String(x || ''); return /^[A-Za-z]:[\\/]/.test(s) ? s.replace(/\\/g, '/') : s; };
+  const n = path.posix.normalize(unify(remote.toSftp(String(p || ''))));
+  const inside = (r) => { r = unify(r); return n === r || n.startsWith(r.replace(/\/$/, '') + '/'); };
+  if (!/^(\/|[A-Za-z]:\/)/.test(n) || !(inside(home) || inside(wd))) throw new Error('只能操作你的用户目录里的文件');
+  return { root: n === unify(home) || n === unify(wd) ? n : null, n };
 }
-const uniqueLocal = (p) => {
-  if (!fs.existsSync(p)) return p;
-  const ext = path.extname(p);
-  const base = p.slice(0, p.length - ext.length);
-  for (let i = 1; ; i++) if (!fs.existsSync(`${base}(${i})${ext}`)) return `${base}(${i})${ext}`;
-};
 const validName = (name) => {
   const n = String(name || '').trim();
   if (!n || n === '.' || n === '..' || /[\/\\\0]/.test(n)) throw new Error('名称不能为空，也不能包含斜杠');
@@ -1170,7 +1176,9 @@ ipcMain.handle('files:delete', wrap(async (p) => {
   if (n === root) throw new Error('不能删除用户目录或工作文件夹本身');
   await remote.remove(n);
 }));
-ipcMain.handle('files:uploadTo', wrap(async ({ uploadId, localPath, dir }) => {
+ipcMain.handle('files:uploadTo', wrap(async ({ uploadId, localPath, dir } = {}) => {
+  localPath = uploadAllowlist.check(localPath);
+  if (!localPath) throw new Error('只能上传在选择框里选中、拖进来或粘贴的文件');
   const { n } = await insideRoot(dir);
   const st = fs.statSync(localPath);
   if (st.isDirectory()) return uploadFolder(remote, localPath, n, (done, total) => send('files:progress', { uploadId, done, total }));
@@ -1181,10 +1189,10 @@ ipcMain.handle('files:downloadDir', wrap(async (remoteDir) => {
   const { n } = await insideRoot(remoteDir);
   const r = await dialog.showOpenDialog(win, { title: '选择保存到哪个文件夹', defaultPath: app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'] });
   if (r.canceled || !r.filePaths[0]) return { canceled: true };
-  const target = uniqueLocal(path.join(r.filePaths[0], path.posix.basename(n)));
-  const stat = await remote.downloadDir(n, target, (done, total, i, count) => send('files:dlprogress', { remoteDir: n, done, total, i, count }));
-  shell.showItemInFolder(target);
-  return { localPath: target, ...stat };
+  // 文件夹本身和里面每一项的名字都要在本机能用，否则一个文件也不写（13.0 的 S5，见 main/files.ts）
+  const res = await localFiles.downloadDirInto(remote, n, r.filePaths[0], (done, total, i, count) => send('files:dlprogress', { remoteDir: n, done, total, i, count }));
+  shell.showItemInFolder(res.localPath);
+  return res;
 }));
 
 // ---------- 预览 ----------

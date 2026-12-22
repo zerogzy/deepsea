@@ -62,11 +62,19 @@ contextBridge.exposeInMainWorld('api', {
   stopTask: (args) => ipcRenderer.invoke('tasks:stop', args),
   answer: (args) => ipcRenderer.invoke('claude:answer', args),
   pickFiles: (kind) => ipcRenderer.invoke('files:pick', kind),
-  upload: (uploadId, localPath, server) => ipcRenderer.invoke('files:upload', { uploadId, localPath, server }),
+  // cwd：对话的工作目录，传到它下面的 uploads/<当天>/。localPath 要在主进程的上传白名单里
+  upload: (uploadId, localPath, cwd) => ipcRenderer.invoke('files:upload', { uploadId, localPath, cwd }),
   listDir: (dir) => ipcRenderer.invoke('files:list', dir),
   fileBirth: (dir) => ipcRenderer.invoke('files:birth', dir),
   download: (remotePath) => ipcRenderer.invoke('files:download', remotePath),
-  pathForFile: (file) => webUtils.getPathForFile(file),
+  // 真实拖放、粘贴进来的 File 背后的本机路径，取到了就登记进上传白名单（13.0 的 S2）。
+  // 渲染层自己造的 File、字符串等取不到路径，什么也不登记
+  pathForFile: (file) => {
+    let p = '';
+    try { p = webUtils.getPathForFile(file); } catch (_) { return ''; }
+    if (typeof p !== 'string' || p === '') return '';
+    return ipcRenderer.sendSync('files:registerDropped', p) === true ? p : '';
+  },
   thumb: (file) => ipcRenderer.invoke('app:thumb', file),
   saveTemp: (name, data) => ipcRenderer.invoke('app:saveTemp', { name, data }),
   mkdir: (dir, name) => ipcRenderer.invoke('files:mkdir', dir, name),
