@@ -3,7 +3,7 @@
 // 再多写的 105000 字节由中转端读到、还没发出的一块（64 KiB）和管道（64 KiB）装下，写的一方不阻塞，在超时被结束之前已经全部
 // 写完（命令写完后建一个标记文件，测试以它为前提）。Windows 上管道缓冲
 // 更小，写的一方可能阻塞，被结束后数据本来就没产生。
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { STREAM_WINDOW_BYTES, parseStreamEndPayload } from '@moor/protocol';
@@ -13,7 +13,16 @@ import { runExecStream } from '../src/exec-stream.ts';
 import { StreamManager } from '../src/streams.ts';
 
 const dirs: string[] = [];
+const pidFiles: string[] = [];
 afterEach(() => {
+  // 只结束测试自己起的孤儿进程（按它写下的 PID）
+  for (const f of pidFiles.splice(0)) {
+    try {
+      process.kill(Number(readFileSync(f, 'utf8').trim()), 'SIGKILL');
+    } catch {
+      // 已经因管道断开退出了
+    }
+  }
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
@@ -61,4 +70,48 @@ async function runOnce(): Promise<void> {
 test('超时之后过了不止 1 秒才补额度：管道里已经产生的输出全部送到，END 的 timedOut 为 true', async () => {
   // 数据有没有停在管道里取决于读的时机，同时跑 3 个流，修复前至少一个会少数据的机会更大
   await Promise.all([runOnce(), runOnce(), runOnce()]);
+}, 30_000);
+
+// 统一审查第 2 轮 F2-server-1、S2-1（design.md 决策 5「超时后的兜底」）
+test('超时后有逃出进程组的孤儿一直在写：超时 10 秒后断开管道，流以 timedOut 结束', async () => {
+  const frames: AgentStreamFrame[] = [];
+  const m = new StreamManager({
+    send: (f) => {
+      frames.push(f);
+      return true;
+    },
+    backlog: () => 0,
+  });
+  const dir = makeTempDir('execorphan');
+  dirs.push(dir);
+  const pidFile = path.join(dir, 'pid');
+  pidFiles.push(pidFile);
+  const h = m.register('c1', 1, 'out');
+  const sh = testShell();
+  // setsid 让孤儿自成会话、不在命令的进程组里，SIGKILL 杀不到它；它每 50 ms 写一行，拿着 stdout
+  const command = `setsid sh -c 'echo $$ > "${pidFile}"; while :; do echo x; sleep 0.05; done' & sleep 100`;
+  const startedAt = Date.now();
+  expect(await runExecStream({ streamId: 1, command, timeoutMs: 500 }, h, { shell: sh.path, shellArgs: sh.args })).toEqual({});
+  m.opened('c1', 1);
+  let credited = 0;
+  let dataAfterTimeout = false;
+  const deadline = startedAt + 20_000;
+  const sentBytes = (): number => frames.reduce((n, f) => n + (f.op === 'data' ? f.data.byteLength : 0), 0);
+  while (!frames.some((f) => f.op === 'end' || f.op === 'error') && Date.now() < deadline) {
+    const grant = sentBytes() - credited;
+    if (grant > 0) {
+      m.handleFrame({ cid: 'c1', op: 'credit', streamId: 1, credit: grant });
+      credited += grant;
+      if (Date.now() - startedAt > 2000) dataAfterTimeout = true;
+    }
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  const elapsed = Date.now() - startedAt;
+  // 前提：孤儿确实活过了超时，并且超时之后还一直有输出（只靠空闲 1 秒的兜底断不开）
+  expect(existsSync(pidFile), '孤儿进程没起来，输入不符合场景').toBe(true);
+  expect(dataAfterTimeout, '超时之后没有持续的输出，输入不符合场景').toBe(true);
+  const end = frames.find((f) => f.op === 'end');
+  expect(end, `${elapsed} ms: ${JSON.stringify(frames.slice(-3).map((f) => f.op))}`).toBeDefined();
+  expect(parseStreamEndPayload((end as { payload: Uint8Array }).payload)).toMatchObject({ ok: true, value: { timedOut: true } });
+  expect(elapsed).toBeGreaterThanOrEqual(10_000);
 }, 30_000);
