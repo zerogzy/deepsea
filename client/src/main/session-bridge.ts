@@ -7,8 +7,8 @@
 // - 一轮结束由桥接合成（TurnTracker）：收到 result、没有待回答的请求、没有在跑的后台任务，安静满 3 秒发 end。
 // - 发给界面的每个 ev 都带上它来自的事件序号（lastSeq），界面存进本机记录，接回时从这里订阅。
 import { EventEmitter } from 'node:events';
-import type { MoorClient } from '../../../packages/client-core/src/index.ts';
-import type { EffortLevel, PermissionAnswer, PermissionMode } from '../../../packages/protocol/src/index.ts';
+import type { MoorClient, Subscription } from '../../../packages/client-core/src/index.ts';
+import type { EffortLevel, PermissionAnswer, PermissionMode, SessionInfo } from '../../../packages/protocol/src/index.ts';
 
 // ---------- 渲染层的 ev ----------
 
@@ -65,49 +65,76 @@ export const UI_PERMISSION_MODES: Record<UiPermMode, PermissionMode> = {
   bypass: 'bypassPermissions',
 };
 
+function basePermissionMode(perm: UiPermMode): PermissionMode {
+  return Object.hasOwn(UI_PERMISSION_MODES, perm) ? UI_PERMISSION_MODES[perm] : 'auto';
+}
+
 /** 开会话、切换时用的 permissionMode：打开计划模式时为 plan，否则按界面的权限模式。 */
 export function permissionModeOf(perm: UiPermMode, plan: boolean): PermissionMode {
-  void perm;
-  void plan;
-  throw new Error('not implemented');
+  return plan ? 'plan' : basePermissionMode(perm);
 }
 
 // ---------- 卡片的回答 ----------
 
+const ASK_SKIPPED = '用户跳过了这个问题，没有选择。请按你的判断继续，或者用文字说明需要用户决定的事。';
+const PERM_DENIED = '用户拒绝了这一步操作。不要重试同样的操作；如果这一步是必须的，停下来向用户说明原因。';
+const PLAN_REJECTED = '用户还不想按这个计划执行，想先调整。请停下来等用户说明要怎么改，不要开始执行。';
+
 /** 提问卡片：选了选项是 allow，updatedInput 为原参数加 answers；跳过是 deny。 */
 export function askAnswer(input: Record<string, unknown>, answers: Record<string, string> | null, skip: boolean): PermissionAnswer {
-  void input;
-  void answers;
-  void skip;
-  throw new Error('not implemented');
+  if (skip) return { behavior: 'deny', message: ASK_SKIPPED };
+  return { behavior: 'allow', updatedInput: { ...input, answers: answers ?? {} } };
 }
 
 /** 计划卡片：批准是 allow，updatedPermissions 为一条 setMode（模式取这个对话的基础权限模式）；打回是 deny，message 带意见。 */
 export function planAnswer(input: Record<string, unknown>, approve: boolean, feedback: string, basePerm: UiPermMode): PermissionAnswer {
-  void input;
-  void approve;
-  void feedback;
-  void basePerm;
-  throw new Error('not implemented');
+  if (approve) {
+    return { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode: basePermissionMode(basePerm), destination: 'session' }] };
+  }
+  const fb = feedback.trim();
+  return { behavior: 'deny', message: fb ? `用户还不想按这个计划执行，修改意见：${fb}\n请按意见修改计划后再给用户确认。` : PLAN_REJECTED };
 }
 
 /** "本次对话总是允许"要加的规则：Bash 取命令的前两个词（命令里带管道、分号等就只认这一整条），其余工具放行这一类。 */
 export function alwaysRule(tool: string, input: Record<string, unknown>): { toolName: string; ruleContent?: string } | null {
-  void tool;
-  void input;
-  throw new Error('not implemented');
+  if (!tool) return null;
+  if (tool !== 'Bash') return { toolName: tool };
+  const cmd = String(input.command ?? '').trim();
+  if (!cmd) return null;
+  if (/[;&|`$<>\n(){}]/.test(cmd)) return { toolName: 'Bash', ruleContent: cmd };
+  const w = cmd.split(/\s+/);
+  return { toolName: 'Bash', ruleContent: w.length > 2 ? `${w[0]} ${w[1]}:*` : cmd };
 }
 
 /** 其他工具的审批：允许、拒绝；总是允许时 updatedPermissions 为一条 addRules 规则。 */
 export function permAnswer(tool: string, input: Record<string, unknown>, allow: boolean, always: boolean): PermissionAnswer {
-  void tool;
-  void input;
-  void allow;
-  void always;
-  throw new Error('not implemented');
+  if (!allow) return { behavior: 'deny', message: PERM_DENIED };
+  const rule = always ? alwaysRule(tool, input) : null;
+  if (rule === null) return { behavior: 'allow', updatedInput: input };
+  return { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'addRules', rules: [rule], behavior: 'allow', destination: 'session' }] };
 }
 
 // ---------- 事件翻译 ----------
+
+type Obj = Record<string, any>;
+
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** 工具结果的预览文字（原 main.js 的 previewOf）。 */
+export function previewOf(content: unknown): string {
+  let text = '';
+  if (typeof content === 'string') text = content;
+  else if (Array.isArray(content)) {
+    text = content
+      .map((c: Obj) => (c?.type === 'text' ? String(c.text ?? '') : c?.type === 'image' ? '（这是一张图片，点右上角「预览」查看）' : `[${c?.type}]`))
+      .join('\n');
+  }
+  return text.length > 1500 ? text.slice(0, 1500) + '\n…' : text;
+}
+
+/** 后台任务结束的状态（暂停的任务之后还会接着跑，不算结束）。 */
+const TASK_DONE_RE = /^(completed|failed|stopped|killed|cancelled|canceled|error|done)$/i;
+const DRAFT_HINT_RE = /"(?:file_path|notebook_path|description|command|pattern|url|query)"\s*:\s*"((?:[^"\\]|\\.){1,160})/;
 
 /** 一个对话的事件翻译（原 runClaude 的 handleLine）：输入一条会话事件，输出要发给渲染层的 ev。 */
 export class EventTranslator {
@@ -115,18 +142,233 @@ export class EventTranslator {
   readonly requests = new Map<string, { kind: 'ask' | 'plan' | 'perm'; tool: string; input: Record<string, unknown> }>();
   /** 在跑的后台任务（来自 background_tasks_changed）。 */
   readonly runningTasks = new Set<string>();
+  /** 后台任务的类型和输出文件（task_* 事件里带的）。 */
+  readonly tasks = new Map<string, { type: string | null; outputFile: string | null }>();
   /** claude 自己的对话 ID（system/init 的 session_id）。 */
   claudeSessionId: string | null = null;
+  /** 用户点了停止：这一轮以错误结束时不当成出错展示。 */
+  stopped = false;
+  /** 这一轮输出了多少 token（思考用 claude 报的估算，文字和工具参数按字符数 ÷ 4，一条写完换成真实数）。 */
+  private tok = { kept: 0, cur: 0, est: false };
+  private draft: { name: string; json: string; tail: string; len: number; sent: number; hint: string } | null = null;
+  private readonly explain: (text: string) => string;
+  private readonly now: () => number;
 
   /** explainResultError：一轮以错误结束时，把 claude 的原文换成用户能看懂的说明。 */
-  constructor(options: { explainResultError?: (text: string) => string } = {}) {
-    void options;
-    throw new Error('not implemented');
+  constructor(options: { explainResultError?: (text: string) => string; now?: () => number } = {}) {
+    this.explain = options.explainResultError ?? ((t) => t);
+    this.now = options.now ?? Date.now;
+  }
+
+  /** 当前这一轮输出 token 的计数（toks ev 的 n）。 */
+  get tokens(): number {
+    return Math.round(this.tok.kept + this.tok.cur);
+  }
+
+  private countTok(op: 'start' | 'set' | 'add', n: number): void {
+    if (op === 'start') {
+      this.tok.kept += this.tok.cur;
+      this.tok.cur = 0;
+    } else if (op === 'set') this.tok.cur = n;
+    else this.tok.cur += n;
   }
 
   translate(msg: Record<string, unknown>): BridgeEv[] {
-    void msg;
-    throw new Error('not implemented');
+    const d = msg as Obj;
+    const out: BridgeEv[] = [];
+    const type = d.type;
+    // 中转端自己的事件
+    if (type === 'moor_request_settled') {
+      if (typeof d.request_id === 'string') this.requests.delete(d.request_id);
+      return out; // settled 的 byMe 由桥接补上
+    }
+    if (type === 'moor_event_omitted') return [{ type: 'notice', kind: 'omitted' }];
+    if (type === 'moor_session_state') return out;
+    // 子助手（Agent 工具）内部的步骤：挂到派出它的那个工具调用下面
+    if (typeof d.parent_tool_use_id === 'string' && d.parent_tool_use_id) {
+      const parent = d.parent_tool_use_id;
+      const content = isObj(d.message) && Array.isArray(d.message.content) ? (d.message.content as Obj[]) : [];
+      if (type === 'assistant') {
+        for (const c of content) {
+          if (c?.type === 'tool_use') out.push({ type: 'sub', parent, ev: { type: 'tool', id: c.id, name: c.name, input: c.input } });
+          else if (c?.type === 'text' && typeof c.text === 'string' && c.text.trim()) out.push({ type: 'sub', parent, ev: { type: 'text', text: c.text } });
+        }
+      } else if (type === 'user') {
+        for (const c of content) {
+          if (c?.type === 'tool_result') out.push({ type: 'sub', parent, ev: { type: 'tool_result', id: c.tool_use_id, isError: !!c.is_error, preview: previewOf(c.content) } });
+        }
+      }
+      return out;
+    }
+    if (type === 'system' && d.subtype === 'background_tasks_changed') {
+      this.runningTasks.clear();
+      for (const t of Array.isArray(d.tasks) ? (d.tasks as Obj[]) : []) if (typeof t?.task_id === 'string') this.runningTasks.add(t.task_id);
+      return out;
+    }
+    // 后台任务：后台运行的命令（local_bash）和派出的助手（local_agent）
+    if (type === 'system' && typeof d.subtype === 'string' && d.subtype.startsWith('task_')) {
+      const st = d.status ?? (isObj(d.patch) ? d.patch.status : undefined);
+      if (typeof d.task_id === 'string') {
+        const t = this.tasks.get(d.task_id) ?? { type: null, outputFile: null };
+        if (typeof d.task_type === 'string') t.type = d.task_type;
+        if (typeof d.output_file === 'string') t.outputFile = d.output_file;
+        this.tasks.set(d.task_id, t);
+        // background_tasks_changed 之外，结束通知到达时也从在跑的里去掉（两者先后不定）
+        if (typeof st === 'string' && TASK_DONE_RE.test(st)) this.runningTasks.delete(d.task_id);
+      }
+      const u = isObj(d.usage) ? d.usage : null;
+      out.push({
+        type: 'task',
+        subtype: d.subtype,
+        taskId: d.task_id,
+        taskType: d.task_type ?? null,
+        toolId: d.tool_use_id ?? null,
+        description: d.description ?? null,
+        status: st ?? null,
+        summary: typeof d.summary === 'string' ? d.summary.slice(0, 4000) : null,
+        usage: u ? { tokens: u.total_tokens || 0, tools: u.tool_uses || 0, ms: u.duration_ms || 0 } : null,
+      });
+      return out;
+    }
+    // 审批和提问（中转端按线上格式合成）
+    if (type === 'control_request' && typeof d.request_id === 'string') {
+      const r: Obj = isObj(d.request) ? d.request : {};
+      if (r.subtype !== 'can_use_tool') return out;
+      const input: Record<string, unknown> = isObj(r.input) ? r.input : {};
+      const tool = typeof r.tool_name === 'string' ? r.tool_name : '';
+      const toolId = r.tool_use_id ?? null;
+      if (tool === 'AskUserQuestion') {
+        this.requests.set(d.request_id, { kind: 'ask', tool, input });
+        out.push({ type: 'ask', requestId: d.request_id, toolId, questions: Array.isArray(input.questions) ? input.questions : [] });
+      } else if (tool === 'ExitPlanMode') {
+        this.requests.set(d.request_id, { kind: 'plan', tool, input });
+        out.push({ type: 'plan', requestId: d.request_id, toolId, plan: typeof input.plan === 'string' ? input.plan : '' });
+      } else {
+        this.requests.set(d.request_id, { kind: 'perm', tool, input });
+        out.push({ type: 'perm', requestId: d.request_id, toolId, name: tool, input, reason: typeof r.decision_reason === 'string' ? r.decision_reason.slice(0, 500) : '' });
+      }
+      return out;
+    }
+    if (type === 'system' && d.subtype === 'init') {
+      if (typeof d.session_id === 'string') this.claudeSessionId = d.session_id;
+      this.tok = { kept: 0, cur: 0, est: false };
+      out.push({
+        type: 'init',
+        model: d.model,
+        claudeId: d.session_id,
+        mcp: (Array.isArray(d.mcp_servers) ? d.mcp_servers : []).map((m: Obj) => ({ name: m?.name, status: m?.status })),
+        skills: Array.isArray(d.skills) ? d.skills : [],
+        plugins: (Array.isArray(d.plugins) ? d.plugins : []).map((p: Obj | string) => (isObj(p) ? p.name : p)),
+        slashCommands: (Array.isArray(d.slash_commands) ? d.slash_commands : []).slice(0, 500),
+        tools: Array.isArray(d.tools) ? d.tools.length : 0,
+        permissionMode: d.permissionMode ?? null,
+      });
+    } else if (type === 'system' && d.subtype === 'thinking_tokens') {
+      // 思考时的实时 token 估算（只给加密内容、没有文字时也有）
+      this.tok.est = true;
+      this.countTok('add', Number(d.estimated_tokens_delta) || 0);
+    } else if (type === 'system' && d.subtype === 'status') {
+      out.push({ type: 'status', status: d.status ?? null });
+    } else if (type === 'system' && d.subtype === 'compact_boundary') {
+      out.push({ type: 'compacted' });
+    } else if (type === 'stream_event') {
+      this.streamEvent(isObj(d.event) ? d.event : {}, out);
+    } else if (type === 'assistant' && isObj(d.message) && Array.isArray(d.message.content)) {
+      if (typeof d.uuid === 'string') out.push({ type: 'anchor', uuid: d.uuid });
+      for (const c of d.message.content as Obj[]) {
+        if (c?.type === 'tool_use') out.push({ type: 'tool', id: c.id, name: c.name, input: c.input });
+      }
+    } else if (type === 'user' && isObj(d.message) && Array.isArray(d.message.content)) {
+      for (const c of d.message.content as Obj[]) {
+        if (c?.type !== 'tool_result') continue;
+        // 子代理交回结果时带着它实际用的模型（resolvedModel）
+        const tr: Obj = isObj(d.tool_use_result) ? d.tool_use_result : {};
+        out.push({ type: 'tool_result', id: c.tool_use_id, isError: !!c.is_error, preview: previewOf(c.content), model: tr.resolvedModel ?? null });
+      }
+    } else if (type === 'result') {
+      this.result(d, out);
+    }
+    return out;
+  }
+
+  private streamEvent(e: Obj, out: BridgeEv[]): void {
+    const delta: Obj = isObj(e.delta) ? e.delta : {};
+    const block: Obj = isObj(e.content_block) ? e.content_block : {};
+    if (e.type === 'content_block_delta' && delta.type === 'text_delta') {
+      const text = String(delta.text ?? '');
+      this.countTok('add', text.length / 4);
+      out.push({ type: 'text', text });
+    } else if (e.type === 'content_block_delta' && delta.type === 'thinking_delta') {
+      const text = String(delta.thinking ?? '');
+      if (!this.tok.est) this.countTok('add', text.length / 4);
+      if (text) out.push({ type: 'thinkdelta', text });
+    } else if (e.type === 'content_block_delta' && delta.type === 'input_json_delta') {
+      // claude 正在写一个工具调用的参数：整段写完才出现工具卡片，这之前只报进度，最多每 300 毫秒一次
+      const part = String(delta.partial_json ?? '');
+      this.countTok('add', part.length / 4);
+      const dr = this.draft;
+      if (dr) {
+        dr.len += part.length;
+        if (dr.json.length < 4000) dr.json += part;
+        dr.tail = (dr.tail + part).slice(-600);
+        const now = this.now();
+        if (now - dr.sent > 300) {
+          dr.sent = now;
+          if (!dr.hint) {
+            const m = DRAFT_HINT_RE.exec(dr.json.slice(0, 4000));
+            if (m) dr.hint = m[1]!.replace(/\\(.)/g, '$1');
+          }
+          out.push({ type: 'tooldraft', name: dr.name, chars: dr.len, hint: dr.hint, tail: dr.tail });
+        }
+      }
+    } else if (e.type === 'content_block_start' && block.type === 'tool_use') {
+      this.draft = { name: String(block.name ?? ''), json: '', tail: '', len: 0, sent: this.now(), hint: '' };
+      out.push({ type: 'tooldraft', name: this.draft.name, chars: 0, hint: '' });
+    } else if (e.type === 'content_block_stop') {
+      this.draft = null;
+    } else if (e.type === 'content_block_start' && block.type === 'thinking') {
+      out.push({ type: 'thinking' });
+    } else if (e.type === 'message_start') {
+      this.countTok('start', 0);
+      out.push({ type: 'msgstart' });
+    } else if (e.type === 'message_delta' && isObj(e.usage) && e.usage.output_tokens) {
+      this.countTok('set', Number(e.usage.output_tokens) || 0);
+    }
+  }
+
+  private result(d: Obj, out: BridgeEv[]): void {
+    // 用量统计：各模型的 token 和 claude 按 API 价格算的金额；turn 是这一轮主模型自己的用量
+    const modelUsage: Obj = isObj(d.modelUsage) ? d.modelUsage : {};
+    if (Object.keys(modelUsage).length) {
+      const mu: Record<string, { in: number; out: number; cr: number; cw: number; cost: number }> = {};
+      for (const [id, x] of Object.entries(modelUsage) as Array<[string, Obj]>) {
+        const k = typeof x?.canonicalModel === 'string' ? x.canonicalModel : id.replace(/\[.*\]$/, '').replace(/-\d{8}$/, '');
+        const m = (mu[k] ??= { in: 0, out: 0, cr: 0, cw: 0, cost: 0 });
+        m.in += x?.inputTokens || 0;
+        m.out += x?.outputTokens || 0;
+        m.cr += x?.cacheReadInputTokens || 0;
+        m.cw += x?.cacheCreationInputTokens || 0;
+        m.cost += x?.costUSD || 0;
+      }
+      const tu: Obj = isObj(d.usage) ? d.usage : {};
+      out.push({
+        type: 'tokens',
+        modelUsage: mu,
+        turn: (tu.input_tokens || 0) + (tu.cache_read_input_tokens || 0) + (tu.cache_creation_input_tokens || 0) + (tu.output_tokens || 0),
+        turnUsage: { in: tu.input_tokens || 0, out: tu.output_tokens || 0, cr: tu.cache_read_input_tokens || 0, cw: tu.cache_creation_input_tokens || 0 },
+      });
+    }
+    // 用户主动停止时 claude 以错误结束，不当成出错展示
+    if (this.stopped) return;
+    // 上下文用量：最后一次请求的输入（含缓存）+ 输出；上限取模型的 contextWindow
+    const u: Obj = isObj(d.usage) ? d.usage : {};
+    const it: Obj = Array.isArray(u.iterations) && u.iterations.length ? u.iterations[u.iterations.length - 1] : u;
+    const context = (it.input_tokens || 0) + (it.cache_read_input_tokens || 0) + (it.cache_creation_input_tokens || 0) + (it.output_tokens || 0);
+    const window = Object.values(modelUsage).reduce((m: number, x: Obj) => Math.max(m, x?.contextWindow || 0), 0);
+    out.push({ type: 'usage', context, window, cost: typeof d.total_cost_usd === 'number' ? d.total_cost_usd : 0 });
+    const isError = !!d.is_error || (typeof d.subtype === 'string' && d.subtype !== 'success');
+    const raw = typeof d.result === 'string' ? d.result : '';
+    out.push({ type: 'result', isError, text: isError ? this.explain(raw) : raw, subtype: d.subtype, durationMs: d.duration_ms });
   }
 }
 
@@ -142,32 +384,90 @@ export const TURN_QUIET_MS = 3000;
  * - onEnd 之后又看到 system/init，先调 onTurn。
  */
 export class TurnTracker {
+  private active = false;
+  private resultSeen = false;
+  private timer: NodeJS.Timeout | null = null;
+  private disposed = false;
+  private readonly quietMs: number;
+  private readonly onEnd: () => void;
+  private readonly onTurn: () => void;
+
   constructor(options: { quietMs?: number; onEnd: () => void; onTurn: () => void }) {
-    void options;
-    throw new Error('not implemented');
+    this.quietMs = options.quietMs ?? TURN_QUIET_MS;
+    this.onEnd = options.onEnd;
+    this.onTurn = options.onTurn;
   }
 
   /** 是否在一轮中（从开始到 onEnd）。 */
   get inTurn(): boolean {
-    throw new Error('not implemented');
+    return this.active;
   }
 
-  /** 这个窗口发起了一轮（session.send 之前）。 */
+  /** 这个窗口发起了一轮，或者往这一轮里追加了消息（session.send 之前）：之前的 result 不再算数。 */
   begin(): void {
-    throw new Error('not implemented');
+    this.active = true;
+    this.resultSeen = false;
+    this.cancel();
+  }
+
+  /** 接回时会话正在进行（不是这个窗口发起的）：开始一轮并调 onTurn。已在一轮中时什么都不做。 */
+  resume(): void {
+    if (this.active || this.disposed) return;
+    this.active = true;
+    this.resultSeen = false;
+    this.onTurn();
+  }
+
+  /** session.send 失败：这一轮没开始，回到空闲，不调回调。 */
+  abort(): void {
+    this.active = false;
+    this.resultSeen = false;
+    this.cancel();
   }
 
   /** 收到一条会话事件之后调用；pending、tasks 是处理完这条事件后的待回答请求数和在跑的后台任务数。 */
   onEvent(msg: Record<string, unknown>, pending: number, tasks: number): void {
-    void msg;
-    void pending;
-    void tasks;
-    throw new Error('not implemented');
+    if (this.disposed) return;
+    if (msg.type === 'system' && msg.subtype === 'init') {
+      this.cancel();
+      this.resultSeen = false;
+      if (!this.active) {
+        this.active = true;
+        this.onTurn();
+      }
+      return;
+    }
+    if (!this.active) return;
+    if (msg.type === 'result') this.resultSeen = true;
+    this.cancel();
+    if (this.resultSeen && pending === 0 && tasks === 0) {
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        this.active = false;
+        this.resultSeen = false;
+        this.onEnd();
+      }, this.quietMs);
+    }
+  }
+
+  /** 立即结束这一轮（会话已经结束、停止时会话不在一轮中）：在一轮中才调 onEnd。 */
+  endNow(): void {
+    this.cancel();
+    if (!this.active) return;
+    this.active = false;
+    this.resultSeen = false;
+    this.onEnd();
   }
 
   /** 停止或对话被删除：取消计时，不再调回调。 */
   dispose(): void {
-    throw new Error('not implemented');
+    this.disposed = true;
+    this.cancel();
+  }
+
+  private cancel(): void {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.timer = null;
   }
 }
 
@@ -210,97 +510,335 @@ export interface SessionBridgeOptions {
   quietMs?: number;
 }
 
+/** 输出 token 计数最多多久报一次。 */
+const TOKS_INTERVAL_MS = 150;
+/** 订阅第一次成功之前最多等多久。 */
+const SUBSCRIBE_TIMEOUT_MS = 30_000;
+
+interface Conv {
+  readonly sessionId: string;
+  sid: string | null;
+  claudeSessionId: string | null;
+  /** 会话已经结束（moor_session_state ended、session.list 里没有）：下次发消息重新开。 */
+  ended: boolean;
+  sub: Subscription | null;
+  readonly translator: EventTranslator;
+  readonly tracker: TurnTracker;
+  /** 这个对话的基础权限模式（批准计划时切回它）。 */
+  perm: UiPermMode;
+  /** 这个窗口回答过的请求（moor_request_settled 到达时用来区分"已在别处回答"）。 */
+  readonly answered: Set<string>;
+  toksTimer: NodeJS.Timeout | null;
+  toksSent: number;
+}
+
+function sameSid(a: Subscription | null, sid: string): boolean {
+  return a !== null && a.sid === sid;
+}
+
 /** 主进程里只有一个：管所有对话的会话、订阅和轮次。 */
 export class SessionBridge extends EventEmitter {
+  private client: MoorClient | null = null;
+  private readonly convs = new Map<string, Conv>();
+  private readonly options: SessionBridgeOptions;
+
   constructor(options: SessionBridgeOptions) {
     super();
-    void options;
-    throw new Error('not implemented');
+    this.options = options;
   }
 
   /** 换成新的客户端（登录、退出登录时）。退出登录时取消所有订阅，不停会话。 */
   setClient(client: MoorClient | null): void {
-    void client;
-    throw new Error('not implemented');
+    if (client === this.client) return;
+    for (const conv of this.convs.values()) this.drop(conv);
+    this.convs.clear();
+    this.client = client;
+  }
+
+  private need(): MoorClient {
+    if (this.client === null) throw new Error('还没有登录');
+    return this.client;
+  }
+
+  private send(conv: Conv, ev: BridgeEv, seq?: number): void {
+    this.options.emit(seq === undefined ? { sessionId: conv.sessionId, ev } : { sessionId: conv.sessionId, ev, seq });
+  }
+
+  private conv(sessionId: string): Conv {
+    let conv = this.convs.get(sessionId);
+    if (conv === undefined) {
+      const c: Conv = {
+        sessionId,
+        sid: null,
+        claudeSessionId: null,
+        ended: false,
+        sub: null,
+        translator: new EventTranslator(this.options.explainResultError ? { explainResultError: this.options.explainResultError } : {}),
+        tracker: new TurnTracker({
+          ...(this.options.quietMs === undefined ? {} : { quietMs: this.options.quietMs }),
+          onEnd: () => {
+            this.flushToks(c);
+            c.translator.stopped = false;
+            this.send(c, { type: 'end' });
+          },
+          onTurn: () => this.send(c, { type: 'turn' }),
+        }),
+        perm: 'auto',
+        answered: new Set(),
+        toksTimer: null,
+        toksSent: -1,
+      };
+      conv = c;
+      this.convs.set(sessionId, conv);
+    }
+    return conv;
+  }
+
+  private drop(conv: Conv): void {
+    conv.sub?.close();
+    conv.sub = null;
+    conv.tracker.dispose();
+    if (conv.toksTimer !== null) clearTimeout(conv.toksTimer);
+    conv.toksTimer = null;
+  }
+
+  /** 输出 token 计数：最多每 TOKS_INTERVAL_MS 报一次，最后一次一定报出。 */
+  private scheduleToks(conv: Conv): void {
+    if (conv.toksTimer !== null) return;
+    conv.toksTimer = setTimeout(() => {
+      conv.toksTimer = null;
+      this.flushToks(conv);
+    }, TOKS_INTERVAL_MS);
+  }
+
+  private flushToks(conv: Conv): void {
+    if (conv.toksTimer !== null) clearTimeout(conv.toksTimer);
+    conv.toksTimer = null;
+    const n = conv.translator.tokens;
+    if (n === conv.toksSent) return;
+    conv.toksSent = n;
+    this.send(conv, { type: 'toks', n });
+  }
+
+  private onEvent(conv: Conv, seq: number, msg: Record<string, unknown>): void {
+    const t = conv.translator;
+    const before = t.tokens;
+    const evs = t.translate(msg);
+    if (msg.type === 'moor_request_settled' && typeof msg.request_id === 'string') {
+      const outcome = msg.outcome === 'cancelled' ? 'cancelled' : 'answered';
+      const byMe = conv.answered.delete(msg.request_id) && outcome === 'answered';
+      evs.push({ type: 'settled', requestId: msg.request_id, outcome, byMe });
+    }
+    if (msg.type === 'moor_session_state' && msg.state === 'ended') conv.ended = true;
+    // turn 要在这条事件的 ev（比如 init）之前发
+    conv.tracker.onEvent(msg, t.requests.size, t.runningTasks.size);
+    for (const ev of evs) this.send(conv, ev, seq);
+    if (t.tokens !== before) this.scheduleToks(conv);
+    if (conv.ended) {
+      // claude 退出或会话被关掉：这一轮不会再有 result，立即收尾
+      conv.sub?.close();
+      conv.sub = null;
+      conv.tracker.endNow();
+    }
+  }
+
+  /** 订阅会话的事件，等到第一次订阅成功。 */
+  private async subscribe(conv: Conv, sid: string, afterSeq: number): Promise<void> {
+    if (sameSid(conv.sub, sid)) return;
+    conv.sub?.close();
+    const sub = this.need().subscribe(sid, afterSeq, {
+      onEvent: (seq, msg) => {
+        if (conv.sub === sub) this.onEvent(conv, seq, msg);
+      },
+      onGap: () => {
+        if (conv.sub === sub) this.send(conv, { type: 'notice', kind: 'gap' });
+      },
+    });
+    conv.sub = sub;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        sub.ready,
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('订阅会话超时')), SUBSCRIBE_TIMEOUT_MS);
+        }),
+      ]);
+    } catch (err) {
+      sub.close();
+      if (conv.sub === sub) conv.sub = null;
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** 会话 sid 在中转端是否还在、没结束；在的话返回它的信息。 */
+  private async liveSession(sid: string): Promise<SessionInfo | null> {
+    const { sessions } = await this.need().call('session.list', {});
+    const info = sessions.find((s) => s.sid === sid);
+    return info !== undefined && info.state !== 'ended' ? info : null;
   }
 
   /** 发一条消息：没有可用的会话先 session.open 并订阅，再 session.send。 */
-  run(args: RunArgs): Promise<RunResult> {
-    void args;
-    throw new Error('not implemented');
+  async run(args: RunArgs): Promise<RunResult> {
+    const client = this.need();
+    const conv = this.conv(args.sessionId);
+    conv.perm = args.perm;
+    let opened = false;
+    if (conv.sid === null || conv.ended || conv.sub === null) {
+      // 本机记着的会话还在就接着用，否则开新的
+      const known = conv.sid !== null && !conv.ended ? conv.sid : (args.moorSid ?? null);
+      const info = known !== null ? await this.liveSession(known) : null;
+      if (info !== null) {
+        conv.sid = info.sid;
+        conv.claudeSessionId = info.claudeSessionId;
+        conv.ended = false;
+        await this.subscribe(conv, info.sid, Math.min(args.lastSeq ?? info.lastSeq, info.lastSeq));
+      } else {
+        await this.open(conv, args);
+        opened = true;
+      }
+    }
+    const sid = conv.sid as string;
+    conv.translator.stopped = false;
+    conv.tracker.begin();
+    try {
+      await client.call('session.send', { sid, message: { type: 'user', message: { role: 'user', content: args.prompt } } });
+    } catch (err) {
+      conv.tracker.abort();
+      throw err;
+    }
+    return { sid, claudeSessionId: conv.claudeSessionId ?? '', opened };
+  }
+
+  private async open(conv: Conv, args: RunArgs): Promise<void> {
+    const client = this.need();
+    const params: Record<string, unknown> = { cwd: args.cwd, permissionMode: permissionModeOf(args.perm, args.plan) };
+    if (args.model) params.model = args.model;
+    if (args.effort) params.effort = args.effort;
+    if (args.fork) {
+      params.resume = args.fork.from;
+      params.forkAt = args.fork.at;
+    } else if (args.resume) params.resume = args.resume;
+    if (args.appendSystemPrompt) params.appendSystemPrompt = args.appendSystemPrompt;
+    if (args.disabledSkills?.length) params.disabledSkills = args.disabledSkills;
+    if (args.disabledMcpServers?.length) params.disabledMcpServers = args.disabledMcpServers;
+    const r = await client.call('session.open', params as never);
+    conv.sid = r.sid;
+    conv.claudeSessionId = r.claudeSessionId;
+    conv.ended = false;
+    conv.answered.clear();
+    this.send(conv, { type: 'bound', sid: r.sid, claudeSessionId: r.claudeSessionId });
+    // 接上的是已有的会话（attached）：只要之后的事件，之前的界面上已经有了
+    let afterSeq = 0;
+    if (r.attached) afterSeq = (await this.liveSession(r.sid))?.lastSeq ?? 0;
+    await this.subscribe(conv, r.sid, afterSeq);
+  }
+
+  private session(sessionId: string): { client: MoorClient; conv: Conv; sid: string } | null {
+    const conv = this.convs.get(sessionId);
+    if (conv === undefined || conv.sid === null || conv.ended) return null;
+    return { client: this.need(), conv, sid: conv.sid };
+  }
+
+  private requireSession(sessionId: string): { client: MoorClient; conv: Conv; sid: string } {
+    const s = this.session(sessionId);
+    if (s === null) throw new Error('这个对话还没有开始，或者会话已经结束');
+    return s;
   }
 
   /** 回复中追加一条消息：session.send 到同一个会话。 */
-  input(sessionId: string, prompt: string): Promise<void> {
-    void sessionId;
-    void prompt;
-    throw new Error('not implemented');
+  async input(sessionId: string, prompt: string): Promise<void> {
+    const { client, conv, sid } = this.requireSession(sessionId);
+    conv.tracker.begin();
+    try {
+      await client.call('session.send', { sid, message: { type: 'user', message: { role: 'user', content: prompt } } });
+    } catch (err) {
+      conv.tracker.abort();
+      throw err;
+    }
   }
 
-  /** 停止：session.interrupt 带 stopTasks，返回后发 stopped。 */
-  stop(sessionId: string): Promise<void> {
-    void sessionId;
-    throw new Error('not implemented');
+  /** 停止：session.interrupt 带 stopTasks，返回后发 stopped。会话不在一轮中时直接收尾。 */
+  async stop(sessionId: string): Promise<void> {
+    const s = this.session(sessionId);
+    if (s === null || !s.conv.tracker.inTurn) {
+      // 主进程这边没有这一轮了（会话已结束、刚启动还没发出去）：让界面强制收尾
+      const conv = this.convs.get(sessionId);
+      if (conv !== undefined) conv.tracker.abort();
+      this.options.emit({ sessionId, ev: { type: 'forceEnd' } });
+      return;
+    }
+    s.conv.translator.stopped = true;
+    await s.client.call('session.interrupt', { sid: s.sid, stopTasks: true });
+    this.send(s.conv, { type: 'stopped' });
   }
 
-  setModel(sessionId: string, model: string | null): Promise<void> {
-    void sessionId;
-    void model;
-    throw new Error('not implemented');
+  async setModel(sessionId: string, model: string | null): Promise<void> {
+    const s = this.session(sessionId);
+    if (s === null) return; // 还没开会话：下次开会话时带上
+    await s.client.call('session.setModel', model ? { sid: s.sid, model } : { sid: s.sid });
   }
 
-  setEffort(sessionId: string, effort: EffortLevel | null): Promise<void> {
-    void sessionId;
-    void effort;
-    throw new Error('not implemented');
+  async setEffort(sessionId: string, effort: EffortLevel | null): Promise<void> {
+    const s = this.session(sessionId);
+    if (s === null) return;
+    await s.client.call('session.setEffort', { sid: s.sid, effort });
   }
 
   /** 切换权限模式或计划模式：session.setPermissionMode；成功后记下新的基础权限模式（批准计划时用）。 */
-  setPermissionMode(sessionId: string, perm: UiPermMode, plan: boolean): Promise<void> {
-    void sessionId;
-    void perm;
-    void plan;
-    throw new Error('not implemented');
+  async setPermissionMode(sessionId: string, perm: UiPermMode, plan: boolean): Promise<void> {
+    const s = this.session(sessionId);
+    if (s !== null) await s.client.call('session.setPermissionMode', { sid: s.sid, mode: permissionModeOf(perm, plan) });
+    this.conv(sessionId).perm = perm;
   }
 
-  stopTask(sessionId: string, taskId: string): Promise<void> {
-    void sessionId;
-    void taskId;
-    throw new Error('not implemented');
+  async stopTask(sessionId: string, taskId: string): Promise<void> {
+    const { client, sid } = this.requireSession(sessionId);
+    await client.call('session.stopTask', { sid, taskId });
+  }
+
+  private async answer(sessionId: string, requestId: string, kind: 'ask' | 'plan' | 'perm', make: (req: { tool: string; input: Record<string, unknown> }, conv: Conv) => PermissionAnswer): Promise<void> {
+    const { client, conv, sid } = this.requireSession(sessionId);
+    const req = conv.translator.requests.get(requestId);
+    if (req === undefined || req.kind !== kind) throw new Error('这个请求已经失效（已经回答过或者作废了）');
+    const response = make(req, conv);
+    // settled 可能比 RPC 的响应先到：先记下是这个窗口回答的
+    conv.answered.add(requestId);
+    try {
+      await client.call('session.answer', { sid, requestId, response });
+    } catch (err) {
+      conv.answered.delete(requestId);
+      throw err;
+    }
   }
 
   answerAsk(sessionId: string, requestId: string, answers: Record<string, string> | null, skip: boolean): Promise<void> {
-    void sessionId;
-    void requestId;
-    void answers;
-    void skip;
-    throw new Error('not implemented');
+    return this.answer(sessionId, requestId, 'ask', (req) => askAnswer(req.input, answers, skip));
   }
 
   answerPlan(sessionId: string, requestId: string, approve: boolean, feedback: string): Promise<void> {
-    void sessionId;
-    void requestId;
-    void approve;
-    void feedback;
-    throw new Error('not implemented');
+    return this.answer(sessionId, requestId, 'plan', (req, conv) => planAnswer(req.input, approve, feedback, conv.perm));
   }
 
   answerPerm(sessionId: string, requestId: string, allow: boolean, always: boolean): Promise<void> {
-    void sessionId;
-    void requestId;
-    void allow;
-    void always;
-    throw new Error('not implemented');
+    return this.answer(sessionId, requestId, 'perm', (req) => permAnswer(req.tool, req.input, allow, always));
   }
 
   /** 正在一轮中的对话（界面核对"运行中"用）。 */
   alive(): string[] {
-    throw new Error('not implemented');
+    return [...this.convs.values()].filter((c) => c.tracker.inTurn).map((c) => c.sessionId);
   }
 
   /** 这个对话的会话 sid 和 claude 的对话 ID（没有会话时为 null）。 */
   sessionOf(sessionId: string): { sid: string; claudeSessionId: string | null } | null {
-    void sessionId;
-    throw new Error('not implemented');
+    const conv = this.convs.get(sessionId);
+    if (conv === undefined || conv.sid === null) return null;
+    return { sid: conv.sid, claudeSessionId: conv.translator.claudeSessionId ?? conv.claudeSessionId };
+  }
+
+  /** 后台任务的输出文件（任务事件里带的）。 */
+  taskOutputFile(sessionId: string, taskId: string): string | null {
+    return this.convs.get(sessionId)?.translator.tasks.get(taskId)?.outputFile ?? null;
   }
 }
