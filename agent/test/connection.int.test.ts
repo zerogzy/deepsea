@@ -11,6 +11,23 @@ import { RpcFailure, SEND_BUFFER_LIMIT_BYTES, startAgentConnection } from '../sr
 import type { AgentConnection, AgentConnectionOptions } from '../src/connection.ts';
 import { REPLAY_PAUSE_BYTES, SessionEvents } from '../src/events.ts';
 import { backlogOnlyFlow } from '../src/flow-control.ts';
+import { loadRecording, underlyingSocket } from '../../packages/test-kit/src/index.ts';
+import type { ReplayScript } from '../../packages/test-kit/src/index.ts';
+import { isResponse, sendRpc } from '../../manager/test/scenarios/helpers.ts';
+import {
+  CLIENT,
+  Cleanups,
+  events,
+  isDelta,
+  openSession,
+  range,
+  setup as setupEnv,
+  sleep,
+  subscribe,
+  userMessage,
+  waitSession,
+  waitUntil,
+} from './scenarios/session-helpers.ts';
 
 let ca: { certPem: string; keyPem: string };
 let cert: { certPem: string; keyPem: string };
@@ -479,4 +496,99 @@ describe('流（p1b-files-and-streams 任务 6.3）', () => {
     expect(frames).toEqual([]);
     expect(logs.some((l) => l.event === 'frame_dropped')).toBe(true);
   });
+});
+
+// p1b-files-and-streams 任务 8.3（design.md 决策 10）：经真实管理端（test-kit 网关）收到 client_flow 后，中转端不再向这个
+// cid 推事件。模拟的 claude 一轮吐出 FLOW_EVENTS 条约 1 MiB 的 stream_event；使用端停止读取。
+// 没有游标推送时，中转端照推不误，管理端到这条使用端连接的积压会超过 32 MiB 的断开上限（Windows 内核另吸收约 6 MiB，
+// 总量留足余量），连接被断开；有游标推送时，管理端在 8 MiB 时发 client_flow，中转端停推，连接保持，恢复后按序补齐。
+describe('经真实管理端的 client_flow（p1b 任务 8.3）', () => {
+  const MiB = 1024 * 1024;
+  const FLOW_EVENTS = 64;
+  const cleanups = new Cleanups();
+  afterEach(() => cleanups.run());
+
+  /** 把 single 录制里那条 content_block_delta 换成 FLOW_EVENTS 条、每条约 1 MiB 的文本。 */
+  function bigScript(): ReplayScript {
+    const base = loadRecording('single');
+    const i = base.lines.findIndex((l) => l.dir === 'out' && l.line.includes('"content_block_delta"'));
+    expect(i).toBeGreaterThan(0);
+    const line = base.lines[i]!;
+    const tmpl = JSON.parse(line.line) as Record<string, any>;
+    const copies = Array.from({ length: FLOW_EVENTS }, (_, k) => ({
+      ...line,
+      line: JSON.stringify({ ...tmpl, event: { ...tmpl.event, delta: { type: 'text_delta', text: `${k}:`.padEnd(MiB, 'x') } } }),
+    }));
+    return { ...base, lines: [...base.lines.slice(0, i), ...copies, ...base.lines.slice(i + 1)] };
+  }
+
+  test('使用端停止读取：管理端发 client_flow 后中转端停推，连接不被断开；恢复读取后事件按序补齐', async () => {
+    const big = { bytesPerSec: 256 * MiB, bytesBurst: 256 * MiB, framesPerSec: 10_000, framesBurst: 10_000 };
+    const { gw, client } = await setupEnv(cleanups, { claude: bigScript() }, { limits: { agent: big } });
+    const watcher = await gw.connectClient(CLIENT);
+    const sid = await openSession(client);
+    await subscribe(client, sid, 0);
+
+    const sock = underlyingSocket(client);
+    sock.pause();
+    sendRpc(client, 'flow-send', 'session.send', { sid, message: userMessage('hello') });
+
+    // 前提：管理端到这条连接的积压达到了 8 MiB，发了 client_flow
+    const paused = await gw.waitForLog('client_flow', (e) => e.paused === true, 30_000);
+    // 这一轮全部发布完（另一条不订阅的连接查 session.list）
+    const done = await waitSession(watcher, sid, (s) => s.state === 'idle' && s.lastSeq > FLOW_EVENTS, 30_000);
+    // 前提：发布的事件总量远超断开上限
+    expect(FLOW_EVENTS * MiB).toBeGreaterThan(32 * MiB + 16 * MiB);
+    await sleep(500);
+    expect(gw.logs().some((e) => e.event === 'send_buffer_full')).toBe(false);
+    expect(client.isOpen).toBe(true);
+
+    sock.resume();
+    await waitUntil(() => events(client, sid).length >= done.lastSeq, 60_000, 'all events after resume');
+    expect(events(client, sid).map((e) => e.seq)).toEqual(range(1, done.lastSeq));
+    const texts = events(client, sid)
+      .filter(isDelta)
+      .map((e) => e.msg.event.delta.text as string);
+    expect(texts.map((t) => t.slice(0, t.indexOf(':')))).toEqual(Array.from({ length: FLOW_EVENTS }, (_, k) => String(k)));
+    expect(texts.every((t) => t.length === MiB)).toBe(true);
+    expect((await client.next(isResponse('flow-send'), 5000)).result).toEqual({});
+    await gw.waitForLog('client_flow', (e) => e.cid === paused.cid && e.paused === false, 10_000);
+    expect(client.isOpen).toBe(true);
+  }, 120_000);
+
+  test('暂停期间事件被挤出保留范围：使用端收到 subscription_lost（sid、oldestSeq），之后不再收到这个会话的事件', async () => {
+    const big = { bytesPerSec: 256 * MiB, bytesBurst: 256 * MiB, framesPerSec: 10_000, framesBurst: 10_000 };
+    const CAPACITY = 16;
+    const { gw, client } = await setupEnv(cleanups, { claude: bigScript(), eventBufferSize: CAPACITY }, { limits: { agent: big } });
+    const watcher = await gw.connectClient(CLIENT);
+    const sid = await openSession(client);
+    await subscribe(client, sid, 0);
+
+    const sock = underlyingSocket(client);
+    sock.pause();
+    sendRpc(client, 'lost-send', 'session.send', { sid, message: userMessage('hello') });
+    // 前提：暂停了，并且这一轮产生的事件远多于保留上限
+    await gw.waitForLog('client_flow', (e) => e.paused === true, 30_000);
+    const done = await waitSession(watcher, sid, (s) => s.state === 'idle' && s.lastSeq > FLOW_EVENTS, 30_000);
+    expect(done.lastSeq).toBeGreaterThan(2 * CAPACITY);
+
+    sock.resume();
+    const lost = await client.next((f) => f.ch === 'ctl' && f.type === 'subscription_lost', 60_000);
+    expect(lost).toEqual({ ch: 'ctl', type: 'subscription_lost', sid, oldestSeq: expect.any(Number) });
+    const oldestSeq = lost.oldestSeq as number;
+    expect(oldestSeq).toBeGreaterThan(1);
+    expect(oldestSeq).toBeLessThanOrEqual(done.lastSeq);
+    // 收到的事件从 1 起连续，并且都早于通知里的 oldestSeq（被挤出的那条没有发出）
+    await sleep(500);
+    const seqs = events(client, sid).map((e) => e.seq);
+    expect(seqs).toEqual(range(1, seqs.length));
+    expect(seqs.length).toBeLessThan(oldestSeq);
+    // 之后的新事件不发给这条连接：再发一轮，回放脚本已用完，会话结束，产生新的状态事件
+    const before = events(client, sid).length;
+    sendRpc(watcher, 'lost-send-2', 'session.send', { sid, message: userMessage('again') });
+    await waitSession(watcher, sid, (s) => s.lastSeq > done.lastSeq, 30_000);
+    await sleep(300);
+    expect(events(client, sid).length).toBe(before);
+    expect(client.isOpen).toBe(true);
+  }, 120_000);
 });

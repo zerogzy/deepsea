@@ -31,6 +31,42 @@ export function backlogOnlyFlow(backlog: () => number): FlowControl {
 
 /** 整个中转端共用的流控对象：backlog 取到管理端的发送积压，暂停状态由连接层按 client_flow 更新。 */
 export function createFlowControl(backlog: () => number): FlowControl & FlowControlUpdater {
-  // 桩（任务 8.1）：暂停状态还没有实现，行为同 backlogOnlyFlow
-  return { ...backlogOnlyFlow(backlog), setPaused: () => {}, forget: () => {}, forgetAll: () => {} };
+  const paused = new Set<string>();
+  const listeners = new Map<string, Set<() => void>>();
+  return {
+    isPaused: (cid) => paused.has(cid),
+    backlog,
+    onResume(cid, listener) {
+      let set = listeners.get(cid);
+      if (set === undefined) listeners.set(cid, (set = new Set()));
+      // 包一层：同一个函数注册两次也各算一次
+      const entry = (): void => listener();
+      set.add(entry);
+      return () => {
+        const s = listeners.get(cid);
+        if (s === undefined) return;
+        s.delete(entry);
+        if (s.size === 0) listeners.delete(cid);
+      };
+    },
+    setPaused(cid, value) {
+      if (value) {
+        paused.add(cid);
+        return;
+      }
+      paused.delete(cid);
+      const set = listeners.get(cid);
+      listeners.delete(cid);
+      // 监听在通知前全部注销：监听里再次暂停、再注册的，等下一次恢复
+      for (const l of set ?? []) l();
+    },
+    forget(cid) {
+      paused.delete(cid);
+      listeners.delete(cid);
+    },
+    forgetAll() {
+      paused.clear();
+      listeners.clear();
+    },
+  };
 }

@@ -259,12 +259,17 @@ describe('SessionEvents 按积压分批补发', () => {
     for (let i = 0; i < 3; i++) ev.publish({ i });
     setBacklog(REPLAY_PAUSE_BYTES);
     const p = ev.subscribe('c1', 0);
-    for (let i = 0; i < 3; i++) ev.publish({ more: i });
-    setBacklog(0);
+    // p1b design.md 决策 10：淘汰在 publish 追加之后就检查（暂停期间没有 pump 在跑），第 1 条被挤出的那一刻
+    // 就失败，oldestSeq 是那时保留的最早序号 2（P1a 时在 pump 恢复后才检查，那时是 4）
+    ev.publish({ more: 0 });
+    expect(await settled(p)).toBe('rejected');
     const err = await p.then(() => undefined, (e: unknown) => e);
     expect(err).toBeInstanceOf(RpcFailure);
     expect((err as RpcFailure).error.code).toBe('STREAM_GAP');
-    expect((err as RpcFailure).error.data).toEqual({ oldestSeq: 4 });
+    expect((err as RpcFailure).error.data).toEqual({ oldestSeq: 2 });
+    for (let i = 1; i < 3; i++) ev.publish({ more: i });
+    setBacklog(0);
+    await new Promise((r) => setTimeout(r, 30));
     ev.publish({});
     expect(sent).toEqual([]);
   });

@@ -210,8 +210,8 @@
   - 连接层发 `subscription_lost` 的入口。
   
   先 grep 出 `publish`、`subscribe`、`unsubscribe` 的全部调用方，确认它们依赖的前提在新设计下仍然成立：`publish` 同步返回序号；订阅的响应在补发完成后才回。把结论写进 `events.ts` 文件头。验证：`pnpm typecheck` 通过
-- [ ] 8.2 派子代理按 `specs/session-event-stream` 写场景测试，放在 `agent/test/scenarios/session-event-stream/`：三条新需求的全部场景。在 `SessionEvents` 这一层测，用假的发送函数和假的 `FlowControl`（design.md 决策 15）；「暂停太久」把保留上限设为 10。验证：测试能运行，并且因为还没有实现而失败
-- [ ] 8.3 实现 design.md 决策 10：
+- [x] 8.2 派子代理按 `specs/session-event-stream` 写场景测试，放在 `agent/test/scenarios/session-event-stream/`：三条新需求的全部场景。在 `SessionEvents` 这一层测，用假的发送函数和假的 `FlowControl`（design.md 决策 15）；「暂停太久」把保留上限设为 10。验证：测试能运行，并且因为还没有实现而失败
+- [x] 8.3 实现 design.md 决策 10：
   - 三种订阅状态，补发和落后共用 `pump`；
   - `publish` 对每个订阅者看暂停和积压；
   - 在 `publish` 时检查淘汰并发 `subscription_lost`；
@@ -221,6 +221,10 @@
   - session-event-stream 的全部场景测试通过，P0 和 P1a 的同目录测试也照常通过；
   - `connection.int.test.ts` 补一个用例：经真实管理端收到 `client_flow` 后，这个 cid 不再收到事件；
   - 无人值守计时的测试照常通过（落后的订阅者也算订阅者）
+  - 实施中的调整：
+    - 「经真实管理端」的用例：模拟的 claude 一轮吐出 64 条约 1 MiB 的事件，使用端暂停读取，以管理端日志里的 `client_flow` 作前提；没有游标推送时，管理端到这条连接的积压超过 32 MiB 被断开（变异检查确认）。另加一个保留上限为 16 的用例，确认使用端经管理端收到 `subscription_lost`、之后不再收到这个会话的事件。
+    - `events.test.ts`「等待期间游标指向的事件被淘汰」的 `oldestSeq` 由 4 改为 2：按决策 10 在 `publish` 时检查补发中游标的淘汰，第一条被挤出时就失败，那时保留的最早序号是 2。测试同时断言 `publish` 那一刻就已失败。
+    - `SessionManager` 的选项 `sendBacklog` 换成必填的 `flow` 和 `sendSubscriptionLost`。
 
 ## 9. client-core：流接口（stream-channel 里使用端的部分）
 
