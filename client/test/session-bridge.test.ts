@@ -209,6 +209,29 @@ describe('EventTranslator', () => {
     ]);
     expect(tr.translate({ type: 'moor_event_omitted', reason: 'too_large', bytes: 9 })).toEqual([{ type: 'notice', kind: 'omitted' }]);
   });
+
+  it('额度：rate_limit_event 只在 rejected 时发 notice quota，不带用量和重置时间', () => {
+    const tr = new EventTranslator();
+    const ev = (status: string) => ({ type: 'rate_limit_event', rate_limit_info: { status, resetsAt: 1797800000, rateLimitType: 'five_hour', utilization: 0.9 } });
+    expect(tr.translate(ev('allowed'))).toEqual([]);
+    expect(tr.translate(ev('allowed_warning'))).toEqual([]);
+    expect(tr.translate(ev('rejected'))).toEqual([{ type: 'notice', kind: 'quota' }]);
+  });
+
+  it('额度：result 是额度用完的报错时发 notice quota，正文换成固定提示；别的错误照常', () => {
+    const tr = new EventTranslator();
+    const err = (result: string) => ({ type: 'result', subtype: 'success', is_error: true, result, usage: {}, modelUsage: {} });
+    for (const raw of ['Claude AI usage limit reached|1797800000', "You've hit your limit · resets 3pm (Asia/Shanghai)", "You've hit your weekly limit · resets Oct 16"]) {
+      const out = tr.translate(err(raw));
+      expect(out.filter((e) => e.type === 'notice')).toEqual([{ type: 'notice', kind: 'quota' }]);
+      const res = out.find((e) => e.type === 'result') as { text?: unknown };
+      expect(res.text).toBe('Claude 的使用额度已用完，请稍后再试或联系管理员');
+      expect(JSON.stringify(out)).not.toMatch(/1797800000|resets/);
+    }
+    const other = tr.translate(err('API Error: 500 Internal server error'));
+    expect(other.some((e) => e.type === 'notice')).toBe(false);
+    expect((other.find((e) => e.type === 'result') as { text?: unknown }).text).toBe('API Error: 500 Internal server error');
+  });
 });
 
 // ---------- SessionBridge ----------

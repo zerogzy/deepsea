@@ -32,11 +32,19 @@ export interface SettledEv {
   byMe: boolean;
 }
 
-/** omitted：有一条消息太大没有显示（moor_event_omitted）；gap：有一段输出没收到（订阅的缺口）。 */
+/**
+ * omitted：有一条消息太大没有显示（moor_event_omitted）；gap：有一段输出没收到（订阅的缺口）；
+ * quota：Claude 的使用额度用完了（rate_limit_event 为 rejected，或 result 是额度用完的报错），不带重置时间。
+ */
 export interface NoticeEv {
   type: 'notice';
-  kind: 'omitted' | 'gap';
+  kind: 'omitted' | 'gap' | 'quota';
 }
+
+/** 额度用完时显示的固定提示（规格「不显示 Claude 账号信息和额度」）。 */
+export const QUOTA_TEXT = 'Claude 的使用额度已用完，请稍后再试或联系管理员';
+/** claude 以额度用完结束一轮时 result 的原文（如 "Claude AI usage limit reached|1797800000"、"You've hit your limit · resets 3pm"）。 */
+const QUOTA_ERROR_RE = /usage limit reached|hit your (?:session |weekly |opus |sonnet )?limit|out of extra usage/i;
 
 /** 会话开好（或接上已有的会话）后发一次：界面把 sid 存进本机记录。 */
 export interface BoundEv {
@@ -302,6 +310,10 @@ export class EventTranslator {
         const tr: Obj = isObj(d.tool_use_result) ? d.tool_use_result : {};
         out.push({ type: 'tool_result', id: c.tool_use_id, isError: !!c.is_error, preview: previewOf(c.content), model: tr.resolvedModel ?? null });
       }
+    } else if (type === 'rate_limit_event') {
+      // 额度（决策 10）：不显示用量和重置时间；额度用完时只发一个固定的提示
+      const info: Obj = isObj(d.rate_limit_info) ? d.rate_limit_info : {};
+      if (info.status === 'rejected') out.push({ type: 'notice', kind: 'quota' });
     } else if (type === 'result') {
       this.result(d, out);
     }
@@ -385,6 +397,12 @@ export class EventTranslator {
     out.push({ type: 'usage', context, window, cost: typeof d.total_cost_usd === 'number' ? d.total_cost_usd : 0 });
     const isError = !!d.is_error || (typeof d.subtype === 'string' && d.subtype !== 'success');
     const raw = typeof d.result === 'string' ? d.result : '';
+    // 额度用完的报错原文里带重置时间：换成固定的提示，不显示原文
+    if (isError && QUOTA_ERROR_RE.test(raw)) {
+      out.push({ type: 'notice', kind: 'quota' });
+      out.push({ type: 'result', isError, text: QUOTA_TEXT, subtype: d.subtype, durationMs: d.duration_ms });
+      return;
+    }
     out.push({ type: 'result', isError, text: isError ? this.explain(raw) : raw, subtype: d.subtype, durationMs: d.duration_ms });
   }
 }

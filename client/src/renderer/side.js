@@ -217,7 +217,7 @@ const side = {
     const item = r.item;
     if (e.type === 'text') item.a += e.text;
     else if (e.type === 'done') {
-      if (e.text) item.a += e.text;
+      if (e.text) item.a = e.text; // done 带完整的回答
       return this.finish(item, e.isError ? item.a || '回答失败' : null);
     } else if (e.type === 'closed') return this.finish(item, item.a ? null : e.err || '没有拿到回答');
     this.renderPanel();

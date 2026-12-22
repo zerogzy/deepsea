@@ -4,6 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
 const { parseClaudeJson } = require('./main/claude-json.ts');
+const execClaude = require('./main/exec-claude.ts');
 const { pathToFileURL } = require('url');
 // 主进程打包成 out/main.js 运行（p1c design.md 决策 2）：__dirname 是 out/，preload 也在 out/；
 // 图标、渲染层这些静态文件仍在 src/ 下
@@ -303,7 +304,7 @@ async function reportFiles(sessionId, t) {
   if (!startedAt) return;
   // 修改时间晚于「现在」的（相机、别的机器拷来的文件时钟不对）不算本轮的；startedAt 是 VM 的时钟，按本机经过的时间推算 VM 的现在
   const until = startedAt * 1000 + (Date.now() - t.startedLocal) + 10000;
-  const files = (await changedFiles(t.wd, startedAt).catch(() => [])).filter((f) => f.mtime <= until);
+  const files = (await execClaude.changedFiles(remote, t.wd, startedAt).catch(() => [])).filter((f) => f.mtime <= until);
   // 同一目录里可能同时有别的对话在产出文件：这一轮的工具调用和返回里没提到过名字的，归到「来源不确定」
   for (const f of files) {
     const b = path.posix.basename(f.rel);
@@ -387,20 +388,6 @@ function noteNames(set, v, depth = 0) {
   if (typeof v === 'object') for (const x of Object.values(v)) noteNames(set, x, depth + 1);
 }
 
-async function changedFiles(wd, since, conn = remote) {
-  const mins = Math.max(1, Math.ceil((Date.now() / 1000 - since) / 60) + 1);
-  // 整个目录直接跳过（不进去遍历）：隐藏目录、上传目录、依赖缓存，以及工作目录是家目录时的 Library（macOS）/ AppData（Windows）——系统和别的软件随时在往里写
-  const prune = `\\( -path '*/.*' -o -path ./uploads -o -path ./Library -o -path ./AppData -o -name node_modules -o -name __pycache__ -o -name venv -o -name site-packages \\) -prune -o`;
-  const gnu = `find . -maxdepth 6 ${prune} -type f -mmin -${mins} -printf '%T@\\t%s\\t%P\\n'`;
-  const bsd = `find . -maxdepth 6 ${prune} -type f -mmin -${mins} -exec stat -f '%m%t%z%t%N' {} +`;
-  const cmd = `cd ${shQuote(conn.toShell(wd))} && if find --version >/dev/null 2>&1; then ${gnu}; else ${bsd}; fi 2>/dev/null | sort -rn | head -n 400`;
-  const r = await conn.exec(cmd);
-  return r.out.split('\n').filter(Boolean).map((line) => {
-    const [mtime, size, rel0] = line.split('\t');
-    const rel = String(rel0 || '').replace(/^\.\//, '');
-    return { rel, path: path.posix.join(wd, rel), size: Number(size), mtime: Number(mtime) * 1000 };
-  }).filter((f) => f.rel && f.mtime >= (since - 1) * 1000).sort((a, b) => b.mtime - a.mtime);
-}
 
 function previewOf(content) {
   let text = '';
@@ -443,43 +430,12 @@ const answerPerm = ({ sessionId, requestId, allow, always }) => bridge.answerPer
 const btws = new Map(); // btwId → 通道
 async function askBtw({ btwId, claudeId, started, question, model, cwd, server }) {
   if (!/^[\w-]{4,64}$/.test(btwId || '')) throw new Error('编号不合法');
-  const conn = remote;
-  const wd = validCwd(cwd, conn) || (await workdirAbs(conn));
-  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--no-session-persistence', '--tools', '',
-    '--append-system-prompt', '这是用户在对话进行中插问的一个旁支问题。只根据已有的对话内容和你的知识简短回答，不要调用任何工具，也不要继续之前的任务。'];
-  if (started && UUID_RE.test(claudeId || '')) args.push('--resume', claudeId, '--fork-session');
-  if (model && model !== 'default' && /^[a-z0-9.\-\[\]]+$/i.test(model)) args.push('--model', model);
-  const cmd = `cd ${shQuote(conn.toShell(wd))}; ${CLAUDE_PATH_PREFIX}; exec claude ${args.map(shQuote).join(' ')}`;
-  const ch = await conn.execStream(cmd, String(question || ''));
-  btws.set(btwId, ch);
-  let buf = '';
-  let got = false;
-  const out = (ev) => send('btw:event', { btwId, ...ev });
-  ch.on('data', (chunk) => {
-    buf += chunk.toString('utf8');
-    let i;
-    while ((i = buf.indexOf('\n')) >= 0) {
-      const line = buf.slice(0, i);
-      buf = buf.slice(i + 1);
-      let d;
-      try { d = JSON.parse(line); } catch (_) { continue; }
-      const e = d.type === 'stream_event' && d.event;
-      if (e && e.type === 'content_block_delta' && e.delta && e.delta.type === 'text_delta') { got = true; out({ type: 'text', text: e.delta.text }); }
-      else if (d.type === 'assistant' && !got && d.message && Array.isArray(d.message.content)) {
-        // 没收到逐字的流（有时会这样）：从完整的消息里把文字拿出来
-        const t = d.message.content.filter((c) => c && c.type === 'text' && c.text).map((c) => c.text).join('\n\n');
-        if (t) { got = true; out({ type: 'text', text: t }); }
-      } else if (d.type === 'result') {
-        let text = got ? '' : String(d.result || '');
-        // 结束了却一个字都没有：说清楚原因，不留空白
-        if (!got && !text.trim()) text = `Claude 没有给出文字回答${d.subtype && d.subtype !== 'success' ? `（${d.subtype}）` : ''}。可能是它想调用工具（旁问里不能用工具），换个问法再试，或者直接在对话里问`;
-        out({ type: 'done', isError: !!d.is_error, text, cost: d.total_cost_usd || 0 });
-      }
-    }
+  const wd = validCwd(cwd, remote) || (await workdirAbs(remote));
+  const h = await execClaude.startBtw(remote, { wd, claudeId: claudeId || null, started: !!started, question: String(question || ''), model: model || null }, (ev) => {
+    if (ev.type === 'closed') btws.delete(btwId);
+    send('btw:event', { btwId, ...ev });
   });
-  let errText = '';
-  if (ch.stderr) ch.stderr.on('data', (x) => { errText += x.toString('utf8'); });
-  ch.on('close', () => { btws.delete(btwId); out({ type: 'closed', err: errText.trim().slice(-300) }); });
+  btws.set(btwId, h);
   return {};
 }
 
@@ -808,24 +764,13 @@ ipcMain.handle('open:external', (_e, url) => {
 // ---------- 上下文明细 / 订阅额度 ----------
 // /context：读取会话但不写入（--no-session-persistence），不会在对话里多一条记录
 ipcMain.handle('claude:context', wrap(async ({ claudeId, cwd }) => {
-  if (!UUID_RE.test(claudeId || '')) throw new Error('这个对话还没有开始');
   const wd = validCwd(cwd) || (await workdirAbs());
-  const r = await remote.exec(`cd ${shQuote(remote.toShell(wd))} && ${CLAUDE} -p --no-session-persistence --output-format json --resume ${shQuote(claudeId)}`, '/context');
-  let j;
-  try { j = parseClaudeJson(r.out); } catch (_) { throw new Error((r.err || r.out || '读取失败').slice(-300)); }
-  if (j.is_error) throw new Error(String(j.result || '读取失败').slice(0, 300));
-  return { text: j.result || '' };
+  return await execClaude.readContext(remote, { wd, claudeId: String(claudeId || '') });
 }));
 // 起标题：Claude Code 无界面模式不会自动起标题，用 Haiku 根据第一轮内容起一个（不保存记录）
 ipcMain.handle('claude:title', wrap(async ({ user, reply }) => {
   const wd = await workdirAbs();
-  const prompt = `给下面这段对话起一个简短的中文标题（不超过 14 个字，不要标点和引号），只输出标题本身。\n\n用户：${String(user || '').slice(0, 600)}\n\n助手：${String(reply || '').slice(0, 600)}`;
-  const r = await remote.exec(`cd ${shQuote(remote.toShell(wd))} && ${CLAUDE} -p --no-session-persistence --model haiku --output-format json`, prompt);
-  let j;
-  try { j = parseClaudeJson(r.out); } catch (_) { throw new Error('起标题失败'); }
-  const title = String(j.result || '').split('\n')[0].replace(/^["'“”《]+|["'“”》。.]+$/g, '').trim().slice(0, 30);
-  if (j.is_error || !title) throw new Error('起标题失败');
-  return { title };
+  return { title: await execClaude.genTitle(remote, { wd, user: String(user || ''), reply: String(reply || '') }) };
 }));
 // 当前服务器上 Claude 用的是哪个账号（用 Claude 账号登录时有邮箱和套餐；长期令牌只知道是令牌）
 ipcMain.handle('claude:account', wrap(async () => {
@@ -1143,34 +1088,11 @@ ipcMain.handle('claude:modelVersions', wrap(async () => {
 
 // 可选的模型和思考强度：向服务器上的 Claude Code 要（和 /model 里显示的是同一份），不在软件里写死。
 // 走 Claude Code 给程序用的控制协议发一个 initialize，不调用模型、不耗额度
-ipcMain.handle('claude:models', wrap(async () => {
-  const req = JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }) + '\n';
-  const r = await remote.exec(`cd ~ && ${CLAUDE} -p --no-session-persistence --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio 2>/dev/null`, req);
-  for (const line of r.out.split('\n')) {
-    if (!line.startsWith('{')) continue;
-    let d;
-    try { d = JSON.parse(line); } catch (_) { continue; }
-    const res = d.type === 'control_response' && d.response && d.response.response;
-    if (res && Array.isArray(res.models)) {
-      return {
-        models: res.models.map((x) => ({ value: x.value, resolved: x.resolvedModel || '', name: x.displayName || x.value, description: x.description || '', efforts: x.supportsEffort ? x.supportedEffortLevels || [] : [] })),
-        // 同一次初始化里顺便拿到：无界面模式下能用的斜杠命令（内置的 + Skill + 自定义命令），以及账号
-        commands: (res.commands || []).filter((c) => c && c.name && !c.name.startsWith('__')).map((c) => ({ name: c.name, description: c.description || '', hint: c.argumentHint || '' })),
-        account: res.account || null,
-      };
-    }
-  }
-  throw new Error('这台服务器上的 Claude Code 没有返回模型列表（版本可能太旧）');
-}));
+// 同一次初始化里顺便拿到无界面模式下能用的斜杠命令。账号字段在 VM 上就过滤掉（决策 8），不传回来
+ipcMain.handle('claude:models', wrap(async () => execClaude.listModels(remote)));
 
-// /status：版本、登录方式、账号（终端里的 /status 在无界面模式下不能用，这里自己拼）
-ipcMain.handle('claude:status', wrap(async () => {
-  const r = await remote.exec(`${CLAUDE} --version 2>/dev/null; echo "##AUTH"; ${CLAUDE} auth status 2>/dev/null`);
-  const [ver, auth] = r.out.split('##AUTH');
-  let a = {};
-  try { a = JSON.parse(auth.slice(auth.indexOf('{'))); } catch (_) { /* 老版本 */ }
-  return { version: (ver || '').trim().split('\n').pop(), auth: a, host: remote.host ? remote.host.os : '' };
-}));
+// /status：只显示 claude 的版本（连接状态界面上本来就有），不显示账号、套餐和额度
+ipcMain.handle('claude:status', wrap(async () => ({ version: await execClaude.claudeVersion(remote) })));
 // 改名同步到服务器：和终端里 /rename 一样，往这个会话的记录文件末尾追加一行 custom-title（自动起的标题用 ai-title，手动改的优先）
 ipcMain.handle('claude:rename', wrap(async ({ claudeId, title, auto, server }) => {
   if (!UUID_RE.test(claudeId || '')) throw new Error('会话编号不合法');
