@@ -248,7 +248,7 @@
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
 - [x] 10.5 主代理给界面测试脚手架加两样（决策 14「界面层的提速」）：`startUiBackend` 按用例换 claude 回放的接口；同一个测试文件共用一套后端和一个已登录应用的辅助函数（每个用例新建对话）。补 `client/test/ui-kit/` 的测试。验证：`pnpm test:related client/test/ui-kit/` 通过。
-- [ ] 10.6 派子代理按决策 14「场景放在哪一层」重排第 10 组的场景测试：
+- [x] 10.6 派子代理按决策 14「场景放在哪一层」重排第 10 组的场景测试：
   - 主进程逻辑的场景改写成桥接集成测试 `client/test/scenarios/desktop-client/chat-*.int.test.ts`（`startUiBackend` + `MoorClient` + `SessionBridge`，断言 ev 和 RPC 记录）；
   - `chat-*.ui.test.ts` 每条需求只留一两个用例，测渲染和操作，改用 10.5 的共用应用；
   - 交给子代理的是规格、design.md、接口（`session-bridge.ts` 的导出、`ids.ts`、ui-kit）和现有的 `chat-*.ui.test.ts`，不给实现代码。
@@ -257,7 +257,27 @@
   - 列出十二条需求的全部场景，每个场景都有对应的测试（写进本任务下面）；
   - `pnpm test:related client/test/scenarios/desktop-client/chat-*` 全部通过；
   - 记下改前、改后 `chat-*` 测试的总耗时。
-- [ ] 10.7 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言。验证：`pnpm test:related client/test/scenarios/desktop-client/` 通过。
+
+  结果：改前 5 个文件 24 个用例（全在界面层）110.76 秒；改后 11 个文件 42 个用例（集成层 22、界面层 20）79.49 秒。场景和测试的对应（int 为 `chat-*.int.test.ts`，ui 为 `chat-*.ui.test.ts`）：
+  - 断线重连和补发 / 回复中断线后恢复：connection.int、connection.ui
+  - 断线重连和补发 / VM 离线：connection.ui
+  - 断线重连和补发 / 没连上时发消息：connection.int、connection.ui
+  - 新建对话 / 选好设置后发第一条消息：basic.int、basic.ui
+  - 新建对话 / 打开计划模式：basic.int；界面上的计划开关在 cards.ui「批准计划」里断言
+  - 流式显示回复 / 单轮回复、工具调用：basic.int、basic.ui
+  - 显示思考摘要 / 思考摘要：basic.int、thinking.ui（要关掉应用后扫数据目录，单独起应用）
+  - 回复中追加消息 / 中途插话：basic.int、basic.ui
+  - 一轮结束 / 回复结束：turn.int（按规格的 3 秒安静期，超出 2 秒预算，测试里注明）、turn.ui
+  - 一轮结束 / 有后台任务时不算结束：turn.int
+  - claude 自己开的新一轮 / 后台任务完成后 claude 自己回复：turn.int、turn.ui
+  - 停止 / 回复进行中停止：turn.int、turn.ui
+  - 审批、提问和计划卡片 / 允许、回答提问、批准计划：cards.int、cards.ui
+  - 审批、提问和计划卡片 / 拒绝、本次对话总是允许：cards.int
+  - 卡片在别处结束时收起 / 另一个使用端回答了、请求作废：cards.int、cards.ui
+  - 切换模型、effort 和权限模式 / 切换成功、切换失败：controls.int、controls.ui
+  - 后台任务 / 停掉一个后台任务：controls.int、controls.ui
+  - 后台任务 / 查看任务输出：controls.ui；VM 上的读取由 `client/test/vm-scripts/task-output.linux.test.ts` 覆盖
+- [x] 10.7 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言。验证：`pnpm test:related client/test/scenarios/desktop-client/` 通过。
 
 ## 11. 接回和历史（desktop-client「关掉应用对话不停」「事件超出保留范围时从会话记录重建」「历史对话」「分叉」「删除对话」）
 
