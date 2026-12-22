@@ -829,3 +829,60 @@ describe('subscription_lost（p1b-files-and-streams 任务 9.3）', () => {
     expect(c.connected).toBe(true);
   });
 });
+
+describe('流：统一审查第 1 轮补的分支（p1b-files-and-streams 任务 11.2）', () => {
+  const sendStream = (ws: WebSocket, frame: StreamFrame) => ws.send(encodeStreamFrame(frame), { binary: true });
+  const opens = (s: Server, method: string) => s.frames[0]!.filter((f) => f.method === method);
+  const rpcError = (id: string) => ({ ch: 'rpc', id, error: { code: 'FS_FAILED', message: 'file operation failed', data: { reason: 'not_found' } } });
+  async function* bytes(total: number): AsyncGenerator<Uint8Array> {
+    yield new Uint8Array(total);
+  }
+
+  // S-client-1：打开中先收到违规帧或终止帧，之后打开的 RPC 失败：外层以 RPC 的错误失败，名额释放
+  const early: Array<[string, (id: number) => StreamFrame]> = [
+    ['违规的 CREDIT', (id) => ({ op: 'credit', streamId: id, credit: 10 })],
+    ['ERROR', (id) => streamErrorFrame(id, { code: 'FS_FAILED', message: 'file operation failed', data: { reason: 'other' } })],
+    ['END', (id) => streamEndFrame(id, { bytes: 0 })],
+  ];
+  for (const [what, frame] of early) {
+    test(`打开中先收到${what}，打开的 RPC 随后失败：外层以 RPC 的错误失败，名额释放`, async () => {
+      const s = await startServer();
+      const { c } = client(s);
+      await c.waitConnected(5000);
+      const p = c.download('/f');
+      const outcome = p.then(
+        () => 'resolved',
+        (e: unknown) => e,
+      );
+      await waitUntil(() => opens(s, 'fs.download').length === 1);
+      const req = opens(s, 'fs.download')[0]!;
+      sendStream(s.last(), frame(req.params.streamId));
+      await new Promise((r) => setTimeout(r, 50));
+      s.last().send(JSON.stringify(rpcError(req.id)));
+      const err = await outcome;
+      expect(err).toBeInstanceOf(RpcCallError);
+      expect((err as RpcCallError).code).toBe('FS_FAILED');
+      // 名额释放：再开 8 个都立即发出
+      for (let i = 0; i < MAX_STREAMS_PER_CONNECTION; i++) void c.download(`/g${i}`).catch(() => {});
+      await waitUntil(() => opens(s, 'fs.download').length === 1 + MAX_STREAMS_PER_CONNECTION, 2000, 'eight more open requests');
+    });
+  }
+
+  test('打开的结果不合格：外层以 bad_response 失败，对这个流发 CANCEL，终止帧到了才释放名额（F-client-1）', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'fs.download' && req.params.path === '/bad' ? { ch: 'rpc', id: req.id, result: { size: 'x' } } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const p = c.download('/bad');
+    await expect(p).rejects.toMatchObject({ kind: 'bad_response' });
+    const id = opens(s, 'fs.download')[0]!.params.streamId as number;
+    await waitUntil(() => s.streams[0]!.length > 0);
+    expect(s.streams[0]).toEqual([{ op: 'cancel', streamId: id }]);
+    // 名额还占着：再开 8 个只发出 7 个
+    for (let i = 0; i < MAX_STREAMS_PER_CONNECTION; i++) void c.download(`/g${i}`).catch(() => {});
+    await new Promise((r) => setTimeout(r, 100));
+    expect(opens(s, 'fs.download')).toHaveLength(MAX_STREAMS_PER_CONNECTION);
+    sendStream(s.last(), streamErrorFrame(id, { code: 'CANCELLED', message: 'stream cancelled' }));
+    await waitUntil(() => opens(s, 'fs.download').length === 1 + MAX_STREAMS_PER_CONNECTION, 2000, 'last open request');
+  });
+});

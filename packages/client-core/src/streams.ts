@@ -145,12 +145,20 @@ export function createStreamTable(transport: StreamTransport): StreamTable {
         e.opened(result as Record<string, unknown>);
       },
       (err: unknown) => {
-        if (e.state === 'done' && !e.awaitingTerminal) return;
         const error = err instanceof Error ? err : new ClientError('bad_response');
+        // 外层一律以失败结束：打开中先收到违规帧或终止帧时 result 已经有了结论，外层还在等（统一审查 S-client-1）
+        e.fail(error, true);
+        // 终止帧已经到了、或连接已断开：ID 已经释放
+        if (active.get(e.id) !== e) return;
+        if (error instanceof ClientError && error.kind === 'bad_response') {
+          // 中转端回了结果但不合格：它那边流已经打开，发 CANCEL，等终止帧再释放（统一审查 F-client-1）
+          e.awaitingTerminal = true;
+          send({ op: 'cancel', streamId: e.id });
+          return;
+        }
         // 打开超时：中转端可能已经打开了，发 CANCEL 让它收尾；不等回应，直接释放
         if (error instanceof ClientError && error.kind === 'timeout') send({ op: 'cancel', streamId: e.id });
         e.awaitingTerminal = false;
-        e.fail(error, true);
         release(e);
       },
     );
