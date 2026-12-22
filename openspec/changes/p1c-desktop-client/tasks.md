@@ -463,7 +463,34 @@
 
 ## 15. 安全、品牌、打包和通知（desktop-client「外部链接和授权链接」「凭据不进日志和数据文件」「便携版」「通知」）
 
-- [ ] 15.0 主代理先读 `docs/review-and-testing.md`「审查循环」的安全审查必查项和 16.2 里本变更特有的安全项（外链、token 的保存和日志），按它们检查 15.1 的测试清单和 15.2 的做法，缺的补进本组任务。验证：本组任务里写明每个安全项在哪个测试里测。
+- [x] 15.0 主代理先读 `docs/review-and-testing.md`「审查循环」的安全审查必查项和 16.2 里本变更特有的安全项（外链、token 的保存和日志），按它们检查 15.1 的测试清单和 15.2 的做法，缺的补进本组任务。验证：本组任务里写明每个安全项在哪个测试里测。
+
+  结果：本组涉及的安全项和测试位置。
+  - **T1** 客户端 token 原文不进数据目录、`error.log` 和应用进程的 stdout/stderr。在 `secrets.ui.test.ts` 测：
+    - 用正确 token 登录、对话、退出；
+    - 另外用一个错的 token 登录失败一次，日志和数据目录里同样找不到它。错 token 也是凭据，连接错误的文字也走脱敏层（决策 3）。
+  - **T2** MCP 的 env、headers 的值不进数据目录和日志。在 `secrets.ui.test.ts` 测。
+  - **T3** 脱敏层的判定。在单元层 `client/src/main/log-redact.test.ts` 测：
+    - 按已知 token 精确替换；
+    - 跨两次写入拼起来的 token 也被替换；
+    - 不含 token 的文字原样输出。
+  - **T4** 主进程只把 `http:`、`https:` 交给 `shell.openExternal`。在 `links.ui.test.ts` 测两种情况：
+    - 点回复里的链接；
+    - 渲染进程直接调 `window.api.openExternal('file:///…')`、`javascript:`，不能只靠渲染层判断。
+  - **T5** 点链接后应用窗口不跳转（will-navigate、setWindowOpenHandler）。在 `links.ui.test.ts` 测。
+  - **T6** `claude.ai`、`claude.com`、`anthropic.com` 的链接不显示授权卡片。在 `links.ui.test.ts` 测。
+  - **T7** 打包后的主进程和 preload 代码里没有写注册表、开机自启、协议注册、快捷方式、跳转列表的接口。在 `package.ui.test.ts` 测，解开 asar 搜。
+  - **不涉及的必查项**：
+    - 分配关系校验：使用端不校验，由网关做；
+    - 文件 RPC 路径穿越、命令拼接：前面的组已测，本组不改；
+    - TLS 校验：前面的组已测，本组不改。
+
+  定给 15.1 的接口（测试先按它写）：
+  - 脱敏层 `client/src/main/log-redact.ts`：
+    - `createRedactor()` 返回 `{ addSecret(value), redact(text), writer(sink) }`；
+    - `writer(sink)` 返回 `{ write(chunk), flush() }`，替换成 `[REDACTED]`；
+    - `write` 把末尾可能是某个秘密开头的一段留到下一次写入再判断，`flush` 写出留下的部分。
+  - 打包脚本 `node client/scripts/dist.mts --out <目录>`：先构建，再用 electron-builder 出 Windows x64 zip 到这个目录。
 - [ ] 15.1 派子代理按这四条需求写场景测试，放在 `client/test/scenarios/desktop-client/`，逐个场景写明放在哪一层（决策 14）：
   - 日志脱敏的判定（按已知 token 替换、跨两次写入拼起来的 token）在单元层或集成层测；
   - `links.ui.test.ts`：用 `stubs` 的 `shell.openExternal`；
