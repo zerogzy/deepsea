@@ -157,7 +157,7 @@
   - 新手引导 `tour.js`。
 
   验证：每个提交后 `pnpm --filter @moor/client build` 退出码为 0，`git grep` 在 `client/src` 里找不到被删模块的引用。
-- [ ] 7.3 按决策 2 用 esbuild 打包主进程和 preload，加 `build`、`start` 命令；还没删的原生依赖（`ssh2`）暂时标为 external；根 `tsconfig.json` 加上 `client/` 的 TS 文件。验证：
+- [x] 7.3 按决策 2 用 esbuild 打包主进程和 preload，加 `build`、`start` 命令；还没删的原生依赖（`ssh2`）暂时标为 external；根 `tsconfig.json` 加上 `client/` 的 TS 文件。验证：
   - `pnpm --filter @moor/client build` 退出码为 0，产出 `out/main.js`、`out/preload.js`；
   - `pnpm typecheck` 通过。
 - [ ] 7.4 数据目录改用 `MOOR_USERDATA`，取代 `CR_USERDATA`，路径计算写成纯函数（决策 13）。验证：`git grep CR_USERDATA client/` 没有结果；单元测试覆盖有 `MOOR_USERDATA` 和没有两种情况。
