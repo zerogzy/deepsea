@@ -10,10 +10,18 @@
 //   const res = await client.next((f) => f.ch === 'rpc');
 //   await gw.close();                                      // 关闭网关和它建立的所有测试连接
 //
+// 流帧（p1b-files-and-streams design.md 决策 15）：
+//   client.sendStream({ op: 'data', streamId: 1, data });                 // 使用端发：不带 cid
+//   const f = await agent.nextStream((f) => f.streamId === 1);            // 中转端收：解码后带 cid
+//   agent.sendStream({ op: 'credit', streamId: 1, credit: 65536, cid: f.cid });  // 中转端发：带 cid
+// 连 /agent 的测试连接按"管理端⇄中转端"的格式（带 cid）编解码流帧，其他路径按"使用端⇄管理端"的格式。
+//
 // 证书、token 都是每次现生成的，只在内存和本次运行的临时目录里；token 是假凭据，只对这个测试网关有效。
 // 端口由系统分配（监听 0）。
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
+import { decodeStreamFrame, encodeStreamFrame } from '../../protocol/src/index.ts';
+import type { AgentStreamFrame, StreamFrame } from '../../protocol/src/index.ts';
 import { DEFAULT_HEARTBEAT, DEFAULT_LIMITS, parseConfig } from '../../../manager/src/config.ts';
 import type { ClientLimits, Heartbeat, Limits, ManagerConfig, RateLimit } from '../../../manager/src/config.ts';
 import { startGateway } from '../../../manager/src/gateway.ts';
@@ -49,9 +57,14 @@ export type ConnectResult =
 
 const DEFAULT_TIMEOUT_MS = 5000;
 
+/** 测试连接收到的流帧：/agent 上的带 cid。 */
+export type ReceivedStreamFrame = StreamFrame & { cid?: string };
+
 /** 一条测试用的 WebSocket 连接（模拟中转端或使用端）。 */
 export class TestConnection {
   readonly ws: WebSocket;
+  /** 流帧是否按"管理端⇄中转端"的格式（带 cid）编解码。 */
+  readonly streamWithCid: boolean;
   /** 收到的全部帧，按到达顺序，不受 next() 消费影响。 */
   readonly frames: ReceivedFrame[] = [];
   /** 连接关闭时 resolve，带关闭码和原因。 */
@@ -60,8 +73,9 @@ export class TestConnection {
   private readonly waiters = new Set<() => void>();
   private closeInfo: CloseInfo | undefined;
 
-  constructor(ws: WebSocket) {
+  constructor(ws: WebSocket, options: { streamWithCid?: boolean } = {}) {
     this.ws = ws;
+    this.streamWithCid = options.streamWithCid === true;
     ws.on('message', (data: RawData, isBinary: boolean) => {
       const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
       let frame: ReceivedFrame;
@@ -105,8 +119,49 @@ export class TestConnection {
   }
 
   /**
+   * 发一个流帧（二进制消息）。带 cid 的帧编码成"管理端⇄中转端"的格式；不带的编码成"使用端⇄管理端"的格式。
+   * 要发不合格的流帧，用 sendRaw 自己拼字节。
+   */
+  sendStream(frame: StreamFrame | AgentStreamFrame): void {
+    const cid = 'cid' in frame ? frame.cid : undefined;
+    this.ws.send(encodeStreamFrame(frame, cid), { binary: true });
+  }
+
+  /** 把收到的一帧按本连接的格式解码成流帧；不是二进制消息或不是合格的流帧时返回 undefined。 */
+  decodeStream(frame: ReceivedFrame): ReceivedStreamFrame | undefined {
+    if (!Buffer.isBuffer(frame)) return undefined;
+    const r = this.streamWithCid ? decodeStreamFrame(frame, { withCid: true }) : decodeStreamFrame(frame, { withCid: false });
+    if (!r.ok) return undefined;
+    // 解码结果可能是收到的 Buffer 的视图；拷贝一份，免得调用方改动时互相影响
+    const f = r.frame as ReceivedStreamFrame;
+    if (f.op === 'data' || f.op === 'data_stderr') return { ...f, data: Uint8Array.from(f.data) };
+    if (f.op === 'end' || f.op === 'error') return { ...f, payload: Uint8Array.from(f.payload) };
+    return f;
+  }
+
+  /**
+   * 取出第一条满足条件、还没被 next 或 nextStream 取走的合格流帧（解码后交出）；还没有就等，超时或连接关闭时报错。
+   * 不合格的二进制消息和 JSON 帧不会被它取走。
+   */
+  async nextStream(predicate: (frame: ReceivedStreamFrame) => boolean = () => true, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<ReceivedStreamFrame> {
+    const raw = await this.next((f) => {
+      const d = this.decodeStream(f);
+      return d !== undefined && predicate(d);
+    }, timeoutMs);
+    return this.decodeStream(raw)!;
+  }
+
+  /** 等 ms 毫秒，期间（以及之前未取走的帧里）没有满足条件的流帧就通过，有就报错。 */
+  async expectNoStream(predicate: (frame: ReceivedStreamFrame) => boolean = () => true, ms = 300): Promise<void> {
+    await this.expectNoFrame((f) => {
+      const d = this.decodeStream(f);
+      return d !== undefined && predicate(d);
+    }, ms);
+  }
+
+  /**
    * 取出第一条满足条件、还没被 next 取走的帧；还没有就等，超时或连接关闭时报错。
-   * 不给条件时取下一条任意帧。
+   * 不给条件时取下一条任意帧。二进制消息原样以 Buffer 交出（要解码成流帧用 nextStream 或 decodeStream）。
    */
   next(predicate: (frame: ReceivedFrame) => boolean = () => true, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<ReceivedFrame> {
     return new Promise((resolve, reject) => {
@@ -142,7 +197,10 @@ export class TestConnection {
   async expectNoFrame(predicate: (frame: ReceivedFrame) => boolean = () => true, ms = 300): Promise<void> {
     await new Promise((r) => setTimeout(r, ms));
     const hit = this.pending.find(predicate);
-    if (hit !== undefined) throw new Error(`unexpected frame: ${typeof hit === 'string' ? hit : JSON.stringify(hit)}`.slice(0, 500));
+    if (hit !== undefined) {
+      const shown = typeof hit === 'string' ? hit : Buffer.isBuffer(hit) ? `<binary ${hit.length} bytes: ${hit.subarray(0, 16).toString('hex')}>` : JSON.stringify(hit);
+      throw new Error(`unexpected frame: ${shown}`.slice(0, 500));
+    }
   }
 
   /** 主动关闭并等关闭完成。 */
@@ -258,7 +316,7 @@ export async function startTestGateway(options: TestGatewayOptions = {}): Promis
       else if (token !== undefined) headers.authorization = `Bearer ${token}`;
       // 只信任测试 CA；不关 TLS 校验
       const ws = new WebSocket(`${url}${path}`, { ca: ca.certPem, headers, maxPayload: 64 * 1024 * 1024, autoPong: opts.autoPong ?? true });
-      const conn = new TestConnection(ws);
+      const conn = new TestConnection(ws, { streamWithCid: path === '/agent' });
       let settled = false;
       ws.once('open', () => {
         settled = true;

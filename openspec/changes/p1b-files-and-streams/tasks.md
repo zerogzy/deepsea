@@ -85,12 +85,14 @@
 
 ## 3. 测试工具（不写场景测试：测试工具）
 
-- [ ] 3.1 test-kit 的 `TestConnection`：
+- [x] 3.1 test-kit 的 `TestConnection`：
   - 增加 `sendStream(frame)`、`nextStream(pred)`，用协议包的编解码收发流帧；
   - 已有的 `next(pred)` 收到二进制消息时，仍按原样交出 Buffer。
   
   验证：单元测试经 test-kit 网关在两条测试连接之间收发每种操作码的流帧，编解码结果和发出的一致
-- [ ] 3.2 test-kit 增加 `readSlowly(conn, { resumeMs, pauseMs })`：反复暂停、恢复测试连接底层的 socket，返回停止函数。验证：单元测试确认开启后，这条连接收到 4 MiB 数据的时间比不开启时长，停止后恢复正常速度
+
+  注（实施时补充）：管理端到 4.3 才转发流帧，所以本组的单元测试（`packages/test-kit/test/streams.test.ts`）先在一对本地 ws 连接之间收发；"经 test-kit 网关在两条测试连接之间收发"的用例随 4.3 一起提交（`packages/test-kit/test/gateway-streams.int.test.ts`）。
+- [x] 3.2 test-kit 增加 `readSlowly(conn, { resumeMs, pauseMs })`：反复暂停、恢复测试连接底层的 socket，返回停止函数。验证：单元测试确认开启后，这条连接收到 4 MiB 数据的时间比不开启时长，停止后恢复正常速度
 
 ## 4. 网关：流的转发（gateway-routing；stream-channel 里管理端的部分）
 
