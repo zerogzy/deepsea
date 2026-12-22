@@ -26,7 +26,11 @@ export interface MoorStubs {
   openDialog?: string[] | null;
   /** dialog.showSaveDialog 返回这个路径；null 表示取消。不给时不替换。 */
   saveDialog?: string | null;
-  /** 为 true 时 Notification 的 show() 不显示，改为发出 failed 事件。 */
+  /**
+   * 系统通知总是被替换：show() 不真的弹出，记下 { title, body }（stubCalls 里的 Notification.show）。
+   * 为 true 时 show() 之后发出 failed 事件（系统通知发不出来），否则发出 show 事件。
+   * BrowserWindow.flashFrame 也总是记下参数（BrowserWindow.flashFrame），照常执行。
+   */
   notificationFails?: boolean;
   /** 为 false 时 safeStorage.isEncryptionAvailable() 返回 false。 */
   encryptionAvailable?: false;
@@ -54,6 +58,11 @@ export interface MoorApp {
   readonly errors: string[];
   /** 替换掉的方法被调用的记录。 */
   stubCalls(): Promise<StubCall[]>;
+  /**
+   * 应用主进程的 stdout 和 stderr（launch 返回之后收到的部分，按收到的顺序拼在一起；第 15 组「凭据不进日志和数据文件」）。
+   * close() 等到两个流都结束才返回，之后读到的是完整的。
+   */
+  output(): Buffer;
   /** 关闭应用；有页面错误时报错。 */
   close(): Promise<void>;
 }
@@ -104,6 +113,20 @@ export async function launchMoor(options: LaunchOptions = {}): Promise<MoorApp> 
     throw err;
   }
   trackChild(app.process());
+  // 主进程的 stdout、stderr：Playwright 以管道启动 Electron，这里另外接一份
+  const outputChunks: Buffer[] = [];
+  const streamsEnded = [app.process().stdout, app.process().stderr].map(
+    (s) =>
+      new Promise<void>((resolve) => {
+        if (s === null || s.readableEnded) {
+          resolve();
+          return;
+        }
+        s.on('data', (chunk: Buffer | string) => outputChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        s.once('end', () => resolve());
+        s.once('close', () => resolve());
+      }),
+  );
   const errors: string[] = [];
   const watched = new WeakSet<Page>();
   const watch = (page: Page): void => {
@@ -131,8 +154,10 @@ export async function launchMoor(options: LaunchOptions = {}): Promise<MoorApp> 
     userData,
     errors,
     stubCalls: () => app.evaluate(() => (globalThis as { __moorTestStubCalls?: StubCall[] }).__moorTestStubCalls ?? []),
+    output: () => Buffer.concat(outputChunks),
     async close() {
       await app.close();
+      await Promise.all(streamsEnded);
       if (errors.length > 0) throw new Error(`应用里有页面错误：\n${errors.join('\n')}`);
     },
   };

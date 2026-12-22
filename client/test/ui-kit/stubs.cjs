@@ -55,12 +55,20 @@ electron.shell.openExternal = async (...args) => {
   record('shell.openExternal', args);
 };
 
-if (config.notificationFails === true) {
-  electron.Notification.prototype.show = function show() {
-    record('Notification.show', [{ title: this.title, body: this.body }]);
-    setImmediate(() => this.emit('failed', { sender: this }, 'moor-test: notification failed'));
-  };
-}
+// 系统通知一律不真的弹出，show() 记下标题和正文（第 15 组「通知」）：
+// notificationFails 时发出 failed 事件（模拟系统通知发不出来），否则发出 show 事件（模拟发出成功）
+electron.Notification.prototype.show = function show() {
+  record('Notification.show', [{ title: this.title, body: this.body }]);
+  if (config.notificationFails === true) setImmediate(() => this.emit('failed', { sender: this }, 'moor-test: notification failed'));
+  else setImmediate(() => this.emit('show', { sender: this }));
+};
+
+// 任务栏闪烁：记下 flashFrame 的参数（第 15 组「通知」），照常调用原来的方法
+const originalFlashFrame = electron.BrowserWindow.prototype.flashFrame;
+electron.BrowserWindow.prototype.flashFrame = function flashFrame(...args) {
+  record('BrowserWindow.flashFrame', args);
+  return originalFlashFrame.apply(this, args);
+};
 
 if (config.encryptionAvailable === false) {
   electron.safeStorage.isEncryptionAvailable = () => false;

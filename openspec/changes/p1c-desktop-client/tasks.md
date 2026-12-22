@@ -470,7 +470,7 @@
     - 用正确 token 登录、对话、退出；
     - 另外用一个错的 token 登录失败一次，日志和数据目录里同样找不到它。错 token 也是凭据，连接错误的文字也走脱敏层（决策 3）。
   - **T2** MCP 的 env、headers 的值不进数据目录和日志。在 `secrets.ui.test.ts` 测。
-  - **T3** 脱敏层的判定。在单元层 `client/src/main/log-redact.test.ts` 测：
+  - **T3** 脱敏层的判定。在单元层 `client/test/scenarios/desktop-client/log-redact.test.ts` 测：
     - 按已知 token 精确替换；
     - 跨两次写入拼起来的 token 也被替换；
     - 不含 token 的文字原样输出。
@@ -491,7 +491,7 @@
     - `writer(sink)` 返回 `{ write(chunk), flush() }`，替换成 `[REDACTED]`；
     - `write` 把末尾可能是某个秘密开头的一段留到下一次写入再判断，`flush` 写出留下的部分。
   - 打包脚本 `node client/scripts/dist.mts --out <目录>`：先构建，再用 electron-builder 出 Windows x64 zip 到这个目录。
-- [ ] 15.1 派子代理按这四条需求写场景测试，放在 `client/test/scenarios/desktop-client/`，逐个场景写明放在哪一层（决策 14）：
+- [x] 15.1 派子代理按这四条需求写场景测试，放在 `client/test/scenarios/desktop-client/`，逐个场景写明放在哪一层（决策 14）：
   - 日志脱敏的判定（按已知 token 替换、跨两次写入拼起来的 token）在单元层或集成层测；
   - `links.ui.test.ts`：用 `stubs` 的 `shell.openExternal`；
   - `secrets.ui.test.ts`：跑一段登录和对话之后扫描数据目录和日志，一个文件只启动一次应用；
@@ -501,6 +501,26 @@
   安全项「凭据不出现在日志和审计记录里」在 `secrets.ui.test.ts` 测：使用端这一侧的日志和数据文件；审计是 P2 的事。
 
   验证：测试能运行，并且因为还没有实现而失败。
+
+  结果：5 个文件 13 个用例，实现前 12 个失败。
+  - `log-redact.test.ts` 3 个：模块还没有。
+  - `links.ui.test.ts` 4 个：
+    - 回复里的链接没有 testid；
+    - 主进程只放行 https，不放行 http；
+    - 授权卡片没有 testid，`AUTH_HOST_RE` 还含 claude.ai。
+  - `notify.ui.test.ts` 2 个：
+    - 回复完成的系统通知默认关着；
+    - 通知失败后回到前台没有应用内提示。
+  - `package.ui.test.ts` 2 个：`dist.mts` 还没有。
+  - `secrets.ui.test.ts` 1 个，实现前已通过：现有应用没有把这几个串写进数据目录、`error.log`、stdout/stderr。
+    - 子代理确认了扫描本身有效：数据目录里扫得到网关地址；MCP 秘密确实传到了 `claude mcp add-json`；错 token 确实得到「token 不对」。
+    - 这个用例守的是回归，脱敏层的判定由 `log-redact.test.ts` 测。
+
+  测试工具的改动：
+  - `stubs.cjs`：`Notification.show` 一律替换并记录，不真弹通知；`flashFrame` 记录后照常执行。
+  - `launch.ts`：`MoorApp.output()` 返回主进程的 stdout、stderr。
+
+  「窗口不在前台」的做法：用 CDP 关掉 Playwright 的焦点模拟，再在主进程开一个小窗口抢走焦点。
 - [ ] 15.2 实现决策 12 的外链和授权卡片、决策 3 的日志脱敏层，补单元测试：脱敏层按已知 token 精确替换；跨两次写入拼起来的 token 也被替换。验证：`pnpm test:related client/src/` 通过。
 - [ ] 15.3 实现决策 13：
   - 品牌：产品名、`appId`、图标从 `openspec/changes/p1c-desktop-client/icon/` 拷进 `client/build/`；
