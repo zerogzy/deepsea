@@ -20,6 +20,14 @@
 //   再等中转端的 END。source 抛错时发 CANCEL，result 以该错误失败。
 // - cancel()：还没结束的流发 CANCEL（排队中的直接移出队列），result（以及还没完成的外层 Promise）立即以
 //   ClientError('cancelled') 失败，之后收到的这个流的数据丢弃；ID 和名额照上面的规则释放。已结束的流什么也不做。
+// - 调用方要注意（统一审查第 1 轮 F-client-2、3、5、6）：
+//   - 不读了要调 cancel()。只销毁 Readable 时，之后到达的数据被丢掉、不补额度，中转端停住，result 和 closed 不完成，
+//     名额一直占着，直到连接断开。
+//   - exec 的 stdout、stderr 共用一个流的额度，两路都要读（或 resume()）。只读一路时，另一路积满约一个窗口后整个流停住。
+//   - 打开超时后本地立即释放名额，但管理端要等中转端回应打开的 RPC 才注销登记；中转端的打开卡住时，本地再开满
+//     MAX_STREAMS_PER_CONNECTION 个流，最后一个会被管理端以 BAD_REQUEST 拒绝。
+//   - 上传的 source 的 next() 一直不返回时，cancel()、断开、ERROR 都不会让它退出，source 的资源要等 next() 返回才释放；
+//     result 和 closed 照常完成。
 // - closed：ID 和名额释放时完成（终止帧、打开失败、排队中被取消、断开、关闭），不会失败。cancel() 之后用它等
 //   中转端回应 CANCEL 的终止帧。
 import { Readable } from 'node:stream';
