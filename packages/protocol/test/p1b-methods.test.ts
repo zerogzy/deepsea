@@ -101,7 +101,7 @@ describe('streamId 的范围', () => {
   });
 });
 
-describe('路径：非空、不含 NUL、按 UTF-8 不超过 4096 字节', () => {
+describe('路径：非空、不含 NUL、不含落单的代理项、按 UTF-8 不超过 4096 字节', () => {
   const pathMethods: Array<[Method, (p: string) => Record<string, unknown>]> = [
     ['fs.download', (p) => ({ streamId: 1, path: p })],
     ['fs.upload', (p) => ({ streamId: 1, path: p })],
@@ -122,6 +122,12 @@ describe('路径：非空、不含 NUL、按 UTF-8 不超过 4096 字节', () =>
     bad(method, make('中'.repeat(1366)));
     ok(method, make('a'.repeat(FS_PATH_MAX_BYTES)));
     ok(method, make('中'.repeat(1365) + 'a')); // 4096 字节
+  });
+  it.each(pathMethods)('%s：含落单的高位或低位代理项被拒，配对的代理项通过', (method, make) => {
+    bad(method, make('a\ud800'));
+    bad(method, make('\udc00b'));
+    bad(method, make('a\udc00\ud800b')); // 顺序反了也不算配对
+    ok(method, make('a\ud83d\ude00b')); // 😀
   });
   it('exec.stream 的 cwd 含 NUL 被拒', () => bad('exec.stream', { streamId: 1, command: 'ls', cwd: '/a\0' }));
 });

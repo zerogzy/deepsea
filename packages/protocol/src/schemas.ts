@@ -74,10 +74,13 @@ const safeText = z.string().min(1).refine((v) => !v.includes('\0'));
 
 const utf8Encoder = new TextEncoder();
 
-/** 文件操作的路径（design.md 决策 7）：非空、不含 NUL、按 UTF-8 不超过 FS_PATH_MAX_BYTES 字节。 */
+/**
+ * 文件操作的路径（design.md 决策 7、12）：非空、不含 NUL、不含落单的代理项、按 UTF-8 不超过 FS_PATH_MAX_BYTES 字节。
+ * 落单的代理项会被 Node 的 fs 换成 U+FFFD，"a\ud800" 实际操作的是 "a\ufffd"，所以拒绝。
+ */
 const fsPathSchema = safeText.refine(
   // 字符数已经超过字节上限的，字节数一定超过，不用编码
-  (v) => v.length <= FS_PATH_MAX_BYTES && utf8Encoder.encode(v).byteLength <= FS_PATH_MAX_BYTES,
+  (v) => v.isWellFormed() && v.length <= FS_PATH_MAX_BYTES && utf8Encoder.encode(v).byteLength <= FS_PATH_MAX_BYTES,
 );
 
 /** 流 ID：1 到 2³²−1（和 stream-frames.ts 的 MAX_STREAM_ID 相同；这里不 import 它，免得两个模块循环依赖）。 */
