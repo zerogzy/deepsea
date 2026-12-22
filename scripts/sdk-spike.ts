@@ -22,6 +22,28 @@
 //   bypass-check     只为确认，不进回放：bypassPermissions 下 AskUserQuestion，以及切到 plan 后
 //                    ExitPlanMode，是否仍调用 canUseTool
 //
+// P1c 的场景（p1c-desktop-client design.md 决策 14「录制」）。这五个场景的选项和改好后的中转端一致：
+// preset 系统提示、thinking（adaptive、summarized）、settingSources（user、project、local）；
+// 每个场景先断言进入了要测的状态，没进入就以非 0 退出，这次录制作废：
+//   midturn          跳过审批模式，claude 用 Bash 在前台等 8 秒；看到这次工具调用、result 还没到时再发一条消息。
+//                    断言整轮只有一个 result，之后安静 15 秒没有新的 result
+//   bg-after         两段。第一段 claude 后台跑 sleep 10 并立即回复；result 之后任务完成，claude 自己开一轮
+//                    （system/init）并正常结束。第二段再发一条，同样后台跑 sleep 10，并要求任务完成后在前台等 20 秒
+//                    再回复；claude 自己开的那一轮一出现 system/init 就中断，这一轮以 error_during_execution 结束
+//   thinking         要求逐步推理的乘法题，断言 assistant 里有非空的 thinking 块
+//   fork             先后两个进程。fork-1：两轮对话；fork-2：以 resume + resumeSessionAt（第一轮最后一条
+//                    assistant 的 uuid）+ forkSession + sessionId 分叉，再发一轮。断言初始化消息的
+//                    session_id 等于指定的新 ID、回复里只有第一轮的内容，fork-1 的会话记录没有变
+//   stop-tasks       两段。第一段 claude 后台跑 sleep 600、sleep 601，前台等 30 秒；看到前台调用、两个任务都在跑、
+//                    result 还没到时中断，再逐个停这两个任务。第二段再让它后台跑 sleep 602，这一轮结束后停掉它
+//
+// 前台等待用 python3 -c "import time; time.sleep(N)"，不用单独的 sleep N：claude 会拦下前台的单独 sleep
+// （docs/lessons.md「实测"中断后后台任务还在不在"……」）。后台任务用 sleep（background-stop 已确认不被拦）。
+//
+// --transcript-dir <目录>：每个进程结束后，把 claude 在 ~/.claude/projects 下为这个对话写的会话记录
+// 拷到这个目录（文件名 <录制名>-transcript.jsonl），供任务 2.3 脱敏后放进 test-kit/fixtures/transcripts。
+// 和原始录制一样未脱敏，只留在 VM 里。
+//
 // 用法和中转端一样：query() 的 prompt 传一个消息队列，options 带 includePartialMessages、canUseTool、
 // allowDangerouslySkipPermissions: true；新对话用 sessionId 指定 Claude 对话 ID，接上用 resume。
 // spawnClaudeCodeProcess 用 test-kit 的录制旁路，录下的原始文件放在 --record-dir，
@@ -35,8 +57,14 @@
 //   interrupt-signal   perm-interrupt 里中断后，待回答请求的 signal 是否在期限内触发
 //   resume-session-id  resume-2 的初始化消息的 session_id 是否等于 resume 的 ID
 //   background-tasks   background-stop 里是否出现 system/background_tasks_changed
-import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+//   midturn-results    midturn 里 result 的个数（应为 1）
+//   bg-after-init      bg-after 两段里 result 之后是否出现了 claude 自己开一轮的 system/init
+//   thinking-text      thinking 里思考文本的长度
+//   fork-session-id    fork-2 的初始化消息的 session_id 是否等于指定的新 ID
+//   fork-source-kept   fork-2 之后 fork-1 的会话记录是否没有变（大小和内容的哈希）
+//   stopped-status     stop-tasks 里每个任务结束通知的 status
+import { createHash, randomUUID } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
@@ -61,6 +89,11 @@ const SCENARIOS = [
   'resume',
   'auto-default',
   'bypass-check',
+  'midturn',
+  'bg-after',
+  'thinking',
+  'fork',
+  'stop-tasks',
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 const INTERRUPT_TIMEOUT_MS = 30_000;
@@ -167,11 +200,30 @@ class Session {
     return answer ?? { behavior: 'allow', updatedInput: input };
   };
 
-  private async next(what: string): Promise<SDKMessage> {
-    const r = await withTimeout(this.it.next(), TURN_TIMEOUT_MS, what);
+  /** 还没取到结果的 it.next()：tryNext 超时时留着，下次接着等这一条，不丢消息。 */
+  private pendingNext: Promise<IteratorResult<SDKMessage>> | undefined;
+
+  private async nextWithin(ms: number, what: string): Promise<SDKMessage> {
+    const p = (this.pendingNext ??= this.it.next());
+    const r = await withTimeout(p, ms, what);
+    this.pendingNext = undefined;
     if (r.done) throw new Error('会话在预期之前就结束了');
     this.seen.push(r.value);
     return r.value;
+  }
+
+  private next(what: string): Promise<SDKMessage> {
+    return this.nextWithin(TURN_TIMEOUT_MS, what);
+  }
+
+  /** ms 内读到一条就返回它，读不到返回 undefined（那条 it.next() 留给下一次读）。 */
+  async tryNext(ms: number): Promise<SDKMessage | undefined> {
+    try {
+      return await this.nextWithin(ms, '安静期');
+    } catch (err) {
+      if (err instanceof Error && /超过/.test(err.message)) return undefined;
+      throw err;
+    }
   }
 
   /** 读到这一轮的 result 为止。onMessage 每条消息调用一次，可以在中途发起中断。 */
@@ -205,6 +257,17 @@ class Session {
       const msg = await this.next(what);
       console.log(`[after-turn] ${kindOf(msg)}`);
       if (pred(msg)) return msg;
+    }
+  }
+
+  /** 连续读，直到 ms 内没有新消息；返回读到的消息。 */
+  async drainQuiet(ms: number): Promise<SDKMessage[]> {
+    const got: SDKMessage[] = [];
+    for (;;) {
+      const msg = await this.tryNext(ms);
+      if (msg === undefined) return got;
+      console.log(`[quiet] ${kindOf(msg)}`);
+      got.push(msg);
     }
   }
 
@@ -269,6 +332,10 @@ interface ProcessPlan {
   permissionMode?: PermissionMode;
   /** 接上这个 Claude 对话；不带时用新生成的 sessionId。 */
   resume?: string;
+  /** 从 resume 这个对话的 at 这条消息分叉，新对话用新生成的 sessionId（p1c design.md 决策 6「分叉」）。 */
+  fork?: { at: string };
+  /** 用改好后的中转端的选项（P1c 的场景）：preset 系统提示、thinking、settingSources。 */
+  agentDefaults?: boolean;
   run: (session: Session, claudeSessionId: string) => Promise<void>;
 }
 
@@ -528,6 +595,16 @@ function plansFor(scenario: Scenario, model: string): ProcessPlan[] {
           },
         },
       ];
+    case 'midturn':
+      return [midturnPlan()];
+    case 'bg-after':
+      return [bgAfterPlan()];
+    case 'thinking':
+      return [thinkingPlan()];
+    case 'fork':
+      return forkPlans();
+    case 'stop-tasks':
+      return [stopTasksPlan()];
     case 'bypass-check':
       return [
         {
@@ -555,6 +632,242 @@ function plansFor(scenario: Scenario, model: string): ProcessPlan[] {
         },
       ];
   }
+}
+
+// ---------- P1c 的场景（design.md 决策 14「录制」） ----------
+
+/** 前台等 n 秒的命令。 */
+const pyWait = (n: number) => `python3 -c "import time; time.sleep(${n})"`;
+
+function toolUses(msg: SDKMessage): { name: string; input: Record<string, unknown> }[] {
+  if (msg.type !== 'assistant') return [];
+  return msg.message.content
+    .filter((b) => b.type === 'tool_use')
+    .map((b) => ({ name: (b as { name: string }).name, input: ((b as { input?: unknown }).input ?? {}) as Record<string, unknown> }));
+}
+
+/** 这条消息里有没有前台（不带 run_in_background）执行、命令里含 needle 的 Bash 调用。 */
+function hasForegroundBash(msg: SDKMessage, needle: string): boolean {
+  return toolUses(msg).some(
+    (t) => t.name === 'Bash' && t.input.run_in_background !== true && typeof t.input.command === 'string' && t.input.command.includes(needle),
+  );
+}
+
+/** background_tasks_changed 里非 ambient 的任务 ID；不是这类消息返回 undefined。 */
+function backgroundTaskIds(msg: SDKMessage): string[] | undefined {
+  if (kindOf(msg) !== 'system/background_tasks_changed') return undefined;
+  const tasks = (msg as { tasks?: { task_id?: unknown; ambient?: unknown }[] }).tasks ?? [];
+  return tasks.filter((t) => t.ambient !== true && typeof t.task_id === 'string').map((t) => t.task_id as string);
+}
+
+/** 到目前为止最后一次报告的非 ambient 后台任务。 */
+function currentTasks(seen: SDKMessage[]): string[] {
+  let ids: string[] = [];
+  for (const m of seen) ids = backgroundTaskIds(m) ?? ids;
+  return ids;
+}
+
+const isInit = (m: SDKMessage) => kindOf(m) === 'system/init';
+
+function midturnPlan(): ProcessPlan {
+  return {
+    name: 'midturn',
+    permissionMode: 'bypassPermissions',
+    agentDefaults: true,
+    run: async (session) => {
+      session.queue.push(`Use the Bash tool to run exactly this command in the foreground: ${pyWait(8)} — then reply with just: waited`);
+      let sentSecond = false;
+      const t = await session.readTurn((msg) => {
+        // 进入要测的状态：看到这次前台调用、这一轮的 result 还没到
+        if (!sentSecond && hasForegroundBash(msg, 'time.sleep(8)')) {
+          sentSecond = true;
+          console.log('[midturn] 看到前台调用，发第二条消息');
+          session.queue.push('Also, after that, reply with the word: extra');
+        }
+      });
+      print('midturn', t);
+      if (!sentSecond) throw new Error('这一轮结束前没有看到前台的等待调用，没能在一轮进行中发第二条消息，录制作废');
+      const after = await session.drainQuiet(15_000);
+      const results = session.seen.filter((m) => m.type === 'result').length;
+      observe('midturn-results', results);
+      expectOk('midturn', success(t) && results === 1 && !after.some((m) => m.type === 'result'));
+    },
+  };
+}
+
+function bgAfterPlan(): ProcessPlan {
+  return {
+    name: 'bg-after',
+    permissionMode: 'bypassPermissions',
+    agentDefaults: true,
+    run: async (session) => {
+      // 第一段：claude 自己开的一轮正常结束
+      const t1 = await session.turn(
+        'Use the Bash tool with run_in_background set to true to run exactly: sleep 10 — do not wait for it and do not check on it. Then immediately reply with just: started',
+      );
+      print('bg-after-1', t1);
+      expectOk('bg-after-1', success(t1));
+      if (currentTasks(session.seen).length !== 1) throw new Error('第一段这一轮结束时没有正好一个在跑的后台任务，录制作废');
+      await session.readUntil(isInit, '等待 claude 自己开的一轮（第一段）');
+      observe('bg-after-init', 'segment-1');
+      const self1 = await session.readTurn();
+      print('bg-after-1-self', self1);
+      expectOk('bg-after-1-self', success(self1));
+
+      // 第二段：claude 自己开的一轮一出现 system/init 就中断
+      const t2 = await session.turn(
+        `Use the Bash tool with run_in_background set to true to run exactly: sleep 10 — do not wait for it. Then immediately reply with just: started again. Later, when you are notified that this background command has finished, first use the Bash tool to run exactly this command in the foreground: ${pyWait(20)} — and only then reply with: finished`,
+      );
+      print('bg-after-2', t2);
+      expectOk('bg-after-2', success(t2));
+      if (currentTasks(session.seen).length !== 1) throw new Error('第二段这一轮结束时没有正好一个在跑的后台任务，录制作废');
+      await session.readUntil(isInit, '等待 claude 自己开的一轮（第二段）');
+      observe('bg-after-init', 'segment-2');
+      const interrupt = withTimeout(session.q.interrupt(), INTERRUPT_TIMEOUT_MS, '中断');
+      const self2 = await session.readTurn();
+      await interrupt;
+      print('bg-after-2-self', self2);
+      // 中断生效的标志是这一轮以 error_during_execution 结束；以 success 结束说明中断前这一轮已经结束了，录制作废
+      expectOk('bg-after-2-self', self2.resultSubtype === 'error_during_execution');
+    },
+  };
+}
+
+function thinkingPlan(): ProcessPlan {
+  return {
+    name: 'thinking',
+    permissionMode: 'bypassPermissions',
+    agentDefaults: true,
+    run: async (session) => {
+      const t = await session.turn('What is 3847 * 2963? Think it through step by step before answering, then reply with just the number.');
+      print('thinking', t);
+      let thinking = '';
+      for (const m of session.seen) {
+        if (m.type !== 'assistant') continue;
+        for (const b of m.message.content) if (b.type === 'thinking') thinking += (b as { thinking?: string }).thinking ?? '';
+      }
+      observe('thinking-text', thinking.length);
+      expectOk('thinking', success(t) && thinking.trim() !== '');
+    },
+  };
+}
+
+/** claude 为这个对话写的会话记录（~/.claude/projects/<目录>/<id>.jsonl）；找不到返回 undefined。 */
+function findTranscript(id: string): string | undefined {
+  const root = path.join(os.homedir(), '.claude', 'projects');
+  if (!existsSync(root)) return undefined;
+  for (const d of readdirSync(root, { withFileTypes: true })) {
+    if (!d.isDirectory()) continue;
+    const f = path.join(root, d.name, `${id}.jsonl`);
+    if (existsSync(f)) return f;
+  }
+  return undefined;
+}
+
+function fileDigest(file: string): string {
+  const buf = readFileSync(file);
+  return `${buf.length}:${createHash('sha256').update(buf).digest('hex')}`;
+}
+
+function forkPlans(): ProcessPlan[] {
+  const shared = { id: '', at: '', digest: '' };
+  return [
+    {
+      name: 'fork-1',
+      permissionMode: 'bypassPermissions',
+      agentDefaults: true,
+      run: async (session, id) => {
+        shared.id = id;
+        const t1 = await session.turn('Remember the word walnut. Reply with exactly the word: ok');
+        print('fork-1-turn1', t1);
+        expectOk('fork-1-turn1', success(t1));
+        const lastAssistant = [...session.seen].reverse().find((m) => m.type === 'assistant');
+        if (lastAssistant === undefined) throw new Error('第一轮没有 assistant 消息');
+        shared.at = lastAssistant.uuid;
+        const t2 = await session.turn('Now also remember the word maple. Reply with exactly the word: ok');
+        print('fork-1-turn2', t2);
+        expectOk('fork-1-turn2', success(t2));
+      },
+    },
+    {
+      name: 'fork-2',
+      permissionMode: 'bypassPermissions',
+      agentDefaults: true,
+      get resume() {
+        return shared.id;
+      },
+      get fork() {
+        return { at: shared.at };
+      },
+      run: async (session, id) => {
+        const source = findTranscript(shared.id);
+        if (source === undefined) throw new Error('找不到 fork-1 的会话记录');
+        shared.digest = fileDigest(source);
+        const t = await session.turn('List every word I asked you to remember, separated by spaces. Reply with just the words.');
+        print('fork-2', t);
+        const init = session.initMessage();
+        observe('fork-session-id', init?.session_id === id ? 'same' : 'changed');
+        const kept = fileDigest(source) === shared.digest;
+        observe('fork-source-kept', kept);
+        expectOk('fork-2', success(t) && init?.session_id === id && kept && /walnut/i.test(t.text) && !/maple/i.test(t.text));
+      },
+    },
+  ];
+}
+
+function stopTasksPlan(): ProcessPlan {
+  return {
+    name: 'stop-tasks',
+    permissionMode: 'bypassPermissions',
+    agentDefaults: true,
+    run: async (session) => {
+      session.queue.push(
+        `Do these three steps strictly in order, each with its own Bash tool call: 1) run exactly "sleep 600" with run_in_background set to true; 2) run exactly "sleep 601" with run_in_background set to true; 3) run exactly this command in the foreground (not in the background): ${pyWait(30)}. After all three, reply with just: done`,
+      );
+      let interrupt: Promise<unknown> | undefined;
+      let sawForeground = false;
+      const t1 = await session.readTurn((msg) => {
+        if (hasForegroundBash(msg, 'time.sleep(30)')) sawForeground = true;
+        // 进入要测的状态：前台调用已发出、两个后台任务都在跑、这一轮的 result 还没到
+        if (interrupt === undefined && sawForeground && currentTasks(session.seen).length === 2) {
+          console.log('[stop-tasks] 前台在等、两个后台任务在跑，中断');
+          interrupt = withTimeout(session.q.interrupt(), INTERRUPT_TIMEOUT_MS, '中断');
+        }
+      });
+      print('stop-tasks-1', t1);
+      if (interrupt === undefined) throw new Error('这一轮结束前没有进入"前台在等、两个后台任务在跑"的状态，录制作废');
+      await interrupt;
+      expectOk('stop-tasks-1', t1.resultSubtype === 'error_during_execution');
+      const tasks = currentTasks(session.seen);
+      if (tasks.length !== 2) throw new Error(`中断后在跑的后台任务不是两个（${tasks.length}），录制作废`);
+      for (const taskId of tasks) {
+        await withTimeout(session.q.stopTask(taskId), CONTROL_TIMEOUT_MS, 'stopTask');
+        const note = await session.readUntil(
+          (m) => kindOf(m) === 'system/task_notification' && (m as { task_id?: unknown }).task_id === taskId,
+          '等待后台任务的结束通知',
+        );
+        observe('stopped-status', (note as { status?: unknown }).status);
+        expectOk('stop-tasks-1-stop', (note as { status?: unknown }).status === 'stopped');
+      }
+      await session.drainQuiet(2000);
+      if (currentTasks(session.seen).length !== 0) throw new Error('停掉两个任务后仍报告有后台任务');
+
+      // 第二段：一轮结束后停掉后台任务
+      const t2 = await session.turn('Use the Bash tool with run_in_background set to true to run exactly: sleep 602 — do not wait for it. Then reply with just: started');
+      print('stop-tasks-2', t2);
+      expectOk('stop-tasks-2', success(t2));
+      const left = currentTasks(session.seen);
+      if (left.length !== 1) throw new Error('第二段这一轮结束时没有正好一个在跑的后台任务，录制作废');
+      await withTimeout(session.q.stopTask(left[0]!), CONTROL_TIMEOUT_MS, 'stopTask');
+      const note = await session.readUntil(
+        (m) => kindOf(m) === 'system/task_notification' && (m as { task_id?: unknown }).task_id === left[0],
+        '等待后台任务的结束通知',
+      );
+      observe('stopped-status', (note as { status?: unknown }).status);
+      expectOk('stop-tasks-2-stop', (note as { status?: unknown }).status === 'stopped');
+      await sleep(1000);
+    },
+  };
 }
 
 /** 按 AskUserQuestion 的 input 构造回答：每道题选第 2 个选项。 */
@@ -599,8 +912,17 @@ function checkEnvironment(): string | undefined {
   return undefined;
 }
 
-async function runProcess(plan: ProcessPlan, base: { cwd: string; model: string; claudePath: string; recordDir: string }): Promise<void> {
-  const claudeSessionId = plan.resume ?? randomUUID();
+interface RunBase {
+  cwd: string;
+  model: string;
+  claudePath: string;
+  recordDir: string;
+  transcriptDir: string | undefined;
+}
+
+async function runProcess(plan: ProcessPlan, base: RunBase): Promise<void> {
+  const fork = plan.fork;
+  const claudeSessionId = plan.resume !== undefined && fork === undefined ? plan.resume : randomUUID();
   const recordSpawn = createRecordingSpawn({
     dir: base.recordDir,
     name: plan.name,
@@ -620,9 +942,23 @@ async function runProcess(plan: ProcessPlan, base: { cwd: string; model: string;
       return session.canUseTool(toolName, input, opts);
     },
     ...(plan.permissionMode !== undefined ? { permissionMode: plan.permissionMode } : {}),
-    ...(plan.resume !== undefined ? { resume: plan.resume } : { sessionId: claudeSessionId }),
+    ...(fork !== undefined
+      ? { resume: plan.resume, resumeSessionAt: fork.at, forkSession: true, sessionId: claudeSessionId }
+      : plan.resume !== undefined
+        ? { resume: plan.resume }
+        : { sessionId: claudeSessionId }),
+    // 和改好后的中转端一致（p1c design.md 决策 6「startRun 每次都传」）
+    ...(plan.agentDefaults === true
+      ? {
+          systemPrompt: { type: 'preset', preset: 'claude_code' },
+          settingSources: ['user', 'project', 'local'],
+          thinking: { type: 'adaptive', display: 'summarized' },
+        }
+      : {}),
   };
-  console.log(`[${plan.name}] permissionMode=${plan.permissionMode ?? '(不带)'} ${plan.resume !== undefined ? 'resume' : 'sessionId'}`);
+  console.log(
+    `[${plan.name}] permissionMode=${plan.permissionMode ?? '(不带)'} ${fork !== undefined ? 'fork' : plan.resume !== undefined ? 'resume' : 'sessionId'} agentDefaults=${plan.agentDefaults === true}`,
+  );
   session = new Session(query({ prompt: queue, options }), queue);
   let finished = false;
   try {
@@ -638,17 +974,28 @@ async function runProcess(plan: ProcessPlan, base: { cwd: string; model: string;
   const init = session.initMessage();
   if (plan.resume === undefined) console.log(`[${plan.name}] init session_id 等于 sessionId：${init?.session_id === claudeSessionId}`);
   await session.close();
+  if (base.transcriptDir !== undefined) {
+    const file = findTranscript(claudeSessionId);
+    if (file === undefined) throw new Error(`找不到 ${plan.name} 的会话记录`);
+    mkdirSync(base.transcriptDir, { recursive: true, mode: 0o700 });
+    const dest = path.join(base.transcriptDir, `${plan.name}-transcript.jsonl`);
+    copyFileSync(file, dest);
+    console.log(`会话记录：${dest}`);
+  }
 }
 
-const USAGE = `用法：node scripts/sdk-spike.ts --scenario <${SCENARIOS.join('|')}> --record-dir <目录> [--claude <路径>] [--model <模型>]`;
+const USAGE = `用法：node scripts/sdk-spike.ts --scenario <${SCENARIOS.join('|')}> --record-dir <目录> [--transcript-dir <目录>] [--claude <路径>] [--model <模型>]`;
 
-function parseCli(): { scenario: Scenario; recordDir: string; claude: string | undefined; model: string } | undefined {
+function parseCli():
+  | { scenario: Scenario; recordDir: string; transcriptDir: string | undefined; claude: string | undefined; model: string }
+  | undefined {
   let values;
   try {
     ({ values } = parseArgs({
       options: {
         scenario: { type: 'string' },
         'record-dir': { type: 'string' },
+        'transcript-dir': { type: 'string' },
         claude: { type: 'string' },
         model: { type: 'string', default: 'haiku' },
       },
@@ -662,7 +1009,7 @@ function parseCli(): { scenario: Scenario; recordDir: string; claude: string | u
   const scenario = values.scenario as Scenario | undefined;
   const recordDir = values['record-dir'];
   if (!scenario || !SCENARIOS.includes(scenario) || !recordDir) return undefined;
-  return { scenario, recordDir, claude: values.claude, model: values.model };
+  return { scenario, recordDir, transcriptDir: values['transcript-dir'], claude: values.claude, model: values.model };
 }
 
 async function main(): Promise<void> {
@@ -686,7 +1033,13 @@ async function main(): Promise<void> {
   const cwd = mkdtempSync(path.join(os.tmpdir(), 'moor-spike-'));
   try {
     for (const plan of plansFor(scenario, values.model)) {
-      await runProcess(plan, { cwd, model: values.model, claudePath, recordDir: path.resolve(recordDir) });
+      await runProcess(plan, {
+        cwd,
+        model: values.model,
+        claudePath,
+        recordDir: path.resolve(recordDir),
+        transcriptDir: cli.transcriptDir === undefined ? undefined : path.resolve(cli.transcriptDir),
+      });
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });

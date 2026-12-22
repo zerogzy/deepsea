@@ -44,7 +44,7 @@
 
 ## 2. 录制和测试数据（不写场景测试：这一组是测试数据，供第 3–15 组用）
 
-- [ ] 2.1 `scripts/sdk-spike.ts` 加 `midturn`、`bg-after`、`thinking`、`fork`、`stop-tasks` 五个场景，做法照决策 14「录制」：
+- [x] 2.1 `scripts/sdk-spike.ts` 加 `midturn`、`bg-after`、`thinking`、`fork`、`stop-tasks` 五个场景，做法照决策 14「录制」：
   - 选项和改好后的中转端一致，即 preset 系统提示、`thinking`、`settingSources`；
   - 每个场景先断言进入了要测的状态，没进入就以非 0 退出。
 
