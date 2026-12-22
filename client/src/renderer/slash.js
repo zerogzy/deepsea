@@ -219,7 +219,7 @@ const slash = {
 
   render() {
     const b = this.box();
-    const head = { root: '命令', sessions: '切换到对话', models: '切换模型', servers: '切换服务器', rewind: '回退到这条消息之前', memory: 'CLAUDE.md（点了在右边打开）', cfgfiles: '设置文件（点了在右边打开）' }[this.mode];
+    const head = { root: '命令', sessions: '切换到对话', models: '切换模型', rewind: '回退到这条消息之前', memory: 'CLAUDE.md（点了在右边打开）', cfgfiles: '设置文件（点了在右边打开）' }[this.mode];
     const tag = { app: '软件', claude: '发给 Claude', skill: 'Skill' };
     b.classList.remove('hidden');
     const none = this.mode === 'root'

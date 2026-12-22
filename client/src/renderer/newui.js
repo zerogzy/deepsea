@@ -1,4 +1,4 @@
-/* global foldGroup, moveSession, groupsHere, modal, serverItems, renderAll, animateHeight, serverMenu, api, data, save, el, esc, icon, toast, live, currentId, searchText, findGroup, findSession, curServer, sessionOnCurrentServer, sortedSessions, renderItem, renderSidebar, unreadOf, pendingOf, togglePin, toHistory, showMenu, openSettings, msgSearch, renderPendingChip, animPhase, HISTORY, $ */
+/* global foldGroup, moveSession, groupsHere, modal, renderAll, animateHeight, api, data, save, el, esc, icon, toast, live, currentId, searchText, findGroup, findSession, curServer, sessionOnCurrentServer, sortedSessions, renderItem, renderSidebar, unreadOf, pendingOf, togglePin, toHistory, showMenu, openSettings, msgSearch, renderPendingChip, animPhase, HISTORY, $ */
 'use strict';
 
 // 新界面（灰白风格）：侧栏改成一列入口 + 状态筛选 + 按时间自动分段的对话列表，底部是账号菜单和设置；侧栏宽度可以拖。
@@ -219,7 +219,7 @@ const newUi = {
       box.querySelector('.sa-set').onclick = (e) => { e.stopPropagation(); openSettings(); };
     }
     const main = box.querySelector('.sa-main');
-    main.title = c.title || '设置、用量、切换服务器';
+    main.title = c.title || '分组、设置';
     main.innerHTML = `<span class="sa-ava">${esc(name.trim().slice(0, 1) || '?')}<i class="sa-conn ${esc(conn)}"></i></span><span class="sa-name">${esc(name)}</span>${icon('chevDown')}`;
     // 打开设置的入口：这个主题里是底部的齿轮，默认主题里是侧栏底部的「设置」（那边在这个主题里藏起来了）
     const sideSet = $('#btn-settings-side');
@@ -228,20 +228,11 @@ const newUi = {
   },
   async acctMenu(anchor) {
     const r = anchor.getBoundingClientRect();
-    const v = await api.appVersion().catch(() => '');
-    const srv = curServer();
-    // 从上到下：服务器列表（切换最常用）→ 分组 → 管理 / 添加服务器 → 设置。
-    // 设置放最下面，离鼠标最近、也符合习惯；用量统计、MCP · Skill 不放这里，它们都在设置里
-    const sv = serverItems();
-    const cut = sv.lastIndexOf('-');
-    const list = cut >= 0 ? sv.slice(0, cut) : sv;      // 「切换服务器」和各台服务器
-    const manage = (cut >= 0 ? sv.slice(cut + 1) : []).reverse(); // 管理服务器… 在上，添加服务器… 在下
+    // 从上到下：分组 → 设置。设置放最下面，离鼠标最近、也符合习惯；用量统计、MCP · Skill 不放这里，它们都在设置里
     const items = [
-      ...(list.length ? [...list, '-'] : []),
       { text: '新建分组', icon: 'folderPlus', onClick: () => $('#btn-new-group').click() },
       { text: '整理分组…', icon: 'folder', desc: groupsHere().length + ' 个', onClick: () => this.tidyGroups() },
       '-',
-      ...manage,
       { text: '设置', icon: 'gear', desc: api.platform === 'darwin' ? '⌘,' : 'Ctrl+,', onClick: () => openSettings() },
     ];
     showMenu(items, { clientX: r.left, above: r.top, anchor });
