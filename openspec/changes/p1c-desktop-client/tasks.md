@@ -310,18 +310,32 @@
 
 ## 12. 经 exec 的 claude 功能和用量（desktop-client「自动起标题」「旁问」「本轮改过的文件」「上下文用量和明细」「花费和 token 统计」「不显示 Claude 账号信息和额度」）
 
-- [ ] 12.1 派子代理按这六条需求写场景测试，逐个场景写明放在哪一层（决策 14）：
+- [x] 12.1 派子代理按这六条需求写场景测试，逐个场景写明放在哪一层（决策 14）：
   - 集成层 `exec-*.int.test.ts`：主进程侧发给中转端的 exec 命令、假 claude 命令行的 `claude-calls.jsonl`、返回给渲染层的数据（标题、旁问回答、改过的文件、`/context` 明细、过滤后的模型列表、花费和 token 统计、没有账号和额度字段）；额度用完用故障脚本 `quota-rejected`；模型列表的 initialize 响应用录下的那份，把里面的邮箱换成 `moor-account@example.invalid`；
   - 界面层 `exec-*.ui.test.ts`：每条需求一般只留一个用例，测显示和入口（标题出现在列表里、旁问面板、`/usage` 打开统计页、界面上没有额度显示），用 10.5 的共用应用。
 
   模型列表的 VM 端过滤脚本，另写 `client/test/vm-scripts/models.linux.test.ts`。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 12.2 实现决策 8、10：标题、旁问、改过的文件、`/context`、模型列表的过滤、`/status`、`/usage` 和 `/cost` 打开统计页、统计去掉服务器维度、删掉额度显示。删 `usage.js`，删 `claude:account`、`modelVersions`、`usage:refresh`、`claude:update`，各一个提交。验证：
+
+  结果：集成层 10 个（exec-cli.int 7、exec-usage.int 3）、界面层 10 个（exec-cli.ui 7、exec-stats.ui 2、exec-models.ui 1）、Linux 4 个。界面层在做界面之前，exec-cli.ui 和 exec-stats.ui 的 9 个里有 7 个失败；没失败的 2 个是 /status（那时已改完）和"收到额度事件"（原本额度就不显示在对话里，这条测的是"不显示"）。实现中发现一处测试缺陷退回子代理改：没开始的对话旁问时，假 claude 没匹配上录制就不读 stdin，改为用 `useUnstartedBtwFixture` 补一份录制。场景和测试的对应：
+  - 自动起标题 / 第一轮结束后起标题：exec-cli.int、exec-cli.ui
+  - 旁问 / 旁问：exec-cli.int（已开始、没开始的对话两个细节）、exec-cli.ui
+  - 本轮改过的文件 / 一轮里新建了文件：exec-cli.int、exec-cli.ui
+  - 上下文用量和明细 / 上下文明细：exec-cli.int、exec-cli.ui
+  - 花费和 token 统计 / 一轮之后的统计：exec-usage.int、exec-stats.ui
+  - 花费和 token 统计 / 输入 /usage 或 /cost：exec-stats.ui
+  - 不显示 Claude 账号信息和额度 / 收到额度事件：exec-usage.int、exec-cli.ui
+  - 不显示 Claude 账号信息和额度 / 额度用完：exec-usage.int、exec-cli.ui
+  - 不显示 Claude 账号信息和额度 / 模型列表：exec-cli.int、exec-models.ui、`client/test/vm-scripts/models.linux.test.ts`
+  - 不显示 Claude 账号信息和额度 / /status：exec-cli.int、exec-cli.ui
+
+  实现时自定的几处：本轮改过的文件全部列出（文档类在前，程序、中间文件、来源不确定的在后、颜色淡），不再把后者收进"点击查看"，因为规格要求列出这一轮改过的文件；统计页金额写成四位小数的美元（`$x.xxxx`，汇率按 design.md 一起删了）；旧统计的键「模型|强度|服务器|对话」迁移时去掉服务器一段；`/context` 改为应用自己处理，不再发给对话；旁问面板开着时 Esc 先收起面板。
+- [x] 12.2 实现决策 8、10：标题、旁问、改过的文件、`/context`、模型列表的过滤、`/status`、`/usage` 和 `/cost` 打开统计页、统计去掉服务器维度、删掉额度显示。删 `usage.js`，删 `claude:account`、`modelVersions`、`usage:refresh`、`claude:update`，各一个提交。验证：
   - 改代码时 `pnpm test:related <改动的文件...> client/test/scenarios/desktop-client/exec-*` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
-- [ ] 12.3 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
+- [x] 12.3 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
 
 ## 13. 文件和能力管理（desktop-client「上传文件」「只上传用户选中的文件」「下载文件」「Skill、MCP 和插件管理」「MCP 凭据不经命令行、不回传」「按对话禁用 Skill 和 MCP 服务器」「附加说明」）
 
