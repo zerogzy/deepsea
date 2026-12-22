@@ -10,61 +10,30 @@
     "build": "node scripts/build.mts",
     "start": "node scripts/build.mts && electron .",
     "check": "node scripts/check-main.js && node scripts/check-renderer.js",
-    "predist:win": "node scripts/check-main.js && node scripts/check-renderer.js",
-    "predist:mac": "node scripts/check-main.js && node scripts/check-renderer.js",
-    "dist:win": "electron-builder --win nsis --x64",
-    "dist:mac": "electron-builder --mac dmg --arm64 --x64"
+    "predist": "node scripts/check-main.js && node scripts/check-renderer.js",
+    "dist": "node scripts/dist.mts"
   },
   "build": {
     "appId": "io.moor.client",
     "productName": "Moor",
     "files": [
-      "src/**/*",
-      "package.json"
+      "out/**",
+      "src/renderer/**",
+      "package.json",
+      "!node_modules{,/**}",
+      "!out/*.map"
     ],
     "directories": {
       "output": "dist"
     },
     "afterPack": "build/afterPack.js",
     "win": {
-      "target": "nsis",
+      "target": "zip",
       "icon": "build/icon.ico",
+      "artifactName": "Moor-${version}-win-x64.${ext}",
       "signAndEditExecutable": false
     },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "createDesktopShortcut": "always",
-      "createStartMenuShortcut": true,
-      "shortcutName": "Claude 远程助手",
-      "artifactName": "ClaudeRemote-Setup.exe",
-      "installerLanguages": [
-        "zh_CN"
-      ],
-      "language": "2052",
-      "deleteAppDataOnUninstall": false,
-      "allowToChangeInstallationDirectory": true,
-      "allowElevation": true,
-      "runAfterFinish": true
-    },
     "npmRebuild": false,
-    "mac": {
-      "target": "dmg",
-      "icon": "build/icon.icns",
-      "category": "public.app-category.productivity",
-      "identity": null
-    },
-    "dmg": {
-      "artifactName": "ClaudeRemote-${arch}.dmg",
-      "format": "ULFO"
-    },
-    "publish": [
-      {
-        "provider": "github",
-        "owner": "TomEageer",
-        "repo": "claude-remote"
-      }
-    ],
     "electronLanguages": [
       "zh-CN",
       "zh_CN",
@@ -83,6 +52,5 @@
     "esbuild": "0.28.2",
     "playwright": "1.66.1",
     "resedit": "2.0.3"
-  },
-  "repository": "github:TomEageer/claude-remote"
+  }
 }
