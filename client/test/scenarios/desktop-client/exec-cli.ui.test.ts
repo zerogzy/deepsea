@@ -8,7 +8,8 @@
 // - 共用一套后端和一个已登录的应用（sharedChat），每个用例换回放、新建对话；
 // - claude 用回放：single（回复 pong，带一条 allowed 的 rate_limit_event）、故障脚本 quota-rejected；
 // - VM 上的 claude 命令行是假 claude（packages/test-kit/fixtures/claude-cli/ 的录制），期望值从录制里读；
-// - 面板没有关闭按钮的 testid：用例最后按 Esc 收起，不影响下一个用例新建对话（假定 Esc 关闭面板，见报告）。
+// - 面板没有关闭按钮的 testid：用例最后按 Esc 收起，不影响下一个用例新建对话（假定 Esc 关闭面板，见报告）；
+//   /status 弹窗按底部「关闭」按钮的文字找到它点掉，并断言弹窗消失。
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page } from 'playwright';
@@ -20,6 +21,7 @@ import {
   CONNECTION_STATE_TEXT,
   expectCommandsNotSent,
   expectText,
+  hidden,
   ids,
   newChat,
   norm,
@@ -196,7 +198,7 @@ test('不显示 Claude 账号信息和额度 / 额度用完', async () => {
   });
 });
 
-// /status 放在最后：现在的 /status 会留下一个遮住界面的弹窗，放在前面会让后面的用例点不到"新建对话"
+// /status 弹窗用完点「关闭」收起，不影响后面的用例（排在哪里都可以）
 test('不显示 Claude 账号信息和额度 / /status', async () => {
   const script = recording('single');
   const version = cliOutLines(cliFixture('version'))[0]!.trim();
@@ -220,7 +222,11 @@ test('不显示 Claude 账号信息和额度 / /status', async () => {
     expect(cs.filter((c) => c.args.length === 1 && c.args[0] === '--version').length).toBeGreaterThanOrEqual(1);
     expect(cs.filter((c) => c.args.includes('auth'))).toEqual([]);
     expect(rpcs('session.send')).toEqual([]);
-    await w.keyboard.press('Escape');
+    // 点弹窗底部的「关闭」（ids.ts 没有它的 testid：按按钮文字找，先确认只有这一个），弹窗消失
+    const closeButton = w.getByRole('button', { name: '关闭', exact: true });
+    expect(await closeButton.count(), '界面上应正好有一个「关闭」按钮（/status 弹窗的）').toBe(1);
+    await closeButton.click({ timeout: UI_WAIT_MS });
+    await hidden(panel);
     // 同步点：再发一条普通消息、等这一轮结束，之后确认 /status 没有发出去（也没有为它开会话）
     await expectCommandsNotSent(w, rpcs, userInputText(script), ['/status']);
   });
