@@ -1272,14 +1272,25 @@ async function rewindTo(sid, index, opts = {}) {
     const ok = await confirmModal('回退到这里', '这条消息和它之后的对话会被撤回，消息内容会放回输入框，可以修改后重新发送。原来的完整对话会另存为一个新对话，不会丢失。', '回退');
     if (!ok) return;
   }
+  // 回退后要从分叉点重新开会话（p1c 审查意见 R1）：先关掉原来的会话、让主进程忘掉这个对话的绑定，
+  // 否则下一条消息仍发进原会话（claude 看到的还是完整的旧上下文）。关不掉（没连上）就不回退
+  if (s.moorSid) {
+    const r = await api.closeRun({ sessionId: s.id, sid: s.moorSid });
+    if (!r || !r.ok) return toast(`现在不能${opts.text == null ? '回退' : '编辑'}：${(r && r.message) || '没连上 VM'}`, 5000);
+  }
   const suffix = `（${opts.text == null ? '回退前' : '编辑前'} ${stampNow()}）`;
   // 原来的完整对话另存一份，放进「历史版本」，不在分组里越积越多
   const backup = { ...clone(s), id: uid(), title: `${s.title}${suffix}`, claudeId: s.claudeId || s.id, pendingFork: s.pendingFork || null, updatedAt: Date.now() - 1, pinned: false, history: { kind: opts.text == null ? 'rewind' : 'edit', at: Date.now() } };
   delete backup.order;
+  // 备份不和原对话共用会话：以后继续它时按 claude 的对话 ID 接上
+  delete backup.moorSid;
+  delete backup.lastSeq;
   data.sessions.push(backup);
   const prev = s.messages[index - 1];
   s.messages = s.messages.slice(0, index);
   s.usage = null;
+  s.moorSid = null;
+  s.lastSeq = 0;
   if (prev && prev.anchor) {
     s.pendingFork = { from: prev.anchorSid || s.claudeId || s.id, at: prev.anchor };
   } else {
