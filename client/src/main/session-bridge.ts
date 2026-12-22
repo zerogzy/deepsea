@@ -557,6 +557,8 @@ interface Conv {
   readonly sessionId: string;
   sid: string | null;
   claudeSessionId: string | null;
+  /** 会话的工作目录（开会话时给的，接上已有会话时取 session.list 的）。 */
+  cwd: string | null;
   /** 会话已经结束（moor_session_state ended、session.list 里没有）：下次发消息重新开。 */
   ended: boolean;
   sub: Subscription | null;
@@ -639,6 +641,7 @@ export class SessionBridge extends EventEmitter {
         const conv = this.conv(rc.sessionId);
         conv.sid = info.sid;
         conv.claudeSessionId = info.claudeSessionId;
+        conv.cwd = info.cwd;
         conv.ended = false;
         conv.perm = rc.perm;
         conv.tasksHint = info.backgroundTasks > 0 ?info.backgroundTasks : null;
@@ -701,6 +704,7 @@ export class SessionBridge extends EventEmitter {
         sessionId,
         sid: null,
         claudeSessionId: null,
+        cwd: null,
         ended: false,
         sub: null,
         translator: new EventTranslator(this.options.explainResultError ? { explainResultError: this.options.explainResultError } : {}),
@@ -859,6 +863,7 @@ export class SessionBridge extends EventEmitter {
       if (info !== null) {
         conv.sid = info.sid;
         conv.claudeSessionId = info.claudeSessionId;
+        conv.cwd = info.cwd;
         conv.ended = false;
         await this.subscribe(conv, info.sid, Math.min(args.lastSeq ?? info.lastSeq, info.lastSeq));
       } else {
@@ -893,6 +898,7 @@ export class SessionBridge extends EventEmitter {
     const r = await client.call('session.open', params as never);
     conv.sid = r.sid;
     conv.claudeSessionId = r.claudeSessionId;
+    conv.cwd = args.cwd;
     conv.ended = false;
     conv.answered.clear();
     this.send(conv, { type: 'bound', sid: r.sid, claudeSessionId: r.claudeSessionId });
@@ -998,6 +1004,11 @@ export class SessionBridge extends EventEmitter {
   }
 
   /** 这个对话的会话 sid 和 claude 的对话 ID（没有会话时为 null）。 */
+  /** 对话所在会话的工作目录；还没有会话时为 null。 */
+  cwdOf(sessionId: string): string | null {
+    return this.convs.get(sessionId)?.cwd ?? null;
+  }
+
   sessionOf(sessionId: string): { sid: string; claudeSessionId: string | null } | null {
     const conv = this.convs.get(sessionId);
     if (conv === undefined || conv.sid === null) return null;

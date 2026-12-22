@@ -307,8 +307,17 @@ const SKILL_RE = /^[A-Za-z0-9:_.-]{1,80}$/;
 const MODEL_RE = /^[a-z0-9.\-\[\]]+$/i;
 const EFFORT_RE = /^[a-z]{2,10}$/;
 const MOOR_SID_RE = /^[A-Za-z0-9_-]{1,128}$/;
-// 这个窗口发起的一轮：认领本轮产出的文件要用开始时 VM 上的时间、工作目录、工具调用和返回里出现过的文件名
+// 进行中的一轮：认领本轮产出的文件要用开始时 VM 上的时间、工作目录、工具调用和返回里出现过的文件名。
+// 这个窗口发起的一轮在 runClaude 里记；claude 自己开的一轮、重开应用接回的一轮在桥接发 turn 时记（p1c 审查意见 M7）
 const turns = new Map(); // sessionId -> { wd, startedAt: Promise<秒|null>, startedLocal, names }
+function newTurn(conn, wd) {
+  return {
+    wd,
+    startedAt: conn.exec('date +%s').then((r) => Number(String(r.out).trim()) || null, () => null),
+    startedLocal: Date.now(),
+    names: new Set(),
+  };
+}
 function noteTurn(sessionId, ev) {
   const t = turns.get(sessionId);
   if (!t) return;
@@ -334,6 +343,10 @@ async function reportFiles(sessionId, t) {
 const bridge = new SessionBridge({
   explainResultError: (text) => explainResultError(text),
   emit: (out) => {
+    if (out.ev.type === 'turn' && !turns.has(out.sessionId)) {
+      const wd = bridge.cwdOf(out.sessionId);
+      if (wd) turns.set(out.sessionId, newTurn(remote, wd));
+    }
     noteTurn(out.sessionId, out.ev);
     send('claude:event', out);
     if (out.ev.type === 'end') {
@@ -364,12 +377,7 @@ async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effo
   // 设置里指定了子代理的模型：每次对话都附一句要求，Claude 派子代理时照着填 model 参数
   if (/^[a-z0-9.\-\[\]]{2,60}$/i.test(subagentModel || '')) extras.push(`分派子代理（Agent / Task 工具）时，必须把 model 参数设为 "${subagentModel}"，不要省略，也不要换成别的模型；用户在对话里明确指定了别的模型时除外。`);
   const extra = extras.filter((x) => x && x.trim()).map((x) => x.trim()).join('\n');
-  const t = {
-    wd,
-    startedAt: conn.exec('date +%s').then((r) => Number(String(r.out).trim()) || null, () => null),
-    startedLocal: Date.now(),
-    names: new Set(),
-  };
+  const t = newTurn(conn, wd);
   if (!turns.has(sessionId)) turns.set(sessionId, t);
   try {
     return await bridge.run({

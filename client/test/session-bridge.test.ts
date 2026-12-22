@@ -317,6 +317,23 @@ describe('SessionBridge', () => {
     expect(out[0]).toEqual({ sessionId: 'local1', ev: { type: 'bound', sid: 's1', claudeSessionId: 'c1' } });
   });
 
+  it('cwdOf：开会话时记下工作目录；接上已有会话、接回时取 session.list 的', async () => {
+    const { b } = bridge();
+    expect(b.cwdOf('local1')).toBeNull();
+    await b.run(RUN);
+    expect(b.cwdOf('local1')).toBe('/home/u/w');
+
+    const other = bridge();
+    other.fake.sessions = [{ sid: 'old', state: 'idle', lastSeq: 1, claudeSessionId: 'c-old', cwd: '/home/u/old' } as never];
+    await other.b.run({ ...RUN, moorSid: 'old' });
+    expect(other.b.cwdOf('local1')).toBe('/home/u/old');
+
+    const third = bridge();
+    third.fake.sessions = [{ sid: 'bg', state: 'running', lastSeq: 1, claudeSessionId: 'c-bg', cwd: '/home/u/bg' } as never];
+    await third.b.resume([{ sessionId: 'a', sid: 'bg', lastSeq: 1, perm: 'auto' }]);
+    expect(third.b.cwdOf('a')).toBe('/home/u/bg');
+  });
+
   it('计划模式开会话时 permissionMode 为 plan；分叉带 resume 和 forkAt', async () => {
     const { fake, b } = bridge();
     await b.run({ ...RUN, perm: 'auto', plan: true, fork: { from: 'c-from', at: 'u-at' } });
