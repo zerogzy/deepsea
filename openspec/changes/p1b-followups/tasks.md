@@ -69,7 +69,7 @@
 
 ## 3. test:vm 每个 worktree 用自己的 VM 目录（不写场景测试：开发用的测试脚本，没有规格场景）
 
-- [ ] 3.1 按 design.md 决策 4 实现：
+- [x] 3.1 按 design.md 决策 4 实现：
   - `scripts/lib/vm-sync.ts`：
     - 加计算 `<slug>` 的函数，平台作为参数，默认 `process.platform`；
     - 加生成 VM 脚本的函数：先检查 `<slug>`，再在 `readRemoteScript()` 前加 `export MOOR_VM_ROOT="$HOME/moor-vm/<slug>"` 一行。

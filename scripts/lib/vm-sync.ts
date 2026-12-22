@@ -1,6 +1,7 @@
 // pnpm test:vm 的逻辑部分（打包、经 ssh 传输、判定结果），单独成模块以便测试（design.md 决策 3）。
 import { spawn } from 'node:child_process';
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,46 @@ export function parseGitFileList(output: string, exists: (relPath: string) => bo
 /** VM 里执行的脚本，见 test-vm-remote.sh。 */
 export function readRemoteScript(): string {
   return readFileSync(fileURLToPath(new URL('./test-vm-remote.sh', import.meta.url)), 'utf8');
+}
+
+/** `<slug>` 的格式：名字部分加 `-` 加 8 位十六进制的哈希。拼进 shell 文本之前按它检查。 */
+export const VM_SLUG_RE = /^[a-z0-9]+(-[a-z0-9]+)*-[0-9a-f]{8}$/;
+
+/**
+ * 这个 worktree 在开发 VM 里的目录名（p1b-followups design.md 决策 4）：
+ * - 名字部分：路径最后一段转小写，[a-z0-9] 以外的字符换成 `-`，连续的 `-` 合成一个，去掉首尾的 `-`，
+ *   截到 32 个字符再去掉末尾的 `-`；为空时用 `wt`。给人看，在 VM 里认得出是哪个 worktree。
+ * - 哈希部分：绝对路径的 SHA-256 十六进制的前 8 位，区分不同位置的同名目录。Windows 的路径不分大小写，先转小写。
+ * platform 决定按哪种路径规则处理，测试里传入，宿主机上就能测两种平台。
+ */
+export function vmSlug(repoRoot: string, platform: NodeJS.Platform = process.platform): string {
+  const p = platform === 'win32' ? path.win32 : path.posix;
+  let resolved = p.resolve(repoRoot);
+  if (platform === 'win32') resolved = resolved.toLowerCase();
+  const name =
+    p
+      .basename(resolved)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32)
+      .replace(/-+$/, '') || 'wt';
+  const hash = createHash('sha256').update(resolved, 'utf8').digest('hex').slice(0, 8);
+  return `${name}-${hash}`;
+}
+
+/** VM 目录，显示用（`~` 在 VM 里展开为 `$HOME`）。 */
+export function vmDirLabel(slug: string): string {
+  return `~/moor-vm/${slug}`;
+}
+
+/**
+ * test:vm 发给 VM 的脚本：第一行设 MOOR_VM_ROOT 为这个 worktree 自己的目录，后面是 test-vm-remote.sh。
+ * `<slug>` 是这里唯一拼进 shell 文本的外部输入，先按 VM_SLUG_RE 检查，不符合就抛错，不发出去。
+ */
+export function vmScript(slug: string, script: string = readRemoteScript()): string {
+  if (!VM_SLUG_RE.test(slug)) throw new Error(`VM 目录名不合格：${JSON.stringify(slug)}`);
+  return `export MOOR_VM_ROOT="$HOME/moor-vm/${slug}"\n${script}`;
 }
 
 /**

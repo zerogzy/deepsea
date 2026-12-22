@@ -2,7 +2,7 @@
 // pnpm 换成假的（记下参数），不联网、不真的装依赖；脚本按 test:vm 实际发送的方式（remoteCommand）执行。
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { killTrackedChildren, makeTempDir, spawnTracked } from '../../packages/test-kit/src/index.ts';
@@ -177,4 +177,32 @@ test('装依赖失败时：退出码非 0，不跑测试，不写下依赖标记
   // 下一次（装依赖成功）会重新装，再跑测试。
   expect(runRemote(makeTar(v1)).status).toBe(0);
   expect(pnpmCalls()).toEqual(['install --frozen-lockfile', 'install --frozen-lockfile', 'test:linux']);
+});
+
+// p1b-followups design.md 决策 4：没有默认目录，漏传 MOOR_VM_ROOT 的调用方直接失败，不悄悄用回共用目录。
+test.each([
+  ['未设置', undefined],
+  ['为空', ''],
+])('MOOR_VM_ROOT %s：以 2 退出，标准错误说明原因，HOME 下不新建目录，不装依赖也不跑测试', (_what, value) => {
+  const env: NodeJS.ProcessEnv = {
+    ...hostEnv(),
+    HOME: base,
+    PATH: `${fakeBin}:${process.env.PATH}`,
+    FAKE_LOG: log,
+  };
+  // test:vm 在 VM 里跑本测试时，进程环境里有 test:vm 自己 export 的 MOOR_VM_ROOT，要先去掉。
+  delete env['MOOR_VM_ROOT'];
+  if (value !== undefined) env['MOOR_VM_ROOT'] = value;
+  const before = readdirSync(base).sort();
+  const r = spawnSync('sh', ['-c', remoteCommand(readRemoteScript())], {
+    input: makeTar(v1),
+    encoding: 'utf8',
+    timeout: 30_000,
+    env,
+  });
+  expect(r.status, r.stderr).toBe(2);
+  expect(r.stderr).toContain('没有设置 MOOR_VM_ROOT');
+  expect(readdirSync(base).sort()).toEqual(before);
+  expect(existsSync(path.join(base, 'moor-vm'))).toBe(false);
+  expect(pnpmCalls()).toEqual([]);
 });
