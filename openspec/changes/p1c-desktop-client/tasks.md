@@ -521,8 +521,27 @@
   - `launch.ts`：`MoorApp.output()` 返回主进程的 stdout、stderr。
 
   「窗口不在前台」的做法：用 CDP 关掉 Playwright 的焦点模拟，再在主进程开一个小窗口抢走焦点。
-- [ ] 15.2 实现决策 12 的外链和授权卡片、决策 3 的日志脱敏层，补单元测试：脱敏层按已知 token 精确替换；跨两次写入拼起来的 token 也被替换。验证：`pnpm test:related client/src/` 通过。
-- [ ] 15.3 实现决策 13：
+- [x] 15.2 实现决策 12 的外链和授权卡片、决策 3 的日志脱敏层，补单元测试：脱敏层按已知 token 精确替换；跨两次写入拼起来的 token 也被替换。验证：`pnpm test:related client/src/` 通过。
+
+  结果：
+  - 脱敏层 `log-redact.ts`：按秘密从长到短精确替换；`writer` 留下末尾可能是秘密开头的一段，退出时 `flush`。
+    - 接到主进程的 stdout、stderr 和 `error.log`。
+    - 登录时（包括失败的）和自动连接读出保存的 token 时各注册一次。
+    - 单元测试 `client/test/log-redact.test.ts` 4 个，测边界：秘密的前缀互相重叠、分成多段写入、`flush`、空串。
+  - 外链：主进程 `openExternalUrl` 只放行 `http:`、`https:`，窗口打开、跳转、`open:external` 三处都经过它。
+  - 授权卡片：`AUTH_HOST_RE` 去掉 claude.ai、claude.com、anthropic.com。
+  - 补测：`secrets.ui` 原来实现前就通过，守不住接线。
+    - 让子代理补了三个用例，在主进程里把 token 写进 stdout、stderr 和 `error.log`：
+      - 错 token；
+      - 登录后；
+      - 重启自动连接后。
+    - 变异检查：
+      - 去掉输出包装，3 个用例失败；
+      - 去掉自动连接时的注册，重启的用例失败；
+      - 去掉协议检查，「渲染进程直接调打开接口」失败；
+      - 授权卡片的域名加回 claude.ai，「Claude 的登录链接」失败。
+  - `pnpm test:related client/src/` 的结果合在 15.4 的门槛里。
+- [x] 15.3 实现决策 13：
   - 品牌：产品名、`appId`、图标从 `openspec/changes/p1c-desktop-client/icon/` 拷进 `client/build/`；
   - `dist` 出 zip；
   - 删 `nsis` 和 `publish` 配置；
@@ -532,6 +551,28 @@
   验证：
   - 改代码时 `pnpm test:related <改动的文件...> <本组的场景测试文件...>` 通过；
   - 本组的场景测试全部通过。
+
+  结果：
+  - 通知：
+    - 三类系统通知默认开（老用户已保存的设置不变）。
+    - 系统不支持或通知 `failed` 时，窗口不在前台则闪任务栏，并告诉界面。
+    - 界面记下最要紧的一条（等你回答 > 出错 > 回复完），回到前台时 toast 提示一次。
+    - 变异检查：去掉 toast，「系统通知发不出来」失败。
+  - 品牌：
+    - 产品名 Moor，appId 和 `setAppUserModelId` 为 `io.moor.client`；
+    - 界面上的「Claude 远程助手」都换成 Moor；
+    - 临时粘贴目录改名 `moor-paste`。
+  - 图标：
+    - `client/build/` 换成 Moor 的 `icon.ico`、`icon.png`（1024）和 `moor-icon.svg`；
+    - 窗口和托盘用 `src/renderer/img/moor-icon.png`（256）。原来的 `src/icon.png` 不在 `files` 里，打包后会找不到，所以挪进渲染层目录。
+  - 打包：
+    - `client/scripts/dist.mts` 先 bundle，再跑 electron-builder 出 zip；
+    - `files` 另排除 `node_modules` 和 `out/*.map`。electron-builder 会把生产依赖带进 asar，排除后 asar 从 11M 降到 1.7M；
+    - afterPack 除了图标，还把 exe 版本信息的 ProductName 等写成 Moor：`signAndEditExecutable: false` 时留的是 Electron；
+    - 删掉 mac、dmg 配置和 Mac 签名（Mac 不构建），以及 `dist-test.sh`、`make-icon.py`；
+    - 手动启动解出的 `Moor.exe`：窗口标题 Moor，stderr 为空。
+  - 场景测试 `notify.ui` 2/2、`secrets.ui` 4/4、`links.ui` 4/4、`package.ui` 2/2（约 55 s）、`log-redact` 3/3 通过。
+  - 没改：版本号仍是 claude-remote 的 1.10.4，产物名 `Moor-1.10.4-win-x64.zip`；规格和设计没规定版本号，留到 16.5 报告。
 - [ ] 15.4 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言；15.0 列出的安全项逐条有测试。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
 
 ## 16. 收尾
