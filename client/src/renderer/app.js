@@ -2703,10 +2703,10 @@ function onRunEventInner({ sessionId, ev, seq }) {
       // 这一轮结束时还没报告结束的后台任务：随这一轮一起结束了
       s.messages.forEach((x) => (x.tasks || []).forEach((t) => { if (t.status === 'running') { t.status = msg.stopped ? 'stopped' : 'ended'; t.end = Date.now(); } }));
       if (s.merged && s.merged.length) {
-        // 这一轮结束了 Claude 也没读到：放回排队，下一轮自动发出
-        s.queue = (s.queue || []).concat(s.merged.map((q) => ({ id: q.id, text: q.text, files: (q.files || []).map((f) => ({ ...f, status: 'done' })) })));
+        // 这一轮结束了还没看到 Claude 读到它（比如那段输出丢在缺口里）：session.send 已经成功，中转端的会话收下了，
+        // 不再重发（以前是转为排队再发一次，会重复）。落到对话里，Claude 没读到的话会自己开新的一轮处理它
+        for (const q of s.merged) s.messages.push({ role: 'user', text: q.text, merged: true, files: q.files || [], ts: q.ts });
         s.merged = [];
-        toast('回复中发的消息 Claude 没来得及读，已转为排队，会自动发出', 5000);
       }
       delete live[sessionId];
       s.updatedAt = Date.now();
