@@ -1,4 +1,4 @@
-/* global api, data, save, findSession, currentId, renderSidebar, msgText, live, openSession */
+/* global api, data, save, toast, findSession, currentId, renderSidebar, msgText, live, openSession */
 'use strict';
 
 // ---------- 完成提醒 ----------
@@ -37,14 +37,31 @@ window.addEventListener('focus', () => {
 });
 
 // 系统通知：你没在看这个对话（软件在后台，或者在看别的对话）时弹，点一下打开它
-const SYS_DEFAULT = { ask: true, done: false, error: false };
+// 默认三种都发（规格「通知」：一轮结束或出现待回答的请求都要通知），设置里可以单独关
+const SYS_DEFAULT = { ask: true, done: true, error: true };
 const sysCfg = () => ({ ...SYS_DEFAULT, ...((data.settings && data.settings.sysNotify) || {}) });
 function sysNotify(s, kind, status, detail) {
   if (watching(s) || !sysCfg()[kind]) return;
   const d = String(detail || '').replace(/\s+/g, ' ').trim();
-  api.notifySystem({ title: s.title || '新对话', body: status + (d ? '\n' + d.slice(0, 160) : ''), sid: s.id });
+  api.notifySystem({ title: s.title || '新对话', body: status + (d ? '\n' + d.slice(0, 160) : ''), sid: s.id, kind });
 }
 api.onNotifyOpen((sid) => { if (findSession(sid)) openSession(sid); });
+
+// 系统通知发不出来时的退路（主进程已让任务栏闪烁）：回到软件时在应用内提示一次。几条一起失败时，等你回答的优先
+const NOTICE_TEXT = { ask: '有一个请求在等你回答', error: '有对话回复出错了', done: '有对话回复完了' };
+const NOTICE_RANK = { ask: 3, error: 2, done: 1 };
+let missedNotice = '';
+function showMissedNotice() {
+  if (!missedNotice || !document.hasFocus()) return;
+  toast(NOTICE_TEXT[missedNotice], 6000);
+  missedNotice = '';
+}
+api.onNotifyFailed(({ kind }) => {
+  const k = NOTICE_TEXT[kind] ? kind : 'ask';
+  if (!missedNotice || NOTICE_RANK[k] > NOTICE_RANK[missedNotice]) missedNotice = k;
+  showMissedNotice();
+});
+window.addEventListener('focus', showMissedNotice);
 
 // 一轮回复结束（不含自己点的停止）
 function runFinished(s, msg) {

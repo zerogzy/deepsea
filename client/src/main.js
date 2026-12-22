@@ -981,8 +981,16 @@ ipcMain.on('app:badge', (_e, n) => { try { app.setBadgeCount(Math.max(0, Number(
 
 // 系统通知（Windows 右下角、macOS 右上角）：点一下回到软件并打开那个对话
 const shownNotifs = new Set(); // 留着引用，不然通知还没点就被回收，点了没反应
-ipcMain.on('notify:system', (_e, { title, body, sid }) => {
-  if (!Notification.isSupported()) return;
+// 系统通知发不出来（不支持，或者发了报 failed）：任务栏图标闪烁，并告诉界面，回到前台时在应用内提示（决策 13）。
+// 便携版没有开始菜单快捷方式，Windows 很可能不显示通知，这条退路是常态
+function notifyFallback(kind, sid) {
+  try {
+    if (win && !win.isDestroyed() && !win.isFocused()) { win.flashFrame(true); win.once('focus', () => win.flashFrame(false)); }
+  } catch (_) {}
+  send('notify:failed', { kind: String(kind || ''), sid: sid || null });
+}
+ipcMain.on('notify:system', (_e, { title, body, sid, kind }) => {
+  if (!Notification.isSupported()) { notifyFallback(kind, sid); return; }
   const n = new Notification({ title: String(title || 'Claude 远程助手').slice(0, 120), body: String(body || '').slice(0, 300) });
   shownNotifs.add(n);
   const drop = () => shownNotifs.delete(n);
@@ -995,6 +1003,7 @@ ipcMain.on('notify:system', (_e, { title, body, sid }) => {
     if (sid) send('notify:open', sid);
   });
   n.on('close', drop);
+  n.on('failed', () => { drop(); notifyFallback(kind, sid); });
   setTimeout(drop, 10 * 60 * 1000);
   n.show();
 });

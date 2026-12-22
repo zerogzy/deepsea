@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld('api', {
   notifySystem: (n) => ipcRenderer.send('notify:system', n),
   closeToBg: (on) => ipcRenderer.send('app:close-to-bg', on),
   colorMode: (m) => ipcRenderer.send('app:color-mode', m),
+  onNotifyFailed: (cb) => ipcRenderer.on('notify:failed', (_e, p) => cb(p)),
   onNotifyOpen: (cb) => ipcRenderer.on('notify:open', (_e, sid) => cb(sid)),
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
   loadData: () => ipcRenderer.invoke('data:load'),
