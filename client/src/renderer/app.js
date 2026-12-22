@@ -3086,7 +3086,7 @@ function customRepoOf(s) {
 // ---------- 设置 ----------
 const PERM_DEFAULTS = [['auto', '自动', '自动：Claude 自己判断，拿不准才问你'], ['manual', '默认', '默认：改文件、运行命令前都先问你'], ['bypass', '危险', '危险：全部放行，什么都不问']];
 const SETTINGS_NAV = [
-  ['设置', [['general', '常规', 'gear', ''], ['theme', '主题', 'spark', '主题 外观 颜色 配色 雾灰 默认 对话列表 按时间 分组'], ['notify', '通知', 'bell', '通知 系统通知 飞书 Webhook 回复完成 出错 完成提醒'], ['remote', '远程控制', 'phone', '远程 手机 iPhone 安卓 中转 二维码 配对 睡眠']]],
+  ['设置', [['general', '常规', 'gear', ''], ['theme', '主题', 'spark', '主题 外观 颜色 配色 雾灰 默认 对话列表 按时间 分组'], ['notify', '通知', 'bell', '通知 系统通知 飞书 Webhook 回复完成 出错 完成提醒']]],
   // skills、mcp、plugins 三页共用一个面板（caps.js 的 capsView），按页切换它显示的内容
   ['自定义', [['skills', 'Skill', 'spark', 'Skill 技能'], ['mcp', 'MCP 服务器', 'plug', 'MCP 服务器 环境变量 请求头'], ['plugins', 'Claude 插件', 'puzzle', '插件 Claude Code 插件'], ['ext', '拓展功能', 'plug', '拓展 PDF Word Excel PPT 预览 仓库']]],
   ['用量', [['stats', '用量统计', 'chart', '用量 统计 token 金额 模型 对话']]],
@@ -3097,7 +3097,7 @@ async function openSettings(tab) {
   // 'caps'：打开 Skill、MCP、插件里上次看的那一页
   const CAPS_PAGE = { skill: 'skills', mcp: 'mcp', plugin: 'plugins' };
   if (tab === 'caps') tab = CAPS_PAGE[capsView.tab] || 'mcp';
-  if (typeof tab !== 'string' || !['general', 'theme', 'skills', 'mcp', 'plugins', 'ext', 'notify', 'remote', 'stats'].includes(tab)) tab = 'general';
+  if (typeof tab !== 'string' || !['general', 'theme', 'skills', 'mcp', 'plugins', 'ext', 'notify', 'stats'].includes(tab)) tab = 'general';
   if (document.querySelector('.overlay .st-wrap')) return;
   const s = data.settings;
   const body = el('div');
@@ -3211,7 +3211,6 @@ async function openSettings(tab) {
   const [paneNo, paneN] = titled('通知', 'nt-pane');
   const [paneTo, paneT] = titled('主题');
   if (typeof newUi !== 'undefined') newUi.themePane(paneT);
-  const [paneRo, paneR] = titled('远程控制', 'nt-pane');
   paneG.appendChild(body);
   const capsEl = $('#view-caps');
   const plEl = $('#view-plugins');
@@ -3220,9 +3219,9 @@ async function openSettings(tab) {
   paneP.appendChild(plEl);
   capsEl.classList.add('embedded');
   plEl.classList.add('embedded');
-  const panes = { general: paneG, theme: paneTo, skills: paneC, mcp: paneC, plugins: paneC, ext: paneP, notify: paneNo, remote: paneRo, stats: paneSo };
+  const panes = { general: paneG, theme: paneTo, skills: paneC, mcp: paneC, plugins: paneC, ext: paneP, notify: paneNo, stats: paneSo };
   const CAPS_TAB = { skills: 'skill', mcp: 'mcp', plugins: 'plugin' };
-  scroll.append(paneG, paneTo, paneC, paneP, paneNo, paneRo, paneSo);
+  scroll.append(paneG, paneTo, paneC, paneP, paneNo, paneSo);
   wrap.append(tabs, main);
   let cur = '';
   const showTab = (t) => {
@@ -3238,7 +3237,6 @@ async function openSettings(tab) {
     if (t === 'ext') pluginsView.open();
     if (t === 'stats') statsView.open(paneS);
     if (t === 'notify') notifyView.open(paneN);
-    if (t === 'remote') remoteView.open(paneR);
   };
   tabs.querySelectorAll('button').forEach((b) => (b.onclick = () => showTab(b.dataset.t)));
   // 搜索：按各页文字过滤左侧导航，并滚到当前页第一处匹配
@@ -3486,7 +3484,6 @@ document.addEventListener('DOMContentLoaded', async function init() {
     save();
   }
   renderSidebar();
-  if (typeof remoteCtl !== 'undefined') remoteCtl.start();
   api.closeToBg(data.settings.closeToBg !== false);
   api.autoStart(data.settings.autoStart !== false); // 默认开；每次启动都同步一次，升级后老用户也会被登记上
   $('#input').focus();

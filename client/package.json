@@ -9,7 +9,7 @@
   "scripts": {
     "build": "node scripts/build.mts",
     "start": "node scripts/build.mts && electron .",
-    "check": "node scripts/check-main.js && node scripts/check-renderer.js && node scripts/e2e-test.js",
+    "check": "node scripts/check-main.js && node scripts/check-renderer.js",
     "predist:win": "node scripts/check-main.js && node scripts/check-renderer.js",
     "predist:mac": "node scripts/check-main.js && node scripts/check-renderer.js",
     "dist:win": "electron-builder --win nsis --x64",

@@ -208,7 +208,7 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      // 窗口在后台时不降低定时器频率：手机远程控制的心跳和推送要照常跑（降频后连接会每两分钟断一次）
+      // 窗口在后台时不降低定时器频率：界面的定时器（回复计时、排队发送等）照常跑
       backgroundThrottling: false,
     },
   });
@@ -1043,13 +1043,6 @@ ipcMain.on('haptic', (_e, kind) => haptic(kind));
 ipcMain.handle('app:version', () => currentVersion());
 // 更新日志（随软件一起打包）：版本变了以后弹窗告诉用户这次改了什么
 ipcMain.handle('app:changelog', () => { try { return fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8'); } catch (_) { return ''; } });
-// 把手表配对包（已经在界面里加密好的密文）存到中转的寄存柜；只回状态码，不读内容
-ipcMain.handle('relay:pairPut', async (_e, { relay, token, body }) => {
-  try {
-    const res = await net.fetch(String(relay).replace(/\/+$/, '') + '/pair/put', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: String(body.id), blob: String(body.blob), ttl: Number(body.ttl) || undefined }), signal: AbortSignal.timeout(15000) });
-    return { status: res.status };
-  } catch (e) { return { status: 0, message: String((e && e.message) || e) }; }
-});
 
 // 打开预览时窗口向外加宽（不挤压对话），关闭预览时恢复原来的大小和位置
 let preExpandBounds = null;
