@@ -87,7 +87,7 @@
     - 输出里有一行 `test:vm: VM 目录 ~/moor-vm/moor-p1b-followups-<8 位十六进制>`，在测试输出之前；
     - `ssh moor-dev ls ~/moor-vm/<slug>` 能看到 `work`、`lock`、`deps-stamp`；
     - `test-vm-remote.linux.test.ts` 的新用例通过。
-- [ ] 3.2 改文档和注释里写着 `~/moor-vm/work` 的地方：
+- [x] 3.2 改文档和注释里写着 `~/moor-vm/work` 的地方：
   - `docs/dev-vm.md`：
     - 第 1 节表格「VM 里的工作区」一行，改成 `~/moor-vm/<slug>/work`，写明 `<slug>` 的组成，以及 `pnpm test:vm` 开始时会打印它；
     - SDK 验证和录制的两条 `ssh moor-dev 'cd ~/moor-vm/work && ...'` 改成用 `<slug>`；
@@ -101,6 +101,8 @@
     - `docs/dev-vm.md` 清理说明里提到的旧目录；
     - `packages/test-kit/test/redact.test.ts` 里作为脱敏测试数据的路径（不改）；
   - `npx tsc --noEmit -p .` 退出码为 0。
+
+  结果：`git grep -n "moor-vm/work"` 在代码和 docs 里只剩上面两类；另外是本变更自己的 proposal.md、design.md、tasks.md 描述旧目录的地方（说明变更内容，不改）。`pnpm exec tsc --noEmit -p .` 退出码 0。
 - [ ] 3.3 按 design.md 决策 4「验证并发」，两个 worktree 同时跑 `test:vm`：
   - 在 `C:\Users\12953\Desktop\moor-test-vm-check` 用 `git worktree add --detach` 建临时 worktree，指向本分支当前的提交；
   - 和本变更的 worktree 同时跑 `node scripts/test-vm.ts`；

@@ -25,7 +25,7 @@
 // 用法和中转端一样：query() 的 prompt 传一个消息队列，options 带 includePartialMessages、canUseTool、
 // allowDangerouslySkipPermissions: true；新对话用 sessionId 指定 Claude 对话 ID，接上用 resume。
 // spawnClaudeCodeProcess 用 test-kit 的录制旁路，录下的原始文件放在 --record-dir，
-// 未脱敏，不要放进仓库目录（test:vm 同步时也会清掉 ~/moor-vm/work 下的文件）。
+// 未脱敏，不要放进仓库目录（test:vm 同步时也会清掉 ~/moor-vm/<slug>/work 下的文件）。
 // claude 用开发 VM 自己的登录。输出只打印消息类型、回复文本和下面几项观察，不打印初始化响应里的账号信息。
 //
 // 观察（design.md 决策 11，以 [observe] 开头打印，写进 packages/test-kit/recordings/README.md）：
