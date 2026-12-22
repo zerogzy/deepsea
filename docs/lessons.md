@@ -202,3 +202,9 @@
 - 现象：p1c 任务 3.3 的变异检查 2（把 result 改回按 send 计数），在 Git Bash 里用 `python3 - <<'EOF'` 改 `agent/src/sessions.ts`，命令退出码 0、没有输出，接着跑场景测试 3 个全过，差点记成"变异后测试仍通过、测试守不住"。查了才发现文件根本没变。
 - 原因：宿主机的 `python3` 是 `WindowsApps` 下的商店占位程序，不执行脚本也不报错（真正的 Python 只有 `python`）。替换脚本也没检查目标文本是否存在。
 - 做法：宿主机上改文件的一次性脚本用 `node -e`，每处替换先检查 `includes`，找不到就抛错；变异后先 `grep` 或 `git diff` 确认改动生效，再跑测试。开发 VM 上的 `python3` 是真的，只在 VM 上用。
+
+## 2026-12-23 改 session.list 的形状，列"断言了旧形状的测试"时漏了 protocol 自己的测试
+
+- 现象：p1c 任务 5.2 按 tasks.md 写的范围（cli、client-core、agent、manager 的测试和 `*.linux.test.ts`）grep 出清单，5.4 改完 schema 跑单项测试，又冒出 5 处：`packages/protocol/test/` 里 3 个文件拿缺新字段的"合法项"断言 `parseResult` 通过；`agent/test/scenarios/agent-connection/reconnect.int.test.ts:104` 手写了完整的列表项；`packages/cli/test/scenarios/cli-client/sessions.int.test.ts:88` 直接 `toEqual` 一项，清单里却被判成"只比命令行输出，不受影响"。
+- 原因：范围是照抄计划的，没想到协议包自己的测试也拿结果形状当样例；grep `fakeClaudeSessionId(sid), pending: 0` 这类写法时只看了替身文件；判断"不受影响"时只看了同一文件里的另一处断言。
+- 做法：改一个方法的结果或参数形状时，grep 范围固定包括 `packages/protocol/test/`；按字段名（如 `pending: 0`、`claudeSessionId:`）在全仓库 `--include=*.ts` 搜，不按文件夹挑；每个命中看它是 `toEqual`（受影响）还是 `toMatchObject`、逐字段 `toBe`（不受影响），逐行判断，不按文件判断。
