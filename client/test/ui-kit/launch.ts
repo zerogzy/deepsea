@@ -60,9 +60,14 @@ export interface MoorApp {
   stubCalls(): Promise<StubCall[]>;
   /**
    * 应用主进程的 stdout 和 stderr（launch 返回之后收到的部分，按收到的顺序拼在一起；第 15 组「凭据不进日志和数据文件」）。
+   * 两个管道之间的先后不保证：要看一行是否完整，用 stdout()、stderr()。
    * close() 等到两个流都结束才返回，之后读到的是完整的。
    */
   output(): Buffer;
+  /** 只有 stdout 的部分（同 output()）。 */
+  stdout(): Buffer;
+  /** 只有 stderr 的部分（同 output()）。 */
+  stderr(): Buffer;
   /** 关闭应用；有页面错误时报错。 */
   close(): Promise<void>;
 }
@@ -115,14 +120,19 @@ export async function launchMoor(options: LaunchOptions = {}): Promise<MoorApp> 
   trackChild(app.process());
   // 主进程的 stdout、stderr：Playwright 以管道启动 Electron，这里另外接一份
   const outputChunks: Buffer[] = [];
+  const streamChunks: [Buffer[], Buffer[]] = [[], []];
   const streamsEnded = [app.process().stdout, app.process().stderr].map(
-    (s) =>
+    (s, i) =>
       new Promise<void>((resolve) => {
         if (s === null || s.readableEnded) {
           resolve();
           return;
         }
-        s.on('data', (chunk: Buffer | string) => outputChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        s.on('data', (chunk: Buffer | string) => {
+          const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          outputChunks.push(b);
+          streamChunks[i as 0 | 1].push(b);
+        });
         s.once('end', () => resolve());
         s.once('close', () => resolve());
       }),
@@ -155,6 +165,8 @@ export async function launchMoor(options: LaunchOptions = {}): Promise<MoorApp> 
     errors,
     stubCalls: () => app.evaluate(() => (globalThis as { __moorTestStubCalls?: StubCall[] }).__moorTestStubCalls ?? []),
     output: () => Buffer.concat(outputChunks),
+    stdout: () => Buffer.concat(streamChunks[0]),
+    stderr: () => Buffer.concat(streamChunks[1]),
     async close() {
       await app.close();
       await Promise.all(streamsEnded);
