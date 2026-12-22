@@ -166,7 +166,7 @@ orca 的 Open 帧只带"主机加端口"。我们打开时要带命令、路径�
 ### 6. 下载和上传
 
 **下载**（`agent/src/files.ts`）：
-- 用 `O_RDONLY | O_NONBLOCK` 打开：管道没有写入方时，不带 `O_NONBLOCK` 的打开会一直卡住。`fstat` 不是普通文件就关掉，目录回 `is_dir`，其他回 `other`。对普通文件，`O_NONBLOCK` 没有影响。
+- 用 `O_RDONLY | O_NONBLOCK` 打开：管道没有写入方时，不带 `O_NONBLOCK` 的打开会一直卡住。`fstat` 不是普通文件就关掉，目录回 `is_dir`，其他回 `other`。对普通文件，`O_NONBLOCK` 没有影响。Windows 上没有 `O_NONBLOCK`（`fs.constants.O_NONBLOCK` 是 `undefined`），只用 `O_RDONLY` 打开：中转端只跑在 Linux 上，Windows 只是宿主机跑测试的环境，那里也没有会卡住打开的命名管道。
 - 结果的 `size`、`mtimeMs` 取自 `fstat`。
 - 之后从同一个文件描述符顺序读，每次最多 64 KiB，读到文件末尾就发 END，`bytes` 是实际发出的字节数。文件在下载过程中变长或变短，以读到的为准。
 
