@@ -173,6 +173,7 @@ orca 的 Open 帧只带"主机加端口"。我们打开时要带命令、路径�
 **上传**：
 - 打开时先 `lstat` 目标：是目录回 `is_dir`；已存在且不覆盖，回 `exists`。
 - 在目标目录建临时文件 `.<目标名>.moor-<8 位随机十六进制>.part`，用 `O_CREAT | O_EXCL | O_WRONLY`，权限 `0o666`（再由 umask 收窄）。上一级目录不存在时，这一步得到 `ENOENT`，回 `not_found`。
+  - 临时文件名按 UTF-8 不超过 255 字节：目标名太长时，只取它的开头一段（按字符截，不切断 UTF-8），否则合法的目标名会因为临时文件名超长（`ENAMETOOLONG`）上传不了。
 - 收到的 DATA 按顺序写入，写完补额度。
 - 收到使用端的 END 后关闭文件，再放到目标路径：
   - 覆盖：`rename`；
@@ -364,7 +365,9 @@ moor exec --stream [连接选项] -- <命令...>
 - `download`：
   - 不给本地路径时，取远端路径最后一段；过不了 `isUsableLocalName` 的，打印 `moor: remote name cannot be used as a local file name; give a local path`，以 2 退出；
   - 本地目标已存在且没有 `--overwrite`：打印 `moor: local file exists (use --overwrite)`，以 1 退出，不连接；
-  - 下载先写到目标所在目录的 `.<名字>.moor-<随机>.part`，END 到了再改名；失败、取消时删除临时文件。
+  - 下载先写到目标所在目录的 `.<名字>.moor-<随机>.part`，END 到了再放到目标；失败、取消时删除临时文件。临时文件名和中转端一样，按 UTF-8 不超过 255 字节，名字太长时只取开头一段。
+  - 放到目标：加了 `--overwrite` 用 `rename`；没加时和中转端的上传一样，`link` 到目标再删临时文件，目标在下载期间被建出来时 `link` 得到 `EEXIST`，打印 `moor: local file exists (use --overwrite)`，以 1 退出，不覆盖。文件系统不支持硬链接（如 FAT、exFAT）时，先 `lstat` 确认目标不存在再 `rename`。
+  - 连接前查本地目标时，`lstat` 的错误不是 `ENOENT`（如 `ENOTDIR`、`EACCES`）的，打印 `moor: cannot write local file`，以 1 退出，不连接。
 - `ls`：
   - 每行 `<类型> <大小> <修改时间> <名字>`。类型：`d` 目录、`-` 文件、`l` 符号链接、`?` 其他。修改时间是 UTC 的 ISO 8601。按名字的码点排序。
   - 名字里的转义：控制字符（C0、DEL、C1）写成 `\xHH`；双向控制字符和其他不可见字符写成 `\u{HHHH}`；反斜杠写成 `\\`。
