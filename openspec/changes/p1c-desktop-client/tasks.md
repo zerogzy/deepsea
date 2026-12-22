@@ -141,7 +141,7 @@
 
 ## 6. 导入 claude-remote（不写场景测试：这一组是原样导入）
 
-- [ ] 6.1 按决策 1 原样拷贝 claude-remote 9a6ab65 的桌面应用部分到 `client/`，在 `THIRD_PARTY_NOTICES` 登记。提交说明写明来源仓库和 commit，这个提交不改任何文件内容。验证：
+- [x] 6.1 按决策 1 原样拷贝 claude-remote 9a6ab65 的桌面应用部分到 `client/`，在 `THIRD_PARTY_NOTICES` 登记。提交说明写明来源仓库和 commit，这个提交不改任何文件内容。验证：
   - `client/` 下的文件和 `reference/claude-remote` 对应文件逐字节相同（用 `git diff --no-index --stat` 检查）；
   - `client/LICENSE` 存在；
   - `THIRD_PARTY_NOTICES` 里有 claude-remote 的仓库、commit 和版权声明。
