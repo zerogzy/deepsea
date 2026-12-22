@@ -180,7 +180,7 @@
 
 ## 7. 中转端：文件操作（agent-files；stream-channel 里上传下载的部分）
 
-- [ ] 7.1 主代理写接口定义：`agent/src/files.ts` 的各处理函数签名、错误映射函数，以及家目录的注入方式（测试用临时目录当家目录）。验证：`pnpm typecheck` 通过
+- [x] 7.1 主代理写接口定义：`agent/src/files.ts` 的各处理函数签名、错误映射函数，以及家目录的注入方式（测试用临时目录当家目录）。验证：`pnpm typecheck` 通过
 - [ ] 7.2 派子代理写场景测试：
   - `agent/test/scenarios/agent-files/`：`specs/agent-files` 的全部场景。以下几个写成 `*.linux.test.ts`：
     - 「没有权限」：要求中转端不是 root，测试先断言这一点；
