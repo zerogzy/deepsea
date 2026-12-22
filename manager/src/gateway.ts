@@ -391,15 +391,14 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     );
     const flowPause = (c: ClientCtl): void => {
       c.flowPaused = true;
-      router.sendClientFlow(conn, true);
-      log.info('client_flow', { cid: conn.cid, paused: true });
+      // 中转端不在线时没发出去，不记（决策 8 第 3 条）
+      if (router.sendClientFlow(conn, true)) log.info('client_flow', { cid: conn.cid, paused: true });
       poll = setInterval(() => {
         if (closed || ws.bufferedAmount >= CLIENT_FLOW_RESUME_BYTES) return;
         clearInterval(poll);
         poll = undefined;
         c.flowPaused = false;
-        router.sendClientFlow(conn, false);
-        log.info('client_flow', { cid: conn.cid, paused: false });
+        if (router.sendClientFlow(conn, false)) log.info('client_flow', { cid: conn.cid, paused: false });
       }, FLOW_POLL_MS);
       poll.unref();
     };
