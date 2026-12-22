@@ -145,8 +145,12 @@ export async function prepareDownload(cmd: Extract<Command, { kind: 'download' }
   return { run: (client) => runDownload(client, cmd) };
 }
 
-/** 文件系统不支持硬链接时 link 的错误码。 */
-const NO_HARD_LINK = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV']);
+/**
+ * 文件系统不支持硬链接时 link 的错误码。EISDIR：Windows 上 FAT、exFAT 建硬链接回 ERROR_INVALID_FUNCTION，libuv 把它
+ * 映射成 EISDIR（按 libuv 的映射推断，没在 FAT 上实测；统一审查第 2 轮 F2-client-3、S2-3）。回退前先 lstat 目标，
+ * 所以把别的原因的 EISDIR 也当作"不支持"，结果仍不会覆盖已有的目标。
+ */
+const NO_HARD_LINK = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EISDIR']);
 
 /**
  * 把下载好的临时文件放到目标（决策 14）。覆盖时 rename；不覆盖时 link 到目标再删临时文件，目标在下载期间
