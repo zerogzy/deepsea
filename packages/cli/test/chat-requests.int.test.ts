@@ -113,7 +113,7 @@ test('功能-C4、安全-1：提示打印之前输入的行不算回答，这一
   expect(prompts(cli)).toBe(0);
   ev(bash('r1'));
   await cli.waitStderrLine(ALLOW, 5000);
-  // 告诉用户先输入的那行之后会作为消息发出，说明在提示之前，最后一行仍是真提示（安全2-1、2-3）
+  // 告诉用户先输入的那行之后才处理、不作为回答，说明在提示之前，最后一行仍是真提示（安全2-1、2-3）
   const lines = cli.stderrLines();
   expect(lines.filter((l) => EARLIER.test(l))).toEqual(['moor: 1 earlier line(s) will be handled after this request, not as its answer']);
   expect(lines.findIndex((l) => EARLIER.test(l))).toBeLessThan(lines.indexOf(ALLOW));

@@ -48,7 +48,7 @@
 // - 打印提示时预先输入的那一行还在排队，所以提示之前要有 "moor: 1 earlier line(s) will be handled after this request, not as its answer"：
 //   审批断言它在提示段开头那一行之前，提问断言它在题目那一行之前。
 //
-// 「等回答时的回复文字」（规格同一 Requirement 末句；决策 10「等回答时的输出」：队首请求的提示打印之后、到回答被接受
+// 「等回答时的回复文字」（规格同一 Requirement 末句；决策 10「等回答时的输出」：队首请求的提示打印之后、到读到有效回答
 // 之前，回复文字先存着不写出，之后一次写出）：
 // - 录制：在 perm-allow 的基础上，在 claude 发出审批请求（can_use_tool 的 control_request）那一行之后、
 //   SDK 写入审批回答那一行之前，插入 claude 输出的一段回复文字：同一条消息（api_message_id 与录制里这条消息相同）
@@ -160,7 +160,7 @@ async function waitApprovalPrompt(cli: Cli, tool: string): Promise<unknown> {
 const EARLIER_NOTICE = (n: number): string => `moor: ${n} earlier line(s) will be handled after this request, not as its answer`;
 const EARLIER_NOTICE_PATTERN = /earlier line\(s\) will be handled after this request/;
 
-/** 断言标准错误里没有"预先输入的行之后发送"的说明（提示之前没有排队的行）。 */
+/** 断言标准错误里没有"预先输入的行之后才处理、不作为回答"的说明（提示之前没有排队的行）。 */
 function expectNoEarlierNotice(cli: Cli): void {
   expect(cli.stderr, `unexpected earlier-lines notice\n${cli.describe()}`).not.toMatch(EARLIER_NOTICE_PATTERN);
 }
@@ -206,7 +206,7 @@ describe('cli-client / 回答审批和提问 / 批准一次工具调用', () => 
     expect(userTexts(proc)).toHaveLength(1);
     // 本连接自己回答的请求，不提示在别处结束
     expect(cli.stderr).not.toContain(SETTLED_ELSEWHERE);
-    // 提示之前没有排队的行，不打印"之后发送"的说明
+    // 提示之前没有排队的行，不打印"之后才处理、不作为回答"的说明
     expectNoEarlierNotice(cli);
 
     cli.endInput();
@@ -318,7 +318,7 @@ describe('cli-client / 回答审批和提问 / 请求在别处被回答', () => 
     expect(cli.stdout).toBe(turnOutput(text!));
     const proc = agent.claudes[0]!;
     expect(proc.errors).toEqual([]);
-    // 提示之前没有排队的行，不打印"之后发送"的说明
+    // 提示之前没有排队的行，不打印"之后才处理、不作为回答"的说明
     expectNoEarlierNotice(cli);
 
     // 接下来输入的一行作为普通消息发送，不再当作回答
@@ -373,7 +373,7 @@ describe('cli-client / 回答审批和提问 / 提示之前输入的行不算回
     // 题目和选项打印出来
     await cli.waitFor(() => cli.stderr.includes(q.question), 5000, 'question on stderr');
     await cli.waitFor(() => /\b2\b[^\n]*\bblue\b/.test(cli.stderr), 5000, 'numbered options on stderr');
-    // 预先输入的那一行还在排队：题目之前先说明它会在这一轮之后作为消息发送
+    // 预先输入的那一行还在排队：题目之前先说明它之后才处理、不作为回答
     expectEarlierNoticeBefore(cli, 1, (l) => l.includes(q.question));
     // 预先输入的那一行没有作为回答发给 claude
     expect(answersGiven(proc)).toHaveLength(0);
@@ -421,7 +421,7 @@ describe('cli-client / 回答审批和提问 / 提示之前输入的行不算回
     cli.writeLine('n');
 
     expect(await waitApprovalPrompt(cli, 'Bash')).toEqual(request.request.input);
-    // 预先输入的那一行还在排队：提示段开头那一行之前先说明它会在这一轮之后作为消息发送
+    // 预先输入的那一行还在排队：提示段开头那一行之前先说明它之后才处理、不作为回答
     expectEarlierNoticeBefore(cli, 1, (l) => l === ALLOW_HEADER('Bash'));
     // 预先输入的那一行没有作为回答发给 claude
     expect(answersGiven(proc)).toHaveLength(0);
