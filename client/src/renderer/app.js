@@ -522,6 +522,9 @@ function fromHistory(sid) {
 function showMenu(items, e) {
   const m = $('#menu');
   m.innerHTML = '';
+  // 同一个 #menu 给各处的菜单共用：testid 跟着这一次弹出的是哪个菜单走
+  if (e.testid) m.dataset.testid = e.testid;
+  else m.removeAttribute('data-testid');
   for (const it of items) {
     if (it === '-') { m.appendChild(el('div', 'sep')); continue; }
     if (it.label && !it.onClick) { m.appendChild(el('div', 'label', esc(it.label))); continue; }

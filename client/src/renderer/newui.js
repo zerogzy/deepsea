@@ -214,7 +214,7 @@ const newUi = {
     const conn = (c.className.match(/connected|connecting|disconnected|error/) || [''])[0];
     // 按钮只建一次，之后只换里面的字：侧栏经常重画，按钮换掉的话按下和松开落在两个元素上，点击就丢了
     if (!box.querySelector('.sa-main')) {
-      box.innerHTML = `<button class="sa-main"></button><button class="sa-phone sa-set" title="设置">${icon('gear')}</button>`;
+      box.innerHTML = `<button class="sa-main" data-testid="main-menu-button"></button><button class="sa-phone sa-set" title="设置">${icon('gear')}</button>`;
       box.querySelector('.sa-main').onclick = (e) => { e.stopPropagation(); this.acctMenu(e.currentTarget); };
       box.querySelector('.sa-set').onclick = (e) => { e.stopPropagation(); openSettings(); };
     }
@@ -235,7 +235,7 @@ const newUi = {
       '-',
       { text: '设置', icon: 'gear', desc: api.platform === 'darwin' ? '⌘,' : 'Ctrl+,', onClick: () => openSettings() },
     ];
-    showMenu(items, { clientX: r.left, above: r.top, anchor });
+    showMenu(items, { clientX: r.left, above: r.top, anchor, testid: 'main-menu' });
   },
 
   // ---------- 对话列表：按时间自动分段 ----------

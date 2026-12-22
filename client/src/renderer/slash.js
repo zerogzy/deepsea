@@ -105,6 +105,7 @@ const slash = {
     if (!b) {
       b = el('div', 'slash hidden');
       b.id = 'slash';
+      b.dataset.testid = 'slash-menu';
       document.querySelector('#composer').appendChild(b);
       b.addEventListener('mousedown', (e) => e.preventDefault());
     }
@@ -229,6 +230,8 @@ const slash = {
     this.items.forEach((it, i) => {
       const r = el('div', 'slash-item' + (i === this.sel ? ' on' : ''));
       const name = this.mode === 'root' ? '/' + it.cmd : it.cmd;
+      r.dataset.testid = 'slash-item';
+      r.dataset.name = name;
       // 插件命令「插件名:命令名」：插件名那段淡一点，一眼看到命令本身
       const ns = this.mode === 'root' && /^[^:\s]+:./.test(it.cmd) ? it.cmd.slice(0, it.cmd.indexOf(':') + 1) : '';
       const shown = ns ? `<span class="ns">/${esc(ns)}</span>${esc(it.cmd.slice(ns.length))}` : esc(name);
