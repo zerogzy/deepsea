@@ -2933,14 +2933,13 @@ function customRepoOf(s) {
 const PERM_DEFAULTS = [['auto', '自动', '自动：Claude 自己判断，拿不准才问你'], ['manual', '默认', '默认：改文件、运行命令前都先问你'], ['bypass', '危险', '危险：全部放行，什么都不问']];
 const SETTINGS_NAV = [
   ['设置', [['general', '常规', 'gear', ''], ['theme', '主题', 'spark', '主题 外观 颜色 配色 雾灰 默认 对话列表 按时间 分组'], ['notify', '通知', 'bell', '通知 系统通知 飞书 Webhook 回复完成 出错 完成提醒'], ['remote', '远程控制', 'phone', '远程 手机 iPhone 安卓 中转 二维码 配对 睡眠']]],
-  ['此电脑', [['network', '网络', 'globe', '']]],
   ['自定义', [['caps', 'MCP · Skill · 插件', 'puzzle', 'MCP Skill 插件 服务器 扩展 能力'], ['plugins', '拓展功能', 'plug', '拓展 PDF Word Excel PPT 预览 仓库']]],
   ['用量', [['stats', '用量统计', 'chart', '用量 统计 token 金额 模型 额度']]],
 ];
 const HAPTIC_LEVELS = { 1: 'light', 2: 'medium', 3: 'strong' };
 async function openSettings(tab) {
   // 按钮直接绑定时传进来的是点击事件，不是标签名：一律从「常规」开始
-  if (typeof tab !== 'string' || !['general', 'theme', 'network', 'caps', 'plugins', 'notify', 'remote', 'stats'].includes(tab)) tab = 'general';
+  if (typeof tab !== 'string' || !['general', 'theme', 'caps', 'plugins', 'notify', 'remote', 'stats'].includes(tab)) tab = 'general';
   if (document.querySelector('.overlay .st-wrap')) return;
   const s = data.settings;
   const body = el('div');
@@ -2961,26 +2960,8 @@ async function openSettings(tab) {
     <div class="field"><label>给 Claude 的额外说明</label><textarea id="st-prompt" rows="4">${esc(s.appendPrompt || '')}</textarea>
       <div class="help">每次对话都会附带这段话，比如让它用什么语气、文件放哪里</div>
     </div>`;
-  // 网络：公司 VPN、代理、绕过本机代理（每台服务器各自的连接方式，和通用一起保存）
-  const net = el('div', 'st-net');
-  net.innerHTML = `
-    <p class="help st-net-local"${s.mode === 'local' ? '' : ' hidden'}>「${esc(serverLabel(curServer()))}」是本机模式，Claude 直接在这台电脑上运行，不需要网络设置。</p>
-    <div class="ssh-only"${s.mode === 'local' ? ' hidden' : ''}>
-      <div class="st-sec">公司 VPN</div>
-      <div id="st-vpn"></div>
-      <div class="st-noVpn"${s.vpn && s.vpn.on ? ' hidden' : ''}>
-        <div class="st-sec">代理</div>
-        <div class="field"><label>代理地址（可选）</label><input id="st-proxy" placeholder="socks5://127.0.0.1:1080 或 http://127.0.0.1:8080" value="${esc(s.proxy || '')}" />
-          <div class="help">服务器只允许特定网络访问时（如跳板代理）才需要填，一般留空</div>
-        </div>
-        <label class="check"><input type="checkbox" id="st-direct" ${s.bindDirect ? 'checked' : ''} /> 绕过本机代理直连（电脑开着 Clash、Flowgate、Shadowrocket 等全局代理，而服务器要求用本地网络访问时打开）</label>
-      </div>
-    </div>`;
   const read = async () => ({
-    vpn: await vpnUi.read(),
     workdir: body.querySelector('#st-wd').value.trim() || '~/workspace',
-    proxy: net.querySelector('#st-proxy').value.trim(),
-    bindDirect: net.querySelector('#st-direct').checked,
     haptics: body.querySelector('#st-haptic') ? body.querySelector('#st-haptic').value !== '0' : s.haptics !== false,
     hapticLevel: body.querySelector('#st-haptic') && body.querySelector('#st-haptic').value !== '0' ? HAPTIC_LEVELS[body.querySelector('#st-haptic').value] : s.hapticLevel || 'strong',
     appendPrompt: body.querySelector('#st-prompt').value,
@@ -3044,10 +3025,6 @@ async function openSettings(tab) {
   cbg.onchange = () => { data.settings.closeToBg = cbg.checked; api.closeToBg(cbg.checked); save(); };
   const ast = body.querySelector('#st-autostart');
   ast.onchange = () => { data.settings.autoStart = ast.checked; api.autoStart(ast.checked); save(); };
-  // 公司 VPN：开了就不用手填代理
-  const vpnUi = vpnFields(s.vpn);
-  net.querySelector('#st-vpn').appendChild(vpnUi.el);
-  vpnUi.el.addEventListener('vpnchange', (e) => { net.querySelector('.st-noVpn').hidden = e.detail.on; });
   const result = el('span', 'left test-result');
   const testBtn = el('button', 'btn', '测试连接');
   const left = el('span', 'left');
@@ -3083,12 +3060,10 @@ async function openSettings(tab) {
   const paneP = el('div', 'st-pane');
   const [paneSo, paneS] = titled('用量统计', 'sx-pane');
   const [paneNo, paneN] = titled('通知', 'nt-pane');
-  const [paneW] = titled('网络');
   const [paneTo, paneT] = titled('主题');
   if (typeof newUi !== 'undefined') newUi.themePane(paneT);
   const [paneRo, paneR] = titled('远程控制', 'nt-pane');
   paneG.appendChild(body);
-  paneW.appendChild(net);
   const capsEl = $('#view-caps');
   const plEl = $('#view-plugins');
   const homeOf = capsEl.parentNode;
@@ -3096,8 +3071,8 @@ async function openSettings(tab) {
   paneP.appendChild(plEl);
   capsEl.classList.add('embedded');
   plEl.classList.add('embedded');
-  const panes = { general: paneG, theme: paneTo, network: paneW, caps: paneC, plugins: paneP, notify: paneNo, remote: paneRo, stats: paneSo };
-  scroll.append(paneG, paneTo, paneW, paneC, paneP, paneNo, paneRo, paneSo);
+  const panes = { general: paneG, theme: paneTo, caps: paneC, plugins: paneP, notify: paneNo, remote: paneRo, stats: paneSo };
+  scroll.append(paneG, paneTo, paneC, paneP, paneNo, paneRo, paneSo);
   wrap.append(tabs, main);
   let cur = '';
   const showTab = (t) => {
@@ -3105,9 +3080,9 @@ async function openSettings(tab) {
     for (const k in panes) panes[k].hidden = k !== t;
     if (t !== cur) scroll.scrollTop = 0;
     cur = t;
-    // 「保存」按钮管常规和网络两页
+    // 「保存」按钮只管常规页
     const m = wrap.closest('.modal');
-    if (m) m.classList.toggle('no-foot', t !== 'general' && t !== 'network');
+    if (m) m.classList.toggle('no-foot', t !== 'general');
     if (t === 'theme' && typeof newUi !== 'undefined') newUi.themePane(paneT);
     if (t === 'caps') capsView.open();
     if (t === 'plugins') pluginsView.open();

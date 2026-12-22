@@ -14,7 +14,6 @@ const { PluginManager } = require('./plugins');
 const history = require('./history');
 const { haptic, stopHaptic } = require('./haptic');
 const { sendWebhook } = require('./notify');
-const vpn = require('./vpn');
 const { WriteQueue, cleanTmp } = require('./write-queue');
 
 pluginProtocol.registerSchemePrivileges();
@@ -115,8 +114,6 @@ const DEFAULT_SETTINGS = {
   port: 22,
   user: '',
   workdir: '~/workspace',
-  proxy: '',
-  bindDirect: false,
   pluginRepo: 'TomEageer/claude-remote-plugins', // 官方仓库（固定）；自定义仓库是 customRepo，勾选 customRepoOn 后作为额外来源
   model: '',
   appendPrompt: DEFAULT_PROMPT,
@@ -1852,8 +1849,6 @@ ipcMain.handle('plugins:install', wrap(async (item) => {
 ipcMain.handle('plugins:uninstall', wrap(async (id) => plugins.uninstall(id)));
 
 // ---------- 版本 ----------
-// REPO：公司 VPN 组件从这个仓库的发布页下载（vpn.js，第 14 组删）
-const REPO = String(require('../package.json').repository || '').replace(/^github:/, '');
 // 版本号读自己这份代码里的 package.json
 const OWN_VERSION = require('../package.json').version;
 const currentVersion = () => (DEV && process.env.CR_FAKE_VERSION) || OWN_VERSION;
@@ -1901,17 +1896,6 @@ ipcMain.handle('fx:usdcny', wrap(async () => {
   }
   throw new Error('取不到汇率');
 }));
-// ---------- 公司 VPN ----------
-vpn.setNotifier((e) => send('vpn:state', e));
-app.whenReady().then(() => setTimeout(() => vpn.syncBin(REPO), 5000));
-ipcMain.handle('vpn:available', () => vpn.available());
-ipcMain.handle('vpn:encrypt', (_e, pw) => vpn.encrypt(pw));
-ipcMain.handle('vpn:probe', wrap(async (a) => vpn.probe(a || {})));
-// 测试：拨号，成功就保持连着（马上要用）
-ipcMain.handle('vpn:test', wrap(async (v) => { const socks = await vpn.ensure(v); const st = vpn.list().find((x) => x.key === vpn.keyOf(v)); return { socks, ip: st ? st.ip : '' }; }));
-ipcMain.handle('vpn:answer', wrap(async ({ key, text }) => { vpn.answer(key, text); return {}; }));
-ipcMain.handle('vpn:disconnect', (_e, key) => { if (key) vpn.stop(key); else vpn.stopAll(); return true; });
-ipcMain.handle('vpn:list', () => vpn.list());
 // 触控板震感（只有 macOS；渲染进程按设置决定要不要发）
 ipcMain.on('haptic', (_e, kind) => haptic(kind));
 ipcMain.handle('app:version', () => currentVersion());
@@ -2028,7 +2012,7 @@ app.on('window-all-closed', () => {
   setTimeout(() => app.quit(), 300);
 });
 // 退出时清掉预览缓存（启动时也会清一次，防止上次异常退出留下）
-app.on('will-quit', () => { cleanPreviewCache(); stopHaptic(); vpn.stopAll(); });
+app.on('will-quit', () => { cleanPreviewCache(); stopHaptic(); });
 // 退出时后台还有没写完的存盘：先拦住，写完再退
 app.on('will-quit', (e) => {
   if (!writeQueue.busy) return;

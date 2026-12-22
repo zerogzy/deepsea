@@ -10,11 +10,10 @@
     "build": "node scripts/build.mts",
     "start": "node scripts/build.mts && electron .",
     "check": "node scripts/check-main.js && node scripts/check-renderer.js && node scripts/e2e-test.js",
-    "predist:win": "sh scripts/build-vpn.sh && node scripts/check-main.js && node scripts/check-renderer.js",
-    "predist:mac": "sh scripts/build-vpn.sh && node scripts/check-main.js && node scripts/check-renderer.js",
+    "predist:win": "node scripts/check-main.js && node scripts/check-renderer.js",
+    "predist:mac": "node scripts/check-main.js && node scripts/check-renderer.js",
     "dist:win": "electron-builder --win nsis --x64",
-    "dist:mac": "electron-builder --mac dmg --arm64 --x64",
-    "build:vpn": "sh scripts/build-vpn.sh"
+    "dist:mac": "electron-builder --mac dmg --arm64 --x64"
   },
   "build": {
     "appId": "io.claude-remote.app",
@@ -33,13 +32,7 @@
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico",
-      "signAndEditExecutable": false,
-      "extraResources": [
-        {
-          "from": "vpn/dist/win-${arch}",
-          "to": "bin"
-        }
-      ]
+      "signAndEditExecutable": false
     },
     "nsis": {
       "oneClick": false,
@@ -62,13 +55,7 @@
       "target": "dmg",
       "icon": "build/icon.icns",
       "category": "public.app-category.productivity",
-      "identity": null,
-      "extraResources": [
-        {
-          "from": "vpn/dist/mac-${arch}",
-          "to": "bin"
-        }
-      ]
+      "identity": null
     },
     "dmg": {
       "artifactName": "ClaudeRemote-${arch}.dmg",
