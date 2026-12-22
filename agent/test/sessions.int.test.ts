@@ -23,9 +23,13 @@ import {
   call,
   Cleanups,
   controlRequestsGiven,
+  disallowedToolsArg,
   events,
   expectNoReplayErrors,
   fails,
+  fakeFindConversation,
+  fakeFindMessage,
+  isDormant,
   isResult,
   listSessions,
   ok,
@@ -34,6 +38,7 @@ import {
   setup,
   sleep,
   subscribe,
+  waitForEvent,
   waitForResults,
   waitUntil,
 } from './scenarios/session-helpers.ts';
@@ -916,4 +921,46 @@ test('两条消息合成一轮：result 之后调用 session.interrupt 不把中
   expect(controlRequestsGiven(seq.spawns[0]!.proc, 'interrupt')).toEqual([]);
   expect(seq.errors).toEqual([]);
   expectNoReplayErrors(agent);
+});
+
+// p1c design.md 决策 6「分叉」：回收时旧进程退出后，分叉会话还没发过消息，就用 findConversation(新 ID) 现查
+// claude 有没有写下新对话的记录；写下了就改用 resume，免得第二次用同一个 --session-id 分叉。
+test('分叉后已写下记录就改用 resume：还没发消息就休眠，回收时查到新对话的记录，再发消息时以 --resume=<新 ID> 启动', async () => {
+  const from = randomUUID();
+  const at = randomUUID();
+  const seq = createReplaySpawnSequence([loadRecording('fork-2'), loadRecording('fork-2')]);
+  const records = fakeFindConversation([from]);
+  const messages = fakeFindMessage();
+  messages.add(from, at);
+  const { client } = await setup(cleanups, { claude: seq, findConversation: records.find, findMessage: messages.find, reclaim: { idleMs: 300 } });
+  const opened = await ok(client, 'session.open', { resume: from, forkAt: at });
+  const id: string = opened.claudeSessionId;
+  // claude 启动时就写下了新对话的记录（宿主机上由假实现代替）
+  records.known.add(id);
+  await subscribe(client, opened.sid, 0);
+  await waitForEvent(client, opened.sid, isDormant('idle'), { timeoutMs: 3000 });
+  // 前提：休眠前只以分叉方式启动过一次，还没发过消息
+  expect(seq.spawns).toHaveLength(1);
+  expect(seq.spawns[0]!.args).toContain('--fork-session');
+  expect(usersGiven(seq.spawns[0]!.proc)).toEqual([]);
+  // 回收时查过新对话
+  expect(records.calls.some((c) => c.claudeSessionId === id)).toBe(true);
+
+  await send(client, opened.sid, 'hello');
+  await waitUntil(() => seq.spawns.length === 2, 3000, 'second launch');
+  const args = seq.spawns[1]!.args;
+  expect(args).toContain(`--resume=${id}`);
+  expect(args).not.toContain('--fork-session');
+  expect(args.some((a) => a.startsWith('--resume-session-at'))).toBe(false);
+  expect(args.some((a) => a.startsWith('--session-id'))).toBe(false);
+});
+
+test('禁用列表：Skill 在前、MCP 在后，按给的顺序；两个列表都空时不带 --disallowedTools', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('single'), loadRecording('single')]);
+  const { client } = await setup(cleanups, { claude: seq });
+  await ok(client, 'session.open', { disabledMcpServers: ['b.srv', 'a'], disabledSkills: ['z', 'design:ux-copy'] });
+  await ok(client, 'session.open', { disabledSkills: [], disabledMcpServers: [] });
+  await waitUntil(() => seq.spawns.length === 2, 3000, 'two launches');
+  expect(disallowedToolsArg(seq.spawns[0]!.args)).toEqual(['Skill(z)', 'Skill(design:ux-copy)', 'mcp__b_srv', 'mcp__a']);
+  expect(seq.spawns[1]!.args.some((a) => a.startsWith('--disallowedTools'))).toBe(false);
 });

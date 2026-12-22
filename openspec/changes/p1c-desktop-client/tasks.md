@@ -94,7 +94,7 @@
   - `test-kit`：`startTestAgent` 的 `findMessage` 选项。
 
   验证：`pnpm typecheck` 通过。
-- [ ] 4.2 派子代理按 `specs/agent-session` 上面这八条需求写场景测试，放在 `agent/test/scenarios/agent-session/open-options.int.test.ts` 和 `fork.int.test.ts`：
+- [x] 4.2 派子代理按 `specs/agent-session` 上面这八条需求写场景测试，放在 `agent/test/scenarios/agent-session/open-options.int.test.ts` 和 `fork.int.test.ts`：
   - 断言 `ReplayProcess.args` 和 `inputs` 里的 initialize 请求；
   - 分叉用录制 `fork-1`、`fork-2` 和注入的 `findConversation`、`findMessage`；
   - 思考用录制 `thinking`；
@@ -106,7 +106,7 @@
 - [x] 4.3 实现 protocol 的 schema 和 `normalizeMcpServerName`，按决策 6「参数校验」，数组用 `failFastArray`。补单元测试，包括"帧上限内塞满非法元素"的解码耗时测试。验证：
   - `pnpm test:related packages/protocol/src/ packages/protocol/test/scenarios/agent-session/` 通过；
   - 解码耗时测试在 1 秒内完成。
-- [ ] 4.4 实现中转端：决策 6 的 SessionSettings、startRun 的默认选项、附加系统提示、禁用列表、分叉（含回收时现查记录），补单元测试。验证：
+- [x] 4.4 实现中转端：决策 6 的 SessionSettings、startRun 的默认选项、附加系统提示、禁用列表、分叉（含回收时现查记录），补单元测试。验证：
   - `pnpm test:related agent/src/sessions.ts agent/test/scenarios/agent-session/` 通过；
   - 本组的场景测试全部通过；
   - 变异检查：去掉 `systemPrompt` 的 preset，"开新对话"失败；去掉回收时的现查，单元测试"分叉后已写下记录就改用 resume"失败。

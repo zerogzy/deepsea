@@ -28,9 +28,9 @@ import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { getSessionInfo, query } from '@anthropic-ai/claude-agent-sdk';
-import type { CanUseTool, PermissionResult, Query, SDKUserMessage, SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
-import { DEFAULT_PERMISSION_MODE, PERMISSION_MODES, rpcError } from '@moor/protocol';
+import { getSessionInfo, getSessionMessages, query } from '@anthropic-ai/claude-agent-sdk';
+import type { CanUseTool, Options, PermissionResult, Query, SDKUserMessage, SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
+import { DEFAULT_PERMISSION_MODE, normalizeMcpServerName, PERMISSION_MODES, rpcError } from '@moor/protocol';
 import type {
   AgentSessionEvent,
   AgentSubscriptionLostCtl,
@@ -64,6 +64,16 @@ export type FindConversation = (claudeSessionId: string, cwd: string) => Promise
 export const findConversationWithSdk: FindConversation = async (claudeSessionId, cwd) =>
   (await getSessionInfo(claudeSessionId, { dir: cwd })) !== undefined;
 
+/**
+ * 查这个工作目录下 Claude 对话的会话记录里有没有 uuid 为 messageUuid 的消息（p1c design.md 决策 6「分叉」）。
+ * 默认在 SDK 的 getSessionMessages 里找；宿主机上的场景测试注入假实现。
+ */
+export type FindMessage = (claudeSessionId: string, messageUuid: string, cwd: string) => Promise<boolean>;
+
+/** 默认的 FindMessage：在 SDK 的 getSessionMessages 返回的消息里按 uuid 找（第 16 组的端到端测试覆盖）。 */
+export const findMessageWithSdk: FindMessage = async (claudeSessionId, messageUuid, cwd) =>
+  (await getSessionMessages(claudeSessionId, { dir: cwd })).some((m) => m.uuid.toLowerCase() === messageUuid);
+
 /** 回收时长（design.md 决策 9），单位毫秒，0 表示永不按这条规则回收。 */
 export interface ReclaimOptions {
   /** 什么都没在做时，距最后一次活动多久回收。 */
@@ -89,6 +99,8 @@ export interface SessionManagerOptions {
   reclaim: ReclaimOptions;
   /** 不给时用 SDK 的 getSessionInfo（见 FindConversation）。 */
   findConversation?: FindConversation;
+  /** 不给时用 SDK 的 getSessionMessages（见 FindMessage）。 */
+  findMessage?: FindMessage;
   /** 发一条事件帧；没连上时由调用方丢弃。 */
   sendEvent: (event: AgentSessionEvent) => void;
   /**
@@ -112,6 +124,12 @@ interface SessionSettings {
   model: string | undefined;
   effort: EffortLevel | undefined;
   permissionMode: PermissionMode;
+  /** 附在默认系统提示后面；开会话时带的是空字符串也记为 undefined（p1c design.md 决策 6）。 */
+  appendSystemPrompt: string | undefined;
+  /** 开会话时算好：Skill(<名>) 在前，mcp__<规范化后的名> 在后；空数组时不传给 SDK。 */
+  disallowedTools: string[];
+  /** 分叉出的对话：从 from 对话的 at 那条消息分叉。发出第一条消息之前都以分叉方式启动。 */
+  fork: { from: string; at: string } | undefined;
 }
 
 /** 一个待回答的请求（design.md 决策 6）。 */
@@ -207,10 +225,12 @@ export class SessionManager {
   private readonly endedOrder: string[] = [];
   private readonly opts: SessionManagerOptions;
   private readonly findConversation: FindConversation;
+  private readonly findMessage: FindMessage;
 
   constructor(options: SessionManagerOptions) {
     this.opts = options;
     this.findConversation = options.findConversation ?? findConversationWithSdk;
+    this.findMessage = options.findMessage ?? findMessageWithSdk;
   }
 
   /** 未结束（idle、running、dormant）的、Claude 对话 ID 相同的会话。 */
@@ -234,6 +254,8 @@ export class SessionManager {
   async open(params: ParamsOf<'session.open'>): Promise<ResultOf<'session.open'>> {
     const resume = params.resume?.toLowerCase();
     if (resume === undefined) return this.openNew(params, randomUUID(), undefined);
+    // 分叉开的是新对话（p1c design.md 决策 6）：不接到已有会话上，也不等原对话关闭中的进程（分叉不写原记录）
+    if (params.forkAt !== undefined) return this.openNew(params, randomUUID(), undefined, { from: resume, at: params.forkAt.toLowerCase() });
     // 接上而不是另起进程（design.md 决策 1）：这个对话已经有未结束的会话，就返回那个会话，忽略这次带的其他参数
     const live = this.liveByConversation(resume);
     if (live !== undefined) return this.attach(live);
@@ -269,6 +291,7 @@ export class SessionManager {
     params: ParamsOf<'session.open'>,
     claudeSessionId: string,
     resume: string | undefined,
+    fork?: { from: string; at: string },
   ): Promise<ResultOf<'session.open'>> {
     const cwd = path.resolve(params.cwd ?? os.homedir());
     let isDir = false;
@@ -294,12 +317,29 @@ export class SessionManager {
         if (this.closingByConversation(resume) === undefined) break;
       }
     }
+    if (fork !== undefined) {
+      // 原对话的记录里要有分叉点；查不到的和找不到对话一样回 NO_SUCH_CONVERSATION，错误信息不带路径和 ID
+      const found = (await this.findConversation(fork.from, cwd)) && (await this.findMessage(fork.from, fork.at, cwd).catch(() => false));
+      if (!found) throw new RpcFailure(rpcError('NO_SUCH_CONVERSATION', 'no such conversation or message in this working directory'));
+    }
+    const disallowedTools = [
+      ...(params.disabledSkills ?? []).map((name) => `Skill(${name})`),
+      ...(params.disabledMcpServers ?? []).map((name) => {
+        const normalized = normalizeMcpServerName(name);
+        // schema 已经拒绝了规范化不了的名字，这里只是兜底
+        if (normalized === null) throw new RpcFailure(rpcError('BAD_REQUEST', 'invalid params: disabledMcpServers'));
+        return `mcp__${normalized}`;
+      }),
+    ];
     const settings: SessionSettings = {
       cwd,
       model: params.model,
       effort: params.effort,
       // 不带时显式传 auto：SDK 在没有这个选项时不一定用 auto（design.md 决策 8，任务 1.3 实测）
       permissionMode: params.permissionMode ?? DEFAULT_PERMISSION_MODE,
+      appendSystemPrompt: params.appendSystemPrompt === '' ? undefined : params.appendSystemPrompt,
+      disallowedTools,
+      fork,
     };
     const sid = randomUUID();
     const events = new SessionEvents(sid, this.opts.eventBufferSize, this.opts.sendEvent, this.opts.flow, (cid, oldestSeq) =>
@@ -314,7 +354,7 @@ export class SessionManager {
     s.conversationStarted = resume !== undefined;
     this.startRun(s);
     this.sessions.set(sid, s);
-    this.opts.logger.info('session_opened', { sid, resumed: resume !== undefined });
+    this.opts.logger.info('session_opened', { sid, resumed: resume !== undefined, forked: fork !== undefined });
     this.schedule(s);
     return { sid, claudeSessionId, attached: false };
   }
@@ -325,7 +365,6 @@ export class SessionManager {
    */
   private startRun(s: Session): void {
     const { settings, claudeSessionId } = s;
-    const resume = s.conversationStarted;
     const queue = createClaudeUserMessageQueue();
     // 读循环在 query() 返回之后才开始，canUseTool 被调用时 run 已经赋值
     let run: ClaudeRun | undefined;
@@ -345,8 +384,16 @@ export class SessionManager {
         ...(settings.effort === undefined ? {} : { effort: settings.effort }),
         ...(this.opts.claudePath === undefined ? {} : { pathToClaudeCodeExecutable: this.opts.claudePath }),
         ...(this.opts.spawnClaudeCodeProcess === undefined ? {} : { spawnClaudeCodeProcess: this.opts.spawnClaudeCodeProcess }),
-        // 新对话用 sessionId 指定对话 ID，接上用 resume（design.md 决策 1）
-        ...(resume ? { resume: claudeSessionId } : { sessionId: claudeSessionId }),
+        ...this.conversationOptions(s),
+        // 默认系统提示、三处设置、思考摘要（p1c design.md 决策 6「startRun 每次都传」）：想要的默认值显式传，不靠省略
+        systemPrompt: {
+          type: 'preset',
+          preset: 'claude_code',
+          ...(settings.appendSystemPrompt === undefined ? {} : { append: settings.appendSystemPrompt }),
+        },
+        settingSources: ['user', 'project', 'local'],
+        thinking: { type: 'adaptive', display: 'summarized' },
+        ...(settings.disallowedTools.length === 0 ? {} : { disallowedTools: settings.disallowedTools }),
         permissionMode: settings.permissionMode,
         canUseTool,
         // 带上它以后才能切到 bypassPermissions；跳过审批由 claude 按权限模式自己处理（design.md 决策 6）
@@ -378,9 +425,26 @@ export class SessionManager {
         } catch {
           // 已经关闭
         }
+        // 回收的分叉会话还没发过消息：旧进程已经退出，看 claude 有没有写下新对话的记录。写下了就改用 resume，
+        // 免得第二次用同一个 sessionId 分叉（p1c design.md 决策 6「分叉」）。查的期间仍是回收中，收到的消息进 wake
+        if (s.reclaiming !== undefined && !s.conversationStarted && s.settings.fork !== undefined) {
+          if (await this.findConversation(s.claudeSessionId, s.settings.cwd).catch(() => false)) s.conversationStarted = true;
+        }
         this.runEnded(s, r);
       }
     })();
+  }
+
+  /**
+   * 以什么方式接这个对话：会话记录里已经有这个对话时以 resume 接上；分叉出的、还没有记录的以分叉方式启动；
+   * 其余以 sessionId 开这个对话（design.md 决策 1，p1c design.md 决策 6「分叉」）。
+   */
+  private conversationOptions(s: Session): Pick<Options, 'resume' | 'resumeSessionAt' | 'forkSession' | 'sessionId'> {
+    const { claudeSessionId } = s;
+    const { fork } = s.settings;
+    if (s.conversationStarted) return { resume: claudeSessionId };
+    if (fork !== undefined) return { resume: fork.from, resumeSessionAt: fork.at, forkSession: true, sessionId: claudeSessionId };
+    return { sessionId: claudeSessionId };
   }
 
   /** 发布前从消息里取会话状态：轮次的开始和结束、后台任务、claude 报告的权限模式（design.md 决策 4、5，p1c 决策 6）。 */

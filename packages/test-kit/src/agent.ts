@@ -18,7 +18,7 @@ import type { TestGateway } from './gateway.ts';
 import type { TcpProxy } from './net.ts';
 import { createReplaySpawn } from './replay.ts';
 import type { ReplayProcess, ReplayScript, ReplaySpawnSequence } from './replay.ts';
-import type { FindConversation, ReclaimOptions } from '../../../agent/src/sessions.ts';
+import type { FindConversation, FindMessage, ReclaimOptions } from '../../../agent/src/sessions.ts';
 import { testShell } from './shell.ts';
 
 export interface TestAgentOptions {
@@ -37,6 +37,8 @@ export interface TestAgentOptions {
   reclaim?: Partial<ReclaimOptions>;
   /** 查会话记录的假实现（宿主机上没有真实的会话记录）。 */
   findConversation?: FindConversation;
+  /** 查分叉点消息的假实现（p1c design.md 决策 6）。 */
+  findMessage?: FindMessage;
   heartbeat?: { intervalMs?: number; timeoutMs?: number };
   /** 默认 { initialMs: 50, maxMs: 200, jitter: 0 }，让重连在测试里很快。 */
   backoff?: { initialMs?: number; maxMs?: number; jitter?: number };
@@ -101,6 +103,7 @@ export async function startTestAgent(gw: TestGateway, options: TestAgentOptions)
     ...(options.controlTimeoutMs === undefined ? {} : { controlTimeoutMs: options.controlTimeoutMs }),
     ...(options.reclaim === undefined ? {} : { reclaim: options.reclaim }),
     ...(options.findConversation === undefined ? {} : { findConversation: options.findConversation }),
+    ...(options.findMessage === undefined ? {} : { findMessage: options.findMessage }),
     ...(options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat }),
     ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }),
   });

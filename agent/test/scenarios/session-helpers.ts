@@ -17,7 +17,7 @@ import type {
 } from '../../../packages/test-kit/src/index.ts';
 import { isEvent, isResponse, sendRpc } from '../../../manager/test/scenarios/helpers.ts';
 // 只取类型（接口定义），不依赖实现。
-import type { FindConversation } from '../../src/sessions.ts';
+import type { FindConversation, FindMessage } from '../../src/sessions.ts';
 import { Cleanups, waitUntil } from './agent-connection/helpers.ts';
 
 export { Cleanups, waitUntil };
@@ -229,6 +229,52 @@ export function fakeFindConversation(known: Iterable<string> = []): FakeFindConv
     },
   };
   return fake;
+}
+
+/** 假的查分叉点消息（p1c design.md 决策 6「分叉」）：只认 known 里的（对话 ID, 消息 uuid）对（不管 cwd），记下每次调用的参数。 */
+export interface FakeFindMessage {
+  find: FindMessage;
+  /** 认得的消息，键为 `${claudeSessionId}/${messageUuid}`；用 add 往里加。 */
+  known: Set<string>;
+  add(claudeSessionId: string, messageUuid: string): void;
+  calls: Array<{ claudeSessionId: string; messageUuid: string; cwd: string }>;
+}
+
+export function fakeFindMessage(): FakeFindMessage {
+  const fake: FakeFindMessage = {
+    known: new Set(),
+    calls: [],
+    add: (claudeSessionId, messageUuid) => {
+      fake.known.add(`${claudeSessionId}/${messageUuid}`);
+    },
+    find: async (claudeSessionId, messageUuid, cwd) => {
+      fake.calls.push({ claudeSessionId, messageUuid, cwd });
+      return fake.known.has(`${claudeSessionId}/${messageUuid}`);
+    },
+  };
+  return fake;
+}
+
+/** SDK 写给模拟 claude 的 initialize 控制请求的 request（inputMessages 里第一条 subtype 为 initialize 的）。没有时报错。 */
+export function initializeRequest(proc: ReplayProcess): Record<string, any> {
+  const m = proc.inputMessages.find((x) => x?.type === 'control_request' && x?.request?.subtype === 'initialize');
+  if (m === undefined) throw new Error('claude received no initialize request');
+  return m.request as Record<string, any>;
+}
+
+/**
+ * 启动参数里 --disallowedTools 的全部值。SDK 0.3.330 写成一个参数 `--disallowedTools=<值1>,<值2>,...`
+ * （sdk.mjs：`et("--disallowedTools", F.join(","))`，et 拼成 `${name}=${value}`）；这里也认 `--disallowedTools <值>` 的写法
+ * 和出现多次的情况。Skill 名和规范化后的 MCP 名都不含逗号，按逗号拆开不会拆错。
+ */
+export function disallowedToolsArg(args: readonly string[]): string[] {
+  const values: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a.startsWith('--disallowedTools=')) values.push(a.slice('--disallowedTools='.length));
+    else if (a === '--disallowedTools' && i + 1 < args.length) values.push(args[++i]!);
+  }
+  return values.flatMap((v) => v.split(',')).filter((v) => v !== '');
 }
 
 /** 进程是否已退出（有退出码或信号）。 */

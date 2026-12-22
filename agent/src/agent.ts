@@ -61,7 +61,7 @@ import type { FilesOptions } from './files.ts';
 import { createFlowControl } from './flow-control.ts';
 import { StreamManager } from './streams.ts';
 import { DEFAULT_CONTROL_TIMEOUT_MS, DEFAULT_RECLAIM, SessionManager } from './sessions.ts';
-import type { FindConversation, ReclaimOptions } from './sessions.ts';
+import type { FindConversation, FindMessage, ReclaimOptions } from './sessions.ts';
 
 export interface AgentOptions {
   /** wss://.../agent */
@@ -87,6 +87,8 @@ export interface AgentOptions {
   reclaim?: Partial<ReclaimOptions>;
   /** 查会话记录；测试时注入，默认用 SDK（design.md 决策 3）。 */
   findConversation?: FindConversation;
+  /** 查会话记录里的某条消息（分叉点）；测试时注入，默认用 SDK（p1c design.md 决策 6）。 */
+  findMessage?: FindMessage;
   /** 文件操作的家目录（相对路径的基准），默认 os.homedir()；测试时注入临时目录（p1b design.md 决策 7）。 */
   homeDir?: string;
   heartbeat?: { intervalMs?: number; timeoutMs?: number };
@@ -116,6 +118,7 @@ export function startAgent(options: AgentOptions): Agent {
     controlTimeoutMs: options.controlTimeoutMs ?? DEFAULT_CONTROL_TIMEOUT_MS,
     reclaim: { ...DEFAULT_RECLAIM, ...options.reclaim },
     ...(options.findConversation === undefined ? {} : { findConversation: options.findConversation }),
+    ...(options.findMessage === undefined ? {} : { findMessage: options.findMessage }),
     sendEvent: (event) => {
       connection?.sendEvent(event);
     },
