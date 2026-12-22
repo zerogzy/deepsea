@@ -1,6 +1,6 @@
 // 录制脱敏的规则（design.md 决策 15）。下面的值都是编出来的假数据，不是真的凭据。
 import { describe, expect, test } from 'vitest';
-import { AccountFileError, findSecrets, loadAccountValues, redactRecording, Redactor } from '../src/redact.ts';
+import { AccountFileError, filterTranscriptEntries, findSecrets, loadAccountValues, redactRecording, redactTranscript, Redactor } from '../src/redact.ts';
 
 const SESSION = '3f2b9c1e-7a4d-4e8b-9c0f-1a2b3c4d5e6f';
 const ORG = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
@@ -979,6 +979,55 @@ test('content_block_stop 事件里带的内容不拼接，也不在逐条扫描�
     event: { type: 'content_block_stop', index: 0, delta: { type: 'text_delta', text: TOKEN } },
   });
   expect(findSecrets(raw).length).toBeGreaterThan(0);
+});
+
+describe('会话记录（p1c-desktop-client design.md 决策 14）', () => {
+  const u = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+  test('只留 user、assistant、ai-title、last-prompt；去掉的条目在链上时，parentUuid 接到最近的保留祖先', () => {
+    const entries = [
+      { type: 'session-owner', accountUuid: 'x', organizationUuid: 'y' },
+      { type: 'attachment', uuid: u(1), parentUuid: null, attachment: { type: 'skill_listing' } },
+      { type: 'attachment', uuid: u(2), parentUuid: u(1), attachment: { type: 'session_context' } },
+      { type: 'user', uuid: u(3), parentUuid: u(2), message: { role: 'user', content: 'hi' } },
+      { type: 'api-request-blob', hash: 'h', message: { content: 'system prompt' } },
+      { type: 'attachment', uuid: u(4), parentUuid: u(3), attachment: { type: 'date' } },
+      { type: 'assistant', uuid: u(5), parentUuid: u(4), message: { content: [{ type: 'text', text: 'ok' }] } },
+      { type: 'user', uuid: u(6), parentUuid: u(5), sourceToolAssistantUUID: u(5), message: { role: 'user', content: 'next' } },
+      { type: 'ai-title', aiTitle: 't' },
+      { type: 'last-prompt', leafUuid: u(6) },
+      { type: 'something-new', uuid: u(7), parentUuid: u(6) },
+    ];
+    const out = filterTranscriptEntries(entries) as { type: string; uuid?: string; parentUuid?: string | null; leafUuid?: string }[];
+    expect(out.map((e) => e.type)).toEqual(['user', 'assistant', 'user', 'ai-title', 'last-prompt']);
+    expect(out[0]!.parentUuid).toBeNull();
+    expect(out[1]!.parentUuid).toBe(u(3));
+    expect(out[2]!.parentUuid).toBe(u(5));
+    expect(out[4]!.leafUuid).toBe(u(6));
+  });
+
+  test('链指向被去掉的条目、再往上没有保留的条目时为 null；链有环也能结束', () => {
+    const entries = [
+      { type: 'attachment', uuid: u(1), parentUuid: u(2) },
+      { type: 'attachment', uuid: u(2), parentUuid: u(1) },
+      { type: 'user', uuid: u(3), parentUuid: u(1) },
+    ];
+    expect((filterTranscriptEntries(entries)[0] as { parentUuid: unknown }).parentUuid).toBeNull();
+  });
+
+  test('redactTranscript：去掉的条目里的邮箱不出现，保留条目里的邮箱换成占位符', () => {
+    const jsonl = [
+      { type: 'attachment', uuid: u(1), parentUuid: null, attachment: { type: 'session_context', context: { userEmail: 'a.b@example.org' } } },
+      { type: 'user', uuid: u(2), parentUuid: u(1), message: { role: 'user', content: 'mail c.d@example.org' } },
+    ]
+      .map((e) => JSON.stringify(e))
+      .join('\n');
+    const out = redactTranscript(jsonl);
+    expect(out).not.toContain('a.b@example.org');
+    expect(out).not.toContain('c.d@example.org');
+    expect(out).not.toContain('session_context');
+    expect(out.trim().split('\n')).toHaveLength(1);
+  });
 });
 
 describe('findSecrets：数字后面只跟收尾括号的值不算凭据（p1c /context 录制）', () => {

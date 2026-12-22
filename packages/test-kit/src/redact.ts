@@ -474,8 +474,7 @@ function redactLine(r: Redactor, parsed: unknown, handled: Map<JsonObject, strin
  * claude 输出的流式分片先按内容块拼起来处理（redactStreamGroups）。
  * accountValues 是第一层要精确替换的真实值（loadAccountValues 读出）。
  */
-export function redactRecording(jsonl: string, accountValues: readonly string[] = []): string {
-  const r = new Redactor(accountValues);
+export function redactRecording(jsonl: string, accountValues: readonly string[] = [], r: Redactor = new Redactor(accountValues)): string {
   const records = jsonl
     .split('\n')
     .filter((raw) => raw.trim() !== '')
@@ -502,6 +501,60 @@ export function redactRecording(jsonl: string, accountValues: readonly string[] 
     }
     return JSON.stringify(next);
   });
+  return out.length === 0 ? '' : `${out.join('\n')}\n`;
+}
+
+/**
+ * 会话记录里保留的条目类型（p1c design.md 决策 14）。其余条目（attachment、api-request*、session-owner、cost-state 等）
+ * 带的是账号同步下来的插件、技能、claude.ai 连接器、会话上下文（含账号邮箱）和整份系统提示，
+ * 和对话内容无关，不进仓库：先整条去掉，再做格式脱敏。白名单而不是黑名单：claude 新加的条目类型默认不保留。
+ */
+export const TRANSCRIPT_KEPT_TYPES: ReadonlySet<string> = new Set(['user', 'assistant', 'ai-title', 'last-prompt']);
+
+/** 指向别的条目 uuid 的字段：去掉条目后，改成指向最近的保留祖先。 */
+const TRANSCRIPT_LINK_KEYS = ['parentUuid', 'logicalParentUuid', 'leafUuid', 'sourceToolAssistantUUID'] as const;
+
+/**
+ * 去掉 TRANSCRIPT_KEPT_TYPES 以外的条目。被去掉的条目如果在 parentUuid 链上，保留条目的链接字段
+ * 改指向它最近的保留祖先（没有就是 null），getSessionMessages 沿 parentUuid 找回的消息不受影响。
+ */
+export function filterTranscriptEntries(entries: unknown[]): unknown[] {
+  const isEntry = (e: unknown): e is JsonObject => isObject(e);
+  const dropped = new Map<string, string | null>();
+  for (const e of entries) {
+    if (!isEntry(e) || TRANSCRIPT_KEPT_TYPES.has(String(e.type))) continue;
+    if (typeof e.uuid === 'string') dropped.set(e.uuid, typeof e.parentUuid === 'string' ? e.parentUuid : null);
+  }
+  const resolve = (id: string | null): string | null => {
+    const seen = new Set<string>();
+    let cur = id;
+    while (cur !== null && dropped.has(cur) && !seen.has(cur)) {
+      seen.add(cur);
+      cur = dropped.get(cur) ?? null;
+    }
+    return cur !== null && dropped.has(cur) ? null : cur;
+  };
+  return entries
+    .filter((e) => isEntry(e) && TRANSCRIPT_KEPT_TYPES.has(String(e.type)))
+    .map((e) => {
+      const out = { ...(e as JsonObject) };
+      for (const k of TRANSCRIPT_LINK_KEYS) if (typeof out[k] === 'string') out[k] = resolve(out[k] as string);
+      return out;
+    });
+}
+
+/**
+ * 脱敏 claude 的会话记录（~/.claude/projects 下的 JSONL，每行一个 JSON 值，p1c design.md 决策 14）。
+ * 先按 filterTranscriptEntries 去掉和对话无关的条目，再把每行按 JSON 值处理（确定是 JSON 的不交给文本规则）。
+ * 传入同一个 Redactor 可以和录制共用占位符的编号，录制和会话记录里同一个 UUID 换成同一个占位 UUID。
+ * 有一行不是 JSON 就抛错。
+ */
+export function redactTranscript(jsonl: string, accountValues: readonly string[] = [], r: Redactor = new Redactor(accountValues)): string {
+  const entries = jsonl
+    .split('\n')
+    .filter((raw) => raw.trim() !== '')
+    .map((raw) => JSON.parse(raw) as unknown);
+  const out = filterTranscriptEntries(entries).map((e) => JSON.stringify(r.value(e)));
   return out.length === 0 ? '' : `${out.join('\n')}\n`;
 }
 
