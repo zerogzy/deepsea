@@ -31,7 +31,7 @@
 
 ### Requirement: 流式执行的超时
 
-`exec.stream` 不给 `timeoutMs` 时 SHALL 不设超时：命令一直运行，直到自己结束、使用端取消或使用端断开。给了 `timeoutMs` 时，取值范围和 `exec` 相同，超出最大值回 `BAD_REQUEST`。超时时，中转端结束该命令和它启动的全部子进程，送完已产生的输出，然后发 END，`timedOut` 为 true。
+`exec.stream` 不给 `timeoutMs` 时 SHALL 不设超时：命令一直运行，直到自己结束、使用端取消或使用端断开。给了 `timeoutMs` 时，取值范围和 `exec` 相同，超出最大值回 `BAD_REQUEST`。超时时，中转端结束该命令和它启动的全部子进程，送完已产生的输出，然后发 END，`timedOut` 为 true。例外：超时 10 秒后仍没送完（使用端一直不补额度，或者逃出进程组的子进程还在写），中转端断开两路管道，已经交给发送的数据照常送完再发 END，管道里还没读出的输出丢弃。
 
 #### Scenario: 命令超时
 - **WHEN** 使用端流式执行 `echo started; sleep 100 & sleep 100; wait`，`timeoutMs` 为 500
