@@ -93,8 +93,3 @@ function serverItems() {
   return [];
 }
 function serverMenu() {}
-
-// Claude 由管理员在后台登录（p1c design.md 决策 11）：额度面板（第 12 组删）里还有这个按钮
-function openLogin() {
-  toast('VM 上的 Claude 由管理员登录，请联系管理员', 4000);
-}

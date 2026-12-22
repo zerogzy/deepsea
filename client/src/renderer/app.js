@@ -3397,7 +3397,7 @@ function escStop(e) {
   if (typeof slash !== 'undefined' && slash.open) return;
   // 旁问模式下 Esc 是退出旁问
   if (typeof side !== 'undefined' && side.btwOn) return;
-  if (document.querySelector('.overlay, .wizard, .edit-box')) return;
+  if (document.querySelector('.overlay, .edit-box')) return;
   // 后台任务、上下文、额度这几个小面板自己不处理 Esc：顺手关掉，别让它们挡住停止
   document.querySelectorAll('.tk-pop, .ctx-pop').forEach((n) => (n.classList.contains('tk-pop') ? tasksPanel.close() : n.remove()));
   if (e) { e.preventDefault(); e.stopPropagation(); } // 停止优先：预览框不跟着关

@@ -148,7 +148,7 @@ const chatFind = {
 document.addEventListener('keydown', (e) => {
   if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'f' || e.altKey || e.shiftKey) return;
   // 弹窗、预览开着时让它们自己处理
-  if (document.querySelector('.overlay, .wizard')) return;
+  if (document.querySelector('.overlay')) return;
   // 右边的预览栏开着也照常查找对话；只有焦点就在预览栏里时才让给它
   const pv = document.querySelector('#preview');
   if (pv && !pv.classList.contains('hidden') && pv.contains(document.activeElement)) return;
