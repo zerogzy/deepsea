@@ -9,6 +9,10 @@ export const ERROR_CODES = [
   'STREAM_GAP',
   'EXEC_FAILED',
   'INTERNAL',
+  // P1a
+  'NO_SUCH_CONVERSATION',
+  'NO_SUCH_REQUEST',
+  'CONTROL_FAILED',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

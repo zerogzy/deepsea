@@ -15,3 +15,5 @@
 | `crash-mid-reply.json` | `single` | 回复中途（完整的 assistant 消息之前）进程以退出码 1 退出 |
 | `too-large-message.json` | `single` | assistant 消息加一个大字段，编码后超过帧上限 |
 | `too-deep-message.json` | `single` | assistant 消息加一个嵌套超过协议深度的字段 |
+| `control-rejected.json` | `controls` | `set_model` 的成功回应换成 claude 拒绝的格式（取自 `controls-reject`） |
+| `control-delayed.json` | `controls` | `apply_flag_settings` 的成功回应之前等 3000 毫秒 |

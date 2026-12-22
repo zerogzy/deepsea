@@ -1,8 +1,9 @@
 // 场景测试：agent-session / 中断当前轮次、关闭会话、claude 进程意外退出时会话结束
-// 依据：specs/agent-session/spec.md；design.md 决策 8；接口 agent/src/agent.ts（结束事件的 reason：
+// 依据：specs/agent-session/spec.md 和 p1a-session-interaction 的 delta spec（「休眠时中断」「关闭休眠的会话」在第 6 组测）；
+// design.md 决策 8；接口 agent/src/agent.ts（结束事件的 reason：
 // 关闭为 'closed'，进程意外退出为 'claude_exited'）。
 import { afterEach, describe, expect, test } from 'vitest';
-import { loadFaultScript, loadRecording } from '../../../../packages/test-kit/src/index.ts';
+import { createReplaySpawnSequence, loadFaultScript, loadRecording } from '../../../../packages/test-kit/src/index.ts';
 import {
   Cleanups,
   events,
@@ -15,6 +16,7 @@ import {
   isMoor,
   isResult,
   listSessions,
+  listed,
   ok,
   openSession,
   send,
@@ -30,8 +32,9 @@ afterEach(() => cleanups.run());
 
 describe('agent-session / 中断当前轮次 / 回复进行中中断', () => {
   test('claude 输出回复时中断：RPC 成功，这一轮停止并结束；再发一条消息能正常得到回复', async () => {
-    // interrupt 录制：回复停在第一段增量之后，直到真的发来中断
-    const { agent, client } = await setup(cleanups, { claude: loadRecording('interrupt') });
+    // interrupt 录制：回复停在第一段增量之后，直到真的发来中断。多出来的启动会以 1 退出并记进 seq.errors
+    const seq = createReplaySpawnSequence([loadRecording('interrupt')]);
+    const { agent, client } = await setup(cleanups, { claude: seq });
     const sid = await openSession(client);
     await subscribe(client, sid, 0);
     await send(client, sid, 'count to 300');
@@ -55,6 +58,8 @@ describe('agent-session / 中断当前轮次 / 回复进行中中断', () => {
     expect(events(client, sid).some(isMoor)).toBe(false);
     expectConsecutive(events(client, sid), 1);
     expect(agent.claudes).toHaveLength(1);
+    expect(seq.spawns).toHaveLength(1);
+    expect(seq.errors).toEqual([]);
     expectNoReplayErrors(agent);
   });
 });
@@ -62,13 +67,14 @@ describe('agent-session / 中断当前轮次 / 回复进行中中断', () => {
 describe('agent-session / 中断当前轮次 / 空闲时中断', () => {
   test('没有进行中的轮次：RPC 成功，会话状态不变', async () => {
     // single 录制里没有中断请求：中转端要是把中断转给了 claude，回放会报错、会话会结束
-    const { agent, client } = await setup(cleanups, { claude: loadRecording('single') });
+    const seq = createReplaySpawnSequence([loadRecording('single')]);
+    const { agent, client } = await setup(cleanups, { claude: seq });
     const sid = await openSession(client);
     await subscribe(client, sid, 0);
 
     // 还没发过消息
     expect(await ok(client, 'session.interrupt', { sid })).toEqual({});
-    expect(await getSession(client, sid)).toEqual({ sid, state: 'idle', lastSeq: 0 });
+    expect(await getSession(client, sid)).toEqual(listed(sid, 'idle', 0));
 
     // 一轮结束之后
     await send(client, sid, 'ping');
@@ -81,6 +87,9 @@ describe('agent-session / 中断当前轮次 / 空闲时中断', () => {
     expect(events(client, sid, mark)).toEqual([]);
     expect(await getSession(client, sid)).toEqual(before);
     expect(agent.claudes[0]!.inputs.map((l) => JSON.parse(l)).some((o) => o.request?.subtype === 'interrupt')).toBe(false);
+    // 中断没有让中转端另起 claude
+    expect(seq.spawns).toHaveLength(1);
+    expect(seq.errors).toEqual([]);
     expectNoReplayErrors(agent);
   });
 });
@@ -106,7 +115,7 @@ describe('agent-session / 关闭会话 / 关闭后再发消息', () => {
     // 中断同样返回 SESSION_ENDED；再关一次回成功；列表里是已结束
     await fails(client, 'session.interrupt', { sid }, 'SESSION_ENDED');
     expect(await ok(client, 'session.close', { sid })).toEqual({});
-    expect(await getSession(client, sid)).toEqual({ sid, state: 'ended', lastSeq: lastBefore + 1 });
+    expect(await getSession(client, sid)).toEqual(listed(sid, 'ended', lastBefore + 1));
     expect(events(client, sid).filter(isMoor)).toHaveLength(1);
     expectNoReplayErrors(agent);
   });

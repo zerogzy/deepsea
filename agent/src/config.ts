@@ -9,7 +9,8 @@
 //     "shell": "/bin/bash"
 //   }
 // 相对路径相对配置文件所在目录。claudePath 可省略（用 SDK 自带的查找）；shell 默认 /bin/bash；
-// heartbeat、eventBufferSize 可省略。token 文件的内容去掉首尾空白后就是 token。
+// heartbeat、eventBufferSize、reclaim 可省略。reclaim 是空闲回收的时长（p1a-session-interaction design.md 决策 9）：
+// {"idleMs": 1800000, "unattendedMs": 86400000}，两项都可省略，取值为 0 到 2^31−1 的整数，0 表示永不。token 文件的内容去掉首尾空白后就是 token。
 // 校验失败抛 AgentConfigError，信息只写字段路径或文件的角色，不回显 token。
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -29,6 +30,8 @@ export interface AgentConfig {
   heartbeat: { intervalMs: number; timeoutMs: number };
   /** 每个会话的事件缓冲条数，默认 10000。 */
   eventBufferSize: number;
+  /** 空闲回收的时长，毫秒，0 表示永不。 */
+  reclaim: { idleMs: number; unattendedMs: number };
 }
 
 export class AgentConfigError extends Error {
@@ -36,6 +39,8 @@ export class AgentConfigError extends Error {
 }
 
 const positive = z.number().finite().positive();
+/** 计时器时长：再大 setTimeout 会退化成 1 毫秒。 */
+const timerMs = z.number().int().min(0).max(2 ** 31 - 1);
 
 const fileSchema = z.strictObject({
   managerUrl: z.string().min(1),
@@ -45,6 +50,7 @@ const fileSchema = z.strictObject({
   shell: z.string().min(1).optional(),
   heartbeat: z.strictObject({ intervalMs: positive, timeoutMs: positive }).optional(),
   eventBufferSize: z.number().int().positive().optional(),
+  reclaim: z.strictObject({ idleMs: timerMs.optional(), unattendedMs: timerMs.optional() }).optional(),
 });
 
 /** 只接受 wss:// 地址，路径必须是 /agent。 */
@@ -98,6 +104,7 @@ export function parseAgentConfig(value: unknown, baseDir: string): AgentConfig {
     shell: path.resolve(baseDir, c.shell ?? '/bin/bash'),
     heartbeat: checkHeartbeat(c.heartbeat ?? { intervalMs: 15_000, timeoutMs: 30_000 }),
     eventBufferSize: c.eventBufferSize ?? 10_000,
+    reclaim: { idleMs: c.reclaim?.idleMs ?? 1_800_000, unattendedMs: c.reclaim?.unattendedMs ?? 86_400_000 },
   };
 }
 

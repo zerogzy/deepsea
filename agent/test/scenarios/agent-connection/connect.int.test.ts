@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestGateway } from '../../../../packages/test-kit/src/index.ts';
 import { isResponse, sendRpc } from '../../../../manager/test/scenarios/helpers.ts';
-import { Cleanups, FakeSessions, LogCollector, startAgent } from './helpers.ts';
+import { Cleanups, FakeSessions, fakeClaudeSessionId, LogCollector, startAgent } from './helpers.ts';
 
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
@@ -28,7 +28,7 @@ describe('agent-connection / 中转端主动连接管理端 / 启动后连上管
         ...sessions.handlers(),
         'session.list': (_p, ctx) => {
           cids.push(ctx.cid);
-          return { sessions: [...sessions.sessions].map(([sid, s]) => ({ sid, ...s })) };
+          return { sessions: [...sessions.sessions].map(([sid, s]) => ({ sid, ...s, claudeSessionId: fakeClaudeSessionId(sid), pending: 0 })) };
         },
       },
       onConnected: () => onConnected++,
@@ -47,7 +47,7 @@ describe('agent-connection / 中转端主动连接管理端 / 启动后连上管
     sendRpc(b, 'r1', 'session.list', {});
     const res = await b.next(isResponse('r1'), 3000);
     expect(res.error).toBeUndefined();
-    expect(res.result).toEqual({ sessions: [{ sid: 'sess-b1', state: 'idle', lastSeq: 3 }] });
+    expect(res.result).toEqual({ sessions: [{ sid: 'sess-b1', state: 'idle', lastSeq: 3, claudeSessionId: fakeClaudeSessionId('sess-b1'), pending: 0 }] });
     expect(cids).toHaveLength(1);
     expect(typeof cids[0]).toBe('string');
 

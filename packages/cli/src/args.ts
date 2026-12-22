@@ -1,13 +1,24 @@
 // 命令行参数和连接配置（约定见 main.ts 文件头）。token 只从 MOOR_TOKEN 或 --token-file 读，不接受命令行传入。
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import { EFFORT_LEVELS, PERMISSION_MODES } from '@moor/protocol';
+import type { EffortLevel, PermissionMode } from '@moor/protocol';
 
 export class UsageError extends Error {
   override name = 'UsageError';
 }
 
 export type Command =
-  | { kind: 'chat'; session?: string; cwd?: string; model?: string }
+  | {
+      kind: 'chat';
+      session?: string;
+      /** 按 Claude 对话 ID 接上旧对话。 */
+      resume?: string;
+      cwd?: string;
+      model?: string;
+      permissionMode?: PermissionMode;
+      effort?: EffortLevel;
+    }
   | { kind: 'exec'; command: string }
   | { kind: 'sessions' };
 
@@ -25,7 +36,8 @@ export interface ParsedArgs {
 }
 
 export const USAGE = [
-  'usage: moor chat [--session <sid>] [--cwd <dir>] [--model <model>] [options]',
+  'usage: moor chat [--session <sid> | --resume <conversation id>] [--cwd <dir>] [--model <model>]',
+  '                 [--permission-mode <mode>] [--effort <level>] [options]',
   '       moor exec [options] -- <command...>',
   '       moor sessions [options]',
   'options: --url <wss://host:port/client> (MOOR_URL), --ca <file> (MOOR_CA), --token-file <file> (or MOOR_TOKEN)',
@@ -45,6 +57,9 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
         session: { type: 'string' },
         cwd: { type: 'string' },
         model: { type: 'string' },
+        resume: { type: 'string' },
+        'permission-mode': { type: 'string' },
+        effort: { type: 'string' },
       },
     });
   } catch {
@@ -58,20 +73,39 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     ...(values.ca === undefined ? {} : { caFile: values.ca }),
     ...(values['token-file'] === undefined ? {} : { tokenFile: values['token-file'] }),
   };
-  const chatOnly = values.session !== undefined || values.cwd !== undefined || values.model !== undefined;
+  const mode = values['permission-mode'];
+  const effort = values.effort;
+  const chatOnly =
+    values.session !== undefined ||
+    values.cwd !== undefined ||
+    values.model !== undefined ||
+    values.resume !== undefined ||
+    mode !== undefined ||
+    effort !== undefined;
   if (sub === 'chat') {
     if (positionals.length !== 1) throw new UsageError('chat takes no positional arguments');
+    if (values.session !== undefined && values.resume !== undefined) throw new UsageError('--session and --resume cannot be used together');
+    // 取值不回显（用户可能把别的东西误传进来）
+    if (mode !== undefined && !(PERMISSION_MODES as readonly string[]).includes(mode)) {
+      throw new UsageError(`--permission-mode must be one of ${PERMISSION_MODES.join(', ')}`);
+    }
+    if (effort !== undefined && !(EFFORT_LEVELS as readonly string[]).includes(effort)) {
+      throw new UsageError(`--effort must be one of ${EFFORT_LEVELS.join(', ')}`);
+    }
     return {
       command: {
         kind: 'chat',
         ...(values.session === undefined ? {} : { session: values.session }),
+        ...(values.resume === undefined ? {} : { resume: values.resume }),
         ...(values.cwd === undefined ? {} : { cwd: values.cwd }),
         ...(values.model === undefined ? {} : { model: values.model }),
+        ...(mode === undefined ? {} : { permissionMode: mode as PermissionMode }),
+        ...(effort === undefined ? {} : { effort: effort as EffortLevel }),
       },
       ...conn,
     };
   }
-  if (chatOnly) throw new UsageError('--session, --cwd and --model are only for chat');
+  if (chatOnly) throw new UsageError('--session, --resume, --cwd, --model, --permission-mode and --effort are only for chat');
   if (sub === 'exec') {
     // 命令必须放在 -- 之后，免得和选项混淆
     const dash = argv.indexOf('--');

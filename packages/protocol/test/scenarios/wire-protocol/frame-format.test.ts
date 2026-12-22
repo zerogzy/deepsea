@@ -159,16 +159,17 @@ describe('wire-protocol / 帧是带通道字段的 JSON 文本', () => {
     });
 
     it('客户端按方法校验结果：合法结果通过，缺字段的不通过', () => {
-      expect(parseResult('session.open', { sid: 'sess-1' })).toEqual({ ok: true, result: { sid: 'sess-1' } });
+      const opened = { sid: 'sess-1', claudeSessionId: '123e4567-e89b-42d3-a456-426614174000', attached: false };
+      expect(parseResult('session.open', opened)).toEqual({ ok: true, result: opened });
       expect(parseResult('session.open', {}).ok).toBe(false);
       const exec = { exitCode: 0, signal: null, stdout: 'hi\n', stderr: '', timedOut: false, truncated: false };
       expect(parseResult('exec', exec)).toEqual({ ok: true, result: exec });
       expect(parseResult('exec', { ...exec, timedOut: 'no' }).ok).toBe(false);
       expect(
-        parseResult('session.list', { sessions: [{ sid: 'sess-1', state: 'idle', lastSeq: 0 }] }).ok,
+        parseResult('session.list', { sessions: [{ sid: 'sess-1', state: 'idle', lastSeq: 0, claudeSessionId: '123e4567-e89b-42d3-a456-426614174000', pending: 0 }] }).ok,
       ).toBe(true);
       expect(
-        parseResult('session.list', { sessions: [{ sid: 'sess-1', state: 'weird', lastSeq: 0 }] }).ok,
+        parseResult('session.list', { sessions: [{ sid: 'sess-1', state: 'weird', lastSeq: 0, claudeSessionId: '123e4567-e89b-42d3-a456-426614174000', pending: 0 }] }).ok,
       ).toBe(false);
     });
   });

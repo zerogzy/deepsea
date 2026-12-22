@@ -31,6 +31,23 @@ test.each([
   expect(message).not.toContain('faketoken');
 });
 
+test('reclaim 可选，合法时原样返回', () => {
+  const withReclaim = { ...valid, reclaim: { idleMs: 15000, unattendedMs: 0 } };
+  expect(parseE2eVmInput(JSON.stringify(withReclaim))).toEqual(withReclaim);
+  expect(parseE2eVmInput(JSON.stringify({ ...valid, reclaim: {} }))).toEqual({ ...valid, reclaim: {} });
+});
+
+test.each([
+  ['不是对象', 5],
+  ['负数', { idleMs: -1 }],
+  ['小数', { idleMs: 1.5 }],
+  ['超过 2147483647', { unattendedMs: 2 ** 31 }],
+  ['不是数', { idleMs: '1000' }],
+  ['多余的键', { idleMs: 1000, extra: 1 }],
+])('reclaim %s 时报错', (_name, reclaim) => {
+  expect(() => parseE2eVmInput(JSON.stringify({ ...valid, reclaim }))).toThrow('bad reclaim');
+});
+
 // 10.4 第 2 轮安全审查 S4：和 test-kit 的运行编号规则一致（小写字母和数字），前缀不会互相包含
 test.each(['R1ABC9', 'r1-abc9', 'abc', 'a'.repeat(33)])('runId %s 不合法', (runId) => {
   expect(() => parseE2eVmInput(JSON.stringify({ ...valid, runId }))).toThrow('bad runId');

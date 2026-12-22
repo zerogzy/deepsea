@@ -162,6 +162,8 @@ export interface VmAgentOptions {
   agentId?: string;
   /** 等隧道建立、中转端上线的总时长，默认 60 秒。 */
   timeoutMs?: number;
+  /** 中转端配置的空闲回收时长（p1a design.md 决策 9），省略时用中转端的默认值。 */
+  reclaim?: { idleMs?: number; unattendedMs?: number };
 }
 
 /**
@@ -274,7 +276,14 @@ export async function startVmAgent(gw: TestGateway, options: VmAgentOptions = {}
     if (listen.code !== 0 || !isLoopbackOnlyListen(listen.stdout, tunnelPort!)) {
       throw new Error(`反向隧道没有只监听在回环地址上（检查 VM 的 sshd 是否设了 GatewayPorts）：\n${listen.stdout}${listen.stderr}`);
     }
-    child.stdin!.write(`${JSON.stringify({ runId: getRunId(), port: tunnelPort, ca: gw.ca, token: gw.agentToken(agentId) })}\n`);
+    const input = {
+      runId: getRunId(),
+      port: tunnelPort,
+      ca: gw.ca,
+      token: gw.agentToken(agentId),
+      ...(options.reclaim === undefined ? {} : { reclaim: options.reclaim }),
+    };
+    child.stdin!.write(`${JSON.stringify(input)}\n`);
     await waitFor(() => pid !== undefined, '中转端启动');
     const online = gw.waitForLog('agent_online', (e) => e['agentId'] === agentId, Math.max(1, deadline - Date.now()));
     await Promise.race([online, waitFor(() => agentExited, '中转端上线').then(() => Promise.reject(new Error(`中转端在上线前退出\n${logLines.join('\n')}`)))]);

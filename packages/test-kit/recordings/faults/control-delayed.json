@@ -1,0 +1,5 @@
+{
+  "recording": "controls",
+  "basis": "claude 不回应控制指令（卡住、过载）在真实环境里难以按时机触发。在 controls 录制第 22 行（apply_flag_settings 的成功回应）之前等 3000 毫秒，测试把控制指令超时时间设成几百毫秒，这样回应到达之前就超时。延迟之后照录制回放，用来确认超时以后迟到的回应不影响会话。",
+  "faults": [{ "kind": "delay", "beforeLine": 22, "ms": 3000 }]
+}

@@ -125,6 +125,9 @@ export class SessionEvents {
   private readonly replays = new Map<string, Replay>();
   private readonly send: (event: AgentSessionEvent) => void;
   private readonly backlog: () => number;
+  /** 订阅者数（实时的加补发中的）变化时调用（p1a design.md 决策 4：无人值守的计时）。 */
+  onSubscribersChanged: ((count: number) => void) | undefined;
+  private notifiedCount = 0;
 
   constructor(sid: string, capacity: number, send: (event: AgentSessionEvent) => void, backlog: () => number = () => 0) {
     this.sid = sid;
@@ -135,6 +138,18 @@ export class SessionEvents {
 
   get lastSeq(): number {
     return this.ring.lastSeq;
+  }
+
+  /** 订阅者数：实时订阅和补发中的都算。 */
+  get subscriberCount(): number {
+    return this.subscribers.size + this.replays.size;
+  }
+
+  private notify(): void {
+    const n = this.subscriberCount;
+    if (n === this.notifiedCount) return;
+    this.notifiedCount = n;
+    this.onSubscribersChanged?.(n);
   }
 
   /** 编号、存入缓冲、推给当前的订阅者。返回分配的序号。 */
@@ -155,12 +170,14 @@ export class SessionEvents {
     if (afterSeq < oldest - 1) {
       throw new RpcFailure(rpcError('STREAM_GAP', 'requested events are no longer retained', { oldestSeq: oldest }));
     }
-    this.unsubscribe(cid);
-    return new Promise<void>((resolve, reject) => {
+    this.drop(cid);
+    const done = new Promise<void>((resolve, reject) => {
       const replay: Replay = { cursor: afterSeq + 1, timer: undefined, resolve, reject };
       this.replays.set(cid, replay);
       this.pump(cid, replay);
     });
+    this.notify();
+    return done;
   }
 
   private pump(cid: string, replay: Replay): void {
@@ -177,6 +194,7 @@ export class SessionEvents {
       if (replay.cursor < oldest) {
         this.replays.delete(cid);
         replay.reject(new RpcFailure(rpcError('STREAM_GAP', 'requested events are no longer retained', { oldestSeq: oldest })));
+        this.notify();
         return;
       }
       if (this.backlog() >= REPLAY_PAUSE_BYTES) {
@@ -194,6 +212,11 @@ export class SessionEvents {
    * 取消 cid 的订阅（实时的或补发中的）；补发中的停止补发，它的 Promise 正常完成，给了 failure 时以它失败。
    */
   unsubscribe(cid: string, failure?: RpcFailure): void {
+    this.drop(cid, failure);
+    this.notify();
+  }
+
+  private drop(cid: string, failure?: RpcFailure): void {
     this.subscribers.delete(cid);
     const replay = this.replays.get(cid);
     if (replay !== undefined) {
@@ -207,6 +230,7 @@ export class SessionEvents {
   /** 取消全部订阅；failure 的含义同 unsubscribe（会话被释放时，补发中的订阅以 NO_SUCH_SESSION 失败）。 */
   unsubscribeAll(failure?: RpcFailure): void {
     this.subscribers.clear();
-    for (const cid of [...this.replays.keys()]) this.unsubscribe(cid, failure);
+    for (const cid of [...this.replays.keys()]) this.drop(cid, failure);
+    this.notify();
   }
 }

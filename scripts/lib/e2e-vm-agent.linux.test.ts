@@ -22,7 +22,7 @@ interface Run {
 }
 
 /** 默认直接跑辅助脚本；command 给定时用 bash -c 跑这条命令（startVmAgent 在 VM 里用的那条）。 */
-function run(tmpdir: string, extraEnv: Record<string, string> = {}, command?: string): Run {
+function run(tmpdir: string, extraEnv: Record<string, string> = {}, command?: string, extraInput: Record<string, unknown> = {}): Run {
   const [file, args] = command === undefined ? [process.execPath, [SCRIPT]] : ['bash', ['-c', command]];
   const child = spawnTracked(file, args, {
     env: { ...process.env, TMPDIR: tmpdir, ...extraEnv },
@@ -33,7 +33,7 @@ function run(tmpdir: string, extraEnv: Record<string, string> = {}, command?: st
   child.stdout!.setEncoding('utf8').on('data', (d: string) => (out += d));
   child.stderr!.setEncoding('utf8').on('data', (d: string) => (err += d));
   const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
-  child.stdin!.write(`${JSON.stringify({ runId: getRunId(), port: 1, ca: FAKE_CA, token: FAKE_TOKEN })}\n`);
+  child.stdin!.write(`${JSON.stringify({ runId: getRunId(), port: 1, ca: FAKE_CA, token: FAKE_TOKEN, ...extraInput })}\n`);
   return { child, stdout: () => out, stderr: () => err, exited };
 }
 
@@ -233,5 +233,35 @@ test('startVmAgent 的远程命令：运行期间持有共享锁；结束后留�
     expect(tryExclusive()).toBe(0);
   } finally {
     killLeftovers(fake.pids());
+  }
+}, 30_000);
+
+// p1a 任务 9.1：输入里的 reclaim 写进中转端配置；没给时配置里没有这一项（用中转端的默认值）
+test.each([
+  ['给了 reclaim', { reclaim: { idleMs: 15000 } }, { idleMs: 15000 }],
+  ['没给 reclaim', {}, undefined],
+])('%s：中转端配置的 reclaim 和输入一致', async (_n, extraInput, expected) => {
+  const root = makeTempDir('e2evmcfg');
+  const copy = path.join(root, 'agent-config.json');
+  const main = path.join(root, 'fake-agent.mjs');
+  // 假中转端：把 --config 指向的配置文件拷出来，然后一直运行
+  writeFileSync(
+    main,
+    [
+      "import { copyFileSync } from 'node:fs';",
+      "const i = process.argv.indexOf('--config');",
+      `copyFileSync(process.argv[i + 1], ${JSON.stringify(copy)});`,
+      'setInterval(() => {}, 1000);',
+    ].join('\n'),
+  );
+  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: main }, undefined, extraInput);
+  try {
+    await expect.poll(() => existsSync(copy), { timeout: 10_000 }).toBe(true);
+    const config = JSON.parse(readFileSync(copy, 'utf8')) as Record<string, unknown>;
+    expect(config['reclaim']).toEqual(expected);
+    expect(JSON.stringify(config)).not.toContain(FAKE_TOKEN);
+  } finally {
+    r.child.stdin!.end();
+    await r.exited;
   }
 }, 30_000);

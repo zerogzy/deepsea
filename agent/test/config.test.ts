@@ -37,7 +37,30 @@ describe('parseAgentConfig', () => {
     expect(c.shell).toBe(path.resolve(dir, '/bin/bash'));
     expect(c.heartbeat).toEqual({ intervalMs: 15_000, timeoutMs: 30_000 });
     expect(c.eventBufferSize).toBe(10_000);
+    expect(c.reclaim).toEqual({ idleMs: 1_800_000, unattendedMs: 86_400_000 });
     expect(c.managerUrl).toBe('wss://host.example:8443/agent');
+  });
+
+  test('reclaim：只给一项时另一项取默认值；0 和 2^31−1 都接受', () => {
+    const dir = dirWithFiles();
+    expect(parseAgentConfig({ ...base(), reclaim: { idleMs: 0 } }, dir).reclaim).toEqual({ idleMs: 0, unattendedMs: 86_400_000 });
+    expect(parseAgentConfig({ ...base(), reclaim: { unattendedMs: 2 ** 31 - 1 } }, dir).reclaim).toEqual({
+      idleMs: 1_800_000,
+      unattendedMs: 2 ** 31 - 1,
+    });
+    expect(parseAgentConfig({ ...base(), reclaim: {} }, dir).reclaim).toEqual({ idleMs: 1_800_000, unattendedMs: 86_400_000 });
+  });
+
+  test.each([
+    ['idleMs 为负数', { idleMs: -1 }, 'reclaim.idleMs', '-1'],
+    ['idleMs 为小数', { idleMs: 1.5 }, 'reclaim.idleMs', '1.5'],
+    ['unattendedMs 超过 2147483647', { unattendedMs: 2 ** 31 }, 'reclaim.unattendedMs', '2147483648'],
+    ['unattendedMs 不是数', { unattendedMs: '60000' }, 'reclaim.unattendedMs', '60000'],
+    ['多余的键', { idleMs: 1000, idle: 5 }, 'reclaim', 'idle:'],
+  ])('reclaim 拒绝：%s，错误信息只写字段路径', (_n, reclaim, field, value) => {
+    const e = err(() => parseAgentConfig({ ...base(), reclaim }, dirWithFiles()));
+    expect(e.message).toContain(field);
+    expect(e.message).not.toContain(value);
   });
 
   test('不配 claudePath 时为 undefined', () => {

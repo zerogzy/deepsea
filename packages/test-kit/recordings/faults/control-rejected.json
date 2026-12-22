@@ -1,0 +1,5 @@
+{
+  "recording": "controls",
+  "basis": "claude 拒绝控制指令要靠特定的非法参数才能触发，合法的 setEffort、setPermissionMode 在真实环境里不会被拒绝。把 controls 录制第 20 行 set_model（model 为 sonnet）的成功回应换成 claude 拒绝的格式：subtype 为 error，error 是说明文字，error_code 是错误码。格式取自 controls-reject 录制第 19 行，claude 2.1.330 对 setModel('moor-no-such-model') 的真实回应；只保留 subtype、request_id、error、error_code 四个字段，真实回应里另有的 model 字段（claude 当时在用的模型）没有带上。之后的 apply_flag_settings、set_permission_mode 和第二轮照录制回放。",
+  "faults": [{ "kind": "replace", "line": 20, "with": "control_error", "error": "Model 'sonnet' not found", "error_code": "not_found" }]
+}

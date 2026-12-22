@@ -41,6 +41,18 @@ export const FAKE_WRONG_TOKEN = 'moor-fake-wrong-token-3b8e1d7c9f2a4e6b0c1d2e3f4
 /** 结束标记行（main.ts 输出约定）。 */
 export const END_MARK = '[end]';
 
+/** 会话提示（design.md 决策 10）：sid、Claude 对话 ID、接上已有会话时的 " (attached)"。 */
+export const SESSION_PROMPT = /^moor: session (\S+) conversation (\S+?)( \(attached\))?$/;
+
+export interface SessionPrompt {
+  sid: string;
+  claudeSessionId: string;
+  attached: boolean;
+}
+
+/** 控制指令成功时的确认行（design.md 决策 10）。 */
+export const OK_LINE = 'moor: ok';
+
 export class Cleanups {
   private readonly fns: Array<() => Promise<void> | void> = [];
   add(fn: () => Promise<void> | void): void {
@@ -172,11 +184,45 @@ export class Cli {
     return this.waitFor(() => this.stderrLines().some(match), timeoutMs, `stderr line ${String(line)}`);
   }
 
-  /** chat 开了新会话或接上会话后在标准错误打印的 sid。 */
+  /**
+   * chat 开了新会话或接上会话后在标准错误打印的 sid。
+   * 只用来取 sid（断线、Ctrl+C 等不以会话提示为被测对象的测试用）：P0 的 "moor: session <sid>" 和
+   * P1a 的 "moor: session <sid> conversation <claudeSessionId>[ (attached)]" 都认。
+   * 会话提示本身的格式由 sessionPrompt() 严格判断（规格 cli-client「交互式对话」，design.md 决策 10）。
+   */
   async sessionId(timeoutMs = 10_000): Promise<string> {
-    const re = /^moor: session (\S+)$/;
+    const re = /^moor: session (\S+)(?: conversation \S+(?: \(attached\))?)?$/;
     await this.waitStderrLine(re, timeoutMs);
     return re.exec(this.stderrLines().find((l) => re.test(l))!)![1]!;
+  }
+
+  /** 严格按 design.md 决策 10 的会话提示：moor: session <sid> conversation <claudeSessionId>，接上已有会话时末尾加 " (attached)"。 */
+  async sessionPrompt(timeoutMs = 10_000): Promise<SessionPrompt> {
+    await this.waitStderrLine(SESSION_PROMPT, timeoutMs);
+    const lines = this.stderrLines().filter((l) => SESSION_PROMPT.test(l));
+    expect(lines, 'session prompt printed more than once').toHaveLength(1);
+    const m = SESSION_PROMPT.exec(lines[0]!)!;
+    return { sid: m[1]!, claudeSessionId: m[2]!, attached: m[3] !== undefined };
+  }
+
+  /** 标准错误里完全等于 line 的行数。 */
+  countStderr(line: string): number {
+    return this.stderrLines().filter((l) => l === line).length;
+  }
+
+  /** 等标准错误里完全等于 line 的行达到 n 行。 */
+  waitStderrCount(line: string, n: number, timeoutMs: number): Promise<void> {
+    return this.waitFor(() => this.countStderr(line) >= n, timeoutMs, `${n} stderr line(s) ${JSON.stringify(line)}`);
+  }
+
+  /** 标准输出里结束标记的个数。 */
+  endMarks(): number {
+    return this.stdout.split(END_MARK).length - 1;
+  }
+
+  /** 等标准输出里出现 n 个结束标记。 */
+  waitEndMarks(n: number, timeoutMs: number): Promise<void> {
+    return this.waitFor(() => this.endMarks() >= n, timeoutMs, `${n} end mark(s)`);
   }
 
   writeLine(text: string): void {
@@ -341,6 +387,8 @@ export interface ListedSession {
   sid: string;
   state: string;
   lastSeq: number;
+  claudeSessionId: string;
+  pending: number;
 }
 
 export async function listSessions(conn: TestConnection): Promise<ListedSession[]> {
@@ -424,4 +472,75 @@ export function received(proc: ReplayProcess, pred: (msg: any) => boolean): bool
 /** 断言模拟 claude 没有回放错误（输入都对得上录制）。 */
 export function expectNoReplayErrors(agent: TestAgent): void {
   for (const p of agent.claudes) expect(p.errors).toEqual([]);
+}
+
+// ---------------------------------------------------------------------------
+// P1a：审批、控制指令、resume（接口 @moor/protocol 的 ControlRequestEvent、RequestSettledEvent、PermissionAnswer；
+// 回放 ReplayProcess.inputMessages，见 test-kit/src/replay.ts 文件头）
+
+/** 用户消息 content 里的文字：字符串原样，数组时拼起所有 text 块。 */
+function contentText(content: unknown): string | undefined {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    const parts = content.filter((c: any) => c?.type === 'text' && typeof c.text === 'string').map((c: any) => c.text as string);
+    return parts.length === 0 ? undefined : parts.join('');
+  }
+  return undefined;
+}
+
+/** SDK 交给模拟 claude 的用户消息的文字，按写入顺序。 */
+export function userTexts(proc: ReplayProcess): Array<string | undefined> {
+  return proc.inputMessages.filter((m) => m?.type === 'user').map((m) => contentText(m!.message?.content));
+}
+
+/** SDK 交给模拟 claude 的审批回答（control_response 的 response.response），按写入顺序。 */
+export function answersGiven(proc: ReplayProcess): any[] {
+  return proc.inputMessages.filter((m) => m?.type === 'control_response').map((m) => m!.response?.response);
+}
+
+/** SDK 交给模拟 claude 的控制请求（control_request 的 request），给了 subtype 时只取这一种。 */
+export function controlRequestsGiven(proc: ReplayProcess, subtype?: string): any[] {
+  return proc.inputMessages
+    .filter((m) => m?.type === 'control_request' && (subtype === undefined || m?.request?.subtype === subtype))
+    .map((m) => m!.request);
+}
+
+/** 录制里 claude 发出的第一条 can_use_tool 审批请求（解析成对象）。 */
+export function recordedPermissionRequest(script: ReplayScript): any {
+  for (const l of script.lines) {
+    if (l.dir !== 'out') continue;
+    const o = parseLine(l.line);
+    if (o?.type === 'control_request' && o?.request?.subtype === 'can_use_tool') return o;
+  }
+  throw new Error(`${script.name}: recording has no can_use_tool request`);
+}
+
+/** 中转端合成的审批请求事件。 */
+export const isControlRequest = (m: any): boolean => m?.type === 'control_request' && m?.request?.subtype === 'can_use_tool';
+
+/** 等测试自己的连接上出现 sid 的一条满足条件的事件，返回它。 */
+export async function waitEvent(conn: TestConnection, sid: string, pred: (msg: any) => boolean, timeoutMs = 5000): Promise<{ seq: number; msg: any }> {
+  await waitUntil(() => events(conn, sid).some((e) => pred(e.msg)), timeoutMs, `event of ${sid}`);
+  return events(conn, sid).find((e) => pred(e.msg))!;
+}
+
+/** 假的查会话记录（design.md 决策 3）：只认 known 里的对话 ID（不管 cwd），记下每次调用。 */
+export type FindConversationFn = NonNullable<TestAgentOptions['findConversation']>;
+
+export interface FakeFindConversation {
+  find: FindConversationFn;
+  known: Set<string>;
+  calls: Array<{ claudeSessionId: string; cwd: string }>;
+}
+
+export function fakeFindConversation(known: Iterable<string> = []): FakeFindConversation {
+  const fake: FakeFindConversation = {
+    known: new Set(known),
+    calls: [],
+    find: async (claudeSessionId: string, cwd: string) => {
+      fake.calls.push({ claudeSessionId, cwd });
+      return fake.known.has(claudeSessionId);
+    },
+  };
+  return fake;
 }

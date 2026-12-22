@@ -7,6 +7,23 @@ export interface E2eVmInput {
   port: number;
   ca: string;
   token: string;
+  /** 中转端配置的 reclaim（p1a design.md 决策 9），省略时不写进配置。 */
+  reclaim?: { idleMs?: number; unattendedMs?: number };
+}
+
+const isTimerMs = (v: unknown): boolean => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 2 ** 31 - 1;
+
+function parseReclaim(v: unknown): E2eVmInput['reclaim'] {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new Error('bad reclaim');
+  const r = v as Record<string, unknown>;
+  for (const k of Object.keys(r)) if (k !== 'idleMs' && k !== 'unattendedMs') throw new Error('bad reclaim');
+  const out: { idleMs?: number; unattendedMs?: number } = {};
+  for (const k of ['idleMs', 'unattendedMs'] as const) {
+    if (r[k] === undefined) continue;
+    if (!isTimerMs(r[k])) throw new Error('bad reclaim');
+    out[k] = r[k] as number;
+  }
+  return out;
 }
 
 export function parseE2eVmInput(line: string): E2eVmInput {
@@ -22,5 +39,11 @@ export function parseE2eVmInput(line: string): E2eVmInput {
   if (typeof v.port !== 'number' || !Number.isInteger(v.port) || v.port <= 0 || v.port > 65535) throw new Error('bad port');
   if (typeof v.ca !== 'string' || !v.ca.includes('-----BEGIN CERTIFICATE-----')) throw new Error('bad ca');
   if (typeof v.token !== 'string' || v.token.length === 0 || /\s/.test(v.token)) throw new Error('bad token');
-  return { runId: v.runId, port: v.port, ca: v.ca, token: v.token };
+  return {
+    runId: v.runId,
+    port: v.port,
+    ca: v.ca,
+    token: v.token,
+    ...(v.reclaim === undefined ? {} : { reclaim: parseReclaim(v.reclaim) }),
+  };
 }

@@ -1,7 +1,7 @@
 // 端到端测试在开发 VM 里启动真实中转端的辅助脚本（tasks 10.2；宿主机一侧见 packages/test-kit/src/vm.ts）。
 // 由宿主机经 ssh 在 VM 的同步目录里运行：node scripts/lib/e2e-vm-agent.ts
 //
-// - 标准输入第一行是一条 JSON：{ runId, port, ca, token }。token 和 CA 经标准输入传，不出现在命令行
+// - 标准输入第一行是一条 JSON：{ runId, port, ca, token, reclaim? }；有 reclaim 时原样写进中转端配置（p1a 任务 9.1）。token 和 CA 经标准输入传，不出现在命令行
 //   （ps 看得到命令行）。port 是 ssh -R 在 VM 里分配的端口，转发到宿主机上测试网关的随机端口。
 // - 先按 test-kit 的规则清理 /tmp 下的残留（pid 文件里的进程已经不在的 moor-test-* 目录），再用 makeTempDir 建
 //   moor-test-<runId>-e2eagent-* 临时目录（0700，pid 文件记本脚本的 PID），写 CA、token（0600）和中转端配置，
@@ -109,6 +109,7 @@ function main(): void {
           ca: caFile,
           tokenFile,
           claudePath: path.join(os.homedir(), '.npm-global', 'bin', 'claude'),
+          ...(input.reclaim === undefined ? {} : { reclaim: input.reclaim }),
         }),
         { mode: 0o600 },
       );

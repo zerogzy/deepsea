@@ -60,7 +60,7 @@ reference/          参考代码（不提交）
 2. 会话管理：一个对话对应一个 `query()`，prompt 是消息队列（orca 的做法），claude 进程在多轮之间一直常驻。
 3. 事件转发：每条 SDK 消息带上**会话内递增序号**转发出去；使用端断线重连时按序号补发。
 4. 控制指令：中断、切模型、切 effort、切权限模式、停后台任务、上下文用量、MCP 状态。
-5. 审批和提问：`canUseTool` 与 `onUserDialog` 回调转成事件发给使用端，等使用端回答后再返回给 SDK。
+5. 审批和提问：`canUseTool` 与 `onUserDialog` 回调转成事件发给使用端，等使用端回答后再返回给 SDK。P1a 只做 `canUseTool`，`onUserDialog` 不提供（claude-remote 不处理 `request_user_dialog`）。
 6. 通用 exec 和文件 RPC：见 3.4。
 7. 用量记录：从每轮的 `result` 消息取 `usage` 和 `modelUsage` 实时记录，再用 jsonl 扫描对账；定期查询 5 小时和每周额度。
 8. Claude 登录：按 orca 的粘贴 code 方式，流程见 4.2。
@@ -70,7 +70,12 @@ reference/          参考代码（不提交）
 
 - 第一条消息：`query({ prompt: 队列, options: { sessionId 或 resume, model, permissionMode, cwd, ... } })`
 - 后续消息推进同一个队列，不再像 claude-remote 那样每轮起一个新进程。
-- 空闲回收：一个对话对应一个常驻的 claude 进程，每个占几百 MB 内存，用户关掉窗口后它不会自己退出。所以当没有进行中的轮次、没有后台任务、也没有待回答的提问，持续 30 分钟（默认值，管理员可改）后，中转端结束这个进程。会话记录本来就存在 VM 磁盘上，下一条消息用 `resume` 接上同一个会话 ID，上下文不丢，只是这一条回复开头会慢几秒。
+- 空闲回收（照搬 orca 的做法，规则见 p1a-session-interaction 的 session-idle-reclaim 规格）：一个对话对应一个常驻的 claude 进程，每个占几百 MB 内存，用户关掉窗口后它不会自己退出。
+  - 轮次进行中、或有在跑的后台任务（`ambient` 的不算）时不回收；
+  - 什么都没在做时，距最后一次活动满空闲时长（默认 30 分钟）后结束进程，会话转为休眠（`dormant`），事件缓冲保留。活动指会话产生事件，或者收到 `send`、`answer`、`interrupt` 和控制指令；只订阅不算活动，有没有订阅者不影响这条规则；
+  - 只在等审批或提问的回答时，不按空闲时长回收：有使用端订阅就一直等；没人订阅时，从最后一个订阅者离开起（从来没有订阅者的，从会话打开或被接上时起）满等待上限（默认 24 小时），作废待回答的请求、结束进程、转为休眠，不替用户回答；
+  - 两个时长都在中转端配置里设置（`reclaim.idleMs`、`reclaim.unattendedMs`），0 表示永不，P2 以后由管理员在后台修改；
+  - 会话记录本来就存在 VM 磁盘上，休眠后的下一条消息用 `resume` 接上同一个 Claude 对话 ID，`sid` 和事件序号不变，上下文不丢，只是这一条回复开头会慢几秒。
 - 中转端自己重启时，正在跑的轮次会中断，会话可以 resume。v1 接受这个限制。orca 用守护进程加磁盘 spool 让进程活过重启，那套有五十多个文件，v1 不移植。
 
 ### 3.3 协议（中转端 ⇄ 使用端，经管理端转发）
@@ -78,7 +83,7 @@ reference/          参考代码（不提交）
 **兼容原则**：使用端主进程里已有一套解析 stream-json 的代码（`reference/claude-remote/src/main.js` 的 `runClaude`），它直接读写 claude 的 stdio 协议。中转端对使用端保持**同样的消息形状**：
 
 - 下行事件：SDK 吐出的消息原样转发（assistant、user、stream_event、system、result 这些和 stream-json 输出同格式）。审批和提问由中转端合成为 `{type:'control_request', request_id, request:{subtype:'can_use_tool', tool_name, input}}`，和 CLI 线上格式一致。
-- 上行指令：一律走 RPC，不发不带 ID 的指令帧，这样指令出错（会话不存在、已结束、格式不对）时能把错误回报给发起方。用户消息用 `session.send`，参数里的消息仍是 stream-json 输入的 `{type:'user', ...}` 格式，使用端构造消息的代码不用改；中断用 `session.interrupt`。切换模型、回答审批（原来的 `set_model`、`control_response`）等以后同样加成 RPC 方法。中转端把它们映射到 SDK 的队列推送、控制方法和回调结果。
+- 上行指令：一律走 RPC，不发不带 ID 的指令帧，这样指令出错（会话不存在、已结束、格式不对）时能把错误回报给发起方。用户消息用 `session.send`，参数里的消息仍是 stream-json 输入的 `{type:'user', ...}` 格式，使用端构造消息的代码不用改；中断用 `session.interrupt`。切换模型、回答审批（原来的 `set_model`、`control_response`）等同样是 RPC 方法（P1a 起，见下）。中转端把它们映射到 SDK 的队列推送、控制方法和回调结果。
 
 这样使用端的解析和渲染逻辑基本不用改。外面再包一层信封：
 
@@ -92,9 +97,11 @@ reference/          参考代码（不提交）
 
 P0 的 RPC 方法：`session.open`、`session.send`、`session.interrupt`、`session.close`、`session.list`、`session.subscribe`、`exec`；P0 的 `ctl` 有发给使用端的 `agent_status`（中转端上下线）和发给中转端的 `client_gone`（使用端连接断开）。`stream` 通道和文件 RPC 不在 P0。
 
+P1a 增加的 RPC 方法：`session.answer`（回答审批和提问）、`session.setModel`、`session.setEffort`、`session.setPermissionMode`、`session.stopTask`；`session.open` 增加 `resume`、`permissionMode`、`effort` 参数，返回 `claudeSessionId` 和 `attached`。
+
 管理端和中转端之间的请求和会话事件另带使用端的连接 ID `cid`，由管理端分配和改写，使用端发来的帧里的路由字段一律去掉（见 p0-relay-poc 设计决策 6）。
 
-补发：中转端为每个会话在内存里保留最近 N 条事件，同时追加写到磁盘的事件日志。使用端订阅时带上 `afterSeq`，中转端先补发再推实时事件。
+补发：中转端为每个会话在内存里保留最近 N 条事件。使用端订阅时带上 `afterSeq`，中转端先补发再推实时事件。中转端重启后内存里的会话都没了，使用端从会话记录重新加载历史，再用 `resume` 接上。
 
 ### 3.4 通用 exec 和文件 RPC
 
@@ -103,7 +110,7 @@ claude-remote 有五十多处功能靠 `remote.exec(shell)` 和 `remote.sftp()` 
 - `exec(command, stdin)`、`execStream`：以 claude 用户身份在 VM 里执行
 - `fs.list / stat / mkdir / rename / remove / read(分块) / write(分块) / realpath`
 
-安全性：VM 本来就是分给这个子账号的沙箱，Claude 在里面以 `bypassPermissions` 运行，exec 并不比 Claude 自己能做的事权限更大。前提是管理端严格按分配关系路由，一个使用端只能碰到分给自己的 VM。
+安全性：VM 本来就是分给这个子账号的沙箱，Claude 在里面默认以 `auto` 运行、可以切到 `bypassPermissions`，exec 并不比 Claude 自己能做的事权限更大。前提是管理端严格按分配关系路由，一个使用端只能碰到分给自己的 VM。
 
 ### 3.5 从 orca 摘取的代码（路径相对 `reference/orca`）
 
@@ -252,7 +259,7 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 P0 只有一个使用端，下面几处只做了最小防护（p0-relay-poc design.md 决策 9、11，统一审查第 1 轮），有子账号之后要重新定：
 
 - 管理端的限速按单条连接计算，另外限制了每个使用端的并发连接数。被 1008 关闭后立即重连，新连接又拿到满的令牌桶。要按身份（token）合计限速。
-- 中转端的事件缓冲按条数限制（默认 10000 条，每条最大 16 MiB），没有按字节的上限；同时进行的会话数没有上限，每个会话一个 claude 进程。
+- 中转端的事件缓冲按条数限制（默认 10000 条，每条最大 16 MiB），没有按字节的上限；同时进行的会话数不设上限，每个会话一个 claude 进程，靠空闲回收释放不用的进程；休眠的会话个数也不设上限，事件缓冲一直留在内存里，有多个使用端之后再定。
 - exec 的进程组在中转端被 SIGKILL 或崩溃时没人结束；命令自己 `setsid` 的话，超时也杀不到它。用 systemd 托管中转端时，默认的 `KillMode=control-group` 可以兜底。
 - 非法帧每丢一帧写一行日志，日志量没有限流。
 - 发送积压上限（每条连接 32 MiB，超过就断开）假定正常的对端积压不超过一两帧。同一使用端短时间里连发几条最大的帧、中转端忙着解析时，管理端会断开中转端连接，绑定这台中转端的使用端都收到 `AGENT_OFFLINE`。P0 只有一个使用端，只是它打断自己；多个使用端绑同一台 VM 之后要改，例如超限后给一段宽限时间。
