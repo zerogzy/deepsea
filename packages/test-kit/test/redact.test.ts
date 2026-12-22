@@ -980,3 +980,18 @@ test('content_block_stop 事件里带的内容不拼接，也不在逐条扫描�
   });
   expect(findSecrets(raw).length).toBeGreaterThan(0);
 });
+
+describe('findSecrets：数字后面只跟收尾括号的值不算凭据（p1c /context 录制）', () => {
+  test('JSON 最后一个键是数字时不误报', () => {
+    expect(findSecrets('{"modelUsage":{"m":{"contextWindow":1000000,"maxOutputTokens":128000}},"x":1}')).toEqual([]);
+    expect(findSecrets('"tokens":[12,"maxTokens":345678901]]')).toEqual([]);
+  });
+
+  test.each([
+    ['数字后面还有别的字符', 'token=12345678}}abcdef'],
+    ['字母数字混合', 'secret=8f3a9c2e7b}}'],
+    ['括号在前', 'api_key=}}12345678abc'],
+  ])('%s：仍然报出', (_name, text) => {
+    expect(findSecrets(text).length).toBeGreaterThan(0);
+  });
+});

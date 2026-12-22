@@ -550,7 +550,9 @@ function isHarmlessAssignedValue(v: string): boolean {
     isHarmlessSecretValue(v) ||
     /^(?:redacted|REDACTED)/.test(v) ||
     /^(?:true|false|null|none|undefined)$/i.test(v) ||
-    /^[[{]/.test(v)
+    /^[[{]/.test(v) ||
+    // JSON 里最后一个键是数字时，不带引号的值会连上后面收尾的括号，如 "maxOutputTokens":128000}}（p1c 的 /context 录制）
+    /^[0-9.]+[\]}]+$/.test(v)
   );
 }
 
