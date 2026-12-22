@@ -24,6 +24,8 @@ class FakeClient {
   handlers: Record<string, Handler> = {};
   listeners = new Set<(s: ClientStatus) => void>();
   uploads: { path: string; overwrite: boolean | undefined; bytes: Buffer }[] = [];
+  /** 每次 upload 收到的本地数据流。 */
+  uploadSources: AsyncIterable<Uint8Array>[] = [];
   downloads: Record<string, Buffer | Error> = {};
   execStreams: { params: unknown; stdout: PassThrough; stderr: PassThrough; finish(r: unknown): void; fail(e: Error): void; cancelled: boolean }[] = [];
   closed = false;
@@ -77,7 +79,11 @@ class FakeClient {
   }
   upload(p: string, source: AsyncIterable<Uint8Array>, options?: { overwrite?: boolean; onProgress?: (b: number) => void }) {
     this.calls.push({ method: 'fs.upload', params: { path: p, overwrite: options?.overwrite } });
+    this.uploadSources.push(source);
     const result = (async () => {
+      // 打开阶段就失败（已存在、FS_FAILED、断线）：client-core 不读 source
+      const open = this.handlers['fs.upload.open'];
+      if (open !== undefined) await open({ path: p, overwrite: options?.overwrite });
       const parts: Buffer[] = [];
       for await (const c of source) parts.push(Buffer.from(c));
       const bytes = Buffer.concat(parts);
@@ -309,6 +315,26 @@ describe('上传', () => {
       }
     };
     expect(await remote.upload(local, '/up')).toBe('/up/r(1).txt');
+  });
+
+  it('上传在打开阶段失败：本地文件的流被关掉，不留着文件句柄', async () => {
+    const { fake, remote } = make();
+    const local = path.join(dir, 'r.txt');
+    writeFileSync(local, 'x');
+    fake.handlers['fs.upload.open'] = () => {
+      throw fsError('io');
+    };
+    await expect(remote.uploadFile(local, '/up/r.txt')).rejects.toThrow();
+    expect(fake.uploadSources).toHaveLength(1);
+    expect((fake.uploadSources[0] as Readable).destroyed).toBe(true);
+  });
+
+  it('上传成功后本地文件的流也已关掉', async () => {
+    const { fake, remote } = make();
+    const local = path.join(dir, 'r.txt');
+    writeFileSync(local, 'x');
+    await remote.uploadFile(local, '/up/r.txt');
+    expect((fake.uploadSources[0] as Readable).destroyed).toBe(true);
   });
 
   it('stat 的其他错误不当成"不存在"', async () => {

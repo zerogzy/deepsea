@@ -393,11 +393,23 @@ export class AgentRemote extends EventEmitter {
   private async put(localPath: string, remotePath: string, overwrite: boolean, onProgress?: (done: number, total: number) => void): Promise<void> {
     const client = this.need();
     const total = statSync(localPath).size;
-    const handle = client.upload(remotePath, createReadStream(localPath), {
+    const stream = createReadStream(localPath);
+    const handle = client.upload(remotePath, stream, {
       overwrite,
       ...(onProgress === undefined ? {} : { onProgress: (bytes: number) => onProgress(bytes, total) }),
     });
-    await handle.result;
+    try {
+      await handle.result;
+    } finally {
+      // 打开失败（已存在、FS_FAILED、断线）时 client-core 不读这个流：不关掉的话本地文件句柄一直开着。
+      // 等它真正关掉再返回（文件可能还在异步打开）；放弃之后的读错误不再有意义
+      if (!stream.closed) {
+        stream.on('error', () => {});
+        const closed = new Promise<void>((resolve) => stream.once('close', () => resolve()));
+        stream.destroy();
+        await closed;
+      }
+    }
   }
 
   async uniqueName(dir: string, name: string): Promise<string> {
