@@ -378,6 +378,14 @@ describe('下载', () => {
     expect(existsSync(local)).toBe(false);
   });
 
+  it('assertUsableLocalName：按 VM 上的文件名查，不发请求（弹保存框之前用）', () => {
+    const { fake, remote } = make();
+    expect(() => remote.assertUsableLocalName('/w/con.txt')).toThrow(UnusableLocalNameError);
+    expect(() => remote.assertUsableLocalName('/w/a:b.txt')).toThrow('文件名「a:b.txt」在这台电脑上不能用');
+    expect(() => remote.assertUsableLocalName('/w/ok.txt')).not.toThrow();
+    expect(fake.calls).toEqual([]);
+  });
+
   it('下载中途出错时删掉写了一半的文件', async () => {
     const { fake, remote } = make();
     fake.downloads['/w/a.txt'] = new Error('closed');

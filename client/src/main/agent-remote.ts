@@ -501,9 +501,14 @@ export class AgentRemote extends EventEmitter {
     return { files: files.length, bytes: total };
   }
 
-  async download(remotePath: string, localPath: string, onProgress?: (done: number, total: number) => void): Promise<void> {
+  /** 下载前先查文件名在本机能不能用，不能用时抛 UnusableLocalNameError（在弹保存框之前调，p1c 审查意见 M11）。 */
+  assertUsableLocalName(remotePath: string): void {
     const name = path.posix.basename(remotePath);
     if (!isUsableLocalName(name)) throw new UnusableLocalNameError(name);
+  }
+
+  async download(remotePath: string, localPath: string, onProgress?: (done: number, total: number) => void): Promise<void> {
+    this.assertUsableLocalName(remotePath);
     const handle = await this.need().download(remotePath);
     let done = 0;
     if (onProgress !== undefined) {

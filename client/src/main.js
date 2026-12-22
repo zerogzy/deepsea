@@ -670,6 +670,8 @@ ipcMain.handle('files:birth', async (_e, dir) => { try {
 } catch (e) { return { ok: false, message: e.message }; } });
 ipcMain.handle('files:download', async (_e, remotePath) => {
   remotePath = await remote.resolve(remotePath);
+  // 名字在本机不能用时先提示，不弹保存框（在框里改名也没用：检查的是 VM 上的名字）
+  try { remote.assertUsableLocalName(remotePath); } catch (e) { return { ok: false, message: e.message }; }
   const r = await dialog.showSaveDialog(win, {
     defaultPath: path.join(app.getPath('downloads'), path.posix.basename(remotePath)),
   });
