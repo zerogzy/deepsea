@@ -27,6 +27,7 @@
       "output": "dist"
     },
     "afterPack": "build/afterPack.js",
+    "electronDist": "node_modules/electron/dist",
     "win": {
       "target": "zip",
       "icon": "build/icon.ico",
