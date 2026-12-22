@@ -586,7 +586,7 @@
 
 ## 16. 收尾
 
-- [ ] 16.1 派子代理写端到端测试，放在 `packages/cli/test/e2e/p1c-agent.e2e.test.ts` 和 `client/test/e2e/desktop.e2e.test.ts`。照 `packages/cli/test/e2e/` 下 P0–P1b 端到端测试的做法，用真实 claude（haiku），覆盖以下几类：
+- [x] 16.1 派子代理写端到端测试，放在 `packages/cli/test/e2e/p1c-agent.e2e.test.ts` 和 `client/test/e2e/desktop.e2e.test.ts`。照 `packages/cli/test/e2e/` 下 P0–P1b 端到端测试的做法，用真实 claude（haiku），覆盖以下几类：
   - **中转端**：
     - 工作目录的 `CLAUDE.md` 要求回复末尾带 `MOOR-CLAUDE-MD`，回复里有它（证明默认系统提示和 project 设置生效）；
     - `appendSystemPrompt` 要求带 `MOOR-APPEND`，回复里有它；
@@ -600,6 +600,15 @@
   - **桌面应用**：登录、收到回复、批准一次 Bash、上传和下载一个文件、切模型、停止、退出后重开接回、从一条回复分叉、继续一个历史对话。
 
   验证：在 `MOOR_E2E=1` 下能运行；不设时不收集。
+
+  结果（b58f1ea）：
+  - 两个文件按上面各条逐项写了用例，MCP 那一项另加了 stdio 测试服务器 `fixtures/moor-test-mcp-server.mjs`。
+  - 不设 `MOOR_E2E` 时不收集；能不能运行在 16.4 验证。
+  - 子代理估计可能不稳的几项：
+    - MCP：`.mcp.json` 的服务器经工作目录的 `settings.local.json` 同意，没在 VM 上实测；
+    - 两个标记：靠 haiku 遵守说明；
+    - 后台任务完成后自开一轮的时机；
+    - 切到 sonnet 时自动加的 `[1m]`。
 - [ ] 16.2 统一审查：按 `docs/review-and-testing.md`「审查循环」做功能审查和安全审查。送审前主代理先做场景对照：列出本变更三份规格的全部场景，逐个写上对应的测试文件和测试名，缺的先补上测试，对照表写进 `review.md` 开头交给审查子代理。改动从提案提交算起（`git diff <提案提交>..HEAD`），按模块拆给多个审查子代理：
   - `agent` 加 `packages/protocol`；
   - `client/src/main`；
