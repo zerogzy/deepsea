@@ -219,7 +219,7 @@
 
 ## 10. 对话收发（desktop-client「新建对话」「流式显示回复」「显示思考摘要」「回复中追加消息」「一轮结束」「claude 自己开的新一轮」「停止」「审批、提问和计划卡片」「卡片在别处结束时收起」「切换模型、effort 和权限模式」「后台任务」「断线重连和补发」）
 
-- [ ] 10.1 主代理写 `client/src/main/session-bridge.ts` 的导出签名和新 ev 的类型（决策 5），不含实现。验证：`pnpm typecheck` 通过。
+- [x] 10.1 主代理写 `client/src/main/session-bridge.ts` 的导出签名和新 ev 的类型（决策 5），不含实现。验证：`pnpm typecheck` 通过。
 - [ ] 10.2 派子代理按这十二条需求写场景测试，放在 `client/test/scenarios/desktop-client/chat-*.ui.test.ts`：
   - 用 `startUiBackend` 加录制 `single`、`bash`、`thinking`、`midturn`、`bg-after`、`stop-tasks`、`perm-*`、`ask-question`、`plan-approve`、`controls`、`controls-reject`、`background-stop`；
   - 用 RPC 记录器断言中转端收到的参数；

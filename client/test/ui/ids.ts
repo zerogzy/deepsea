@@ -176,6 +176,8 @@ export const ids = {
     permissionMode: 'chat-permission-mode',
     /** 模型选择里的一项，带 ATTRS.name（模型列表）。 */
     modelOption: 'model-option',
+    /** 模型选择里填自定义模型 ID 的输入框，回车提交（切换失败的场景要选 claude 不认的模型）。 */
+    modelCustom: 'model-custom',
   },
 
   /** 后台任务。 */
