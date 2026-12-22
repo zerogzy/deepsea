@@ -104,7 +104,8 @@
 //   ISO 8601；按名字的码点排序。名字里控制字符写成 \xhh、双向控制和其他不可见字符写成 \u{hhhh}、反斜杠写成 \\。
 //   截断时标准错误打印 moor: listing truncated；有名字不是 UTF-8 的条目没列出时打印
 //   moor: <n> entries with non-UTF-8 names omitted。
-// - exec --stream：远端输出边收边原样写到本地的标准输出和标准错误（不过滤），退出码规则同 exec。
+// - exec --stream：远端输出边收边原样写到本地的标准输出和标准错误（不过滤），退出码规则同 exec。本地输出被关掉
+//   （EPIPE 等）时取消流，以 1 退出，不再输出。
 // - upload、download、exec --stream 按 Ctrl+C（SIGINT）：取消流，等中转端的终止帧（最多 5 秒）后以 130 退出。
 import { createInterface } from 'node:readline';
 import process from 'node:process';

@@ -314,9 +314,23 @@ function forward(from: Readable, to: Writable): Promise<void> {
 
 export async function runExecStream(client: MoorClient, command: string): Promise<number> {
   const intr = new Interrupt();
+  let offOutputError = (): void => {};
   try {
     const h = await client.execStream({ command });
     intr.attach(h);
+    // 本地的输出被关掉（例如 `| head -1` 之后 EPIPE）：取消流，不再写，以 1 退出，不打印堆栈（统一审查第 1 轮 F-cli-6）
+    let outputBroken = false;
+    const onOutputError = (): void => {
+      if (outputBroken) return;
+      outputBroken = true;
+      h.cancel();
+    };
+    process.stdout.on('error', onOutputError);
+    process.stderr.on('error', onOutputError);
+    offOutputError = () => {
+      process.stdout.off('error', onOutputError);
+      process.stderr.off('error', onOutputError);
+    };
     const outDone = forward(h.stdout, process.stdout);
     const errDone = forward(h.stderr, process.stderr);
     let r;
@@ -324,6 +338,10 @@ export async function runExecStream(client: MoorClient, command: string): Promis
       r = await h.result;
     } catch (err) {
       if (intr.fired) return await intr.settle();
+      if (outputBroken) {
+        await intr.settle();
+        return 1;
+      }
       throw err;
     }
     await Promise.all([outDone, errDone]);
@@ -333,5 +351,6 @@ export async function runExecStream(client: MoorClient, command: string): Promis
     throw err;
   } finally {
     intr.dispose();
+    offOutputError();
   }
 }
