@@ -96,19 +96,19 @@
 
 ## 4. 网关：流的转发（gateway-routing；stream-channel 里管理端的部分）
 
-- [ ] 4.1 主代理写接口定义：
+- [x] 4.1 主代理写接口定义：
   - 路由状态里流登记的类型；
   - `Router.handleClientMessage`、`handleAgentMessage` 对二进制消息的分支（签名不变，只加注释说明行为）；
   - `Peer` 加 `bufferedAmount`。
   
   验证：`pnpm typecheck` 通过
-- [ ] 4.2 派子代理按 `specs/gateway-routing` 写场景测试，放在 `manager/test/scenarios/gateway-routing/`：
+- [x] 4.2 派子代理按 `specs/gateway-routing` 写场景测试，放在 `manager/test/scenarios/gateway-routing/`：
   - 「流只在打开它的使用端连接和中转端之间转发」「每条使用端连接的流有上限」「流帧的方向」「中转端离线时结束经过它的流」「事件丢失的通知只发给订阅了这个会话的连接」的全部场景；
   - `specs/stream-channel` 的「管理端和中转端之间的帧带 cid」；
   - 「格式不对的流帧」里管理端这一侧：连接保持，同一连接上的其他流照常。
   
   测试用 test-kit 网关、模拟中转端和使用端的测试连接，以及 3.1 的流帧收发。验证：测试能运行，并且因为还没有实现而失败
-- [ ] 4.3 实现 design.md 决策 4 里管理端的部分：
+- [x] 4.3 实现 design.md 决策 4 里管理端的部分：
   - 流登记；
   - 满 8 个和 ID 重复时回 `BAD_REQUEST`；
   - 按方向过滤操作码；

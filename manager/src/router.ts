@@ -7,24 +7,59 @@
 // - 改写后的帧按实际编码结果量大小，超过 FORWARDED_FRAME_MAX_BYTES 的不转发
 //   （请求回 BAD_REQUEST，响应回 INTERNAL，事件丢弃），都记日志。
 // - 处理帧时的未预料异常：带合法 id 的请求回 INTERNAL，不带异常内容；日志只记异常类型名。
+//
+// 流（p1b-files-and-streams design.md 决策 4，规格 gateway-routing「流只在打开它的使用端连接和中转端之间转发」）：
+// - 转发 exec.stream、fs.download、fs.upload 请求时登记 (cid, streamId) → {中转端, 方法}；这条连接上未结束的流
+//   满 MAX_STREAMS_PER_CONNECTION 个、或 streamId 和未结束的流重复时，直接回 BAD_REQUEST，不转发。
+// - 使用端的流帧：只收 DATA、CREDIT、END、CANCEL；流已登记、并且登记的中转端就是它现在绑定的在线中转端时，
+//   加上 cid 转给中转端。其余悄悄丢弃。
+// - 中转端的流帧：只收 DATA、DATA_STDERR、CREDIT、END、ERROR；按 cid 找到连在这台中转端上的使用端连接，
+//   并且这条连接上登记了这个 streamId、登记的中转端就是这条中转端连接时，去掉 cid 转给使用端。END、ERROR 转发后注销。
+//   其余悄悄丢弃（流结束前后帧在路上交错是正常的，每帧写日志没有上限）。
+// - 格式不合格的二进制消息照常记 frame_dropped。
+// - 注销：打开的 RPC 回了错误；中转端发了 END 或 ERROR；使用端断开；中转端离线或被替换（此时先对每个流给使用端发
+//   ERROR AGENT_OFFLINE）。
+// - END、ERROR 的载荷只转发，不解析；日志里不记流的载荷。
+// - subscription_lost：cid 连在这台中转端上、并且订阅过（或正在订阅）这个会话时，去掉 cid 转给使用端，
+//   并把这个会话从这条连接的订阅里去掉；其余丢弃。
 import {
   FORWARDED_FRAME_MAX_BYTES,
   MAX_FRAME_BYTES,
+  MAX_STREAMS_PER_CONNECTION,
   decodeFromAgent,
   decodeFromClient,
   encodeFrame,
+  encodeStreamFrame,
   errorFrame,
   internalError,
+  isStreamMethod,
   resultFrame,
   rpcError,
+  streamErrorFrame,
 } from '@moor/protocol';
-import type { AgentStatusCtl, ClientGoneCtl, ClientSessionEvent, Method, RawMessage, RpcResponse } from '@moor/protocol';
+import type {
+  AgentStatusCtl,
+  AgentStreamFrame,
+  AgentSubscriptionLostCtl,
+  ClientGoneCtl,
+  ClientSessionEvent,
+  Method,
+  RawMessage,
+  RpcResponse,
+  StreamFrame,
+  StreamMethod,
+  StreamOp,
+  SubscriptionLostCtl,
+} from '@moor/protocol';
 import type { Logger } from './log.ts';
 
 /** 一条连接的发送端。 */
 export interface Peer {
-  send(text: string): void;
+  /** 字符串作为文本消息发送，Uint8Array 作为二进制消息（流帧）发送。 */
+  send(data: string | Uint8Array): void;
   close(code: number, reason: string): void;
+  /** 已交给这条连接、还没发到网络上的字节数（ws 的 bufferedAmount）。 */
+  readonly bufferedAmount: number;
 }
 
 /** WebSocket 关闭码：帧超过大小上限（RFC 6455 的 1009）。 */
@@ -48,8 +83,25 @@ interface AgentState extends AgentConn {
   current: boolean;
 }
 
+/** 一个登记了的流（design.md 决策 4）。 */
+interface StreamEntry {
+  readonly streamId: number;
+  readonly method: StreamMethod;
+  /** 打开时这条使用端连接绑定的中转端连接；中转端被替换后旧流随旧连接一起注销。 */
+  readonly agent: AgentState;
+  /** 打开的 RPC 已经成功回来。中转端离线时，还在打开中的流只回 RPC 错误，不再发流的 ERROR。 */
+  opened: boolean;
+}
+
+/** 使用端只能发的操作码（规格 gateway-routing「流帧的方向」）。 */
+const CLIENT_STREAM_OPS: ReadonlySet<StreamOp> = new Set(['data', 'credit', 'end', 'cancel']);
+/** 中转端只能发的操作码。 */
+const AGENT_STREAM_OPS: ReadonlySet<StreamOp> = new Set(['data', 'data_stderr', 'credit', 'end', 'error']);
+
 interface ClientState extends ClientConn {
   open: boolean;
+  /** 未结束的流，按 streamId。 */
+  streams: Map<number, StreamEntry>;
   /** 订阅成功过的会话。 */
   subscribed: Set<string>;
   /** 已转发、还没收到响应的 session.subscribe 个数，按会话计。补发的事件可能先于响应到达，这期间也要投递。 */
@@ -62,6 +114,8 @@ interface Pending {
   originalId: string;
   method: Method;
   sid: string | undefined;
+  /** 打开流的请求：登记的流（打开失败时据此注销，成功时标为已打开）。 */
+  stream: StreamEntry | undefined;
 }
 
 function utf8Length(text: string): number {
@@ -88,6 +142,7 @@ export class Router {
     if (old !== undefined) {
       old.current = false;
       this.failPending(old);
+      this.endStreams(old);
       this.log.info('agent_replaced', { agentId });
       old.peer.close(CLOSE_REPLACED, 'replaced');
     }
@@ -109,6 +164,7 @@ export class Router {
     state.current = false;
     this.agents.delete(state.agentId);
     this.failPending(state);
+    this.endStreams(state);
     this.log.info('agent_offline', { agentId: state.agentId });
     for (const c of this.boundClients(state.agentId)) {
       c.subscribed.clear();
@@ -119,7 +175,7 @@ export class Router {
 
   attachClient(name: string, agentId: string, peer: Peer): ClientConn {
     const cid = `c${++this.nextClient}`;
-    const conn: ClientState = { cid, name, agentId, peer, open: true, subscribed: new Set(), subscribing: new Map() };
+    const conn: ClientState = { cid, name, agentId, peer, open: true, subscribed: new Set(), subscribing: new Map(), streams: new Map() };
     this.clients.set(cid, conn);
     this.log.info('client_connected', { cid, client: name });
     return conn;
@@ -132,6 +188,8 @@ export class Router {
     state.open = false;
     this.clients.delete(state.cid);
     for (const [id, p] of this.pending) if (p.client === state) this.pending.delete(id);
+    // 中转端收到 client_gone 后自己结束这条连接上的流，不发帧
+    state.streams.clear();
     this.log.info('client_disconnected', { cid: state.cid, client: state.name });
     const agent = this.agents.get(state.agentId);
     if (agent !== undefined) {
@@ -150,6 +208,10 @@ export class Router {
     return this.pending.size;
   }
 
+  /**
+   * 处理使用端发来的一条消息。文本消息按 JSON 帧处理；二进制消息按流帧处理（见文件头"流"）：
+   * 合格并且属于这条连接上登记的流、方向对的，加上 cid 转给中转端，其余丢弃。
+   */
   handleClientMessage(conn: ClientConn, raw: RawMessage): void {
     const client = conn as ClientState;
     if (!client.open) return;
@@ -170,7 +232,10 @@ export class Router {
         client.peer.send(encodeFrame(errorFrame(decoded.id, decoded.error)));
         return;
       }
-      if (decoded.kind === 'stream') return; // 流的转发在任务 4.3 实现，先丢弃
+      if (decoded.kind === 'stream') {
+        this.routeClientStream(client, decoded.frame);
+        return;
+      }
       const req = decoded.frame;
       requestId = req.id;
       const agent = this.agents.get(client.agentId);
@@ -185,14 +250,28 @@ export class Router {
         client.peer.send(encodeFrame(errorFrame(req.id, rpcError('BAD_REQUEST', 'request too large after re-encoding'))));
         return;
       }
+      let stream: StreamEntry | undefined;
+      if (isStreamMethod(req.method)) {
+        const streamId = (req.params as { streamId: number }).streamId;
+        if (client.streams.size >= MAX_STREAMS_PER_CONNECTION || client.streams.has(streamId)) {
+          client.peer.send(encodeFrame(errorFrame(req.id, rpcError('BAD_REQUEST', 'too many streams or duplicate stream id'))));
+          return;
+        }
+        stream = { streamId, method: req.method, agent, opened: false };
+        client.streams.set(streamId, stream);
+      }
       const sid = req.method === 'session.subscribe' ? req.params.sid : undefined;
-      this.pending.set(id, { agent, client, originalId: req.id, method: req.method, sid });
+      this.pending.set(id, { agent, client, originalId: req.id, method: req.method, sid, stream });
       forwardedId = id;
       if (sid !== undefined) client.subscribing.set(sid, (client.subscribing.get(sid) ?? 0) + 1);
       agent.peer.send(text);
     } catch (err) {
       this.log.error('internal_error', { path: '/client', cid: client.cid, errorName: errorName(err) });
-      if (forwardedId !== undefined) this.completePending(forwardedId);
+      if (forwardedId !== undefined) {
+        const stream = this.pending.get(forwardedId)?.stream;
+        if (stream !== undefined) this.unregisterStream(client, stream);
+        this.completePending(forwardedId);
+      }
       if (requestId !== undefined && client.open) {
         try {
           client.peer.send(encodeFrame(errorFrame(requestId, internalError())));
@@ -203,6 +282,10 @@ export class Router {
     }
   }
 
+  /**
+   * 处理中转端发来的一条消息。文本消息按 JSON 帧处理；二进制消息按流帧处理（见文件头"流"）：
+   * 合格并且 cid、streamId 对得上这台中转端上登记的流、方向对的，去掉 cid 转给使用端，其余丢弃。
+   */
   handleAgentMessage(conn: AgentConn, raw: RawMessage): void {
     const agent = conn as AgentState;
     if (!agent.current) return;
@@ -213,6 +296,10 @@ export class Router {
         agent.peer.close(CLOSE_TOO_LARGE, 'frame too large');
         return;
       }
+      if (decoded.kind === 'stream') {
+        this.routeAgentStream(agent, decoded.frame);
+        return;
+      }
       if (decoded.kind !== 'ok') {
         this.log.warn('frame_dropped', { path: '/agent', agentId: agent.agentId, reason: decoded.kind === 'drop' ? decoded.reason : 'unexpected' });
         return;
@@ -220,7 +307,7 @@ export class Router {
       const frame = decoded.frame;
       if (frame.ch === 'rpc') this.routeResponse(agent, frame);
       else if (frame.ch === 'session') this.routeEvent(agent, frame);
-      // subscription_lost 的转发在任务 4.3 实现，先丢弃
+      else this.routeLost(agent, frame);
     } catch (err) {
       this.log.error('internal_error', { path: '/agent', agentId: agent.agentId, errorName: errorName(err) });
     }
@@ -234,6 +321,11 @@ export class Router {
     }
     this.completePending(frame.id);
     const ok = 'result' in frame;
+    if (p.stream !== undefined) {
+      // 打开失败：注销（这个 streamId 之后可以再用）；成功：标为已打开
+      if (!ok) this.unregisterStream(p.client, p.stream);
+      else p.stream.opened = true;
+    }
     if (!p.client.open) return;
     const out = ok ? resultFrame(p.originalId, frame.result) : errorFrame(p.originalId, frame.error);
     const text = encodeFrame(out);
@@ -264,6 +356,65 @@ export class Router {
       return;
     }
     client.peer.send(text);
+  }
+
+  /** 使用端的流帧：方向对、流已登记、登记的中转端就是现在在线的那条连接时，加上 cid 转给中转端。 */
+  private routeClientStream(client: ClientState, frame: StreamFrame): void {
+    if (!CLIENT_STREAM_OPS.has(frame.op)) {
+      this.log.warn('frame_dropped', { path: '/client', cid: client.cid, reason: 'stream opcode not allowed from client' });
+      return;
+    }
+    const entry = client.streams.get(frame.streamId);
+    // 没登记的流：悄悄丢弃（流结束前后帧在路上交错是正常的）
+    if (entry === undefined || this.agents.get(client.agentId) !== entry.agent) return;
+    entry.agent.peer.send(encodeStreamFrame(frame, client.cid));
+  }
+
+  /** 中转端的流帧：方向对、cid 连在这台中转端上、这条连接登记了这个流并且是经这条中转端连接打开的，去掉 cid 转给使用端。 */
+  private routeAgentStream(agent: AgentState, frame: AgentStreamFrame): void {
+    if (!AGENT_STREAM_OPS.has(frame.op)) {
+      this.log.warn('frame_dropped', { path: '/agent', agentId: agent.agentId, reason: 'stream opcode not allowed from agent' });
+      return;
+    }
+    const client = this.clients.get(frame.cid);
+    if (client === undefined || client.agentId !== agent.agentId) return;
+    const entry = client.streams.get(frame.streamId);
+    if (entry === undefined || entry.agent !== agent) return;
+    if (frame.op === 'end' || frame.op === 'error') this.unregisterStream(client, entry);
+    const { cid: _cid, ...out } = frame;
+    client.peer.send(encodeStreamFrame(out as StreamFrame));
+  }
+
+  private unregisterStream(client: ClientState, entry: StreamEntry): void {
+    if (client.streams.get(entry.streamId) === entry) client.streams.delete(entry.streamId);
+  }
+
+  /** 中转端连接没了：经它打开的流都注销；已打开的给使用端发 ERROR AGENT_OFFLINE（打开中的已由 failPending 回了 RPC 错误）。 */
+  private endStreams(agent: AgentState): void {
+    for (const c of this.boundClients(agent.agentId)) {
+      for (const entry of [...c.streams.values()]) {
+        if (entry.agent !== agent) continue;
+        c.streams.delete(entry.streamId);
+        if (entry.opened) c.peer.send(encodeStreamFrame(streamErrorFrame(entry.streamId, rpcError('AGENT_OFFLINE', 'agent offline'))));
+      }
+    }
+  }
+
+  /** subscription_lost：只转给连在这台中转端上、订阅过（或正在订阅）这个会话的连接，并去掉这个订阅。 */
+  private routeLost(agent: AgentState, frame: AgentSubscriptionLostCtl): void {
+    const client = this.clients.get(frame.cid);
+    if (
+      client === undefined ||
+      client.agentId !== agent.agentId ||
+      !(client.subscribed.has(frame.sid) || (client.subscribing.get(frame.sid) ?? 0) > 0)
+    ) {
+      this.log.warn('frame_dropped', { path: '/agent', agentId: agent.agentId, reason: 'subscription_lost for unknown or unsubscribed client' });
+      return;
+    }
+    // 只去掉已成功的订阅；在途的 session.subscribe 会在中转端重新登记，照常投递
+    client.subscribed.delete(frame.sid);
+    const out: SubscriptionLostCtl = { ch: 'ctl', type: 'subscription_lost', sid: frame.sid, oldestSeq: frame.oldestSeq };
+    client.peer.send(encodeFrame(out));
   }
 
   /** 去掉一条待完成的请求；是 session.subscribe 的，同时减掉"正在订阅"的计数。 */

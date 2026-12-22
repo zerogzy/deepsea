@@ -116,17 +116,22 @@ function toBytes(data: RawData): Uint8Array {
 /** onOverflow：积压超限、连接被 terminate 时调用一次（记日志）。 */
 function peerOf(ws: WebSocket, onOverflow: () => void): Peer {
   return {
-    send: (text) => {
+    send: (data) => {
       if (ws.readyState !== WebSocket.OPEN) return;
-      if (ws.bufferedAmount + Buffer.byteLength(text, 'utf8') > SEND_BUFFER_LIMIT_BYTES) {
+      const bytes = typeof data === 'string' ? Buffer.byteLength(data, 'utf8') : data.byteLength;
+      if (ws.bufferedAmount + bytes > SEND_BUFFER_LIMIT_BYTES) {
         // 对端不读数据：不再为它缓存，直接断开（close 的关闭帧也发不出去）
         onOverflow();
         ws.terminate();
         return;
       }
-      ws.send(text);
+      // 字符串是文本消息；Uint8Array 是二进制消息（流帧）
+      ws.send(data, { binary: typeof data !== 'string' });
     },
     close: (code, reason) => ws.close(code, reason),
+    get bufferedAmount() {
+      return ws.bufferedAmount;
+    },
   };
 }
 
