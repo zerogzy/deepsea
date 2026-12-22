@@ -417,7 +417,7 @@
 - [x] 14.1 派子代理按「删掉的功能」写场景测试，放在 `client/test/scenarios/desktop-client/removed.ui.test.ts`，按 `ids.ts` 和规格里的功能名查设置页、主菜单、斜杠命令列表和 `window.api`。整个文件只启动一次应用（10.5 的共用应用），各用例只查界面。验证：测试能运行，并且因为还没有删完而失败。
 
   结果：7 个用例，删除前全部失败（主界面、设置页、主菜单、斜杠命令列表、统计页里还有 SSH、tmux、远程控制、手机、拓展功能等词；`window.api` 和 IPC 通道里还有 tmux、plugins、relay 等）。
-- [ ] 14.2 按决策 11 的表删掉剩下的模块，每个模块一个提交：
+- [x] 14.2 按决策 11 的表删掉剩下的模块，每个模块一个提交：
   - 先处理别处对它的调用；
   - `notes.js` 里的主题切换挪走；
   - 汇率、防休眠、开机自启、模型版本列表、额度探测、Webhook、预览插件和商店、手机遥控、tmux 和终端视图一并删掉，连同 `preload.js` 里的函数和 `package.json` 里不再用的依赖、脚本。
@@ -426,7 +426,40 @@
   - 每个提交后 `pnpm --filter @moor/client build` 和冒烟测试都通过；
   - 最后 `pnpm test:related client/src/ client/test/scenarios/desktop-client/removed.ui.test.ts` 通过；
   - 本组的场景测试全部通过。
-- [ ] 14.3 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
+
+  结果：
+  - 删除提交：
+    - tmux 和终端视图（含 vendor 里的 xterm）；
+    - 手机遥控（remote.js、e2e.js、nacl、qrcode 和只给手机端用的脚本）；
+    - Webhook；
+    - 预览插件和商店（先单独提交 plugin-protocol.js 改名为 page-protocol.js，网页预览的 crpage:// 留在里面）；
+    - 更新说明 notes.js 和 CHANGELOG.md（雾灰主题的一次性切换挪进 app.js 启动流程）；
+    - 防休眠；开机自启；
+    - 「检查更新」提示；切换服务器的残留。
+  - 每个提交后都跑了 build 和 smoke.ui.test.ts，都通过。
+  - 汇率、模型版本列表、额度探测在前面的组清理 servers.js、usage.js 时已经删掉。这次确认 main.js 和 preload.js 里没有对应的通道和函数，removed.ui.test.ts 的 IPC 用例也覆盖了。
+  - 另加一个提交：主菜单和斜杠命令列表补上 ids.ts 里定的 testid（main-menu-button、main-menu、slash-menu、slash-item），removed.ui.test.ts 要用。
+
+  实施时自定的：
+  - 主题切换原来在启动 1.5 秒后由 notes.js 做，现在启动时直接做，界面测试一启动就是雾灰。
+  - 保留的：
+    - `haptic.js`：不在决策 11 的表里；
+    - `power:wake`、`onWake`：睡醒后核对还在跑的对话；
+    - `backgroundThrottling: false`：只改了注释；
+    - `.pl-*` 样式：caps.js 的插件列表还在用。
+  - `check-renderer.js` 去掉核对 `mobile/e2e.js` 的一段：mobile/ 早已不在，这段一直报错，现在脚本能跑通了。
+  - `scripts/dist-test.sh`、`make-icon.py` 属于打包和图标，留给第 15 组处理。
+
+  验证：
+  - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过：41 个文件、267 个用例，220 秒；
+  - removed.ui.test.ts 7/7 通过。
+- [x] 14.3 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
+
+  结果：
+  - 规格「删掉的功能」两个场景都有测试：「设置页和菜单」拆成主界面、设置页、主菜单、斜杠命令列表、/usage 五个用例；「渲染进程拿不到这些接口」拆成 window.api、IPC 通道两个用例。
+  - 测试名按本目录的写法「需求 / 场景名」，能力由目录表示。
+  - removed.ui.test.ts 提交（36404ff）后没有改过。
+  - 门禁见 14.2 的验证。
 
 ## 15. 安全、品牌、打包和通知（desktop-client「外部链接和授权链接」「凭据不进日志和数据文件」「便携版」「通知」）
 
