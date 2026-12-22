@@ -3179,21 +3179,7 @@ async function openSettings(tab) {
   };
   const cbg = body.querySelector('#st-closebg');
   cbg.onchange = () => { data.settings.closeToBg = cbg.checked; api.closeToBg(cbg.checked); save(); };
-  const result = el('span', 'left test-result');
-  const testBtn = el('button', 'btn', '测试连接');
-  const left = el('span', 'left');
-  left.style.display = 'flex';
-  left.style.alignItems = 'center';
-  left.style.gap = '10px';
-  left.append(testBtn, result);
-  testBtn.onclick = async () => {
-    result.className = 'test-result';
-    result.textContent = '连接中…';
-    await api.applySettings(read());
-    const r = await api.connect();
-    result.className = 'test-result ' + (r.ok ? 'ok' : 'bad');
-    result.textContent = r.ok ? '连接成功' : r.message;
-  };
+  // 「测试连接」随 SSH 连接设置一起删掉（决策 11，p1c 审查意见 R3）：连接状态看侧栏的 #conn-status
   // 分页：MCP 与 Skill、预览插件两页直接借用原来的页面，关闭时还回去
   const wrap = el('div', 'st-wrap');
   const tabs = el('nav', 'st-nav st-tabs', `<div class="st-search">${icon('search')}<input id="st-q" placeholder="搜索" spellcheck="false" /></div>`
@@ -3273,7 +3259,6 @@ async function openSettings(tab) {
     body: wrap,
     wide: 'xl',
     buttons: [
-      { left },
       { text: '保存', cls: 'primary', onClick: () => read() },
     ],
   });
