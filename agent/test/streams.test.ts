@@ -120,6 +120,27 @@ describe('打开中', () => {
     expect(streams.size).toBe(1);
   });
 
+  test('streamId 重复、前一个还在打开中：另一次请求的 openFailed、opened 都不影响它（统一审查第 1 轮 F-agent-2）', async () => {
+    const { streams, sent } = setup();
+    const tokenA = {};
+    const tokenB = {};
+    const first = streams.register('c1', 1, 'out', tokenA);
+    expect(() => streams.register('c1', 1, 'out', tokenB)).toThrow(RpcFailure);
+    // 第二次请求的失败按它自己的标记通知：不碰第一个
+    streams.openFailed('c1', 1, tokenB);
+    expect(first.ended).toBe(false);
+    expect(streams.size).toBe(1);
+    // 别的请求（比如管理端重启后 cid 重用）的 opened 也不碰它
+    streams.opened('c1', 1, tokenB);
+    void first.write(new Uint8Array([1]));
+    await tick();
+    expect(sent).toEqual([]);
+    // 自己的 opened 才让它打开，排着的数据发出
+    streams.opened('c1', 1, tokenA);
+    await tick();
+    expect(sent.map((f) => f.op)).toEqual(['data']);
+  });
+
   test('同一个 cid 上第 9 个流 register 抛 BAD_REQUEST；别的 cid 不受影响', () => {
     const { streams } = setup();
     for (let i = 1; i <= 8; i++) streams.register('c1', i, 'out');

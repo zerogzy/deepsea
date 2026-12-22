@@ -121,6 +121,8 @@ class Entry implements StreamHandle {
   granted = 0;
   unacked = 0;
   inEnded = false;
+  /** 登记它的那一次打开请求（连接层给的标记）；opened、openFailed 只认同一次请求的（统一审查第 1 轮 F-agent-2）。 */
+  readonly openToken: object | undefined;
   private readonly owner: StreamManager;
   private readonly abortListeners: Array<(reason: AbortReason) => void> = [];
   private dataListener: ((data: Uint8Array) => void) | undefined;
@@ -132,7 +134,8 @@ class Entry implements StreamHandle {
   private readonly openedP: Promise<void>;
   private wake: (() => void) | undefined;
 
-  constructor(owner: StreamManager, cid: string, streamId: number, direction: StreamDirection) {
+  constructor(owner: StreamManager, cid: string, streamId: number, direction: StreamDirection, openToken?: object) {
+    this.openToken = openToken;
     this.owner = owner;
     this.cid = cid;
     this.streamId = streamId;
@@ -283,31 +286,36 @@ export class StreamManager {
    * 登记一个流，状态为"打开中"。同一个 cid 上已有这个 streamId、或已有 MAX_STREAMS_PER_CONNECTION 个未结束的流时，
    * 抛 RpcFailure(BAD_REQUEST)（管理端已经拦过，这里是第二道）。
    */
-  register(cid: string, streamId: number, direction: StreamDirection): StreamHandle {
+  register(cid: string, streamId: number, direction: StreamDirection, openToken?: object): StreamHandle {
     if (this.streams.has(key(cid, streamId))) throw new RpcFailure(rpcError('BAD_REQUEST', 'duplicate stream id'));
     let count = 0;
     for (const e of this.streams.values()) if (e.cid === cid) count++;
     if (count >= MAX_STREAMS_PER_CONNECTION) throw new RpcFailure(rpcError('BAD_REQUEST', 'too many streams'));
-    const entry = new Entry(this, cid, streamId, direction);
+    const entry = new Entry(this, cid, streamId, direction, openToken);
     this.streams.set(key(cid, streamId), entry);
     return entry;
   }
 
-  /** 打开的 RPC 已经回了结果：排着的帧按顺序发出。打开中记下的取消、违规在这里处理。 */
-  opened(cid: string, streamId: number): void {
+  /**
+   * 打开的 RPC 已经回了结果：排着的帧按顺序发出。打开中记下的取消、违规在这里处理。
+   * 给了 openToken 时只处理同一次请求登记的流：同一个键上可能是别的请求登记的（ID 重复被拒、管理端重启后 cid 重用）。
+   */
+  opened(cid: string, streamId: number, openToken?: object): void {
     const entry = this.streams.get(key(cid, streamId));
     if (entry === undefined || entry.state !== 'opening') return;
+    if (openToken !== undefined && entry.openToken !== openToken) return;
     entry.markOpened();
     if (entry.cancelPending) this.abort(entry, 'cancel');
     else if (entry.violationPending) this.abort(entry, 'violation');
   }
 
   /**
-   * 打开的 RPC 回了错误：以 'open_failed' 收尾并注销，不发帧。只处理还在打开中的流：
-   * register 因 streamId 重复失败时，同 ID 的那个已打开的流不受影响。
+   * 打开的 RPC 回了错误：以 'open_failed' 收尾并注销，不发帧。只处理还在打开中的流；给了 openToken 时只处理
+   * 同一次请求登记的流：register 因 streamId 重复失败时，同 ID 的那个流（不论打开中还是已打开）不受影响。
    */
-  openFailed(cid: string, streamId: number): void {
+  openFailed(cid: string, streamId: number, openToken?: object): void {
     const entry = this.streams.get(key(cid, streamId));
+    if (openToken !== undefined && entry?.openToken !== openToken) return;
     if (entry !== undefined && entry.state === 'opening') this.abort(entry, 'open_failed');
   }
 

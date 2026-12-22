@@ -151,9 +151,9 @@ export function startAgent(options: AgentOptions): Agent {
       'session.subscribe': (p, ctx) => sessions.subscribe(p, ctx.cid),
       exec: (p) => runExec(p, { shell: options.shell, shellArgs }),
       // 流在处理函数一开始同步登记（register 在调用 runExecStream 之前求值）
-      'exec.stream': (p, ctx) => runExecStream(p, streams.register(ctx.cid, p.streamId, 'out'), { shell: options.shell, shellArgs }),
-      'fs.download': (p, ctx) => openDownload(p, streams.register(ctx.cid, p.streamId, 'out'), files),
-      'fs.upload': (p, ctx) => openUpload(p, streams.register(ctx.cid, p.streamId, 'in'), files),
+      'exec.stream': (p, ctx) => runExecStream(p, streams.register(ctx.cid, p.streamId, 'out', ctx.openToken), { shell: options.shell, shellArgs }),
+      'fs.download': (p, ctx) => openDownload(p, streams.register(ctx.cid, p.streamId, 'out', ctx.openToken), files),
+      'fs.upload': (p, ctx) => openUpload(p, streams.register(ctx.cid, p.streamId, 'in', ctx.openToken), files),
       'fs.list': (p) => fsList(p, files),
       'fs.stat': (p) => fsStat(p, files),
       'fs.mkdir': (p) => fsMkdir(p, files),
@@ -168,7 +168,8 @@ export function startAgent(options: AgentOptions): Agent {
     },
     onClientFlow: (cid, paused) => flow.setPaused(cid, paused),
     onStreamFrame: (frame) => streams.handleFrame(frame),
-    onStreamOpened: (cid, streamId, ok) => (ok ? streams.opened(cid, streamId) : streams.openFailed(cid, streamId)),
+    onStreamOpened: (cid, streamId, ok, openToken) =>
+      ok ? streams.opened(cid, streamId, openToken) : streams.openFailed(cid, streamId, openToken),
     onDisconnected: () => {
       streams.dropAll();
       sessions.dropAllSubscriptions();

@@ -11,7 +11,8 @@
 //   非法帧丢弃，连接保持；带合法 id 的非法请求回 BAD_REQUEST / UNKNOWN_METHOD；超大帧由 ws 关闭连接后重连。
 //   合格的流帧交给 onStreamFrame，和请求、client_gone 按收到的顺序处理（都排进微任务）；
 //   client_flow 交给 onClientFlow(cid, paused)，同样排进这条微任务队列。
-// - 打开流的请求（exec.stream、fs.download、fs.upload）：响应发出之后调 onStreamOpened(cid, streamId, ok)。
+// - 打开流的请求（exec.stream、fs.download、fs.upload）：响应发出之后调 onStreamOpened(cid, streamId, ok, openToken)；
+//   openToken 是这一次请求的标记，也放进 ctx 交给处理函数，登记流时带上。
 // - 合法请求按 method 交给 handlers 里对应的函数，结果作为响应发回同一个 id：
 //   - 函数抛 RpcFailure：回它携带的错误（错误码、message、data 原样）；
 //   - 抛其他任何异常，或者 handlers 里没有这个方法：回 INTERNAL，message 固定，不带异常内容；
@@ -51,6 +52,8 @@ export class RpcFailure extends Error {
 export interface RequestContext {
   /** 发起请求的使用端连接（管理端分配的连接 ID）。 */
   cid: string;
+  /** 打开流的请求：这一次请求的标记，处理函数登记流时带上，onStreamOpened 时原样交回。 */
+  openToken?: object;
 }
 
 export type MethodHandlers = {
@@ -83,7 +86,7 @@ export interface AgentConnectionOptions {
    * 打开流的请求（exec.stream、fs.download、fs.upload）的响应发出之后调用：ok 为 true 表示回的是结果
    * （之后才能发这个流的帧），false 表示回的是错误或没发出去。
    */
-  onStreamOpened?: (cid: string, streamId: number, ok: boolean) => void;
+  onStreamOpened?: (cid: string, streamId: number, ok: boolean, openToken: object) => void;
   /** 每次连上（握手成功）时调用。 */
   onConnected?: () => void;
   /** 每次连接断开时调用。 */
@@ -192,10 +195,11 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
       | undefined;
     // 打开流的请求：响应发出之后才告诉流管理，结果总在这个流的帧之前（design.md 决策 4）
     const streamId = isStreamMethod(req.method) ? (req.params as { streamId: number }).streamId : undefined;
+    const openToken = {};
     const opened = (ok: boolean): void => {
       if (streamId === undefined) return;
       try {
-        options.onStreamOpened?.(req.cid, streamId, ok);
+        options.onStreamOpened?.(req.cid, streamId, ok, openToken);
       } catch (err) {
         log.error('internal_error', { method: 'stream_opened', errorName: errorName(err) });
       }
@@ -203,7 +207,7 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
     Promise.resolve()
       .then(() => {
         if (handler === undefined) throw new Error('no handler');
-        return handler(req.params, { cid: req.cid });
+        return handler(req.params, streamId === undefined ? { cid: req.cid } : { cid: req.cid, openToken });
       })
       .then((result) => resultFrame(req.id, result))
       .then(
