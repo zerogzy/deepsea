@@ -18,7 +18,6 @@ const { haptic, stopHaptic } = require('./haptic');
 const { sendWebhook } = require('./notify');
 const vpn = require('./vpn');
 const { WriteQueue, cleanTmp } = require('./write-queue');
-const quick = require('./quick');
 
 pluginProtocol.registerSchemePrivileges();
 let plugins;
@@ -303,7 +302,6 @@ function createWindow() {
     }
   });
   // 主窗口关了，快速输入的小窗口也一起关掉：不然它（平时只是藏起来）会让软件以为还有窗口开着、不退出，主窗口再也打不开
-  win.on('closed', () => quick.closeWindow());
   if (SELFTEST) win.webContents.once('did-finish-load', () => require(SELFTEST)(win, app));
   if (process.env.CR_DEVTOOLS) win.webContents.openDevTools({ mode: 'detach' });
 }
@@ -2010,7 +2008,6 @@ ipcMain.handle('notify:send', wrap(async ({ cfg, event }) => ({ sent: await send
 // 未读的「刚完成」对话数：显示在 macOS 程序坞图标上
 ipcMain.on('app:badge', (_e, n) => { try { app.setBadgeCount(Math.max(0, Number(n) || 0)); } catch (_) {} });
 // 需要你做选择而软件不在前台：Mac 程序坞图标跳一下，Windows 任务栏按钮闪烁（回到软件就停）
-quick.init({ send: (ch, p) => send(ch, p), getWin: () => { if (!win || win.isDestroyed()) createWindow(); return win; }, posFile: path.join(app.getPath('userData'), 'quick-pos.json') });
 
 // 系统通知（Windows 右下角、macOS 右上角）：点一下回到软件并打开那个对话
 const shownNotifs = new Set(); // 留着引用，不然通知还没点就被回收，点了没反应
@@ -2138,7 +2135,7 @@ app.on('window-all-closed', () => {
   setTimeout(() => app.quit(), 300);
 });
 // 退出时清掉预览缓存（启动时也会清一次，防止上次异常退出留下）
-app.on('will-quit', () => { quick.dispose(); cleanPreviewCache(); stopHaptic(); vpn.stopAll(); });
+app.on('will-quit', () => { cleanPreviewCache(); stopHaptic(); vpn.stopAll(); });
 // 退出时后台还有没写完的存盘：先拦住，写完再退
 app.on('will-quit', (e) => {
   if (!writeQueue.busy) return;

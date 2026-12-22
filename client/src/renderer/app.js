@@ -2960,7 +2960,6 @@ async function openSettings(tab) {
       <button class="btn st-modelbtn" id="st-model"></button></div>
     <div class="st-row"><div class="st-rt"><b>指定子代理使用的模型</b><span>打开后，Claude 分派子代理时会被自动要求必须用右边选的模型；关闭时由 Claude 自己决定</span></div>
       <div class="st-ctl"><button class="btn st-modelbtn" id="st-submodel"></button><label class="st-sw"><input type="checkbox" id="st-subon" ${s.subagentModelOn ? 'checked' : ''} /></label></div></div>
-    <div id="st-quick"></div>
     <div class="st-sec">连接</div>
     <div class="field"><label>服务器名称（界面上只显示这个）</label><input id="st-name" value="${esc((curServer() && curServer().name) || '')}" placeholder="例如 公司服务器" /></div>
     ${s.mode === 'local' ? '<div class="help st-local">本机：Claude 直接在这台电脑上运行，不经过 SSH，用的是这台电脑上的 Claude 登录</div>' : ''}
@@ -2981,7 +2980,6 @@ async function openSettings(tab) {
       <div class="help">每次对话都会附带这段话，比如让它用什么语气、文件放哪里</div>
     </div>
     <div class="field st-actions"><button class="btn" id="st-login">重新登录 Claude</button><button class="btn" id="st-wizard">重新运行配置向导</button></div>`;
-  if (typeof quickUI !== 'undefined') quickUI.mount(body.querySelector('#st-quick'));
   body.querySelector('#st-key-pick').onclick = async () => {
     const p = await api.pickKey();
     if (p) body.querySelector('#st-key').value = p;
@@ -3660,7 +3658,6 @@ document.addEventListener('DOMContentLoaded', async function init() {
   renderSidebar();
   if (typeof renderUsage === 'function') renderUsage();
   if (typeof remoteCtl !== 'undefined') remoteCtl.start();
-  if (typeof quickUI !== 'undefined') quickUI.start();
   api.closeToBg(data.settings.closeToBg !== false);
   api.autoStart(data.settings.autoStart !== false); // 默认开；每次启动都同步一次，升级后老用户也会被登记上
   if (!curServer()) return openWizard(false);
