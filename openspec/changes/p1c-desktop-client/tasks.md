@@ -200,7 +200,7 @@
 
   验证：测试能运行，并且因为还没有实现而失败。
 - [x] 9.3 实现 `auth-store.ts` 和登录页，补单元测试：没有 safeStorage 时不写 token；退出登录删 token；写文件后 `chmod`。验证：`pnpm test:related client/src/main/auth-store.ts` 通过。
-- [ ] 9.4 实现 `agent-remote.ts`（决策 4），补单元测试：
+- [x] 9.4 实现 `agent-remote.ts`（决策 4），补单元测试：
   - 每个方法映射到哪个 RPC；
   - `exitCode` 为 `null` 时 `code` 为 -1；
   - `truncated` 时 `err` 加说明；
