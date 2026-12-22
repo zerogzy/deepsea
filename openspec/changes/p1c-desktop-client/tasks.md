@@ -8,9 +8,15 @@
 1. 接口还没有时，先由主代理写接口定义；
 2. 再派子代理按规格写场景测试；
 3. 然后写实现和单元测试；
-4. 单项测试通过后一起提交，tasks.md 的勾选随这次提交，接着做下一组，不逐组审查。
+4. 提交前主代理自查（见每组最后一项），单项测试通过后一起提交，tasks.md 的勾选随这次提交，接着做下一组，不逐组审查。
 
-单项测试的命令是 `pnpm test:related <改动的文件...> <本组的场景测试目录>`。
+单项测试分两档（`docs/review-and-testing.md`「什么时候跑什么」）：
+- 改代码时：`pnpm test:related <改动的文件...> <本组的场景测试文件...>`；
+- 一组提交前：`pnpm test:related <改动的文件...> client/test/scenarios/desktop-client/`。
+
+场景放在哪一层按 design.md 决策 14「场景放在哪一层」：主进程逻辑写集成测试（`*.int.test.ts`），界面层每条需求一般只留一两个用例。
+
+改代码、测试和文档一律用 Edit 或 Write，不写一次性脚本（`docs/lessons.md` 2026-12-23）。
 
 **审查和标"需用户"的任务**
 - 全部完成后在第 16 组统一审查，审查记录写进本变更目录的 `review.md`。
@@ -241,14 +247,23 @@
   - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
+- [ ] 10.5 主代理给界面测试脚手架加两样（决策 14「界面层的提速」）：`startUiBackend` 按用例换 claude 回放的接口；同一个测试文件共用一套后端和一个已登录应用的辅助函数（每个用例新建对话）。补 `client/test/ui-kit/` 的测试。验证：`pnpm test:related client/test/ui-kit/` 通过。
+- [ ] 10.6 派子代理按决策 14「场景放在哪一层」重排第 10 组的场景测试：
+  - 主进程逻辑的场景改写成桥接集成测试 `client/test/scenarios/desktop-client/chat-*.int.test.ts`（`startUiBackend` + `MoorClient` + `SessionBridge`，断言 ev 和 RPC 记录）；
+  - `chat-*.ui.test.ts` 每条需求只留一两个用例，测渲染和操作，改用 10.5 的共用应用；
+  - 交给子代理的是规格、design.md、接口（`session-bridge.ts` 的导出、`ids.ts`、ui-kit）和现有的 `chat-*.ui.test.ts`，不给实现代码。
+
+  按规则场景测试由子代理改，主代理不自己改。验证：
+  - 列出十二条需求的全部场景，每个场景都有对应的测试（写进本任务下面）；
+  - `pnpm test:related client/test/scenarios/desktop-client/chat-*` 全部通过；
+  - 记下改前、改后 `chat-*` 测试的总耗时。
+- [ ] 10.7 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言。验证：`pnpm test:related client/test/scenarios/desktop-client/` 通过。
 
 ## 11. 接回和历史（desktop-client「关掉应用对话不停」「事件超出保留范围时从会话记录重建」「历史对话」「分叉」「删除对话」）
 
-- [ ] 11.1 派子代理按这五条需求写场景测试，放在 `client/test/scenarios/desktop-client/resume-*.ui.test.ts`：
-  - 用 `launchMoor` 的退出和重启；
-  - 用 `startUiBackend` 的小事件缓冲和断开；
-  - 用沙箱里放好的 `fixtures/transcripts/`；
-  - 用录制 `fork-1`、`fork-2`。
+- [ ] 11.1 派子代理按这五条需求写场景测试，逐个场景写明放在哪一层（决策 14）：
+  - 集成层 `resume-*.int.test.ts`：接回时从哪个序号订阅、按 `request_id` 去重、缺口时从会话记录重建、退出时不发 `interrupt`、删除和分叉发给中转端的参数。用 `startUiBackend` 的小事件缓冲和断开、沙箱里的 `fixtures/transcripts/`、录制 `fork-1`、`fork-2`；
+  - 界面层 `resume-*.ui.test.ts`：每条需求一般只留一两个用例，例如重启后对话还在并显示接回的回复（用 `launchMoor` 的退出和重启）、打开一个历史对话、"从这里分叉"的菜单、删除对话的确认。不测重启的用例用 10.5 的共用应用。
 
   历史对话的列表和读取脚本，另写 `client/test/vm-scripts/history.linux.test.ts`。
 
@@ -259,35 +274,36 @@
   - `window-all-closed` 不发 `interrupt`。
 
   验证：
-  - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - 改代码时 `pnpm test:related <改动的文件...> client/test/scenarios/desktop-client/resume-*` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
+- [ ] 11.3 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
 
 ## 12. 经 exec 的 claude 功能和用量（desktop-client「自动起标题」「旁问」「本轮改过的文件」「上下文用量和明细」「花费和 token 统计」「不显示 Claude 账号信息和额度」）
 
-- [ ] 12.1 派子代理按这六条需求写场景测试，放在 `client/test/scenarios/desktop-client/exec-*.ui.test.ts`：
-  - 用假 claude 命令行和 `claude-calls.jsonl`；
-  - 额度用完用故障脚本 `quota-rejected`；
-  - 模型列表的 initialize 响应用录下的那份，把里面的邮箱换成 `moor-account@example.invalid`。
+- [ ] 12.1 派子代理按这六条需求写场景测试，逐个场景写明放在哪一层（决策 14）：
+  - 集成层 `exec-*.int.test.ts`：主进程侧发给中转端的 exec 命令、假 claude 命令行的 `claude-calls.jsonl`、返回给渲染层的数据（标题、旁问回答、改过的文件、`/context` 明细、过滤后的模型列表、花费和 token 统计、没有账号和额度字段）；额度用完用故障脚本 `quota-rejected`；模型列表的 initialize 响应用录下的那份，把里面的邮箱换成 `moor-account@example.invalid`；
+  - 界面层 `exec-*.ui.test.ts`：每条需求一般只留一个用例，测显示和入口（标题出现在列表里、旁问面板、`/usage` 打开统计页、界面上没有额度显示），用 10.5 的共用应用。
 
   模型列表的 VM 端过滤脚本，另写 `client/test/vm-scripts/models.linux.test.ts`。
 
   验证：测试能运行，并且因为还没有实现而失败。
 - [ ] 12.2 实现决策 8、10：标题、旁问、改过的文件、`/context`、模型列表的过滤、`/status`、`/usage` 和 `/cost` 打开统计页、统计去掉服务器维度、删掉额度显示。删 `usage.js`，删 `claude:account`、`modelVersions`、`usage:refresh`、`claude:update`，各一个提交。验证：
-  - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - 改代码时 `pnpm test:related <改动的文件...> client/test/scenarios/desktop-client/exec-*` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
+- [ ] 12.3 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
 
 ## 13. 文件和能力管理（desktop-client「上传文件」「只上传用户选中的文件」「下载文件」「Skill、MCP 和插件管理」「MCP 凭据不经命令行、不回传」「按对话禁用 Skill 和 MCP 服务器」「附加说明」）
 
-- [ ] 13.1 派子代理按这七条需求写场景测试，放在 `client/test/scenarios/desktop-client/files-*.ui.test.ts` 和 `caps-*.ui.test.ts`：
-  - 用 `stubs` 的文件选择框和保存框；
-  - 拖放用 Playwright 构造 `DataTransfer`，带测试临时目录里的真实文件；
-  - 用沙箱的家目录和假 claude 命令行。
+- [ ] 13.0 主代理先读 `docs/review-and-testing.md`「审查循环」的安全审查必查项和 16.2 里本变更特有的安全项（上传白名单、exec 拼接注入、MCP 凭据），按它们检查 13.1 的测试清单和 13.2、13.3 的做法，缺的补进本组任务。验证：本组任务里写明每个安全项在哪个测试里测。
+- [ ] 13.1 派子代理按这七条需求写场景测试，逐个场景写明放在哪一层（决策 14）：
+  - 集成层或单元层：上传白名单的判定（集合外拒绝、文件夹、符号链接）、exec 命令行里有没有 MCP 的 env 值、MCP 名和插件名的拼接、列表去掉值、按对话禁用传给 `session.open` 的参数、附加说明的保存；
+  - 界面层 `files-*.ui.test.ts`、`caps-*.ui.test.ts`：必须经过渲染层的，例如文件选择框和保存框（用 `stubs`）、拖放（Playwright 构造 `DataTransfer`，带测试临时目录里的真实文件）、传给渲染进程的数据里没有 env 和 headers 的值、管理页能增删、勾选框。用沙箱的家目录和假 claude 命令行。
 
   MCP 列表去掉值的 VM 端脚本，另写 `client/test/vm-scripts/caps.linux.test.ts`。
 
-  安全项（审查规则「凭据不出现在日志里」）在这一层测：exec 的命令行参数里没有 env 的值；传给渲染进程的数据里没有 env、headers 的值。
+  安全项（审查规则「凭据不出现在日志里」）：exec 的命令行参数里没有 env 的值，在集成层测；传给渲染进程的数据里没有 env、headers 的值，在界面层测。
 
   验证：测试能运行，并且因为还没有实现而失败。
 - [ ] 13.2 实现 `upload-allowlist.ts` 并接进所有上传入口：去掉 `text/uri-list` 的退路，preload 登记 `pathForFile`（决策 12）。补单元测试：
@@ -297,13 +313,14 @@
 
   验证：`pnpm test:related client/src/main/upload-allowlist.ts` 通过。
 - [ ] 13.3 实现决策 9：MCP 用 `add-json` 加 stdin、列表去值、按对话禁用的勾选框、附加说明的设置和本机记录。验证：
-  - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - 改代码时 `pnpm test:related <改动的文件...> <本组的场景测试文件...>` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
+- [ ] 13.4 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言；13.0 列出的安全项逐条有测试。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
 
 ## 14. 删除其余功能（desktop-client「删掉的功能」）
 
-- [ ] 14.1 派子代理按「删掉的功能」写场景测试，放在 `client/test/scenarios/desktop-client/removed.ui.test.ts`，按 `ids.ts` 和规格里的功能名查设置页、主菜单、斜杠命令列表和 `window.api`。验证：测试能运行，并且因为还没有删完而失败。
+- [ ] 14.1 派子代理按「删掉的功能」写场景测试，放在 `client/test/scenarios/desktop-client/removed.ui.test.ts`，按 `ids.ts` 和规格里的功能名查设置页、主菜单、斜杠命令列表和 `window.api`。整个文件只启动一次应用（10.5 的共用应用），各用例只查界面。验证：测试能运行，并且因为还没有删完而失败。
 - [ ] 14.2 按决策 11 的表删掉剩下的模块，每个模块一个提交：
   - 先处理别处对它的调用；
   - `notes.js` 里的主题切换挪走；
@@ -311,16 +328,19 @@
 
   验证：
   - 每个提交后 `pnpm --filter @moor/client build` 和冒烟测试都通过；
-  - 最后 `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - 最后 `pnpm test:related client/src/ client/test/scenarios/desktop-client/removed.ui.test.ts` 通过；
   - 本组的场景测试全部通过。
+- [ ] 14.3 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
 
 ## 15. 安全、品牌、打包和通知（desktop-client「外部链接和授权链接」「凭据不进日志和数据文件」「便携版」「通知」）
 
-- [ ] 15.1 派子代理按这四条需求写场景测试，放在 `client/test/scenarios/desktop-client/`：
+- [ ] 15.0 主代理先读 `docs/review-and-testing.md`「审查循环」的安全审查必查项和 16.2 里本变更特有的安全项（外链、token 的保存和日志），按它们检查 15.1 的测试清单和 15.2 的做法，缺的补进本组任务。验证：本组任务里写明每个安全项在哪个测试里测。
+- [ ] 15.1 派子代理按这四条需求写场景测试，放在 `client/test/scenarios/desktop-client/`，逐个场景写明放在哪一层（决策 14）：
+  - 日志脱敏的判定（按已知 token 替换、跨两次写入拼起来的 token）在单元层或集成层测；
   - `links.ui.test.ts`：用 `stubs` 的 `shell.openExternal`；
-  - `secrets.ui.test.ts`：扫描数据目录和日志；
+  - `secrets.ui.test.ts`：跑一段登录和对话之后扫描数据目录和日志，一个文件只启动一次应用；
   - `notify.ui.test.ts`：用 `stubs` 的 `Notification` 失败；
-  - `package.ui.test.ts`：跑 `dist`，产物放到 `moor-test-*` 临时目录。
+  - `package.ui.test.ts`：跑 `dist`，产物放到 `moor-test-*` 临时目录。打包本身慢，不受界面层 10 秒预算限制，在测试里注释写明。
 
   安全项「凭据不出现在日志和审计记录里」在 `secrets.ui.test.ts` 测：使用端这一侧的日志和数据文件；审计是 P2 的事。
 
@@ -334,8 +354,9 @@
   - 通知的退路。
 
   验证：
-  - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - 改代码时 `pnpm test:related <改动的文件...> <本组的场景测试文件...>` 通过；
   - 本组的场景测试全部通过。
+- [ ] 15.4 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言；15.0 列出的安全项逐条有测试。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
 
 ## 16. 收尾
 
@@ -353,7 +374,7 @@
   - **桌面应用**：登录、收到回复、批准一次 Bash、上传和下载一个文件、切模型、停止、退出后重开接回、从一条回复分叉、继续一个历史对话。
 
   验证：在 `MOOR_E2E=1` 下能运行；不设时不收集。
-- [ ] 16.2 统一审查：按 `docs/review-and-testing.md`「审查循环」做功能审查和安全审查。改动从提案提交算起（`git diff <提案提交>..HEAD`），按模块拆给多个审查子代理：
+- [ ] 16.2 统一审查：按 `docs/review-and-testing.md`「审查循环」做功能审查和安全审查。送审前主代理先做场景对照：列出本变更三份规格的全部场景，逐个写上对应的测试文件和测试名，缺的先补上测试，对照表写进 `review.md` 开头交给审查子代理。改动从提案提交算起（`git diff <提案提交>..HEAD`），按模块拆给多个审查子代理：
   - `agent` 加 `packages/protocol`；
   - `client/src/main`；
   - `client/src/renderer`；
@@ -362,7 +383,7 @@
   安全审查还要查本变更特有的几项：上传白名单有没有绕过的入口；sandbox 是否在所有窗口都开着；exec 命令拼接有没有注入（MCP 名、插件名、Skill 名、工作目录）；MCP 凭据会不会进命令行和日志；token 的保存和日志。
 
   验证：本轮没有采纳的意见；`review.md` 记了每一轮。
-- [ ] 16.3 用 merge 把最新的 main 合进分支，再跑 `pnpm test:full`。验证：全部通过。
+- [ ] 16.3 用 merge 把最新的 main 合进分支，再跑 `pnpm test:full`。看一次最慢的 10 个用例，超预算又没有注释原因的记进 `review.md`。验证：全部通过。
 - [ ] 16.4 需用户（已事先同意）：跑 `MOOR_E2E=1 pnpm test:e2e`。同一时间只跑一个端到端测试：开发 VM 上有别的变更在跑就等它跑完。发现问题要改代码的，改完再过单项测试和审查。验证：全部通过。
 - [ ] 16.5 收尾说明：向用户报告，内容包括：
   - 完成了哪些功能；
