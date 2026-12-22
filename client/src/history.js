@@ -1,5 +1,6 @@
 // 读取服务器上 Claude Code 自己保存的会话（~/.claude/projects/<目录>/<会话ID>.jsonl），
 // 列表与解析都在服务器上用 python3 完成，只把精简后的结果传回来。
+// 输出的 JSON 只用 ASCII（非 ASCII 字符写成 \uXXXX）：stdout 的编码随 VM 的 locale（LANG=C 时是 ASCII），中文会出错或变成乱码。
 
 // 列出会话：标题、第一句话、所在目录、时间、消息条数。
 // FOLDER（脚本前面拼进来）不为空时只列这个文件夹和它下面子文件夹里的会话：
@@ -52,7 +53,7 @@ for f in glob.glob(os.path.join(glob.escape(root), '*', '*.jsonl')):
     if folder and info['cwd'] and info['cwd'] != folder and not info['cwd'].startswith(folder + '/'): continue
     out.append(info)
 out.sort(key=lambda x: -x['mtime'])
-print(json.dumps(out[:500], ensure_ascii=False))
+print(json.dumps(out[:500]))
 `;
 
 // 解析一个会话，转成客户端的消息格式
@@ -153,7 +154,7 @@ with open(f, encoding='utf-8', errors='replace') as fh:
             if d.get('uuid'):
                 a['anchor'] = d['uuid']; a['anchorSid'] = sid
 title = titles.get('c') or titles.get('a') or titles.get('s') or ''
-print(json.dumps({'id': sid, 'cwd': cwd, 'title': title, 'model': model, 'mtime': int(os.path.getmtime(f) * 1000), 'messages': msgs}, ensure_ascii=False))
+print(json.dumps({'id': sid, 'cwd': cwd, 'title': title, 'model': model, 'mtime': int(os.path.getmtime(f) * 1000), 'messages': msgs}))
 `;
 
 // 找能用的 Python：Linux / macOS 一般是 python3；Windows 上可能是 python 或 py（python3 可能只是应用商店的占位程序）
@@ -193,7 +194,7 @@ for d in glob.glob(os.path.join(glob.escape(root), '*')):
     if cwd.startswith(('/tmp', '/private/', '/var/folders')): continue
     out.append({'cwd': cwd, 'sessions': len(files), 'mtime': int(os.path.getmtime(files[0]) * 1000)})
 out.sort(key=lambda x: -x['mtime'])
-print(json.dumps(out[:30], ensure_ascii=False))
+print(json.dumps(out[:30]))
 `;
 
 async function listFolders(remote) {
