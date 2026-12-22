@@ -174,7 +174,7 @@ describe('连接', () => {
     expect(statuses.some((x) => x.type === 'reconnect_scheduled')).toBe(true);
   });
 
-  test('非法帧和二进制消息丢弃，连接保持', async () => {
+  test('非法帧和不符合流帧格式的二进制消息（JSON 原样作为二进制发送）丢弃，连接保持', async () => {
     const s = await startServer();
     s.reply = okReply;
     const { c } = client(s);

@@ -7,7 +7,8 @@
 // - 鉴权失败（握手回 HTTP 401）不重连：发出 auth_failed 状态事件，客户端进入关闭状态，waitConnected 以
 //   ClientError('auth_failed') 失败。
 // - 心跳：每 intervalMs 发 ping，timeoutMs 内没收到服务端的任何数据就断开重连。
-// - 收到的帧用 decodeAtClient 解码：非法帧和二进制消息丢弃，连接保持；超大帧关闭连接（之后照常重连）。
+// - 收到的帧用 decodeAtClient 解码：非法帧和不合格的二进制消息丢弃，连接保持；超大帧关闭连接（之后照常重连）。
+//   合格的流帧在流接口实现之前（任务 9.3）先丢弃。
 //
 // RPC：
 // - call 发出的请求帧编码后超过 MAX_FRAME_BYTES 时不发，以 ClientError('too_large') 失败。
@@ -283,6 +284,7 @@ export function createClient(options: ClientOptions): MoorClient {
       }
       return;
     }
+    if (frame.type !== 'agent_status') return; // subscription_lost 的处理在任务 9.3 实现
     emit({ type: 'agent_status', online: frame.online });
     if (frame.online) resubscribeAll();
   };

@@ -115,7 +115,7 @@ describe('非法帧后连接保持', () => {
     expect(logs.some((l) => l.event === 'frame_dropped')).toBe(true);
   });
 
-  test('二进制消息丢弃', async () => {
+  test('不符合流帧格式的二进制消息丢弃（JSON 原样作为二进制发送），连接保持', async () => {
     const { ws } = await setup();
     ws.send(Buffer.from('{"ch":"rpc"}'), { binary: true });
     ws.send(req('r1', 'session.list'));
@@ -227,6 +227,14 @@ describe('client_gone 和事件', () => {
     const { ws } = await setup({ onClientGone: (cid) => gone.push(cid) });
     ws.send(JSON.stringify({ ch: 'ctl', type: 'client_gone', cid: 'c7' }));
     await expect.poll(() => gone).toEqual(['c7']);
+  });
+
+  test('client_flow 不当作 client_gone', async () => {
+    const gone: string[] = [];
+    const { ws } = await setup({ onClientGone: (cid) => gone.push(cid) });
+    ws.send(JSON.stringify({ ch: 'ctl', type: 'client_flow', cid: 'c8', paused: true }));
+    ws.send(JSON.stringify({ ch: 'ctl', type: 'client_gone', cid: 'c9' }));
+    await expect.poll(() => gone).toEqual(['c9']);
   });
 
   test('sendEvent：连上时发出；编码后超过 MAX_FRAME_BYTES 的不发，返回 false', async () => {

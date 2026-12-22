@@ -15,7 +15,7 @@ import {
 
 describe('wire-protocol / 错误响应使用统一的错误码', () => {
   describe('错误响应的格式', () => {
-    it('错误码正好是规格列出的十一个（P0 的八个加 P1a 新增的三个）', () => {
+    it('错误码正好是规格列出的十三个（P0 的八个、P1a 新增的三个、P1b 新增的两个）', () => {
       expect([...ERROR_CODES].sort()).toEqual(
         [
           'BAD_REQUEST',
@@ -29,6 +29,8 @@ describe('wire-protocol / 错误响应使用统一的错误码', () => {
           'NO_SUCH_CONVERSATION',
           'NO_SUCH_REQUEST',
           'CONTROL_FAILED',
+          'FS_FAILED',
+          'CANCELLED',
         ].sort(),
       );
       for (const code of ERROR_CODES) expect(isErrorCode(code)).toBe(true);

@@ -9,6 +9,7 @@
 //   断开后按退避重连。
 // - 收到的帧用 decodeAtAgent 解码，上限 FORWARDED_FRAME_MAX_BYTES（ws 的 maxPayload 也是它）：
 //   非法帧丢弃，连接保持；带合法 id 的非法请求回 BAD_REQUEST / UNKNOWN_METHOD；超大帧由 ws 关闭连接后重连。
+//   合格的流帧和 client_flow 在流管理（任务 6.3）、游标推送（任务 8.3）实现之前先丢弃。
 // - 合法请求按 method 交给 handlers 里对应的函数，结果作为响应发回同一个 id：
 //   - 函数抛 RpcFailure：回它携带的错误（错误码、message、data 原样）；
 //   - 抛其他任何异常，或者 handlers 里没有这个方法：回 INTERNAL，message 固定，不带异常内容；
@@ -190,7 +191,7 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
       case 'ok': {
         const frame = decoded.frame;
         if (frame.ch === 'rpc') dispatch(sock, frame);
-        else {
+        else if (frame.type === 'client_gone') {
           // 和请求一样排进微任务：请求的处理函数在微任务里才执行，client_gone 若当场处理，
           // 同一次读取里排在它前面的 session.subscribe 会在它之后才登记，留下取消不掉的订阅
           const cid = frame.cid;
@@ -202,7 +203,12 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
             }
           });
         }
+        // client_flow 在游标推送（任务 8.3）实现之前先丢弃
+        return;
       }
+      case 'stream':
+        // 流帧在流管理（任务 6.3）实现之前先丢弃
+        return;
     }
   };
 

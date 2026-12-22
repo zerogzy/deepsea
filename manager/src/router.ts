@@ -170,6 +170,7 @@ export class Router {
         client.peer.send(encodeFrame(errorFrame(decoded.id, decoded.error)));
         return;
       }
+      if (decoded.kind === 'stream') return; // 流的转发在任务 4.3 实现，先丢弃
       const req = decoded.frame;
       requestId = req.id;
       const agent = this.agents.get(client.agentId);
@@ -218,7 +219,8 @@ export class Router {
       }
       const frame = decoded.frame;
       if (frame.ch === 'rpc') this.routeResponse(agent, frame);
-      else this.routeEvent(agent, frame);
+      else if (frame.ch === 'session') this.routeEvent(agent, frame);
+      // subscription_lost 的转发在任务 4.3 实现，先丢弃
     } catch (err) {
       this.log.error('internal_error', { path: '/agent', agentId: agent.agentId, errorName: errorName(err) });
     }

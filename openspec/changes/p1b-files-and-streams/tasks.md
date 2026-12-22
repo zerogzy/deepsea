@@ -10,7 +10,7 @@
 
 ## 1. 设计文档（不写场景测试：这一组只改文档）
 
-- [ ] 1.1 按 design.md 决策 16 修改 `docs/architecture.md`：
+- [x] 1.1 按 design.md 决策 16 修改 `docs/architecture.md`：
   - 3.3 的信封和方法列表；
   - 3.4 的方法列表和安全性一段；
   - 4.3「exec 和文件」行，用决策 16 里的原文；
@@ -25,7 +25,7 @@
 
 ## 2. 协议包（wire-protocol；stream-channel 的帧格式）
 
-- [ ] 2.1 主代理写接口定义：
+- [x] 2.1 主代理写接口定义：
   - `packages/protocol/src/stream-frames.ts`：操作码、`StreamFrame` 类型、`encodeStreamFrame`、`decodeStreamFrame` 的签名，以及决策 13 的常量；
   - `METHODS` 和 `MethodSpec` 加决策 13 的九个方法，参数和结果的 schema 先写成拒绝一切的占位；
   - 错误码加 `FS_FAILED`、`CANCELLED`，`FS_FAILED` 的 `data.reason` 类型；
@@ -33,8 +33,22 @@
   - 四个解码函数的返回值加 `kind: 'stream'`。
 
   不含实现。验证：`pnpm typecheck` 通过
-- [ ] 2.2 列出断言了旧形状的测试：grep "二进制消息被丢弃""1008"（使用端限速）、错误码列表、`decodeAt*` 返回值的断言。范围包括 `*.linux.test.ts`、测试替身手写的回应（`packages/cli/test/fake-agent.ts` 等）和 P0、P1a 的场景测试。把清单写进本任务下面，作为 2.5 的输入。验证：清单里每一项都写了文件和断言的位置
-- [ ] 2.3 派子代理按 `specs/wire-protocol` 和 `specs/stream-channel` 写场景测试：
+- [x] 2.2 列出断言了旧形状的测试：grep "二进制消息被丢弃""1008"（使用端限速）、错误码列表、`decodeAt*` 返回值的断言。范围包括 `*.linux.test.ts`、测试替身手写的回应（`packages/cli/test/fake-agent.ts` 等）和 P0、P1a 的场景测试。把清单写进本任务下面，作为 2.5 的输入。验证：清单里每一项都写了文件和断言的位置
+
+  清单（2.2 的结果）：
+  - 二进制消息被丢弃。这些用例发的都是"JSON 原样作为二进制消息"，按新规则首字节 `{` 不是版本 1，仍然丢弃，断言本身不用改；用例名和注释要按 MODIFIED 的「二进制消息」改成"不符合流帧格式的二进制消息"：
+    - `packages/protocol/test/scenarios/wire-protocol/validation.test.ts` 437–447 行，`describe('二进制消息')` 的两个 `it.each`（场景测试，子代理改）；
+    - `packages/protocol/test/scenarios/wire-protocol/frame-size.test.ts` 63–66 行，"未超过上限的二进制消息仍然丢弃"（场景测试，子代理改）；
+    - `manager/test/scenarios/wire-protocol/invalid-frames.int.test.ts` 36 行（使用端发）、72 行（中转端发），以及 48 行的注释（场景测试，子代理改）；
+    - `agent/test/connection.int.test.ts` 118–123 行"二进制消息丢弃"（主代理改）；
+    - `packages/client-core/test/client.int.test.ts` 177–189 行"非法帧和二进制消息丢弃"（主代理改）。
+  - 错误码列表：`packages/protocol/test/scenarios/wire-protocol/error-response.test.ts` 18–32 行，"错误码正好是规格列出的十一个"，要加 `FS_FAILED`、`CANCELLED`（场景测试，子代理改）。
+  - 1008（使用端限速），留到 5.1：`manager/test/scenarios/gateway-routing/rate-limit.int.test.ts` 24–45、67–87、101–114 行；`manager/test/gateway.int.test.ts` 29 行起"使用端超限被 1008 关闭后不回关闭帧"（主代理的集成测试，5.2 改）。同属第 5 组的限速默认值：`packages/test-kit/test/gateway.test.ts` 60 行断言使用端默认 `framesPerSec` 为 20（意图是"没给的用默认值"，5.2 改默认值时改成和 `DEFAULT_LIMITS` 比）。
+  - 查过、不用改的：
+    - `decodeAt*`、`decodeFrom*` 返回值的断言（`frame-format.test.ts`、`validation.test.ts`、`codec.test.ts`、`p1a-methods.test.ts`、`p1a-error-codes.test.ts`、`agent/test/scenarios/agent-exec/timeout.test.ts`）：都是 `kind` 为 `ok`、`drop`、`reply`、`close` 的 JSON 帧，新增的 `kind: 'stream'` 只对二进制消息出现。`validation.test.ts` 456 行"管理端从中转端不接受 ctl"断言的是 `agent_status`、`client_gone` 被丢弃，新规则下仍成立；
+    - 测试替身：`manager/test/scenarios/helpers.ts` 70 行、`send-buffer.int.test.ts` 58 行的模拟中转端忽略二进制消息，P0/P1a 的场景用不到流帧；`packages/cli/test/fake-agent.ts` 没有手写 `ctl` 或二进制消息；
+    - `*.linux.test.ts`：没有断言二进制消息、错误码列表或解码结果的。
+- [x] 2.3 派子代理按 `specs/wire-protocol` 和 `specs/stream-channel` 写场景测试：
   - `packages/protocol/test/scenarios/wire-protocol/`：
     - 按 MODIFIED 改「二进制消息」；
     - 新增「合法的流帧」「客户端认得新增的错误码」「FS_FAILED 带原因」，以及「连接层通知的种类」的三个场景（在解码函数这一层测）。
@@ -47,7 +61,7 @@
   - 其余：第 6、7 组。
   
   验证：测试能运行，并且因为还没有实现而失败
-- [ ] 2.4 实现：
+- [x] 2.4 实现：
   - 流帧的编解码；
   - 九个方法的参数和结果 schema：路径规则按决策 7，`fs.list` 的 `entries` 用 `failFastArray`；
   - 新错误码和 `ctl` 的 schema；
@@ -63,7 +77,7 @@
   - 单项测试全部通过：协议包相关的单元测试，加上 wire-protocol、stream-channel 场景测试；
   - 用"帧上限内塞满非法元素的 `fs.list` 结果"测解码耗时，和 P0 的同类测试用一样的上限；
   - 对每种操作码，用长度刚好在上限、超过上限 1 字节的载荷各测一次
-- [ ] 2.5 按 2.2 的清单改旧断言：
+- [x] 2.5 按 2.2 的清单改旧断言：
   - 派子代理按 MODIFIED 的 wire-protocol「二进制消息」，只改场景测试里的断言和公共辅助函数，不补新场景；
   - 主代理改自己写的单元测试和测试替身里的旧形状。
   

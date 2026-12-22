@@ -434,14 +434,15 @@ describe('wire-protocol / 收到的帧必须先校验再处理', () => {
     });
   });
 
+  // wire-protocol / 收到的帧必须先校验再处理 / 二进制消息（P1b 改为：不符合流帧格式的二进制消息被丢弃）
   describe('二进制消息', () => {
     const valid = JSON.stringify({ ch: 'rpc', id: 'r1', method: 'session.list', params: {} });
 
-    it.each(DECODERS)('%s 丢弃二进制消息，即使内容是合法帧', (_name, decode) => {
+    it.each(DECODERS)('%s 丢弃不符合流帧格式的二进制消息：把合法的 JSON 请求原样作为二进制消息发送', (_name, decode) => {
       expect(decode({ data: new TextEncoder().encode(valid), binary: true }).kind).toBe('drop');
     });
 
-    it.each(DECODERS)('%s 丢弃二进制消息，即使 data 是字符串', (_name, decode) => {
+    it.each(DECODERS)('%s 丢弃不符合流帧格式的二进制消息：data 是字符串', (_name, decode) => {
       expect(decode({ data: valid, binary: true }).kind).toBe('drop');
     });
   });
