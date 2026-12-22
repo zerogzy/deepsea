@@ -53,7 +53,9 @@ const SLASH_CLAUDE = [
   { cmd: 'init', label: '分析当前目录，生成 CLAUDE.md 项目说明' },
 ];
 // Claude Code 内部用的、改了名的，不放进菜单
-const HIDDEN_CMDS = new Set(['workflow-launch-exec', 'extra-usage', 'design-consent', 'design-revoke', 'heapdump']);
+// 账号相关的（login、logout、upgrade）也藏起来：订阅登录由管理端管，使用端不碰（规格「删掉的功能」，p1c 审查意见 R9）。
+// claude 初始化时返回的命令列表里有没有它们不确定，这里兜底
+const HIDDEN_CMDS = new Set(['workflow-launch-exec', 'extra-usage', 'design-consent', 'design-revoke', 'heapdump', 'login', 'logout', 'upgrade']);
 const CLAUDE_ZH = {
   compact: '压缩上下文：把之前的对话总结成摘要，腾出空间',
   context: '查看上下文占用明细',
