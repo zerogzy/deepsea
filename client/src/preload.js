@@ -61,7 +61,6 @@ contextBridge.exposeInMainWorld('api', {
   stopTask: (args) => ipcRenderer.invoke('tasks:stop', args),
   answer: (args) => ipcRenderer.invoke('claude:answer', args),
   pickFiles: (kind) => ipcRenderer.invoke('files:pick', kind),
-  pickKey: () => ipcRenderer.invoke('files:pickKey'),
   upload: (uploadId, localPath, server) => ipcRenderer.invoke('files:upload', { uploadId, localPath, server }),
   listDir: (dir) => ipcRenderer.invoke('files:list', dir),
   fileBirth: (dir) => ipcRenderer.invoke('files:birth', dir),

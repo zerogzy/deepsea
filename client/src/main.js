@@ -1970,14 +1970,6 @@ ipcMain.handle('auth:login', async (_e, url, token) => moorConnection().login(St
 ipcMain.handle('auth:logout', async () => { await moorConnection().logout(); return { ok: true }; });
 app.on('will-quit', () => { if (moorConn) void moorConn.close(); });
 
-ipcMain.handle('files:pickKey', async () => {
-  const r = await dialog.showOpenDialog(win, {
-    defaultPath: path.join(os.homedir(), '.ssh'),
-    properties: ['openFile', 'showHiddenFiles'],
-  });
-  return r.canceled ? null : r.filePaths[0];
-});
-
 app.whenReady().then(() => {
   // macOS 需要应用菜单，否则 ⌘C/⌘V 等快捷键不可用
   if (process.platform === 'darwin') {
