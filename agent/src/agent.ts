@@ -42,7 +42,7 @@
 //   登记为实时订阅者，再回响应（events.ts，design.md 决策 9）；同一 cid 重复订阅以最后一次为准。
 // - 收到 client_gone(cid) 时取消该 cid 的全部订阅；与管理端的连接断开时取消全部订阅
 //   （管理端重启后 cid 会被重新分配，旧订阅不能留到新连接上）。
-// exec：交给 runExec，shell 和 shellArgs 来自选项。
+// exec：交给 runExec，shell 和 shellArgs 来自选项；exec.stream 交给 runExecStream，同样的 shell。
 // 流（streams.ts）：流帧交给 StreamManager；使用端断开（client_gone）、和管理端断开时结束对应的流。
 //
 // 中转端入口（main.ts）不支持录制：录制只在开发 VM 上用 scripts/sdk-spike.ts 进行，
@@ -52,6 +52,7 @@ import type { BackoffOptions } from '@moor/protocol';
 import { startAgentConnection } from './connection.ts';
 import type { AgentConnection, AgentLogger } from './connection.ts';
 import { runExec } from './exec.ts';
+import { runExecStream } from './exec-stream.ts';
 import { StreamManager } from './streams.ts';
 import { DEFAULT_CONTROL_TIMEOUT_MS, DEFAULT_RECLAIM, SessionManager } from './sessions.ts';
 import type { FindConversation, ReclaimOptions } from './sessions.ts';
@@ -135,6 +136,8 @@ export function startAgent(options: AgentOptions): Agent {
       'session.list': () => sessions.list(),
       'session.subscribe': (p, ctx) => sessions.subscribe(p, ctx.cid),
       exec: (p) => runExec(p, { shell: options.shell, shellArgs }),
+      // 流在处理函数一开始同步登记（register 在调用 runExecStream 之前求值）
+      'exec.stream': (p, ctx) => runExecStream(p, streams.register(ctx.cid, p.streamId, 'out'), { shell: options.shell, shellArgs }),
     },
     onClientGone: (cid) => {
       streams.dropClient(cid);

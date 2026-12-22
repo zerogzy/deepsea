@@ -11,11 +11,20 @@
 //   不再发帧（终止帧由 StreamManager 发）。
 // - 打开时被取消（打开中收到 CANCEL）：进程已经启动的，结束它，RPC 以 CANCELLED 失败。
 // 返回 {}：打开成功。
+import { spawn } from 'node:child_process';
+import type { Readable } from 'node:stream';
+import { stat } from 'node:fs/promises';
+import os from 'node:os';
+import { rpcError } from '@moor/protocol';
 import type { ParamsOf, ResultOf } from '@moor/protocol';
+import { RpcFailure } from './connection.ts';
 import type { ExecOptions } from './exec.ts';
 import type { StreamHandle } from './streams.ts';
 
 export type ExecStreamOptions = Pick<ExecOptions, 'shell' | 'shellArgs'>;
+
+/** Windows 上只能结束 shell 本身，留下的子进程可能还拿着管道；超时后等这么久直接断开管道（同 exec.ts）。 */
+const PIPE_FALLBACK_MS = 1000;
 
 /** 打开一个执行流。stream 是处理函数一开始就登记好的流（方向 'out'）。 */
 export async function runExecStream(
@@ -23,8 +32,89 @@ export async function runExecStream(
   stream: StreamHandle,
   options: ExecStreamOptions,
 ): Promise<ResultOf<'exec.stream'>> {
-  void params;
-  void stream;
-  void options;
-  throw new Error('not implemented');
+  const cwd = params.cwd ?? os.homedir();
+  try {
+    if (!(await stat(cwd)).isDirectory()) throw new Error('not a directory');
+  } catch {
+    // 不回显路径
+    throw new RpcFailure(rpcError('EXEC_FAILED', 'cwd does not exist or is not a directory'));
+  }
+  // 查 cwd 期间被取消了就不启动
+  stream.throwIfCancelled();
+
+  const useGroup = process.platform !== 'win32';
+  // 命令作为单个参数交给 shell，不经过任何拼接；Linux 上自成进程组，结束时整组结束
+  const child = spawn(options.shell, [...(options.shellArgs ?? ['-lc']), params.command], {
+    cwd,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: useGroup,
+    windowsHide: true,
+  });
+  await new Promise<void>((resolve, reject) => {
+    child.once('spawn', resolve);
+    child.once('error', () => reject(new RpcFailure(rpcError('EXEC_FAILED', 'failed to start shell'))));
+  });
+
+  const kill = (): void => {
+    try {
+      if (useGroup && child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+      else child.kill('SIGKILL');
+    } catch {
+      // 进程（组）已经不在了
+    }
+  };
+  let timer: NodeJS.Timeout | undefined;
+  let fallback: NodeJS.Timeout | undefined;
+  const clearTimers = (): void => {
+    if (timer !== undefined) clearTimeout(timer);
+    if (fallback !== undefined) clearTimeout(fallback);
+  };
+  // 取消、违规、使用端断开、和管理端断开：结束整个进程组，丢掉管道，不再发帧（终止帧由 StreamManager 负责）
+  stream.onAbort(() => {
+    clearTimers();
+    kill();
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+  });
+  // 启动期间被取消：上面的收尾回调已经结束了进程，打开的 RPC 以 CANCELLED 失败
+  stream.throwIfCancelled();
+
+  let timedOut = false;
+  if (params.timeoutMs !== undefined) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      kill();
+      fallback = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      }, PIPE_FALLBACK_MS);
+    }, params.timeoutMs);
+  }
+
+  // 一路输出：读到一块就暂停这个管道，发完再接着读；两路共用这个流的额度
+  const pump = (pipe: Readable, stderr: boolean): void => {
+    pipe.on('data', (chunk: Buffer) => {
+      pipe.pause();
+      void stream.write(chunk, { stderr }).then((ok) => {
+        if (ok) pipe.resume();
+      });
+    });
+    pipe.on('error', () => {
+      // 管道被 destroy 时的错误，忽略
+    });
+  };
+  pump(child.stdout!, false);
+  pump(child.stderr!, true);
+  child.stdin!.on('error', () => {
+    // 命令不读 stdin 就退出时写入会 EPIPE，忽略
+  });
+  child.stdin!.end(params.stdin ?? '');
+
+  // 进程退出、两路管道都读完后发 END；END 排在已经交给 write 的数据之后
+  child.on('close', (code, signal) => {
+    clearTimers();
+    if (stream.ended) return;
+    void stream.end({ exitCode: code, signal: code === null ? (signal ?? null) : null, timedOut });
+  });
+  return {};
 }

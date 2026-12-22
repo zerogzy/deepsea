@@ -155,7 +155,7 @@
   - 共用的 `FlowControl` 接口（决策 10，第 8 组用）。
   
   验证：`pnpm typecheck` 通过
-- [ ] 6.2 派子代理写场景测试：
+- [x] 6.2 派子代理写场景测试：
   - `agent/test/scenarios/agent-exec/`：「流式执行命令」「流式执行的超时」的全部场景。「命令超时」里"两个 sleep 都已结束"写成 `*.linux.test.ts`。
   - `agent/test/scenarios/stream-channel/`：
     - 「接收方不补额度时发送方停下」「补回额度后接着发」：用流式执行；
@@ -176,7 +176,7 @@
   - 打开中收到 CANCEL；
   - 未登记的流帧被丢弃；
   - 已登记的流收到不该收的操作码，回 `BAD_REQUEST`
-- [ ] 6.4 实现 design.md 决策 5（`exec.stream`）。验证：本组的全部场景测试通过，含 `pnpm test:vm` 跑的 Linux 测试
+- [x] 6.4 实现 design.md 决策 5（`exec.stream`）。验证：本组的全部场景测试通过，含 `pnpm test:vm` 跑的 Linux 测试
 
 ## 7. 中转端：文件操作（agent-files；stream-channel 里上传下载的部分）
 
