@@ -1723,9 +1723,9 @@ function renderNewChatOpts() {
   $('#nc-perm').innerHTML = NC_PERM.map(([v, k, name]) => `<option value="${v}"${k === perm ? ' selected' : ''}>${esc(name)}</option>`).join('');
   $('#nc-plan').checked = typeof side !== 'undefined' && !!side.newChatPlan;
 }
-$('#nc-cwd').oninput = (e) => { newChatOpts.cwd = e.target.value.trim(); };
+$('#nc-cwd').oninput = (e) => { newChatOpts.cwd = e.target.value.trim(); if (typeof renderCwd === 'function') renderCwd(); };
 $('#nc-model').onchange = (e) => { newChatOpts.model = e.target.value === 'default' ? '' : e.target.value; renderModel(); };
-$('#nc-effort').onchange = (e) => { newChatOpts.effort = e.target.value; };
+$('#nc-effort').onchange = (e) => { newChatOpts.effort = e.target.value; renderModel(); };
 $('#nc-perm').onchange = (e) => {
   const x = NC_PERM.find((p) => p[0] === e.target.value);
   if (x && typeof side !== 'undefined') { side.newChatPerm = x[1]; side.renderButtons(); }
@@ -1882,7 +1882,8 @@ const lastUsedModel = (s) => { const m = s && s.lastInit && s.lastInit.model; re
 // 而界面上显示的还是列表里的推荐型号，所以不再把它当成一个确定的选择：记成 default 的对话和没记的一样，按自己上一轮实际用的来
 const knownModel = (m) => !!m && m !== 'default';
 const newChatModel = () => (knownModel(data.settings.model) ? data.settings.model : defaultModel());
-const modelOf = (s) => (s ? (knownModel(s.model) ? s.model : lastUsedModel(s) || newChatModel()) : newChatModel());
+// 新对话页上：页面里单独选过的模型（newChatOpts）优先，顶栏和页面显示的、开会话用的是同一个
+const modelOf = (s) => (s ? (knownModel(s.model) ? s.model : lastUsedModel(s) || newChatModel()) : (!currentId && newChatOpts.model) || newChatModel());
 // 没单独选过模型时用最高档的：Opus（不跟着 Claude Code 的默认走，有的服务器上它指向 Sonnet），并且带 1M 上下文。
 // Fable 更贵，需要时自己在选择器里选。模型列表还没读到也明确指定 Opus，不交给 Claude Code 自己决定：
 // 它的默认会跟着在终端里敲过的 /model 走（比如被改成了 Fable），软件里的对话不能因此悄悄换模型
@@ -1891,7 +1892,7 @@ function defaultModel() {
   return e ? with1m(e.value) : 'opus[1m]';
 }
 // 强度同理：对话用它自己记的（没记就是默认档），新对话页用「新对话的默认」
-const effortOf = (s) => (s ? s.effort || '' : data.settings.effort || '');
+const effortOf = (s) => (s ? s.effort || '' : !currentId && newChatOpts.effort !== null ? newChatOpts.effort : data.settings.effort || '');
 // 这个对话实际要传给 Claude 的强度：模型不支持这一档就不传
 const runEffort = (s) => (!s.effort ? '' : effortLevels(s.model).includes(s.effort) || !modelInfo(s.model) ? s.effort : '');
 // 还不知道以前用什么模型的对话（导入后没在这边跑过）：去服务器上它的会话记录里查。查到就记在对话上
@@ -2070,7 +2071,8 @@ function setModel(id, sid) {
   const lost = cur && !effortLevels(id).includes(cur);
   const prev = s ? s.model : null;
   if (s) s.model = id;
-  else data.settings.model = id;
+  // 新对话的默认：页面里单独选的作废，两处都显示这次选的
+  else { data.settings.model = id; newChatOpts.model = ''; renderNewChatOpts(); }
   save();
   renderModel();
   if (s && s.moorSid) {
@@ -2085,7 +2087,7 @@ function setEffort(id, quiet, sid) {
   if (s === false) return toast('这个对话已经不在了');
   const prev = s ? s.effort : null;
   if (s) s.effort = id;
-  else data.settings.effort = id;
+  else { data.settings.effort = id; newChatOpts.effort = null; renderNewChatOpts(); }
   save();
   renderModel();
   if (s && s.moorSid) {

@@ -4,6 +4,12 @@
 // 每个对话有自己的工作文件夹（Claude Code 在那个目录里运行，会话也按目录保存，所以发出第一条消息后不能再换）
 const remoteInfo = { workdir: null, home: null, os: '' };
 let newChatCwd = null;
+// 新对话选了文件夹（顶栏的文件夹按钮）：新对话页上的「工作目录」一起改成它，两处显示的、开会话用的是同一个
+function setNewChatCwd(p) {
+  newChatCwd = p;
+  if (typeof newChatOpts !== 'undefined') newChatOpts.cwd = p;
+  if (typeof renderNewChatOpts === 'function') renderNewChatOpts();
+}
 
 async function refreshRemoteInfo() {
   const server = data.currentServer;
@@ -58,7 +64,7 @@ function rememberCwd(p) {
 
 function startNewChatIn(p) {
   startNewChat(null);
-  newChatCwd = p;
+  setNewChatCwd(p);
   rememberCwd(p);
   renderCwd();
   if (filePane.open) filePane.follow();
@@ -86,7 +92,7 @@ document.querySelector('#cwd-chip').onclick = (e) => {
   const sp = (p) => shortPath(p, remoteInfo.home);
   // 还没开始的新对话：换文件夹
   const useHere = (p) => {
-    newChatCwd = p;
+    setNewChatCwd(p);
     rememberCwd(p);
     renderCwd();
     if (filePane.open) filePane.follow();
