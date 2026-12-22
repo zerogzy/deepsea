@@ -123,6 +123,7 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   if (node.tagName === 'A') {
     node.setAttribute('target', '_blank');
     node.setAttribute('rel', 'noopener noreferrer');
+    node.setAttribute('data-testid', 'message-link');
   }
 });
 
@@ -1394,8 +1395,9 @@ const TOOL_LABELS = {
 const AUTH_STRONG_RE = /oauth|\/authorize\b|response_type=|client_id=|\/authen\b|device[_-]?code|user[_-]?code|verification[_-]?uri|\/login\/device/i;
 const AUTH_WEAK_RE = /authen|authoriz|\/auth\b|\/login\b|signin|sign-in|verification|verify/i;
 const AUTH_HINT_RE = /open (this |the |that )?(url|link|page)|visit|navigate to|go to|in (your |a |the )?browser|打开|浏览器|授权|扫码|登录以|complete (the )?(sign.?in|authoriz|login)|verification code|user code|device code|enter (the |this )?code/i;
-// 3) 而且只认这几家会真的让你去浏览器授权的服务：飞书、Claude，以及 GitHub / Google / 微软的登录页。别的域名一律不弹
-const AUTH_HOST_RE = /(^|\.)(feishu\.cn|larksuite\.com|larkoffice\.com|claude\.ai|claude\.com|anthropic\.com|github\.com|accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com)$/i;
+// 3) 而且只认这几家会真的让你去浏览器授权的服务：飞书，以及 GitHub / Google / 微软的登录页。别的域名一律不弹。
+//    Claude（claude.ai、claude.com、anthropic.com）不算：子账号不在使用端登录 Claude，由管理员在后台登录（p1c design.md 决策 12）
+const AUTH_HOST_RE = /(^|\.)(feishu\.cn|larksuite\.com|larkoffice\.com|github\.com|accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com)$/i;
 function authLinks(text) {
   const str = String(text || '');
   const urls = str.match(/https?:\/\/[^\s"'<>\\]+/g) || [];
@@ -1412,6 +1414,7 @@ function renderAuthCard(url) {
   let host = url;
   try { host = new URL(url).host; } catch (_) {}
   const box = el('div', 'auth-card', `${icon('globe')}<div class="ac-main"><b>需要你在浏览器里完成授权</b><span>${esc(host)} · 授权后 Claude 会自动继续</span></div>`);
+  box.dataset.testid = 'auth-link-card';
   const open = el('button', 'btn primary', '在浏览器中打开');
   open.onclick = () => api.openExternal(url);
   const copy = el('button', 'btn', '复制链接');
