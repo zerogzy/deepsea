@@ -214,3 +214,9 @@
 - 现象：p1c 任务 5.4 用 `node -e` 的 `s.replace(a, b)` 改 `session-helpers.ts`，`b` 里有一段模板字符串 `` `^(${...})$` ``。写出的文件在那一行后面被插进了整个文件开头到匹配处的内容，tsc 报几十个语法错误，只好从 HEAD 恢复重做。
 - 原因：`String.prototype.replace` 的替换串里 `` $` `` 表示"匹配之前的文本"，`$&`、`$'`、`$1` 也各有含义；替换串在 shell 里又转义了一层，看不出来。
 - 做法：一次性改文件的脚本写成单独的 `.cjs` 文件（不内联在 `node -e` 里），替换用 `indexOf` 加 `slice` 拼接，不用 `replace`；或者用 `replace(a, () => b)` 让替换串不被解释。同时检查目标文本恰好出现一次。
+
+## 2026-12-23 Electron 主进程加载出错时弹错误框，Playwright 的 launch 卡到超时，进程留在后台
+
+- 现象：p1c 任务 7.6 第一次用 `_electron.launch` 启动打包到临时目录的应用，用例卡满 60 秒超时；之后 `tasklist` 还能看到这次启动的 `electron.exe`（命令行指向本次的 uiapp 目录），只好按 PID 手动结束。日志里是 `App threw an error during load`、`Cannot find module 'ssh2'`。
+- 原因：主进程加载出错时 Electron 弹出错误框、进程不退出，`launch()` 一直等不到窗口，不返回进程对象，`trackChild` 没机会登记，测试文件结束时的清理也就结束不了它。`ssh2` 是 external，临时应用目录下没有 `node_modules`，而 Electron 主进程不认 `NODE_PATH`。
+- 做法：界面测试用 `-r` 预加载的文件把 `dialog.showErrorBox` 换成"写 stderr 并 `app.exit`"，并在最开始把 `process.pid` 写进文件；`launch()` 抛错时按这个 PID 结束进程。`launch` 和 `firstWindow` 的期限要比用例超时短。打包到别处运行的产物不依赖 `node_modules`：只把可选的原生模块（`*.node`、`cpu-features`）标为 external。

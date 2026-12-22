@@ -21,6 +21,7 @@
 - 靠前一个命令成败决定是否提交时不接管道（`| tail` 吞掉失败），或先 `set -o pipefail`；提交前看 `git diff --stat` 的行数。
 - 每个提交前都跑 `npx tsc --noEmit -p .`，只改测试也跑：vitest 不做类型检查。
 - 测试以"文件出现"为信号时，写方先写临时文件再 `renameSync`；`copyFileSync`、`writeFileSync` 直接写目标会被读到半截。
+- 用 Playwright 启动 Electron：`-r` 预加载里把 `showErrorBox` 换成退出、先写下 PID，`launch` 失败时按 PID 结束；打包产物不依赖 `node_modules`。
 
 ## 校验和脱敏
 
