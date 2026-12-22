@@ -79,7 +79,8 @@ const DEV = !app.isPackaged;
 const SELFTEST = DEV ? process.env.CR_SELFTEST : null;
 // 离屏自测：不在 Dock 上放图标（批量跑测试时满屏跳）
 if (SELFTEST && process.platform === 'darwin' && app.dock) app.dock.hide();
-if (DEV && process.env.CR_USERDATA) app.setPath('userData', process.env.CR_USERDATA);
+// 数据目录（决策 13）：MOOR_USERDATA 或 <appData>/Moor，计算在 main/user-data.ts
+app.setPath('userData', require('./main/user-data.ts').userDataDir(process.env, app.getPath('appData')));
 // 主进程里没人接住的异常：Electron 默认弹一个「Uncaught Exception」框。
 // SSH 库在连接已经关掉、压缩器已释放之后，某条通道的数据流才结束、还想再发一个「关闭通道」小包，
 // 会抛「Invalid Zlib instance」之类的错（断开 / 切换服务器的一瞬间，对数据没有影响）——这类收尾小错只记日志不打扰；

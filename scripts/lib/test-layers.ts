@@ -9,7 +9,7 @@
 // 单独成模块（不放在 vitest.config.ts 里），以便单元测试检查分层规则。
 
 /** 只在这几个目录里找测试，不碰 reference/ 和 node_modules/。 */
-export const TEST_ROOTS = ['agent', 'manager', 'packages/*', 'scripts'];
+export const TEST_ROOTS = ['agent', 'client', 'manager', 'packages/*', 'scripts'];
 const COMMON_EXCLUDE = ['**/node_modules/**', 'reference/**', '.dev/**'];
 const LAYER_SUFFIXES = ['int', 'linux', 'e2e'];
 

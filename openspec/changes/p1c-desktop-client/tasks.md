@@ -151,7 +151,7 @@
 - [x] 7.1 按决策 2 把 `client/` 加进工作区：包名、依赖、Electron 44.7.x、放行构建脚本；在 `test:vm` 的远端脚本里设 `ELECTRON_SKIP_BINARY_DOWNLOAD=1`。验证：
   - `pnpm install --frozen-lockfile` 在宿主机退出码为 0；
   - `pnpm test:vm` 通过，VM 上没有下载 Electron（远端日志里没有 electron 的下载记录）。
-- [ ] 7.2 删掉三样东西，各一个提交。它们会在测试启动应用时联网、挂全局键盘钩子、挡住界面：
+- [x] 7.2 删掉三样东西，各一个提交。它们会在测试启动应用时联网、挂全局键盘钩子、挡住界面：
   - `boot.js` 和 `updater.js`（软件更新），`main` 改指向打包产物；
   - 快速输入：`quick*` 和 `uiohook-napi`；
   - 新手引导 `tour.js`。
@@ -160,7 +160,7 @@
 - [x] 7.3 按决策 2 用 esbuild 打包主进程和 preload，加 `build`、`start` 命令；还没删的原生依赖（`ssh2`）暂时标为 external；根 `tsconfig.json` 加上 `client/` 的 TS 文件。验证：
   - `pnpm --filter @moor/client build` 退出码为 0，产出 `out/main.js`、`out/preload.js`；
   - `pnpm typecheck` 通过。
-- [ ] 7.4 数据目录改用 `MOOR_USERDATA`，取代 `CR_USERDATA`，路径计算写成纯函数（决策 13）。验证：`git grep CR_USERDATA client/` 没有结果；单元测试覆盖有 `MOOR_USERDATA` 和没有两种情况。
+- [x] 7.4 数据目录改用 `MOOR_USERDATA`，取代 `CR_USERDATA`，路径计算写成纯函数（决策 13）。验证：`git grep CR_USERDATA client/` 没有结果；单元测试覆盖有 `MOOR_USERDATA` 和没有两种情况。
 - [ ] 7.5 按决策 14「界面测试层」改 `scripts/lib/test-layers.ts`、`package.json`，补 `test-layers.test.ts` 的用例。验证：
   - `pnpm test:related scripts/lib/test-layers.ts` 通过；
   - Linux 上不收集 `ui` 层（单元测试断言）。
