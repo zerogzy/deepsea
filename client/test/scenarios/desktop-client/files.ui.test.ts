@@ -10,13 +10,13 @@
 // - 本地文件都在测试自己的临时目录（moor-test- 前缀）里；
 // - "当天日期"按本地时区和 UTC 都认（规格没写时区），断言只有其中一个目录里出现了文件；
 // - 「请求上传没选过的文件」放在最后：实现不对时它会在输入框里留下附件，放前面会影响后面的用例。
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test } from 'vitest';
 import type { Page } from 'playwright';
 import { makeTempDir } from '../../../../packages/test-kit/src/index.ts';
-import { ATTRS, byAttr, ids, listFiles, newChat, recording, send, sharedChat, UI_WAIT_MS, userInputText, visible, waitRpc, waitTurnEnd } from './chat-helpers.ts';
+import { ATTRS, byAttr, expectToast, ids, listFiles, newChat, recording, send, sharedChat, UI_WAIT_MS, userInputText, visible, waitRpc, waitTurnEnd } from './chat-helpers.ts';
 import type { RpcSource } from './chat-recording.ts';
 import { callApi, dropFiles, dropUriList, normPath, sentText, setDialogs, todayCandidates } from './files-ui-helpers.ts';
 
@@ -174,6 +174,43 @@ test('下载文件 / 下载一个文件', async () => {
     expect((await moor.stubCalls()).some((c) => c.name === 'dialog.showSaveDialog')).toBe(true);
     expect(rpcs('fs.download').length).toBe(1);
     await w.keyboard.press('Escape');
+  });
+});
+
+// 审查第 1 轮 M11：VM 上的文件名在本机不能用时，点下载只提示，不弹保存框（在框里改名也没用：检查的是 VM 上的名字）。
+// 「VM」是宿主机上的沙箱目录：带 `:` 的名字在 NTFS 上建不出来，用 Windows 设备名带扩展名的 CON.txt。Windows 11 上它是
+// 普通文件（lstat 得到文件），只能用 \\?\ 前缀的路径建和删；isUsableLocalName 按规则把它当设备名拒绝。
+// 保存框事先换成返回一个临时路径：实现若弹了框，记录里会有 showSaveDialog，也不会真的弹出系统对话框挡住后面的用例。
+test('下载文件 / 文件名在本机不能用', async () => {
+  await chat([recording('single')], async ({ be, moor, rpcs, w }) => {
+    const cwd = workDir(be.sandbox.home, 'download-bad');
+    const bad = 'CON.txt';
+    const longPath = `\\\\?\\${path.join(cwd, bad)}`;
+    writeFileSync(longPath, 'moor-bad-name-content');
+    try {
+      const saved = path.join(makeTempDir('downloadbad'), 'moor-should-not-exist.txt');
+      await setDialogs(moor, { save: saved });
+      const saveDialogs = async (): Promise<number> => (await moor.stubCalls()).filter((c) => c.name === 'dialog.showSaveDialog').length;
+      const before = await saveDialogs();
+
+      await newChat(w, { cwd });
+      await w.getByTestId(ids.files.panelOpen).click({ timeout: UI_WAIT_MS });
+      const panel = w.getByTestId(ids.files.panel);
+      await visible(panel);
+      // 前提：面板里列出了这个文件（中转端在 Windows 上 lstat 它得到普通文件）
+      const item = byAttr(panel, ids.files.item, ATTRS.name, bad).first();
+      await visible(item);
+      await item.hover({ timeout: UI_WAIT_MS });
+      await item.getByTestId(ids.files.download).click({ timeout: UI_WAIT_MS });
+
+      await expectToast(w, `文件名「${bad}」在这台电脑上不能用`, '应提示文件名在本机不能用');
+      expect(await saveDialogs(), '不应弹出保存框').toBe(before);
+      expect(rpcs('fs.download')).toEqual([]);
+      expect(existsSync(saved)).toBe(false);
+      await w.keyboard.press('Escape');
+    } finally {
+      rmSync(longPath, { force: true });
+    }
   });
 });
 
