@@ -250,10 +250,17 @@ class FakeClient {
   /** session.pendingRequests 返回之前调一下（模拟期间到达的事件）。 */
   beforePending: (() => void) | null = null;
   fail: Record<string, Error> = {};
+  /** 只失败一次。 */
+  failOnce: Record<string, Error> = {};
   private n = 0;
   async call(method: string, params: Record<string, unknown>): Promise<unknown> {
     this.calls.push({ method, params });
     if (this.fail[method]) throw this.fail[method];
+    const once = this.failOnce[method];
+    if (once) {
+      delete this.failOnce[method];
+      throw once;
+    }
     if (method === 'session.open') {
       const sid = `s${++this.n}`;
       return { sid, claudeSessionId: `c${this.n}`, attached: false };
@@ -337,6 +344,58 @@ describe('SessionBridge', () => {
     expect(r.opened).toBe(true);
     expect(fake.methods()).toEqual(['session.list', 'session.open', 'session.send']);
     expect(fake.calls[1]!.params).toMatchObject({ resume: 'c-gone' });
+  });
+
+  it('中转端重启后订阅回 NO_SUCH_SESSION：取消订阅，进行中的一轮立即结束，下次发消息重新开', async () => {
+    const { fake, b, types } = bridge();
+    await b.run(RUN);
+    fake.push(INIT, TEXT);
+    expect(b.alive()).toEqual(['local1']);
+    fake.subs[0]!.handlers.onError?.(Object.assign(new Error('没有这个会话'), { code: 'NO_SUCH_SESSION' }));
+    expect(fake.subs[0]!.closed).toBe(true);
+    expect(types().at(-1)).toBe('end');
+    expect(b.alive()).toEqual([]);
+    await b.run({ ...RUN, prompt: 'again', moorSid: 's1' });
+    expect(fake.methods()).toEqual(['session.open', 'session.send', 'session.list', 'session.open', 'session.send']);
+    expect(fake.calls.at(-1)!.params.sid).toBe('s2');
+  });
+
+  it('订阅的其他错误（断线、VM 离线）不复位：订阅保持，下次发消息仍发到原会话', async () => {
+    const { fake, b } = bridge();
+    await b.run(RUN);
+    fake.subs[0]!.handlers.onError?.(Object.assign(new Error('VM 离线'), { code: 'AGENT_OFFLINE' }));
+    expect(fake.subs[0]!.closed).toBe(false);
+    await b.run({ ...RUN, prompt: 'again' });
+    expect(fake.methods()).toEqual(['session.open', 'session.send', 'session.send']);
+  });
+
+  it('session.send 回 NO_SUCH_SESSION：复位后重新开一次再发', async () => {
+    const { fake, b } = bridge();
+    await b.run(RUN);
+    fake.failOnce['session.send'] = Object.assign(new Error('没有这个会话'), { code: 'NO_SUCH_SESSION' });
+    const r = await b.run({ ...RUN, prompt: 'again', moorSid: 's1' });
+    expect(r).toEqual({ sid: 's2', claudeSessionId: 'c2', opened: true });
+    expect(fake.methods()).toEqual(['session.open', 'session.send', 'session.send', 'session.open', 'session.send']);
+    expect(fake.subs[0]!.closed).toBe(true);
+  });
+
+  it('session.send 再次回 NO_SUCH_SESSION 时不再重试，报错', async () => {
+    const { fake, b } = bridge();
+    await b.run(RUN);
+    fake.fail['session.send'] = Object.assign(new Error('没有这个会话'), { code: 'NO_SUCH_SESSION' });
+    await expect(b.run({ ...RUN, prompt: 'again' })).rejects.toMatchObject({ code: 'NO_SUCH_SESSION' });
+    expect(fake.methods().filter((m) => m === 'session.open')).toHaveLength(2);
+  });
+
+  it('接回时列表里没有的会话：桥接里还记着同一对话的也复位，下次发消息重新开', async () => {
+    const { fake, b } = bridge();
+    await b.run(RUN);
+    fake.sessions = [];
+    const r = await b.resume([{ sessionId: 'local1', sid: 's1', lastSeq: 0, perm: 'manual' }]);
+    expect(r.cleared).toEqual(['s1']);
+    expect(fake.subs[0]!.closed).toBe(true);
+    await b.run({ ...RUN, prompt: 'again' });
+    expect(fake.methods().slice(-2)).toEqual(['session.open', 'session.send']);
   });
 
   it('一轮的事件翻译后发给界面，带事件序号；result 后安静 3 秒发 end', async () => {

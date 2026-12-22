@@ -571,6 +571,12 @@ interface Conv {
   toksSent: number;
 }
 
+/** 错误表示会话在中转端已经没了。 */
+function isSessionGone(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === 'NO_SUCH_SESSION' || code === 'SESSION_ENDED';
+}
+
 function sameSid(a: Subscription | null, sid: string): boolean {
   return a !== null && a.sid === sid;
 }
@@ -617,6 +623,9 @@ export class SessionBridge extends EventEmitter {
         const info = sessions.find((s) => s.sid === rc.sid);
         if (info === undefined || info.state === 'ended') {
           cleared.push(rc.sid);
+          // 桥接里还记着这个会话（中转端重启过）：一并复位，否则下次发消息仍发到已经没了的 sid
+          const known = this.convs.get(rc.sessionId);
+          if (known !== undefined && known.sid === rc.sid) this.endConv(known);
           return;
         }
         const conv = this.conv(rc.sessionId);
@@ -751,12 +760,19 @@ export class SessionBridge extends EventEmitter {
     conv.tracker.onEvent(msg, t.requests.size, t.runningTasks.size);
     for (const ev of evs) this.send(conv, ev, seq);
     if (t.tokens !== before) this.scheduleToks(conv);
-    if (conv.ended) {
-      // claude 退出或会话被关掉：这一轮不会再有 result，立即收尾
-      conv.sub?.close();
-      conv.sub = null;
-      conv.tracker.endNow();
-    }
+    // claude 退出或会话被关掉：这一轮不会再有 result，立即收尾
+    if (conv.ended) this.endConv(conv);
+  }
+
+  /**
+   * 会话在中转端已经没了（ended 事件、中转端重启后订阅回 NO_SUCH_SESSION、session.list 里没有）：
+   * 记为已结束、取消订阅、正在一轮中的立即收尾；下次发消息按 run 的规则重新开。
+   */
+  private endConv(conv: Conv): void {
+    conv.ended = true;
+    conv.sub?.close();
+    conv.sub = null;
+    conv.tracker.endNow();
   }
 
   /** 订阅会话的事件，等到第一次订阅成功。 */
@@ -773,6 +789,10 @@ export class SessionBridge extends EventEmitter {
         // 这一轮结束后按会话记录重建；不在一轮中时现在就重建
         if (conv.tracker.inTurn) conv.gap = true;
         else this.rebuild(conv);
+      },
+      // 中转端重启后会话没了：client-core 重新订阅时回 NO_SUCH_SESSION，不复位的话之后每次发消息都会失败
+      onError: (error) => {
+        if (conv.sub === sub && isSessionGone(error)) this.endConv(conv);
       },
     });
     conv.sub = sub;
@@ -800,8 +820,22 @@ export class SessionBridge extends EventEmitter {
     return info !== undefined && info.state !== 'ended' ? info : null;
   }
 
-  /** 发一条消息：没有可用的会话先 session.open 并订阅，再 session.send。 */
+  /**
+   * 发一条消息：没有可用的会话先 session.open 并订阅，再 session.send。
+   * send 回会话已经没了（中转端重启后订阅的错误还没到）：复位后重新开一次再发。
+   */
   async run(args: RunArgs): Promise<RunResult> {
+    try {
+      return await this.runOnce(args);
+    } catch (err) {
+      const conv = this.convs.get(args.sessionId);
+      if (conv === undefined || !isSessionGone(err)) throw err;
+      this.endConv(conv);
+      return await this.runOnce({ ...args, moorSid: null });
+    }
+  }
+
+  private async runOnce(args: RunArgs): Promise<RunResult> {
     const client = this.need();
     const conv = this.conv(args.sessionId);
     conv.perm = args.perm;
