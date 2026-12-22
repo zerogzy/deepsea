@@ -12,8 +12,9 @@ import { FIND_PY, shQuote } from './exec-claude.ts';
 import type { ExecRemote } from './exec-claude.ts';
 
 const CLAUDE = `${CLAUDE_PATH_PREFIX}; claude`;
-export const MCP_NAME_RE = /^[A-Za-z0-9_-]{1,64}$/;
-export const PLUGIN_ID_RE = /^[\w.@:/+-]{1,200}$/;
+// MCP 名、插件名不能以 - 开头：它们跟在 claude mcp / plugin 的子命令后面，以 - 开头会被当成选项（p1c 审查意见 M9）
+export const MCP_NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$/;
+export const PLUGIN_ID_RE = /^[\w.@:/+][\w.@:/+-]{0,199}$/;
 /** Skill 名：不能以 . 开头（排除 .、..、隐藏目录），不含路径分隔符。 */
 export const SKILL_NAME_RE = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,79}$/;
 
