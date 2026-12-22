@@ -143,7 +143,7 @@ const notifyView = {
       <div class="nt-test"><button class="btn" id="nt-sys-test">弹一条试试</button></div>`;
 
     pane.querySelectorAll('.nt-sys input').forEach((i) => (i.onchange = () => { data.settings.sysNotify = { ...sysCfg(), [i.dataset.s]: i.checked }; save(); }));
-    pane.querySelector('#nt-sys-test').onclick = () => api.notifySystem({ title: 'Claude 远程助手', body: '系统通知可以正常显示。之后需要你处理时会这样提醒你。', sid: currentId });
+    pane.querySelector('#nt-sys-test').onclick = () => api.notifySystem({ title: 'Moor', body: '系统通知可以正常显示。之后需要你处理时会这样提醒你。', sid: currentId });
   },
 };
 

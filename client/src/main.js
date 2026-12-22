@@ -93,9 +93,9 @@ function ensureTray() {
   if (process.platform === 'darwin' || tray) return;
   const { Tray, nativeImage } = require('electron');
   tray = new Tray(nativeImage.createFromPath(APP_ICON).resize({ width: 16, height: 16 }));
-  tray.setToolTip('Claude 远程助手');
+  tray.setToolTip('Moor');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '打开 Claude 远程助手', click: () => showMain() },
+    { label: '打开 Moor', click: () => showMain() },
     { type: 'separator' },
     { label: '退出', click: () => { quitting = true; app.quit(); } },
   ]));
@@ -106,8 +106,8 @@ ipcMain.on('app:close-to-bg', (_e, on) => {
   if (closeToBg) ensureTray();
   else if (tray) { tray.destroy(); tray = null; }
 });
-// Windows 的系统通知要认软件的标识（和安装时建的快捷方式一致），不然点通知没反应
-if (process.platform === 'win32') app.setAppUserModelId('io.claude-remote.app');
+// Windows 的系统通知和任务栏按这个标识认软件（p1c design.md 决策 13）；它只设进程属性，不写注册表
+if (process.platform === 'win32') app.setAppUserModelId('io.moor.client');
 
 const DEFAULT_PROMPT = [
   '你正在通过一个图形界面的聊天客户端为用户服务，用户很可能不懂编程，也看不到命令行。',
@@ -214,7 +214,7 @@ function createWindow() {
     minWidth: 760,
     minHeight: 500,
     backgroundColor: windowBg(),
-    title: 'Claude 远程助手',
+    title: 'Moor',
     icon: APP_ICON,
     autoHideMenuBar: true,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
@@ -263,7 +263,7 @@ function createWindow() {
     const tip = path.join(app.getPath('userData'), 'bg-tip-shown');
     if (process.platform !== 'darwin' && !fs.existsSync(tip) && Notification.isSupported()) {
       try { fs.writeFileSync(tip, '1'); } catch (_) {}
-      new Notification({ title: 'Claude 远程助手还在后台运行', body: '回复和后台任务会继续。点屏幕右下角托盘里的图标打开，右键可以退出。' }).show();
+      new Notification({ title: 'Moor 还在后台运行', body: '回复和后台任务会继续。点屏幕右下角托盘里的图标打开，右键可以退出。' }).show();
     }
   });
   // 主窗口关了，快速输入的小窗口也一起关掉：不然它（平时只是藏起来）会让软件以为还有窗口开着、不退出，主窗口再也打不开
@@ -829,7 +829,7 @@ ipcMain.handle('app:thumb', async (_e, file) => {
 });
 // 粘贴 / 拖进来的内容没有本地路径（截图、网页或聊天软件里的图片）：先存成临时文件，再按普通文件上传
 // 存下的文件登记进上传白名单（13.0 的 S3：名字含 ..、/、\ 时也只写在临时目录里，见 main/files.ts）
-const pasteDir = () => path.join(app.getPath('temp'), 'claude-remote-paste');
+const pasteDir = () => path.join(app.getPath('temp'), 'moor-paste');
 ipcMain.handle('app:saveTemp', wrap(async ({ name, data } = {}) => {
   const r = await localFiles.saveTemp(pasteDir(), name, data);
   if (uploadAllowlist.allow(r.path) === null) throw new Error('临时文件路径不合法');
@@ -993,7 +993,7 @@ function notifyFallback(kind, sid) {
 }
 ipcMain.on('notify:system', (_e, { title, body, sid, kind }) => {
   if (!Notification.isSupported()) { notifyFallback(kind, sid); return; }
-  const n = new Notification({ title: String(title || 'Claude 远程助手').slice(0, 120), body: String(body || '').slice(0, 300) });
+  const n = new Notification({ title: String(title || 'Moor').slice(0, 120), body: String(body || '').slice(0, 300) });
   shownNotifs.add(n);
   const drop = () => shownNotifs.delete(n);
   n.on('click', () => {
@@ -1099,7 +1099,7 @@ app.whenReady().then(() => {
       {
         label: app.name,
         submenu: [
-          { role: 'about', label: '关于 Claude 远程助手' },
+          { role: 'about', label: '关于 Moor' },
           { type: 'separator' },
           { label: '设置…', accelerator: 'Cmd+,', click: () => send('menu:settings') },
           { type: 'separator' },

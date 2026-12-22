@@ -1,8 +1,8 @@
 {
   "name": "@moor/client",
-  "productName": "Claude 远程助手",
+  "productName": "Moor",
   "version": "1.10.4",
-  "description": "通过 SSH 使用服务器上的 Claude Code 的桌面客户端",
+  "description": "Moor 桌面使用端：经管理端网关使用 VM 上的 Claude Code",
   "main": "out/main.js",
   "license": "MIT",
   "private": true,
@@ -16,8 +16,8 @@
     "dist:mac": "electron-builder --mac dmg --arm64 --x64"
   },
   "build": {
-    "appId": "io.claude-remote.app",
-    "productName": "Claude 远程助手",
+    "appId": "io.moor.client",
+    "productName": "Moor",
     "files": [
       "src/**/*",
       "package.json"
