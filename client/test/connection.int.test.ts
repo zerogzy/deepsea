@@ -171,6 +171,26 @@ describe('ConnectionManager', () => {
     expect(JSON.stringify(views)).not.toContain(token);
   });
 
+  test('登录信息存不下：关掉已经连上的客户端，留在登录页并提示，提示里没有 token', async () => {
+    gw = await startTestGateway();
+    const store = memoryStore();
+    store.save = () => {
+      throw Object.assign(new Error('no space'), { code: 'ENOSPC' });
+    };
+    const { m, views } = manager(store);
+    m.start();
+    m.setCa('ca.pem', gw.ca);
+    const token = gw.clientToken('client-agent-a');
+    const r = await m.login(`${gw.url}/client`, token);
+    expect(r).toEqual({ ok: false, error: '登录信息保存失败（ENOSPC），请检查数据目录' });
+    // 前提：确实连上过网关
+    expect(gw.logs().some((e) => e.event === 'client_connected')).toBe(true);
+    await gw.waitForLog('client_disconnected');
+    expect(m.client).toBeNull();
+    expect(views.at(-1)).toMatchObject({ phase: 'login', error: r.ok ? null : r.error });
+    expect(JSON.stringify(views)).not.toContain(token);
+  });
+
   test('有保存的 token：自动连接，先进主界面再变成已连接', async () => {
     gw = await startTestGateway();
     const { m, views } = manager(memoryStore({ url: `${gw.url}/client`, caPem: gw.ca, token: gw.clientToken('client-agent-a') }));

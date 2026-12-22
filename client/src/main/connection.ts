@@ -116,7 +116,16 @@ export class ConnectionManager extends EventEmitter {
         this.changed();
         return { ok: false, error: this.error };
       }
-      this.store.save({ url, caPem: this.caPem, token });
+      try {
+        this.store.save({ url, caPem: this.caPem, token });
+      } catch (err) {
+        // 存不下（磁盘满、没有权限）：已经连上的客户端要关掉，不然它带着 token 一直连着、重连，界面却还在登录页
+        await r.client.close().catch(() => {});
+        const code = (err as { code?: unknown }).code;
+        this.error = `登录信息保存失败${typeof code === 'string' ? `（${code}）` : ''}，请检查数据目录`;
+        this.changed();
+        return { ok: false, error: this.error };
+      }
       this.phase = 'main';
       this.error = null;
       this.state = 'connected';
