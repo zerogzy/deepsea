@@ -28,7 +28,7 @@ import {
   internalError,
   resultFrame,
 } from '@moor/protocol';
-import type { AgentRpcRequest, AgentSessionEvent, Method, ParamsOf, ResultOf, RpcError, RpcResponse } from '@moor/protocol';
+import type { AgentRpcRequest, AgentSessionEvent, AgentStreamFrame, Method, ParamsOf, ResultOf, RpcError, RpcResponse } from '@moor/protocol';
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
 import { DEFAULT_BACKOFF, backoffDelay } from '@moor/protocol';
@@ -69,6 +69,16 @@ export interface AgentConnectionOptions {
   token: string;
   handlers: Partial<MethodHandlers>;
   onClientGone?: (cid: string) => void;
+  /**
+   * 收到合格的流帧（带 cid）时调用，和请求、client_gone 按收到的顺序处理（都排进微任务）。
+   * p1b-files-and-streams 任务 6.3 实现。
+   */
+  onStreamFrame?: (frame: AgentStreamFrame) => void;
+  /**
+   * 打开流的请求（exec.stream、fs.download、fs.upload）的响应发出之后调用：ok 为 true 表示回的是结果
+   * （之后才能发这个流的帧），false 表示回的是错误或没发出去。任务 6.3 实现。
+   */
+  onStreamOpened?: (cid: string, streamId: number, ok: boolean) => void;
   /** 每次连上（握手成功）时调用。 */
   onConnected?: () => void;
   /** 每次连接断开时调用。 */
@@ -96,6 +106,8 @@ export interface AgentConnection {
   readonly bufferedAmount: number;
   /** 发一条会话事件；没连上或编码后超过 MAX_FRAME_BYTES 时不发，返回 false。 */
   sendEvent(event: AgentSessionEvent): boolean;
+  /** 发一个流帧（二进制消息，带 cid）；没连上时不发，返回 false。积压超限的处理同 sendEvent。任务 6.3 实现。 */
+  sendStream(frame: AgentStreamFrame): boolean;
   /** 停止重连，关闭当前连接。 */
   close(): Promise<void>;
 }
@@ -312,6 +324,10 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
         return false;
       }
       return transmit(sock, text);
+    },
+    sendStream(frame: AgentStreamFrame): boolean {
+      void frame;
+      return false;
     },
     async close() {
       stopped = true;
