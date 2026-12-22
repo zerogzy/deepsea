@@ -339,20 +339,30 @@
 
 ## 13. 文件和能力管理（desktop-client「上传文件」「只上传用户选中的文件」「下载文件」「Skill、MCP 和插件管理」「MCP 凭据不经命令行、不回传」「按对话禁用 Skill 和 MCP 服务器」「附加说明」）
 
-- [ ] 13.0 主代理先读 `docs/review-and-testing.md`「审查循环」的安全审查必查项和 16.2 里本变更特有的安全项（上传白名单、exec 拼接注入、MCP 凭据），按它们检查 13.1 的测试清单和 13.2、13.3 的做法，缺的补进本组任务。验证：本组任务里写明每个安全项在哪个测试里测。
+- [x] 13.0 主代理先读 `docs/review-and-testing.md`「审查循环」的安全审查必查项和 16.2 里本变更特有的安全项（上传白名单、exec 拼接注入、MCP 凭据），按它们检查 13.1 的测试清单和 13.2、13.3 的做法，缺的补进本组任务。验证：本组任务里写明每个安全项在哪个测试里测。
+
+  结果：对照现有代码（`main.js` 的 `files:upload`、`files:uploadTo`、`app:saveTemp`、`caps:skillAdd`、`files:download`、`files:downloadDir`、`caps:mcp*`、`caps:plugin*`）列出本组的安全项和测在哪里：
+  - S1 上传白名单的判定（单元 `client/test/upload-allowlist.test.ts`）：没选过的路径拒绝，且不 `stat`、不读；选过的文件夹下的文件可以；跳过符号链接；`<选过的目录>/../x` 解析后在外面的拒绝；选过 `/a` 时 `/ab/x` 拒绝（前缀不算）。
+  - S2 所有上传入口都过白名单（界面层，经 `window.api` 调）：`files:upload` 和 `files:uploadTo` 用没选过的路径都被拒绝、中转端没收到 `fs.upload`；`api.pathForFile` 传字符串或渲染层自己造的 `File` 登记不了路径；拖放只带 `text/uri-list`（没有真实文件）时什么也不上传。Skill 添加用主进程自己的选择框，选中的文件夹登记进白名单再上传。
+  - S3 粘贴临时文件的名字（集成层或单元）：`saveTemp` 的名字含 `..`、`/`、`\` 时，写出的文件仍在本次的临时目录里。
+  - S4 Skill 名拼进 VM 路径（集成层）：文件夹名或 `SKILL.md` 里的 name 为 `..`、以 `.` 开头时拒绝，VM 上 `~/.claude` 下没有写入。现有正则允许 `..`，要改。
+  - S5 下载的本地路径（集成层）：VM 上的文件名 `con.txt`、`a:b.txt`、`a\b.txt` 下载时提示改名、本地不写；下载文件夹时文件夹本身的名字不能用（如 `..\x`）也一个文件不写、L 外面没有新文件。现有 `files:downloadDir` 没检查文件夹本身的名字，要改。
+  - S6 exec 拼接注入（集成层）：MCP 名、插件名含 `;`、`$(...)`、引号、空格时在 exec 之前拒绝，假 claude 没被调用；工作目录含单引号和 `$(touch <标记文件>)` 时，起标题、`/context`、旁问、MCP 列表照常跑且标记文件没有出现。
+  - S7 MCP 凭据（见 13.1 的安全项）：命令行里没有 env、headers 的值（集成层）；stdin 的 JSON 里有（集成层）；VM 上的列表脚本去掉值（`client/test/vm-scripts/caps.linux.test.ts`）；传给渲染进程的数据里没有值，包括 MCP 详情（界面层）；`add-json` 失败时 claude 的输出里带了值，返回给渲染层的错误里这些值被替换掉（集成层，假 claude 的录制里回显值）；主进程日志文件里没有值（界面层，加完、列完后读日志目录）。
 - [ ] 13.1 派子代理按这七条需求写场景测试，逐个场景写明放在哪一层（决策 14）：
   - 集成层或单元层：上传白名单的判定（集合外拒绝、文件夹、符号链接）、exec 命令行里有没有 MCP 的 env 值、MCP 名和插件名的拼接、列表去掉值、按对话禁用传给 `session.open` 的参数、附加说明的保存；
   - 界面层 `files-*.ui.test.ts`、`caps-*.ui.test.ts`：必须经过渲染层的，例如文件选择框和保存框（用 `stubs`）、拖放（Playwright 构造 `DataTransfer`，带测试临时目录里的真实文件）、传给渲染进程的数据里没有 env 和 headers 的值、管理页能增删、勾选框。用沙箱的家目录和假 claude 命令行。
 
   MCP 列表去掉值的 VM 端脚本，另写 `client/test/vm-scripts/caps.linux.test.ts`。
 
-  安全项（审查规则「凭据不出现在日志里」）：exec 的命令行参数里没有 env 的值，在集成层测；传给渲染进程的数据里没有 env、headers 的值，在界面层测。
+  安全项（审查规则「凭据不出现在日志里」）：exec 的命令行参数里没有 env 的值，在集成层测；传给渲染进程的数据里没有 env、headers 的值，在界面层测。另外照 13.0 的 S2～S7 写（S1 是 13.2 的单元测试，由主代理写）。
 
   验证：测试能运行，并且因为还没有实现而失败。
 - [ ] 13.2 实现 `upload-allowlist.ts` 并接进所有上传入口：去掉 `text/uri-list` 的退路，preload 登记 `pathForFile`（决策 12）。补单元测试：
   - 集合外的路径被拒绝、没有读文件；
   - 文件夹下的文件可以上传；
-  - 跳过符号链接。
+  - 跳过符号链接；
+  - 带 `..` 解析到外面的、只是前缀相同的路径被拒绝（13.0 的 S1）。
 
   验证：`pnpm test:related client/src/main/upload-allowlist.ts` 通过。
 - [ ] 13.3 实现决策 9：MCP 用 `add-json` 加 stdin、列表去值、按对话禁用的勾选框、附加说明的设置和本机记录。验证：
