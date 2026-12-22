@@ -291,7 +291,7 @@
   - `ls` 家目录；
   - `exec --stream` 跑 `claude -p`，确认输出是边产生边显示的。
   - 实施中的调整：测试只确认了不设 `MOOR_E2E` 时不运行、类型检查通过；真正运行在 11.4。"边产生边显示"的判据：文字增量至少分成 5 阵到达（相隔不到 50 ms 的算一阵），第一条和最后一条相隔至少 1 秒。
-- [ ] 11.2 统一审查：按 `docs/review-and-testing.md`「审查循环」做功能审查和安全审查，改动从提案提交算起（`git diff <提案提交>..HEAD`）。量大，按模块拆给多个审查子代理：protocol、manager、agent、client-core 和 cli、test-kit。记录写进 `review.md`。安全审查除了必查项，还要查：
+- [x] 11.2 统一审查：按 `docs/review-and-testing.md`「审查循环」做功能审查和安全审查，改动从提案提交算起（`git diff <提案提交>..HEAD`）。量大，按模块拆给多个审查子代理：protocol、manager、agent、client-core 和 cli、test-kit。记录写进 `review.md`。安全审查除了必查项，还要查：
   - 流帧只在登记过的连接之间转发，cid 不能由使用端伪造，中转端不能把流帧发给别的连接；
   - 二进制帧的解码对任意输入不抛异常、不越界读，耗时和长度成正比；
   - 日志和错误响应里没有流的载荷、文件内容、路径和 errno 原文；
