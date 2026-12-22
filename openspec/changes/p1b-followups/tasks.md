@@ -48,7 +48,7 @@
   - 按 design.md 决策 2、3 做三处变异检查。一次只改一处，跑对应的测试，确认失败，再改回：
     - 去掉 `packages/cli/src/render.ts` 里"看到 `message_start` 才显示增量"的条件：「补发从一条消息的中间开始」失败；
     - 去掉 `packages/cli/src/main.ts` 的 `onGap` 里的 `renderer.gap()`：「缺口落在一条消息的中间」失败；
-    - 把 `packages/client-core/src/client.ts` 里 `doSubscribe` 的 `STREAM_GAP` 分支改成每个订阅只处理一次：2.1 的两个连续缺口场景和 2.2 的两个单元测试都失败。
+    - 把 `packages/client-core/src/client.ts` 里 `doSubscribe` 的 `STREAM_GAP` 分支改成每个订阅只处理一次缺口（记号记在 `recoverFromGap` 里，见 design.md 决策 3）：2.1 的两个连续缺口场景和 2.2 的两个单元测试都失败。
 
   验证：
   - 三处变异各自让列出的测试失败，结果写进本任务下面；

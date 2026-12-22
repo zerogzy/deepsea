@@ -73,7 +73,7 @@
 
 `fake-agent.ts` 现在只有回成功结果的 `reply`，需要时加一个回错误的帮手。
 
-变异检查：把 `doSubscribe` 的 `STREAM_GAP` 分支改成每个订阅只处理一次（第二次按其他错误交给 `onError`），四个新测试都失败。
+变异检查：把 `doSubscribe` 的 `STREAM_GAP` 分支改成每个订阅只处理一次缺口（`recoverFromGap` 里记下这个订阅处理过缺口，`STREAM_GAP` 分支见到记号就按其他错误交给 `onError`），四个新测试都失败。记号要记在 `recoverFromGap` 里、不分来源：只在 `STREAM_GAP` 分支里计数的话，「先 `subscription_lost` 再 `STREAM_GAP`」这条路径上 `STREAM_GAP` 分支本来就只走一次，测不出东西（实施时实测：只有两个"连续两次 `STREAM_GAP`"的测试失败）。
 
 ### 决策 4：test:vm 每个 worktree 用自己的 VM 目录
 
