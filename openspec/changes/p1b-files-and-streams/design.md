@@ -300,6 +300,7 @@ upload(path: string, source: AsyncIterable<Uint8Array>, options?: { overwrite?: 
 - 额度在 Readable 被读走时补；用 `'data'` 事件读，就是读一块补一块。
 - 上传按额度从 `source` 取数据，切成不超过 64 KiB 的块发出，`source` 读完后发 END。
 - 普通文件 RPC 直接用现有的 `call`。
+- 三种 handle 另有 `closed: Promise<void>`：这个流的 ID 和名额释放时完成，也就是收到终止帧（END、ERROR）、打开失败、排队中被取消、连接断开或客户端关闭时；不会失败。`cancel()` 之后用它等中转端回应 CANCEL 的终止帧（命令行按 Ctrl+C 时最多等 5 秒，见决策 14）。
 - `subscription_lost`：按 `STREAM_GAP` 同样处理，调 `onGap(oldestSeq)`，把 `lastSeq` 置为 `oldestSeq - 1`，再订阅。
 - `isUsableLocalName(name)`：本地文件名校验，摘自 orca `src/main/filesystem/windows-entry-name.ts` 的 `isWindowsUnusableEntryName`（MIT，文件头写明来源，登记进 `THIRD_PARTY_NOTICES`）。
   - 改动一：不看当前平台，一律按 Windows 规则判断。使用端以 Windows 为主，在 Linux 上开发和测试时，规则也要一样。
@@ -372,6 +373,7 @@ moor exec --stream [连接选项] -- <命令...>
   - 远端输出原样写到本地的标准输出和标准错误。不过滤：和现在的 `exec` 一样，这是用户自己要看的命令输出；
   - 退出码规则和 `exec` 相同；
   - SIGINT 时取消流，等 ERROR 到达（最多 5 秒）后以 130 退出。
+- `upload`、`download` 在 SIGINT 时同样取消流、等终止帧（最多 5 秒），`download` 删掉本地的临时文件，以 130 退出。
 - FS 错误打印成 `moor: FS_FAILED (<reason>)`，其他 RPC 和流的错误沿用现在的 `describe`。
 - 都不显示进度：命令行只用来验收。进度在 P1c 的使用端界面里显示，client-core 的 `onProgress` 已经提供。
 
