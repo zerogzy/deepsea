@@ -11,6 +11,12 @@
 //     新对话的 sessionId（中转端生成的 UUID）或接上的 resume、permissionMode（不带时显式 'auto'）加
 //     allowDangerouslySkipPermissions、includePartialMessages、pathToClaudeCodeExecutable，以及测试时注入的
 //     spawnClaudeCodeProcess；会话记录写进磁盘（SDK 默认）。新会话为 idle，返回 {sid, claudeSessionId, attached: false}。
+//   - P1c（p1c design.md 决策 6、7）：每次启动都显式带默认系统提示（preset 加 appendSystemPrompt）、settingSources
+//     和思考摘要；disabledSkills、disabledMcpServers 合成 disallowedTools（非空时才传）；参数在 schema 里校验，
+//     不合法回 BAD_REQUEST、不启动 claude。appendSystemPrompt 和禁用列表记在会话上，休眠后以 resume 启动时原样带上。
+//   - forkAt（只能和 resume 一起）：分叉。不接到已有会话上；先查原对话（没有回 NO_SUCH_CONVERSATION），
+//     再查分叉点（找不到同样回 NO_SUCH_CONVERSATION，不带路径），以 forkSession、resumeSessionAt 启动；
+//     回收时查到新对话已有记录就改用普通 resume。
 // - session.send：sid 不存在回 NO_SUCH_SESSION，已结束回 SESSION_ENDED；消息进队列后回 {}，会话为 running。
 //   读到 result 消息回到 idle。会话休眠之前的所有轮次用同一个 claude 进程；dormant 时以 resume 启动新进程
 //   （p1a design.md 决策 4、5），回收进行中收到的消息等旧进程退出后交给新进程。
@@ -22,8 +28,10 @@
 //   controlTimeoutMs；超时、claude 拒绝回 CONTROL_FAILED（data.reason 为 timeout、rejected，message 不带 claude 的原文），
 //   调用期间会话结束回 SESSION_ENDED。dormant 时前三个只记下设置、下次启动时带上，stopTask 回 CONTROL_FAILED
 //   （no_process）；都不启动进程。
-// - session.interrupt：running 时调用 query 的 interrupt()，最多等 interruptTimeoutMs；idle、dormant 时直接回 {}，
+// - session.interrupt：running 时调用 query 的 interrupt()，最多等 interruptTimeoutMs；idle、dormant 时不中断，
 //   状态不变。不存在回 NO_SUCH_SESSION，已结束回 SESSION_ENDED。
+//   带 stopTasks: true（p1c design.md 决策 7）时，中断之后再逐个停掉在跑的后台任务，某个停失败照样停其余的，
+//   最后报第一个失败的原因；idle 时只停任务；dormant 或回收中直接回 {}（没有进程，也就没有任务），不启动进程。
 // - session.close：结束队列，等 claude 退出最多 closeTimeoutMs，超时强制结束；追加结束事件
 //   {type:'moor_session_state',state:'ended',reason:'closed'}，之后 send、interrupt 回 SESSION_ENDED。
 //   dormant 的会话没有进程要结束，直接追加结束事件。
@@ -31,7 +39,10 @@
 // - claude 进程意外退出（读循环结束或抛错，且没有调用过 close）：会话为 ended，追加结束事件，
 //   reason 为 'claude_exited'；其他会话不受影响。
 // - session.list：所有会话（含保留着的已结束会话，最多 16 个，见 sessions.ts）的 sid、state、lastSeq（还没有事件时为 0）、
-//   claudeSessionId、pending。
+//   claudeSessionId、pending；P1c 起还有 cwd、model、effort、permissionMode 和在跑的后台任务数 backgroundTasks。
+// - session.pendingRequests（p1c，规格 session-approval「列出待回答的请求」）：只读，返回会话里每个待回答请求的
+//   原始 control_request 事件，不算会话的活动；休眠或已结束的会话返回空数组，不存在回 NO_SUCH_SESSION。
+//   事件被换成 moor_event_omitted 的请求已经作废，不在列表里。
 // 事件：
 // - claude 的每条消息按顺序编号（每个会话从 1 开始），放进每个会话一个的环形缓冲（eventBufferSize 条，默认 10000），
 //   再推给这个会话的订阅者。放进缓冲之前：msg 嵌套超过 MAX_JSON_DEPTH - 1 层的换成
