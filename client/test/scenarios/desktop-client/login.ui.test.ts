@@ -293,13 +293,30 @@ test('登录信息加密保存 / 系统加密存储不可用', async () => {
     await close(first);
     // 数据目录里没有保存 token（加密不可用时 encryptString 也不能用，只可能存原文；原文不能出现）
     expect(filesContaining(first.userData, be.token)).toEqual([]);
+    // 登录信息照常保存（地址），只是没有 token 字段（auth.json 的格式见 auth-store.ts 文件头：token 只以 tokenEnc 保存）
+    const authFile = path.join(first.userData, AUTH_FILE);
+    expect(existsSync(authFile), `数据目录下应有 ${AUTH_FILE}（地址和 CA 照常保存）`).toBe(true);
+    const saved = JSON.parse(readFileSync(authFile, 'utf8')) as Record<string, unknown>;
+    expect(saved.url).toBe(be.url);
+    expect(saved, 'auth.json 里不应有保存的 token').not.toHaveProperty('tokenEnc');
 
     const connectedBefore = countLogs(be, isClientConnected);
+    const authFailedBefore = countLogs(be, isClientAuthFailed);
     const second = await launch({ userData: first.userData, stubs: { encryptionAvailable: false } });
     await expectOnLoginPage(second);
     await new Promise((r) => setTimeout(r, SETTLE_MS));
     await expectOnLoginPage(second);
-    // 没有 token 可用，不会自动连接
+    // 没有 token 可用，不会自动连接，也不会拿别的东西去握手
     expect(countLogs(be, isClientConnected)).toBe(connectedBefore);
+    expect(countLogs(be, isClientAuthFailed)).toBe(authFailedBefore);
+    await close(second);
+
+    // 加密存储恢复可用后再启动，仍然显示登录页、不连接：数据目录里确实没有任何能用的 token（不只是解不开）
+    const third = await launch({ userData: first.userData });
+    await expectOnLoginPage(third);
+    await new Promise((r) => setTimeout(r, SETTLE_MS));
+    await expectOnLoginPage(third);
+    expect(countLogs(be, isClientConnected)).toBe(connectedBefore);
+    expect(countLogs(be, isClientAuthFailed)).toBe(authFailedBefore);
   });
 });
