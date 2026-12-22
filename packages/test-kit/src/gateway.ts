@@ -10,6 +10,9 @@
 //   const res = await client.next((f) => f.ch === 'rpc');
 //   await gw.close();                                      // 关闭网关和它建立的所有测试连接
 //
+// RPC 记录器（p1c design.md 决策 14）：startTestGateway({ recordRpcs: true }) 之后，gw.rpcs 按顺序记下
+// 管理端转发给中转端的每个请求的中转端、方法和参数（参数是深拷贝），供"中转端收到了什么"的断言。
+//
 // 流帧（p1b-files-and-streams design.md 决策 15）：
 //   client.sendStream({ op: 'data', streamId: 1, data });                 // 使用端发：不带 cid
 //   const f = await agent.nextStream((f) => f.streamId === 1);            // 中转端收：解码后带 cid
@@ -40,6 +43,15 @@ export interface TestGatewayOptions {
   limits?: { client?: Partial<ClientLimits>; agent?: Partial<RateLimit> };
   /** 覆盖心跳参数（没给的用默认值）。 */
   heartbeat?: Partial<Heartbeat>;
+  /** 记下转发给中转端的每个 RPC（见文件头），默认不记。 */
+  recordRpcs?: boolean;
+}
+
+/** RPC 记录器记下的一个请求。 */
+export interface RecordedRpc {
+  agentId: string;
+  method: string;
+  params: unknown;
 }
 
 /** 测试连接收到的一帧：能解析成 JSON 的是解析后的值，否则是原始文本（二进制消息是 Buffer）。 */
@@ -234,6 +246,8 @@ export interface TestGateway {
   readonly logLines: string[];
   /** 解析后的日志。 */
   logs(): Array<Record<string, unknown>>;
+  /** recordRpcs 为 true 时转发给中转端的请求，按转发顺序；重启后接着记。 */
+  readonly rpcs: RecordedRpc[];
   /** 等一条 event 为给定值、并满足条件的日志。 */
   waitForLog(event: string, predicate?: (entry: Record<string, unknown>) => boolean, timeoutMs?: number): Promise<Record<string, unknown>>;
   agentToken(agentId: string): string;
@@ -292,7 +306,15 @@ export async function startTestGateway(options: TestGatewayOptions = {}): Promis
     logLines.push(line);
     for (const w of [...logWaiters]) w();
   });
-  let gateway: Gateway = await startGateway({ config, tlsPem: { cert: server.certPem, key: server.keyPem }, logger });
+  const rpcs: RecordedRpc[] = [];
+  const onForwardRequest =
+    options.recordRpcs === true
+      ? (r: RecordedRpc): void => {
+          rpcs.push({ agentId: r.agentId, method: r.method, params: structuredClone(r.params) });
+        }
+      : undefined;
+  const gatewayOptions = onForwardRequest === undefined ? {} : { onForwardRequest };
+  let gateway: Gateway = await startGateway({ config, tlsPem: { cert: server.certPem, key: server.keyPem }, logger, ...gatewayOptions });
   const url = `wss://localhost:${gateway.port}`;
   const conns = new Set<TestConnection>();
 
@@ -351,6 +373,7 @@ export async function startTestGateway(options: TestGatewayOptions = {}): Promis
     dir,
     logLines,
     logs: parseLogs,
+    rpcs,
     waitForLog(event, predicate = () => true, timeoutMs = DEFAULT_TIMEOUT_MS) {
       return new Promise((resolve, reject) => {
         const check = (): boolean => {
@@ -391,6 +414,7 @@ export async function startTestGateway(options: TestGatewayOptions = {}): Promis
         config: { ...config, listen: { ...config.listen, port } },
         tlsPem: { cert: server.certPem, key: server.keyPem },
         logger,
+        ...gatewayOptions,
       });
     },
     async close() {

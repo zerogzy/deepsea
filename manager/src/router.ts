@@ -125,6 +125,13 @@ function utf8Length(text: string): number {
   return Buffer.byteLength(text, 'utf8');
 }
 
+/** 管理端转发给中转端的一个请求（RPC 记录器用，见 GatewayOptions.onForwardRequest）。 */
+export interface ForwardedRequest {
+  agentId: string;
+  method: string;
+  params: unknown;
+}
+
 export class Router {
   private readonly agents = new Map<string, AgentState>();
   private readonly clients = new Map<string, ClientState>();
@@ -133,9 +140,11 @@ export class Router {
   private nextClient = 0;
 
   private readonly log: Logger;
+  private readonly onForward: ((r: ForwardedRequest) => void) | undefined;
 
-  constructor(log: Logger) {
+  constructor(log: Logger, onForward?: (r: ForwardedRequest) => void) {
     this.log = log;
+    this.onForward = onForward;
   }
 
   /** 中转端上线。已有同一台中转端的连接时，关闭旧连接，以新连接为准。 */
@@ -282,6 +291,13 @@ export class Router {
       forwardedId = id;
       if (sid !== undefined) client.subscribing.set(sid, (client.subscribing.get(sid) ?? 0) + 1);
       agent.peer.send(text);
+      if (this.onForward !== undefined) {
+        try {
+          this.onForward({ agentId: client.agentId, method: req.method, params: req.params });
+        } catch {
+          // 观察者出错不影响转发
+        }
+      }
     } catch (err) {
       this.log.error('internal_error', { path: '/client', cid: client.cid, errorName: errorName(err) });
       if (forwardedId !== undefined) {
