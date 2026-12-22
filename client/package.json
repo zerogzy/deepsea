@@ -21,9 +21,7 @@
     "files": [
       "src/**/*",
       "package.json",
-      "CHANGELOG.md",
-      "!node_modules/cpu-features/**",
-      "!node_modules/ssh2/lib/protocol/crypto/build/**"
+      "CHANGELOG.md"
     ],
     "directories": {
       "output": "dist"
@@ -78,8 +76,7 @@
   "dependencies": {
     "@moor/client-core": "workspace:*",
     "dompurify": "3.5.2",
-    "marked": "18.4.2",
-    "ssh2": "1.17.0"
+    "marked": "18.4.2"
   },
   "devDependencies": {
     "electron": "44.7.2",

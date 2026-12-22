@@ -4,16 +4,15 @@
 //
 // external：
 // - electron：运行时由 Electron 提供；
-// - bufferutil、utf-8-validate：ws 的可选原生依赖，没装时 ws 退回纯 JS；
-// - cpu-features、*.node：ssh2（任务 9.5 删掉）的可选原生依赖，ssh2 在 try 里加载、没有时退回纯 JS；
-//   ssh2 本身打进包里，产物不依赖 node_modules（界面测试的应用目录、打包后的 asar 里都没有 node_modules）。
+// - bufferutil、utf-8-validate：ws 的可选原生依赖，没装时 ws 退回纯 JS。
+// 其余依赖都打进包里，产物不依赖 node_modules（界面测试的应用目录、打包后的 asar 里都没有 node_modules）。
 import { build } from 'esbuild';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export const EXTERNAL = ['electron', 'bufferutil', 'utf-8-validate', 'cpu-features', '*.node'];
+export const EXTERNAL = ['electron', 'bufferutil', 'utf-8-validate'];
 
 /** 打包到 outDir（绝对路径，或相对 client/ 的路径）。 */
 export async function bundleClient(outDir: string): Promise<void> {
