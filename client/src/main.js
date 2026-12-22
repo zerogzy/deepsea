@@ -262,25 +262,28 @@ function createWindow() {
     webPreferences: {
       offscreen: !!SELFTEST,
       preload: path.join(__dirname, 'preload.js'),
+      // 渲染进程隔离（p1c design.md 决策 12）：preload 打包成单文件、只 require('electron')，能在 sandbox 里运行
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
       // 窗口在后台时不降低定时器频率：手机远程控制的心跳和推送要照常跑（降频后连接会每两分钟断一次）
       backgroundThrottling: false,
     },
   });
   if (process.platform !== 'darwin') win.removeMenu();
-  win.loadFile(path.join(SRC_DIR, 'renderer', 'index.html'));
-  // 外部链接用系统浏览器打开
+  const indexFile = path.join(SRC_DIR, 'renderer', 'index.html');
+  const indexUrl = pathToFileURL(indexFile).href;
+  win.loadFile(indexFile);
+  // 外部链接用系统浏览器打开；不新开窗口（决策 12）
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
+  // 主框架只能停在应用自己的页面（决策 12）：别的 file: 页面也不行
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith('file:')) {
-      e.preventDefault();
-      if (/^https?:/.test(url)) shell.openExternal(url);
-    }
+    if (url.replace(/[?#].*$/, '') === indexUrl) return;
+    e.preventDefault();
+    if (/^https?:/.test(url)) shell.openExternal(url);
   });
   // 预览框里的网页（iframe）拿着键盘焦点时 Esc 到不了主页面：这里兜底转发一份，页面按需去重
   win.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'Escape') send('win:esc'); });

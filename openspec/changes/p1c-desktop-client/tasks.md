@@ -181,12 +181,12 @@
 
 ## 8. 渲染进程隔离和数据目录（desktop-client「渲染进程隔离」「数据目录」）
 
-- [ ] 8.1 派子代理按这两条需求写场景测试，放在 `client/test/scenarios/desktop-client/isolation.ui.test.ts`：
+- [x] 8.1 派子代理按这两条需求写场景测试，放在 `client/test/scenarios/desktop-client/isolation.ui.test.ts`：
   - 用 `launchMoor` 和 `ids.ts`；
   - 「数据目录」的"默认的数据目录"写成单元测试 `client/test/scenarios/desktop-client/userdata.test.ts`，测决策 13 的纯函数。
 
   验证：测试能运行，并且因为还没有实现而失败：claude-remote 原来是 `sandbox: false`。
-- [ ] 8.2 按决策 12 打开 sandbox，preload 只用 `require('electron')`，加 `setWindowOpenHandler` 和 `will-navigate` 的处理。验证：
+- [x] 8.2 按决策 12 打开 sandbox，preload 只用 `require('electron')`，加 `setWindowOpenHandler` 和 `will-navigate` 的处理。验证：
   - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
   - 冒烟测试通过；
   - 本组的场景测试全部通过。
