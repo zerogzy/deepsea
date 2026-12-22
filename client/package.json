@@ -3,7 +3,7 @@
   "productName": "Claude 远程助手",
   "version": "1.10.4",
   "description": "通过 SSH 使用服务器上的 Claude Code 的桌面客户端",
-  "main": "src/boot.js",
+  "main": "out/main.js",
   "license": "MIT",
   "private": true,
   "scripts": {
@@ -14,7 +14,6 @@
     "predist:mac": "sh scripts/build-vpn.sh && node scripts/check-main.js && node scripts/check-renderer.js",
     "dist:win": "electron-builder --win nsis --x64",
     "dist:mac": "electron-builder --mac dmg --arm64 --x64",
-    "make-update": "node scripts/make-update.js",
     "build:vpn": "sh scripts/build-vpn.sh"
   },
   "build": {

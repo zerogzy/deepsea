@@ -77,12 +77,12 @@ function create() {
     width: WIN_W, height: 160, show: false, frame: false, transparent: true, resizable: false, maximizable: false, minimizable: false,
     fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, backgroundColor: '#00000000',
     ...(isMac ? { type: 'panel' } : {}),
-    webPreferences: { preload: path.join(__dirname, 'quick-preload.js'), contextIsolation: true, sandbox: true, spellcheck: false },
+    webPreferences: { preload: path.join(__dirname, '..', 'src', 'quick-preload.js'), contextIsolation: true, sandbox: true, spellcheck: false },
   });
   // visibleOnFullScreen 默认会把整个程序切成「后台小工具」类型，程序坞图标就没了：skipTransformProcessType 不让它切
   if (isMac) qwin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
   qwin.setAlwaysOnTop(true, 'floating');
-  qwin.loadFile(path.join(__dirname, 'quick.html'));
+  qwin.loadFile(path.join(__dirname, '..', 'src', 'quick.html'));
   qwin.on('blur', () => hide());
   qwin.on('moved', () => { if (cfg.pos === 'center') savePos(); });
   qwin.on('closed', () => { qwin = null; });

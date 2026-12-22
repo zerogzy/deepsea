@@ -15,7 +15,7 @@ function setNotifier(fn) { notify = fn; }
 
 const OWN_VERSION = require('../package.json').version;
 const binKey = () => `${process.platform === 'darwin' ? 'mac' : process.platform === 'win32' ? 'win' : 'linux'}-${process.arch}`;
-// 快速更新带来的新 VPN 组件：放在用户数据目录，按代码版本命名（见 src/updater.js）
+// 快速更新带来的新 VPN 组件：放在用户数据目录，按代码版本命名（快速更新已删，vpn.js 在第 14 组删）
 const updatedBin = () => path.join(app.getPath('userData'), 'app-update', 'bin', `crvpn-${OWN_VERSION}${process.platform === 'win32' ? '.exe' : ''}`);
 function bundledBin() {
   const exe = process.platform === 'win32' ? 'crvpn.exe' : 'crvpn';

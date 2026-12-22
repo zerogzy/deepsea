@@ -278,7 +278,6 @@ const newUi = {
       { text: '新建分组', icon: 'folderPlus', onClick: () => $('#btn-new-group').click() },
       { text: '整理分组…', icon: 'folder', desc: groupsHere().length + ' 个', onClick: () => this.tidyGroups() },
       '-',
-      { text: '检查更新', icon: 'up', desc: v ? 'v' + String(v).replace(/-test.*/, ' 测试版') : '', onClick: () => { toast('正在检查更新…'); api.checkUpdate(); } },
       ...manage,
       { text: '设置', icon: 'gear', desc: api.platform === 'darwin' ? '⌘,' : 'Ctrl+,', onClick: () => openSettings() },
     ];

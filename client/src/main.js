@@ -7,6 +7,9 @@ const { LocalHost } = require('./localhost');
 const { spawn } = require('child_process');
 const setup = require('./setup');
 const { pathToFileURL } = require('url');
+// 主进程打包成 out/main.js 运行（p1c design.md 决策 2）：__dirname 是 out/，preload 也在 out/；
+// 图标、渲染层这些静态文件仍在 src/ 下
+const SRC_DIR = path.join(__dirname, '..', 'src');
 const crypto = require('crypto');
 const pluginProtocol = require('./plugin-protocol');
 const { PluginManager } = require('./plugins');
@@ -120,12 +123,12 @@ function showMain() {
 // 点关闭：默认收到后台接着跑（回复、后台任务都不停）；⌘Q / 托盘里的「退出」才真的退出
 let quitting = false;
 let closeToBg = true;
-app.on('before-quit', () => { quitting = true; try { appUpdater.applyOnQuit(); } catch (_) {} try { tmuxMode.unwatchAll(); } catch (_) {} try { for (const st of tmuxTerms.values()) { st.cleanup(); st.close(); } } catch (_) {} });
+app.on('before-quit', () => { quitting = true; try { tmuxMode.unwatchAll(); } catch (_) {} try { for (const st of tmuxTerms.values()) { st.cleanup(); st.close(); } } catch (_) {} });
 let tray = null;
 function ensureTray() {
   if (process.platform === 'darwin' || tray) return;
   const { Tray, nativeImage } = require('electron');
-  tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 }));
+  tray = new Tray(nativeImage.createFromPath(path.join(SRC_DIR, 'icon.png')).resize({ width: 16, height: 16 }));
   tray.setToolTip('Claude 远程助手');
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '打开 Claude 远程助手', click: () => showMain() },
@@ -136,7 +139,6 @@ function ensureTray() {
 }
 // 开机自启：登录后由系统拉起，带 --hidden 参数（Windows）或系统标记为「登录时打开」（macOS）时不弹主窗口，只在后台待着
 let startHidden = false;
-let bgUpdateTimer = null;
 ipcMain.on('app:auto-start', (_e, on) => {
   if (!app.isPackaged) return; // 开发时跑的不是安装好的程序，别把它登记成开机项
   try { app.setLoginItemSettings({ openAtLogin: on !== false, openAsHidden: true, args: ['--hidden'] }); } catch (err) { console.error('设置开机自启失败', err.message); }
@@ -158,7 +160,6 @@ const DEFAULT_PROMPT = [
 
 const DEFAULT_SETTINGS = {
   mode: '', // 'local' = 本机（不经过 SSH）
-  autoUpdate: true, // 有新版本时后台自动下载
   autoStart: true, // 登录电脑后自动在后台启动（手机随时能连上）
   haptics: true, // macOS：拖动 / 滚动时间轴时触控板震一下
   host: '',
@@ -253,7 +254,7 @@ function createWindow() {
     minHeight: 500,
     backgroundColor: windowBg(),
     title: 'Claude 远程助手',
-    icon: path.join(__dirname, 'icon.png'),
+    icon: path.join(SRC_DIR, 'icon.png'),
     autoHideMenuBar: true,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     trafficLightPosition: { x: 16, y: 18 },
@@ -269,7 +270,7 @@ function createWindow() {
     },
   });
   if (process.platform !== 'darwin') win.removeMenu();
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.loadFile(path.join(SRC_DIR, 'renderer', 'index.html'));
   // 外部链接用系统浏览器打开
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
@@ -294,12 +295,6 @@ function createWindow() {
     if (quitting || !closeToBg) return;
     e.preventDefault();
     win.hide();
-    // 有下好的更新、手上也没有在跑的活：一会儿后悄悄重启成新版本（仍在后台），下次打开窗口就是新的
-    clearTimeout(bgUpdateTimer);
-    bgUpdateTimer = setTimeout(() => {
-      if (quitting || !win || win.isDestroyed() || win.isVisible() || runs.size || !appUpdater.hasPending()) return;
-      writeQueue.flushAll().then(() => { if (!win.isVisible() && !runs.size) { quitting = true; if (!appUpdater.applyInBackground()) quitting = false; } }).catch(() => {});
-    }, 60 * 1000);
     // Windows 第一次收到后台时说一声去哪找它
     const tip = path.join(app.getPath('userData'), 'bg-tip-shown');
     if (process.platform !== 'darwin' && !fs.existsSync(tip) && Notification.isSupported()) {
@@ -2004,27 +1999,12 @@ ipcMain.handle('plugins:install', wrap(async (item) => {
 }));
 ipcMain.handle('plugins:uninstall', wrap(async (id) => plugins.uninstall(id)));
 
-// ---------- 软件更新 ----------
+// ---------- 版本 ----------
+// REPO：公司 VPN 组件从这个仓库的发布页下载（vpn.js，第 14 组删）
 const REPO = String(require('../package.json').repository || '').replace(/^github:/, '');
-// 版本号比较：x.y.z 先比；同一个 x.y.z 时，带「-test.…」的测试版比正式版旧（正式版一发布，测试版就会提示更新）
-const parseVer = (v) => {
-  const m = String(v || '').replace(/^v/, '').match(/^(\d+)\.(\d+)\.(\d+)(?:-(.+))?/);
-  return m ? { n: [+m[1], +m[2], +m[3]], pre: m[4] || '' } : { n: [0, 0, 0], pre: '' };
-};
-const cmpVer = (a, b) => {
-  const pa = parseVer(a);
-  const pb = parseVer(b);
-  for (let i = 0; i < 3; i++) if (pa.n[i] !== pb.n[i]) return pa.n[i] > pb.n[i] ? 1 : -1;
-  if (pa.pre === pb.pre) return 0;
-  if (!pa.pre) return 1;
-  if (!pb.pre) return -1;
-  return pa.pre.localeCompare(pb.pre, 'en', { numeric: true }) > 0 ? 1 : -1;
-};
-// 版本号读自己这份代码里的 package.json（快速更新后代码不在安装目录里，app.getVersion() 还是安装包的版本）
+// 版本号读自己这份代码里的 package.json
 const OWN_VERSION = require('../package.json').version;
 const currentVersion = () => (DEV && process.env.CR_FAKE_VERSION) || OWN_VERSION;
-// 更新逻辑见 updater.js：能快速更新时只下载几 MB 的程序代码，两个平台都在软件里自动下载、重启安装
-// autoDownload：设置里的「自动下载更新」（默认开）；关掉后只提示有新版本，点了才下载
 // Webhook 通知（飞书 / 通用 JSON），由界面在回复完成、出错、需要处理时调用
 ipcMain.handle('notify:send', wrap(async ({ cfg, event }) => ({ sent: await sendWebhook(cfg || {}, event || {}) })));
 // 未读的「刚完成」对话数：显示在 macOS 程序坞图标上
@@ -2083,24 +2063,9 @@ ipcMain.handle('vpn:disconnect', (_e, key) => { if (key) vpn.stop(key); else vpn
 ipcMain.handle('vpn:list', () => vpn.list());
 // 触控板震感（只有 macOS；渲染进程按设置决定要不要发）
 ipcMain.on('haptic', (_e, kind) => haptic(kind));
-const appUpdater = require('./updater').createUpdater({ repo: REPO, send: (ch, p) => send(ch, p), currentVersion, cmpVer, autoDownload: () => !(remote.settings && remote.settings.autoUpdate === false) });
-const checkForUpdates = (manual) => (/^[\w.-]+\/[\w.-]+$/.test(REPO) ? appUpdater.check(manual) : null);
-ipcMain.handle('update:check', () => checkForUpdates(true));
-// 重启安装更新的有些路径不走正常退出流程：先等后台存盘写完
-ipcMain.handle('update:install', async () => { await writeQueue.flushAll(); quitting = true; return appUpdater.install(); });
 ipcMain.handle('app:version', () => currentVersion());
-// 更新日志（随软件一起打包）：更新后弹窗告诉用户这次改了什么
+// 更新日志（随软件一起打包）：版本变了以后弹窗告诉用户这次改了什么
 ipcMain.handle('app:changelog', () => { try { return fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8'); } catch (_) { return ''; } });
-// 还没装的新版本：从 GitHub 发布页取说明（每个版本的说明就是更新日志里那一段），拼成和更新日志一样的格式
-ipcMain.handle('app:releaseNotes', async () => {
-  try {
-    const res = await net.fetch(`https://api.github.com/repos/${REPO}/releases?per_page=20`, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) });
-    if (!res.ok) return { ok: false, message: 'HTTP ' + res.status };
-    const list = await res.json();
-    const md = list.filter((r) => !r.draft && !r.prerelease).map((r) => `## ${String(r.tag_name || '').replace(/^v/, '')}${r.published_at ? ' — ' + r.published_at.slice(0, 10) : ''}\n\n${r.body || ''}`).join('\n\n');
-    return { ok: true, md };
-  } catch (e) { return { ok: false, message: e.message }; }
-});
 // 把手表配对包（已经在界面里加密好的密文）存到中转的寄存柜；只回状态码，不读内容
 ipcMain.handle('relay:pairPut', async (_e, { relay, token, body }) => {
   try {
@@ -2147,7 +2112,6 @@ app.whenReady().then(() => {
         label: app.name,
         submenu: [
           { role: 'about', label: '关于 Claude 远程助手' },
-          { label: '检查更新…', click: () => checkForUpdates(true) },
           { type: 'separator' },
           { label: '设置…', accelerator: 'Cmd+,', click: () => send('menu:settings') },
           { type: 'separator' },
@@ -2166,10 +2130,6 @@ app.whenReady().then(() => {
   try { startHidden = process.argv.includes('--hidden') || (process.platform === 'darwin' && app.isPackaged && !!app.getLoginItemSettings().wasOpenedAtLogin); } catch (_) { startHidden = false; }
   createWindow();
   if (startHidden) ensureTray(); // 后台启动：先把托盘 / 程序坞入口准备好，点它就能打开
-  if (!SELFTEST && (app.isPackaged || process.env.CR_FAKE_VERSION)) {
-    setTimeout(() => checkForUpdates(false), 8000);
-    setInterval(() => checkForUpdates(false), 6 * 3600 * 1000);
-  }
 });
 // macOS 点程序坞图标：主窗口不在了就重新开一个，在就拿到前面来
 app.on('activate', () => showMain());

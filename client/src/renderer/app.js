@@ -2951,8 +2951,7 @@ async function openSettings(tab) {
   const s = data.settings;
   const body = el('div');
   body.innerHTML = `
-    <div class="st-about"><div><b>Claude 远程助手</b><span id="st-ver"></span></div><button class="btn primary" id="st-update">检查更新</button></div>
-    <div class="st-row"><div class="st-rt"><b>自动下载更新</b><span>有新版本时在后台下载好，再提示重启；关掉后只提示，点了才下载</span></div><label class="st-sw"><input type="checkbox" id="st-autoupdate" ${s.autoUpdate === false ? '' : 'checked'} /></label></div>
+    <div class="st-about"><div><b>Claude 远程助手</b><span id="st-ver"></span></div></div>
     <div class="st-row"><div class="st-rt"><b>开机自动启动</b><span>登录电脑后在后台启动，不弹窗口；这样手机、手表随时能连上这台电脑。${api.platform === 'darwin' ? '点程序坞图标打开' : '点托盘图标打开'}</span></div><label class="st-sw"><input type="checkbox" id="st-autostart" ${s.autoStart === false ? '' : 'checked'} /></label></div>
     <div class="st-row"><div class="st-rt"><b>关闭窗口后在后台继续运行</b><span>点窗口的关闭按钮只是收起来，回复和后台任务照常进行；${api.platform === 'darwin' ? '点程序坞图标打开，⌘Q 退出' : '点屏幕右下角托盘里的图标打开，右键托盘图标退出'}。关掉后，点关闭就直接退出软件</span></div><label class="st-sw"><input type="checkbox" id="st-closebg" ${s.closeToBg === false ? '' : 'checked'} /></label></div>
     <div class="st-row"><div class="st-rt"><b>新对话默认权限模式</b><span id="st-perm-desc"></span></div>
@@ -3013,13 +3012,11 @@ async function openSettings(tab) {
     _name: body.querySelector('#st-name').value.trim(),
     _acct: body.querySelector('#st-acct').value.trim(),
     bindDirect: net.querySelector('#st-direct').checked,
-    autoUpdate: body.querySelector('#st-autoupdate').checked,
     haptics: body.querySelector('#st-haptic') ? body.querySelector('#st-haptic').value !== '0' : s.haptics !== false,
     hapticLevel: body.querySelector('#st-haptic') && body.querySelector('#st-haptic').value !== '0' ? HAPTIC_LEVELS[body.querySelector('#st-haptic').value] : s.hapticLevel || 'strong',
     appendPrompt: body.querySelector('#st-prompt').value,
   });
   api.appVersion().then((v) => { body.querySelector('#st-ver').textContent = '当前版本 ' + v; });
-  body.querySelector('#st-update').onclick = () => { toast('正在检查更新…'); api.checkUpdate(); };
   body.querySelectorAll('.reveal').forEach((b) => (b.onclick = () => b.previousElementSibling.classList.toggle('secret')));
   const hl = body.querySelector('#st-haptic');
   if (hl) {
@@ -3527,29 +3524,6 @@ function openWizard(cancelable, opts = {}) {
 let setupLogHandler = null;
 api.onSetupLog((p) => setupLogHandler && setupLogHandler(p));
 
-// ---------- 软件更新 ----------
-api.onUpdate((u) => {
-  const bar = $('#update-bar');
-  if (u.state === 'latest') return toast('已经是最新版本');
-  if (u.state === 'error') return toast('检查更新失败：' + u.message, 5000);
-  bar.classList.remove('hidden');
-  if (u.state === 'available' && u.canDownload) {
-    // 关了自动下载：点了才在后台下载
-    bar.innerHTML = `${icon('download')}<span>发现新版本 ${esc(u.version)}</span><a href="#">下载</a>`;
-    bar.querySelector('a').onclick = (e) => { e.preventDefault(); bar.innerHTML = '<span>正在下载更新…</span>'; api.checkUpdate(); };
-  } else if (u.state === 'available') {
-    bar.innerHTML = `${icon('download')}<span>发现新版本 ${esc(u.version)}</span><a href="#">去下载</a>`;
-    bar.querySelector('a').onclick = (e) => { e.preventDefault(); api.openExternal(u.url); };
-  } else if (u.state === 'downloading') {
-    // 一行字就够了，不转圈
-    bar.innerHTML = `<span>正在下载更新${u.percent != null ? ' ' + u.percent + '%' : '…'}</span>`;
-  } else if (u.state === 'ready') {
-    bar.innerHTML = `${icon('check')}<span title="新版本 ${esc(u.version)} 已下载">${esc(u.version)} 已下载</span><a href="#" class="ub-notes">更新内容</a><a href="#" class="ub-go">重启更新</a>`;
-    bar.querySelector('.ub-notes').onclick = (e) => { e.preventDefault(); releaseNotes.preview(u.version); };
-    bar.querySelector('.ub-go').onclick = (e) => { e.preventDefault(); api.installUpdate(); };
-  }
-});
-
 // ---------- 连接状态 ----------
 const STATE_TEXT = { connected: '已连接服务器', connecting: '正在连接…', disconnected: '未连接', error: '连接失败' };
 api.onState(({ state, message }) => {
@@ -3576,8 +3550,7 @@ api.appVersion().then((v) => {
   const b = $('#ver-link');
   b.textContent = 'v' + v;
   // 本地打的测试版：版本号里带 -test，旁边标「测试版」，免得和正式版搞混
-  if (/-test/.test(v)) { b.textContent = 'v' + v.replace(/-test.*/, ''); b.appendChild(el('span', 'ver-test', '测试版')); b.title = '本地测试版 ' + v + '：正式版发布后会提示更新'; }
-  b.onclick = (e) => { e.stopPropagation(); toast('正在检查更新…'); api.checkUpdate(); };
+  if (/-test/.test(v)) { b.textContent = 'v' + v.replace(/-test.*/, ''); b.appendChild(el('span', 'ver-test', '测试版')); b.title = '本地测试版 ' + v; }
 });
 $('#title').onclick = () => currentId && renameSession(currentId);
 $('#search').addEventListener('input', (e) => { searchText = e.target.value.trim().toLowerCase(); msgSearch.query(searchText); renderSidebar(); });

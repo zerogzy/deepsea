@@ -1,7 +1,7 @@
 /* global api, el, esc, modal, data, save, toast */
 'use strict';
 
-// 更新日志弹窗：更新到新版本后第一次打开，告诉你这次新增、优化、修复了什么；「新版本已下载」那一栏也能提前看。
+// 更新日志弹窗：换到新版本后第一次打开，告诉你这次新增、优化、修复了什么。
 // 内容来自更新日志（CHANGELOG.md，每条英文后面跟一行中文），这里只取中文
 const releaseNotes = {
   // 'x.y.z' 比大小
@@ -126,13 +126,4 @@ const releaseNotes = {
     modal({ title: `界面换成了新主题「${newUi.NAME}」`, body, buttons: [{ text: '知道了', cls: 'primary', value: true }], wide: 'xl', locked: true, fit: true });
   },
 
-  // 还没装的新版本：从发布页取更新内容
-  async preview(target) {
-    const cur = String(await api.appVersion()).replace(/-test.*/, '');
-    const r = await api.releaseNotes();
-    if (!r || !r.ok) return toast('读取更新内容失败：' + ((r && r.message) || '网络不通'), 4000);
-    const list = this.parse(r.md).filter((v) => this.cmp(v.version, cur) > 0 && (!target || this.cmp(v.version, target) <= 0));
-    if (!list.length) return toast('发布页上还没有这个版本的说明');
-    this.show(list, `新版本 ${target || list[0].version} 更新了什么`, '');
-  },
 };
