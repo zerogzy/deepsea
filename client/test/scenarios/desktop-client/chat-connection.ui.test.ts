@@ -114,3 +114,55 @@ test('断线重连和补发 / 没连上时发消息', async () => {
     expect(messageText(rpcs('session.send')[0]!.params.message)).toBe(text);
   });
 });
+
+// 审查第 1 轮 R6：带引用卡片时没连上，引用卡片和正文都留在输入区（之前引用卡片会被清掉，只剩正文）。
+// 引用卡片和「引用回复」按钮在 ids.ts 里没有 testid：「引用回复」按按钮文字找；引用卡片按它的移除按钮（title「移除这条引用」）数，
+// 并以恢复后真正发出去的消息里带着引用的原文为准。
+// 耗时接近 10 秒预算（本机约 9 秒）：自己启动后端和应用、登录，跑两轮（各按 3 秒安静期结束），中间等应用按自己的退避重连。
+test('断线重连和补发 / 没连上时发消息：引用卡片也留在输入区', async () => {
+  const script = recording('two-turn');
+  const replies = assistantBlocks(script, 'text').map((b) => String(b.text)).filter((t) => t.trim() !== '');
+  // 录制的形态：第一轮回复 pong
+  expect(replies[0]).toBe('pong');
+  const quoted = replies[0]!;
+  await chatScenario([script], async ({ be, rpcs, w }) => {
+    await newChat(w);
+    await send(w, userInputText(script, 0));
+    await waitTurnEnd(w);
+    const reply = w.getByTestId(ids.messages.assistant).filter({ hasText: quoted }).first();
+    await visible(reply);
+
+    // 选中回复的文字，点浮出的「引用回复」：输入区出现一张引用卡片
+    await reply.click({ clickCount: 3, timeout: UI_WAIT_MS });
+    const quoteButton = w.getByRole('button', { name: '引用回复' });
+    await visible(quoteButton);
+    await quoteButton.click({ timeout: UI_WAIT_MS });
+    const card = w.getByTitle('移除这条引用', { exact: true });
+    await expect.poll(() => card.count(), { timeout: UI_WAIT_MS }).toBe(1);
+
+    be.appLink.blackhole();
+    be.appLink.dropAll();
+    await expectConnectionState(w, CONNECTION_STATE_TEXT.reconnecting);
+    const text = userInputText(script, 1);
+    await send(w, text);
+    await expectToast(w, '没连上', '应提示没连上');
+    // 正文和引用卡片都还在
+    expect(await w.getByTestId(ids.composer.input).inputValue()).toBe(text);
+    expect(await card.count(), '没连上时引用卡片应留在输入区').toBe(1);
+
+    be.appLink.restore();
+    be.appLink.dropAll();
+    await expectConnectionState(w, CONNECTION_STATE_TEXT.connected);
+    expect(await card.count()).toBe(1);
+    await w.getByTestId(ids.composer.send).click({ timeout: UI_WAIT_MS });
+    await waitRpc(rpcs, 'session.send', (p) => messageText(p.message).includes(text), '第二条消息的 session.send');
+    // 发出去的是引用加正文；没连上时那次没有发出
+    const sends = rpcs('session.send').map((r) => messageText(r.params.message));
+    expect(sends.length, JSON.stringify(sends)).toBe(2);
+    expect(sends[1]).toContain(quoted);
+    expect(sends[1]).toContain(text);
+    // 第二轮也结束（回放按录制走完）
+    await expect.poll(() => w.getByTestId(ids.messages.turnCost).count(), { timeout: UI_WAIT_MS }).toBe(2);
+    await waitTurnEnd(w);
+  });
+});
