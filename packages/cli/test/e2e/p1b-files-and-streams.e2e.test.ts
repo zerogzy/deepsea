@@ -37,13 +37,15 @@ const REMOTE_FILE = `${REMOTE_DIR}/big.bin`;
 
 /**
  * exec --stream 跑的命令。参数照 claude-remote 的 askBtw；CLI 把 -- 之后的参数用空格连接成一条命令交给远端的 shell，
- * 所以整条命令写成一个参数，空的 --tools 和提示词自己加引号。claude 用 docs/dev-vm.md 装的路径
+ * 所以整条命令写成一个参数，空的 --tools 和提示词自己加引号。claude 的 --tools 是可变参数，会把跟在后面的
+ * 提示词也当成工具名吞掉（claude 报 "was read as a value of --tools, not as a prompt"），所以提示词前加 --
+ * 结束选项解析；askBtw 是从 stdin 送提示词，没有这个问题。claude 用 docs/dev-vm.md 装的路径
  * （e2e-vm-agent.ts 给中转端配的也是它），不依赖 exec 的 shell 有没有把 ~/.npm-global/bin 加进 PATH。
  */
 const PROMPT_COUNT = '从 1 数到 200，每行一个阿拉伯数字，不要输出其他任何内容，不要使用任何工具。';
 const CLAUDE_COMMAND =
   '"$HOME/.npm-global/bin/claude" -p --output-format stream-json --verbose --include-partial-messages ' +
-  `--no-session-persistence --tools '' '${PROMPT_COUNT}'`;
+  `--no-session-persistence --tools '' -- '${PROMPT_COUNT}'`;
 
 /** ls 的一行（决策 14）：<类型> <大小> <修改时间（UTC 的 ISO 8601）> <名字>。 */
 const LS_LINE = /^([dl?-]) (\d+) (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z) (.+)$/;
