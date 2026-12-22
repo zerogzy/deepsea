@@ -1859,26 +1859,18 @@ const EFFORT_DESC = { low: '最快、最省额度', xhigh: '写代码、多步�
 // 没打开对话（新对话页）时切换的是「新对话的默认」，只管以后新建的对话。
 // 没记模型的对话（老版本留下的、从服务器导入的）按它自己上一轮实际用的，绝不跟着「新对话的默认」变：
 // 以前是跟着变的——在新对话页给某个新对话选了 Fable，所有没记模型的老对话下一条消息都悄悄改用了 Fable
-// 上一轮实际用的型号。已经从 Anthropic 的模型列表里消失的（下线了）不算：硬用它只会报错，这种对话按「不知道」处理
-const offeredModel = (id) => {
-  const all = Object.values((data.ui && data.ui.modelVersions) || {}).flatMap((x) => (x && x.list) || []);
-  return !all.length || all.some((v) => v.id === String(id).replace(/\[.*\]$/, ''));
-};
-const lastUsedModel = (s) => { const m = s && s.lastInit && s.lastInit.model; return m && /^claude-[a-z0-9.\-]+(\[1m\])?$/i.test(m) && offeredModel(m) ? with1m(m) : ''; };
+// 上一轮实际用的型号
+const lastUsedModel = (s) => { const m = s && s.lastInit && s.lastInit.model; return m && /^claude-[a-z0-9.\-]+(\[1m\])?$/i.test(m) ? with1m(m) : ''; };
 // 「default」= 不指定模型、交给服务器上的 Claude Code 自己决定。它的默认会跟着在终端里敲过的 /model 变（比如变成 Fable），
 // 而界面上显示的还是列表里的推荐型号，所以不再把它当成一个确定的选择：记成 default 的对话和没记的一样，按自己上一轮实际用的来
 const knownModel = (m) => !!m && m !== 'default';
 const newChatModel = () => (knownModel(data.settings.model) ? data.settings.model : defaultModel());
 const modelOf = (s) => (s ? (knownModel(s.model) ? s.model : lastUsedModel(s) || newChatModel()) : newChatModel());
-// 没单独选过模型时用最高档的：Opus 当前最新版本（不跟着 Claude Code 的默认走，有的服务器上它指向 Sonnet），并且带 1M 上下文。
-// Fable 更贵，需要时自己在选择器里选；模型版本列表还没读到时先用别名。都没读到也明确指定 Opus，不交给 Claude Code 自己决定：
+// 没单独选过模型时用最高档的：Opus（不跟着 Claude Code 的默认走，有的服务器上它指向 Sonnet），并且带 1M 上下文。
+// Fable 更贵，需要时自己在选择器里选。模型列表还没读到也明确指定 Opus，不交给 Claude Code 自己决定：
 // 它的默认会跟着在终端里敲过的 /model 走（比如被改成了 Fable），软件里的对话不能因此悄悄换模型
 function defaultModel() {
-  for (const fam of ['opus', 'sonnet']) {
-    const v = typeof latestVersion === 'function' ? latestVersion(fam) : null;
-    if (v) return with1m(v.id);
-  }
-  const e = (modelList() || []).find((m) => m.value !== 'default' && familyOf(m.resolved || m.value) === 'opus');
+  const e =(modelList() || []).find((m) => m.value !== 'default' && familyOf(m.resolved || m.value) === 'opus');
   return e ? with1m(e.value) : 'opus[1m]';
 }
 // 强度同理：对话用它自己记的（没记就是默认档），新对话页用「新对话的默认」
@@ -1897,7 +1889,7 @@ async function settleSessionModel(s, forSend) {
       new Promise((res) => setTimeout(() => res(null), forSend ? 6000 : 15000)),
     ]);
     if (knownModel(s.model)) return; // 等的这会儿自己选了
-    if (r && r.ok && r.model && offeredModel(r.model)) { s.model = with1m(r.model); return; }
+    if (r && r.ok && r.model) { s.model = with1m(r.model); return; }
   }
   if (forSend) {
     s.model = with1m(newChatModel());
@@ -1955,9 +1947,6 @@ function modelChoices() {
     if (!/^[a-z]+$/.test(f)) continue;
     add(f, modelLabel(f));
   }
-  const fams = new Set(out.map(([v]) => modelBase(modelInfo(v) && modelInfo(v).resolved || v)));
-  const vs = typeof versionList === 'function' ? versionList() : null;
-  for (const v of vs || []) { if (!v.deprecated && !fams.has(v.id)) add(v.id, v.name); }
   return out.map(([v, n]) => [v, n + (supports1m(v) ? '（1M 上下文）' : '')]);
 }
 // 当前选的模型在列表里对应哪一项（opus 和 opus[1m] 算同一个）
@@ -1970,8 +1959,6 @@ function modelInfo(value) {
 function effortLevels(value) {
   const info = modelInfo(value);
   if (info) return info.efforts;
-  const v = typeof modelVersion === 'function' ? modelVersion(value) : null;
-  if (v) return v.efforts;
   return /haiku/i.test(value) ? [] : ['low', 'medium', 'high', 'xhigh', 'max'];
 }
 const effortSupported = (value) => effortLevels(value).length > 0;
@@ -2006,8 +1993,6 @@ function prettyModel(id) {
 function modelLabel(value) {
   const info = modelInfo(value);
   if (info && info.resolved) return prettyModel(info.resolved);
-  const v = typeof modelVersion === 'function' ? modelVersion(value) : null;
-  if (v) return v.name;
   const known = data.ui.modelIds && data.ui.modelIds[value];
   if (known) return prettyModel(known);
   if (value === 'default') return '默认模型';
@@ -3162,7 +3147,6 @@ async function openSettings(tab) {
   };
   fillModels();
   if (!modelList()) loadModels(true, true).then(() => { if (body.isConnected) fillModels(); });
-  if (typeof versionList === 'function' && !versionList()) loadModelVersions(false).then(() => { if (body.isConnected) fillModels(); });
   body.querySelector('#st-model').onclick = (e) => modelPicker.toggle(e.currentTarget, {
     cur: () => s.model || defaultModel(),
     set: (id) => {

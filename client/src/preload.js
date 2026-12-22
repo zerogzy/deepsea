@@ -59,7 +59,6 @@ contextBridge.exposeInMainWorld('api', {
   onBtw: (cb) => ipcRenderer.on('btw:event', (_e, p) => cb(p)),
   claudeUpdate: () => ipcRenderer.invoke('claude:update'),
   saveText: (name, text) => ipcRenderer.invoke('app:saveText', { name, text }),
-  claudeModelVersions: () => ipcRenderer.invoke('claude:modelVersions'),
   claudePluginAction: (args) => ipcRenderer.invoke('cplugins:action', args),
   taskOutput: (args) => ipcRenderer.invoke('tasks:output', args),
   stopTask: (args) => ipcRenderer.invoke('tasks:stop', args),

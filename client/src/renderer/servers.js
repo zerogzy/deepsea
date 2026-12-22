@@ -36,6 +36,11 @@ function migrateServers() {
     delete data.ui.claudeAccount;
     changed = true;
   }
+  // 以前用 Claude 登录凭证问来的模型版本列表，不再用
+  if (data.ui && 'modelVersions' in data.ui) {
+    delete data.ui.modelVersions;
+    changed = true;
+  }
   if (data.currentServer !== VM_SERVER_ID) {
     data.currentServer = VM_SERVER_ID;
     changed = true;

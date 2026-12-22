@@ -2,35 +2,9 @@
 'use strict';
 
 // ---------- 模型选择（参考 Claude 桌面版） ----------
-// 上面几行是 Claude Code /model 里的模型；点右边的箭头展开这个模型的其他版本（来自 Anthropic 模型列表接口）；
-// 下面一根拖动条调思考强度，档位按当前模型实际支持的来。都不写死。
-const versionsKey = () => (typeof curServer === 'function' && curServer() ? curServer().id : '_');
-const versionList = () => ((data.ui.modelVersions || {})[versionsKey()] || {}).list || null;
+// 上面几行是 VM 上 Claude Code 返回的模型（只列这些，p1c 决策 8：不再用 Claude 的登录凭证去问模型列表接口）；
+// 列表里没有的模型填在下面的自定义框里。下面一根拖动条调思考强度，档位按当前模型实际支持的来。都不写死。
 const familyOf = (id) => (/^claude-([a-z]+)-/.exec(String(id || '')) || [])[1] || (/^(opus|sonnet|haiku|fable)/.exec(String(id || '')) || [])[1] || '';
-
-function modelVersion(id) {
-  const list = versionList();
-  const base = String(id || '').replace(/\[.*\]$/, '');
-  return list ? list.find((v) => v.id === base) || null : null;
-}
-
-// 某个系列里最新的版本（按发布时间；不含即将停用的）：选系列时用它，所以 Sonnet 显示的是 Sonnet 5.5 而不是 Claude Code 别名指向的旧版本
-function latestVersion(fam) {
-  const vs = (versionList() || []).filter((v) => v.family === fam && !v.deprecated);
-  return vs.sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')))[0] || null;
-}
-
-async function loadModelVersions(force) {
-  const key = versionsKey();
-  const cached = (data.ui.modelVersions || {})[key];
-  if (!force && cached && Date.now() - cached.at < 12 * 3600 * 1000) return cached.list;
-  const r = await api.claudeModelVersions();
-  if (!r.ok) return null;
-  data.ui.modelVersions = data.ui.modelVersions || {};
-  data.ui.modelVersions[key] = { list: r.versions, at: Date.now() };
-  save();
-  return r.versions;
-}
 
 const modelPicker = {
   open: null, // 展开了哪个系列的其他版本
@@ -82,7 +56,6 @@ const modelPicker = {
     }), 0);
     this.render();
     if (!modelList()) { await loadModels(true); this.render(); }
-    if (!versionList()) { await loadModelVersions(false); this.render(); }
   },
 
   // 系列：按 Claude Code /model 的顺序；Default 那一项不单独列，标在它对应的系列上
@@ -93,7 +66,7 @@ const modelPicker = {
       if (m.value === 'default') continue;
       const fam = familyOf(m.resolved || m.value);
       if (!fam || out.some((f) => f.fam === fam)) continue;
-      out.push({ fam, entry: m, latest: latestVersion(fam), isDefault: fam === familyOf(defaultModel()) });
+      out.push({ fam, entry: m, isDefault: fam === familyOf(defaultModel()) });
     }
     // 固定顺序：Opus、Fable、Sonnet、Haiku（不同服务器上 Claude Code 列表的顺序不一样）
     const rank = (f) => { const i = ['opus', 'fable', 'sonnet', 'haiku'].indexOf(f.fam); return i < 0 ? 9 : i; };
@@ -114,50 +87,21 @@ const modelPicker = {
     if (!t) return;
     const cur = t.cur();
     const curFam = familyOf(cur === 'default' ? (list.find((m) => m.value === 'default') || {}).resolved : (modelInfo(cur) || {}).resolved || cur);
-    const versions = versionList();
     for (const f of this.families()) {
       const chosen = f.fam === curFam;
-      // 选的是这个系列的某个旧版本：行里显示出来
-      const top = f.latest ? f.latest.id : modelBase(f.entry.resolved || f.entry.value);
-      const old = chosen && cur !== 'default' && modelBase(cur) !== top && modelBase(cur) !== modelBase(f.entry.value) ? modelVersion(cur) : null;
-      const shown = f.latest ? f.latest.name : prettyModel(f.entry.resolved || f.entry.value);
+      // 选的是这个系列里自定义填的具体版本：行里显示出来
+      const old = chosen && cur !== 'default' && modelBase(cur) !== modelBase(f.entry.value) && modelBase(cur) !== modelBase(f.entry.resolved || '') ? prettyModel(cur) : '';
+      const shown = prettyModel(f.entry.resolved || f.entry.value);
       const row = el('div', 'mp-row' + (chosen ? ' on' : ''));
       const main = el('button', 'mp-main', `<span class="mp-name">${esc(shown)}${f.isDefault ? '<span class="mp-tag">默认</span>' : ''}</span>
-        <span class="mp-desc">${esc(old ? '当前：' + old.name : (f.entry.description.split(' · ')[1] || f.entry.description))}</span>`);
-      // 选系列就用这个系列的别名（opus、sonnet……），由 claude 解析成最新版本；要固定版本从右边的箭头里选
+        <span class="mp-desc">${esc(old ? '当前：' + old : (f.entry.description.split(' · ')[1] || f.entry.description))}</span>`);
+      // 选系列就用这个系列的别名（opus、sonnet……），由 claude 解析成最新版本；要固定版本填在下面的自定义框里
       main.dataset.testid = 'model-option';
       main.dataset.name = f.entry.value;
       main.onclick = () => { t.set(f.entry.value); this.render(); };
       row.appendChild(main);
       if (chosen) row.appendChild(el('span', 'mp-check', icon('check')));
-      const fv = versions ? versions.filter((v) => v.family === f.fam) : null;
-      if (!versions || fv.length > 1) {
-        const more = el('button', 'mp-more' + (this.open === f.fam ? ' open' : ''), icon('chevRight'));
-        more.title = '这个模型的其他版本';
-        more.onclick = async (e) => {
-          e.stopPropagation();
-          this.open = this.open === f.fam ? null : f.fam;
-          this.render();
-          if (!versionList()) { await loadModelVersions(true); this.render(); }
-        };
-        row.appendChild(more);
-      }
       pop.appendChild(row);
-      if (this.open === f.fam) {
-        const box = el('div', 'mp-versions');
-        if (!versions) box.appendChild(el('div', 'mp-empty small', '<span class="spin"></span><span>正在读取版本…</span>'));
-        else {
-          for (const v of fv) {
-            const b = el('button', 'mp-ver' + (modelBase(cur) === v.id ? ' on' : ''), `<span>${esc(v.name)}</span>${v.deprecated ? '<span class="mp-tag dim">即将停用</span>' : ''}${modelBase(cur) === v.id ? icon('check') : ''}`);
-            b.title = v.id;
-            b.dataset.testid = 'model-option';
-            b.dataset.name = v.id;
-            b.onclick = () => { t.set(with1m(v.id)); this.render(); };
-            box.appendChild(b);
-          }
-        }
-        pop.appendChild(box);
-      }
     }
 
     // 思考强度：拖动条，最左边是「默认」
@@ -199,10 +143,10 @@ const modelPicker = {
       setModel(v, sid === undefined ? currentId || null : sid);
     };
     const refresh = el('button', 'mp-link', '刷新');
-    refresh.title = '重新向 Claude Code 读取模型和版本';
+    refresh.title = '重新向 Claude Code 读取模型';
     refresh.onclick = async () => {
       refresh.disabled = true;
-      await Promise.all([loadModels(true), loadModelVersions(true)]);
+      await loadModels(true);
       this.render();
     };
     if (t.effort) foot.append(custom);
