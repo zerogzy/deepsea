@@ -175,7 +175,7 @@
   - 故意放一个失败的界面测试，确认 `pnpm test:ui` 的退出码不是 0（lessons），确认后删掉。
 
   验证：`pnpm test:related packages/test-kit/src/ client/test/ui-kit/` 通过。
-- [ ] 7.7 主代理写 `client/test/ui/ids.ts`，作为界面测试的接口定义，列出第 8–15 组场景要断言的元素的 `data-testid`。另写冒烟测试 `client/test/ui/smoke.ui.test.ts`（决策 14）。验证：
+- [x] 7.7 主代理写 `client/test/ui/ids.ts`，作为界面测试的接口定义，列出第 8–15 组场景要断言的元素的 `data-testid`。另写冒烟测试 `client/test/ui/smoke.ui.test.ts`（决策 14）。验证：
   - `pnpm typecheck` 通过；
   - `pnpm test:ui` 里冒烟测试通过：主窗口出现，没有页面错误，没有写真实的 `%APPDATA%`（测试前后 `%APPDATA%\Moor` 和 `%APPDATA%\Claude 远程助手` 的存在状态不变）。
 
