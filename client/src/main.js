@@ -195,6 +195,15 @@ function windowBg() {
   const dark = nativeTheme.shouldUseDarkColors;
   try { return /"uiStyle"\s*:\s*"slate"/.test(fs.readFileSync(dataFile(), 'utf8').slice(0, 20000)) ? (dark ? '#1b1b1c' : '#ffffff') : (dark ? '#262624' : '#faf9f5'); } catch (_) { return dark ? '#262624' : '#faf9f5'; }
 }
+// 外部链接（决策 12）：只把 http、https 交给系统浏览器，file:、javascript: 等一律不打开。
+// 渲染进程传来的地址不可信，判断放在主进程这里
+function openExternalUrl(url) {
+  let u;
+  try { u = new URL(String(url)); } catch (_) { return false; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+  shell.openExternal(u.href);
+  return true;
+}
 function createWindow() {
   applyColorMode(readColorMode());
   win = new BrowserWindow({
@@ -226,14 +235,14 @@ function createWindow() {
   win.loadFile(indexFile);
   // 外部链接用系统浏览器打开；不新开窗口（决策 12）
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:/.test(url)) shell.openExternal(url);
+    openExternalUrl(url);
     return { action: 'deny' };
   });
   // 主框架只能停在应用自己的页面（决策 12）：别的 file: 页面也不行
   win.webContents.on('will-navigate', (e, url) => {
     if (url.replace(/[?#].*$/, '') === indexUrl) return;
     e.preventDefault();
-    if (/^https?:/.test(url)) shell.openExternal(url);
+    openExternalUrl(url);
   });
   // 预览框里的网页（iframe）拿着键盘焦点时 Esc 到不了主页面：这里兜底转发一份，页面按需去重
   win.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'Escape') send('win:esc'); });
@@ -686,9 +695,7 @@ ipcMain.handle('claude:btw', wrap(askBtw));
 ipcMain.handle('claude:btwStop', (_e, id) => { const ch = btws.get(id); if (ch) try { ch.close(); } catch (_) {} return true; });
 ipcMain.handle('tasks:output', wrap(taskOutput));
 ipcMain.handle('tasks:stop', wrap(stopTask));
-ipcMain.handle('open:external', (_e, url) => {
-  if (/^https:\/\//.test(url) && !SELFTEST) shell.openExternal(url);
-});
+ipcMain.handle('open:external', (_e, url) => { if (!SELFTEST) openExternalUrl(url); });
 
 // ---------- 上下文明细 / 订阅额度 ----------
 // /context：读取会话但不写入（--no-session-persistence），不会在对话里多一条记录
