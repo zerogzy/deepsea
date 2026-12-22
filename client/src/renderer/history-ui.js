@@ -26,7 +26,7 @@ const historyView = {
             <div class="hi-folder"><button class="btn" id="hi-folder">${icon('folder')}<span>全部文件夹</span>${icon('chevron')}</button><button class="icon-btn hidden" id="hi-folder-x" title="看全部文件夹">${icon('close')}</button></div>
             <button class="btn primary" id="hi-all">${icon('download')}<span>全部导入</span></button>
           </div>
-          <div id="hi-list"></div>
+          <div id="hi-list" data-testid="history-list"></div>
         </div>`;
       v.querySelector('#hi-refresh').onclick = () => this.reload();
       v.querySelector('#hi-search').oninput = (e) => { this.filter = e.target.value.trim().toLowerCase(); this.render(); };
@@ -37,7 +37,17 @@ const historyView = {
     }
     // 换了服务器：上一台的文件夹不适用
     if (this.server !== data.currentServer) { this.server = data.currentServer; this.folder = ''; this.folders = []; }
-    this.reload();
+    const want = this.wantFolder;
+    this.wantFolder = null;
+    if (want) this.setFolder(want);
+    else this.reload();
+  },
+
+  // 打开某个工作目录的历史对话（新对话页上的「这个目录的历史对话」）
+  wantFolder: null,
+  openFor(folder) {
+    this.wantFolder = folder || null;
+    showView('history');
   },
 
   async reload() {
@@ -143,23 +153,29 @@ const historyView = {
     for (const x of list) {
       const done = this.imported(x.id);
       const c = el('div', 'pl-card hi-card');
+      c.dataset.testid = 'history-item';
+      c.dataset.conversationId = x.id; // claude 的对话 ID
+      // 标题：会话记录里没有标题时显示第一条用户消息的开头
       const title = (x.title || x.first || '（没有内容）').replace(/\s+/g, ' ');
       c.innerHTML = `
         <div class="pl-ico">${icon('chat')}</div>
         <div class="pl-main">
-          <div class="pl-name hi-title">${esc(title.slice(0, 80))}</div>
+          <div class="pl-name hi-title" data-testid="history-title">${esc(title.slice(0, 80))}</div>
           ${x.title && x.first ? `<div class="pl-desc hi-first">${esc(x.first.replace(/\s+/g, ' ').slice(0, 120))}</div>` : ''}
-          <div class="hi-meta"><span class="mono">${esc(x.cwd || x.project)}</span><span>${fmtTime(x.mtime)}</span><span>${x.prompts} 问 · ${x.replies} 答</span></div>
+          <div class="hi-meta"><span class="mono">${esc(x.cwd || x.project)}</span><span data-testid="history-mtime" title="${esc(new Date(x.mtime).toLocaleString('zh-CN'))}">${fmtTime(x.mtime)}</span><span>${x.prompts} 问 · ${x.replies} 答</span></div>
         </div>
         <div class="pl-act"></div>`;
       const act = c.querySelector('.pl-act');
       if (this.busy[x.id]) act.innerHTML = '<span class="spin"></span>';
       else if (done) {
         const b = el('button', 'btn', '打开');
+        b.dataset.testid = 'history-resume';
         b.onclick = () => openSession(done.id);
         act.appendChild(b);
       } else {
-        const b = el('button', 'btn primary', '导入');
+        // 导入到本机并打开：先显示会话记录里的消息，发消息时以 resume 接着这个对话开会话
+        const b = el('button', 'btn primary', '继续');
+        b.dataset.testid = 'history-resume';
         b.onclick = async () => { const s = await this.importOne(x); if (s) openSession(s.id); };
         act.appendChild(b);
       }

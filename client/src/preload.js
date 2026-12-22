@@ -27,6 +27,8 @@ contextBridge.exposeInMainWorld('api', {
   connect: () => ipcRenderer.invoke('ssh:connect'),
   run: (args) => ipcRenderer.invoke('claude:run', args),
   stop: (sessionId) => ipcRenderer.invoke('claude:stop', sessionId),
+  resumeRuns: (list) => ipcRenderer.invoke('claude:resume', list),
+  closeRun: (args) => ipcRenderer.invoke('claude:close', args),
   alive: () => ipcRenderer.invoke('claude:alive'),
   tmuxAttach: (a) => ipcRenderer.invoke('tmux:attach', a),
   tmuxSend: (a) => ipcRenderer.invoke('tmux:send', a),

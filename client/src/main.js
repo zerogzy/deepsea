@@ -949,6 +949,23 @@ ipcMain.handle('history:titles', wrap(async (ids) => {
 ipcMain.handle('history:load', wrap(async (sid, server) => history.loadSession(remote, sid)));
 ipcMain.handle('history:folders', wrap(async () => ({ items: await history.listFolders(remote) })));
 
+// 启动（连上）后接回本机记着会话的对话（p1c design.md 决策 5「启动和接回」）。返回中转端已经没有的 sid，界面清掉它们
+const UI_PERMS = new Set(['auto', 'manual', 'bypass']);
+ipcMain.handle('claude:resume', wrap(async (list) => {
+  if (!connected()) throw offlineError();
+  const convs = (Array.isArray(list) ? list : [])
+    .filter((c) => c && SESS_ID_RE.test(c.sessionId) && MOOR_SID_RE.test(c.sid || ''))
+    .map((c) => ({ sessionId: c.sessionId, sid: c.sid, lastSeq: Number.isSafeInteger(c.lastSeq) && c.lastSeq >= 0 ? c.lastSeq : 0, perm: UI_PERMS.has(c.perm) ? c.perm : 'auto' }));
+  if (!convs.length) return { cleared: [] };
+  return await bridge.resume(convs);
+}));
+// 删除对话：中转端还有它的会话时 session.close；VM 上的会话记录不删
+ipcMain.handle('claude:close', wrap(async ({ sessionId, sid } = {}) => {
+  if (!SESS_ID_RE.test(sessionId || '')) throw new Error('对话编号不合法');
+  if (!connected()) throw offlineError();
+  await bridge.close(sessionId, MOOR_SID_RE.test(sid || '') ? sid : null);
+}));
+
 // ---------- 全局能力：MCP 服务器、Skill、Claude Code 插件 ----------
 const PY_FRONTMATTER = String.raw`
 def fm(t):
@@ -1632,9 +1649,12 @@ app.whenReady().then(() => {
 });
 // macOS 点程序坞图标：主窗口不在了就重新开一个，在就拿到前面来
 app.on('activate', () => showMain());
+// 关窗口、退出应用都不停会话：只取消订阅和计时器，不发 interrupt、close（决策 5「退出不停会话」），下次启动接回
 app.on('window-all-closed', () => {
+  bridge.dispose();
   setTimeout(() => app.quit(), 300);
 });
+app.on('before-quit', () => bridge.dispose());
 // 退出时清掉预览缓存（启动时也会清一次，防止上次异常退出留下）
 app.on('will-quit', () => { cleanPreviewCache(); stopHaptic(); });
 // 退出时后台还有没写完的存盘：先拦住，写完再退

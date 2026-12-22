@@ -443,6 +443,11 @@ function renderItem(s) {
   // 刚完成 / 出错还没看：左边一道色条 + 右边一个小标签，不只是一个小点
   if (!pend && !live[s.id] && s.unread) it.appendChild(el('span', 'pend-tag done-tag ' + s.unread, s.unread === 'error' ? '出错' : s.unread === 'ask' ? '等你' : '完成'));
   if (pend) it.appendChild(el('span', 'pend-tag', pend.kind === 'plan' ? '待批准' : pend.kind === 'perm' ? '待允许' : '待选择'));
+  const del = el('button', 'mini-btn del', icon('close'));
+  del.title = '删除对话';
+  del.dataset.testid = 'conversation-delete';
+  del.onclick = (e) => { e.stopPropagation(); deleteSession(s.id); };
+  it.appendChild(del);
   const more = el('button', 'mini-btn more', icon('more'));
   more.onclick = (e) => { e.stopPropagation(); sessionMenu(s.id, e); };
   it.appendChild(more);
@@ -655,11 +660,12 @@ async function renameSession(sid) {
 async function deleteSession(sid) {
   const s = findSession(sid);
   const running = !!live[sid];
-  const ok = await confirmModal('删除对话', running ? `「${s.title}」还在回复。要先停止、再删除吗？删除后无法恢复。` : `确定删除「${s.title}」吗？删除后无法恢复。`, running ? '停止并删除' : '删除');
+  const ok = await confirmModal('删除对话', running ? `「${s.title}」还在回复。要先停止、再删除吗？删除后无法恢复（VM 上的会话记录保留，可以从历史对话里找回）。` : `确定删除「${s.title}」吗？删除后无法恢复（VM 上的会话记录保留，可以从历史对话里找回）。`, running ? '停止并删除' : '删除', 'conversation-delete-confirm');
   if (!ok) return;
+  // 中转端还有这个对话的会话：关掉它（在回复的也随之停下）。VM 上的会话记录不删
+  if (s.moorSid) api.closeRun({ sessionId: sid, sid: s.moorSid }).then((r) => { if (r && !r.ok) toast(`对话已删除，但没能关掉 VM 上的会话：${r.message}`, 5000); });
   if (running) {
-    // 停止的同时就强制收尾：连接死了、卡住的对话也一样能删
-    api.stop(sid);
+    // 同时就强制收尾：连接死了、卡住的对话也一样能删
     forceEndRun(sid, { stopped: true });
     delete live[sid];
   }
@@ -1233,6 +1239,7 @@ function msgActions(s, m, index, buttons = true) {
     if (disabled) b.disabled = true;
     else b.onclick = fn;
     bar.appendChild(b);
+    return b;
   };
   add('copy', '复制', () => { navigator.clipboard.writeText(msgText(m)); toast('已复制'); });
   const tmuxOn = typeof tmuxUi !== 'undefined' && tmuxUi.on(s);
@@ -1245,15 +1252,10 @@ function msgActions(s, m, index, buttons = true) {
     add('pencil', '编辑', () => startEdit(s.id, index), !ok, ok ? '修改这条消息并重新发送，原对话会另存一份' : '这是旧版本产生的消息，不支持编辑');
     add('back', '回退到这里', () => rewindTo(s.id, index), !ok, ok ? '撤回这条消息及之后的对话，可以改了再发；原对话会另存一份' : '这是旧版本产生的消息，不支持回退');
   } else if (m.anchor && !tmuxOn) {
-    // 按钮挨着「复制」，容易点错：先确认（输入 /fork 是自己打的命令，不用确认）
-    add('branch', '从这里分支', async () => {
-      const ok = await modal({
-        title: '从这里分支？',
-        body: `<p style="margin:4px 0 8px">会新开一个对话，带着到这条回复为止的内容，从这里接着聊。原对话不受影响。</p>`,
-        buttons: [{ text: '取消', value: false }, { text: '分出新对话', cls: 'primary', value: true }],
-      });
-      if (ok) branchFrom(s.id, index);
-    }, false, '从这条回复分出一个新对话，原对话不受影响（会先确认）');
+    // 不再先确认（规格「分叉」：选了就新建对话）。点错了也只是多一个放在「历史版本」里的分支，原对话不受影响
+    const fb = add('branch', '从这里分叉', () => branchFrom(s.id, index), false, '从这条回复分出一个新对话，原对话不受影响');
+    fb.dataset.testid = 'message-fork';
+    fb.dataset.messageUuid = m.anchor;
   }
   return bar;
 }
@@ -1714,6 +1716,11 @@ $('#nc-effort').onchange = (e) => { newChatOpts.effort = e.target.value; };
 $('#nc-perm').onchange = (e) => {
   const x = NC_PERM.find((p) => p[0] === e.target.value);
   if (x && typeof side !== 'undefined') { side.newChatPerm = x[1]; side.renderButtons(); }
+};
+// 新对话页填的工作目录（没填用默认工作目录）在 VM 上的历史对话
+$('#nc-history').onclick = () => {
+  const d = newChatOpts.cwd || (typeof remoteInfo !== 'undefined' && remoteInfo.workdir) || '';
+  if (typeof historyView !== 'undefined') historyView.openFor(d);
 };
 $('#nc-plan').onchange = (e) => { if (typeof side !== 'undefined') { side.newChatPlan = e.target.checked; side.renderButtons(); } };
 
@@ -2440,13 +2447,17 @@ function onRunEventInner({ sessionId, ev, seq }) {
   // 不是这个窗口发起的一轮（claude 自己开的、接回时正在进行的）：像自己发起时一样开始显示
   if (ev.type === 'turn') {
     if (live[sessionId]) return;
-    s.messages.push({ role: 'assistant', blocks: [], ts: Date.now() });
+    // 接回时这一轮在退出前已经开始：补发的输出接在那条没写完的回复后面（工具结果要找到同一条里的工具调用）
+    const last = s.messages[s.messages.length - 1];
+    if (!(last && last.role === 'assistant' && !last.doneAt && !last.error)) s.messages.push({ role: 'assistant', blocks: [], ts: Date.now() });
     live[sessionId] = { thinking: true, since: Date.now() };
     s.updatedAt = Date.now();
     save(s.id);
     if (sessionId === currentId) renderAll(); else renderSidebar();
     return;
   }
+  // 有一段输出没收到，这一轮已经结束：按 VM 上的会话记录重建这个对话的显示
+  if (ev.type === 'rebuild') { rebuildFromTranscript(s, ev.claudeSessionId); return; }
   if (ev.type === 'settled') {
     settleCard(s, ev);
     save(s.id);
@@ -3032,6 +3043,7 @@ function modal({ title, body, buttons, wide, locked, fit }) {
     for (const b of buttons || []) {
       if (b.left) { foot.appendChild(b.left); continue; }
       const btn = el('button', 'btn ' + (b.cls || ''), esc(b.text));
+      if (b.testid) btn.dataset.testid = b.testid;
       btn.onclick = async () => {
         const v = b.onClick ? await b.onClick() : b.value;
         if (v !== undefined) close(v);
@@ -3074,13 +3086,13 @@ function promptModal(title, label, value) {
   });
 }
 
-function confirmModal(title, text, okText) {
+function confirmModal(title, text, okText, okTestId) {
   return modal({
     title,
     body: `<p style="margin:4px 0 8px">${esc(text)}</p>`,
     buttons: [
       { text: '取消', value: false },
-      { text: okText || '确定', cls: 'danger', value: true },
+      { text: okText || '确定', cls: 'danger', value: true, testid: okTestId },
     ],
   }).then((v) => !!v);
 }
@@ -3336,6 +3348,38 @@ function vmReady() {
     refreshAccount();
     adoptOrphansQuietly();
   });
+  resumeRuns();
+}
+
+// 缺口之后的重建：读 VM 上 claude 的会话记录（history.loadSession），替换本机这个对话的消息。读不到就保留现在的显示和缺口提示
+async function rebuildFromTranscript(s, claudeSessionId) {
+  const id = claudeSessionId || s.claudeId;
+  if (!id) return;
+  const r = await api.historyLoad(id);
+  if (!r || !r.ok || !Array.isArray(r.messages)) { toast(`没能按 VM 上的会话记录补全「${s.title}」：${(r && r.message) || '读取失败'}`, 5000); return; }
+  // 读的过程中又开始了新的一轮：这一轮的显示不能被盖掉，等下次缺口再说
+  if (live[s.id]) return;
+  s.messages = r.messages;
+  s.updatedAt = Math.max(s.updatedAt || 0, r.mtime || 0);
+  save(s.id);
+  if (s.id === currentId) renderAll(); else renderSidebar();
+}
+
+// 连上之后接回本机记着会话的对话（p1c design.md 决策 5「启动和接回」）：补上关闭期间的输出，还在进行的一轮接着显示，
+// 待回答的请求显示卡片。中转端已经没有的会话清掉 sid，下次发消息重新开
+async function resumeRuns() {
+  const list = data.sessions.filter((s) => s.moorSid && !live[s.id]);
+  if (!list.length) return;
+  const r = await api.resumeRuns(list.map((s) => ({ sessionId: s.id, sid: s.moorSid, lastSeq: s.lastSeq || 0, perm: typeof side !== 'undefined' ? side.permOf(s) : 'auto' })));
+  if (!r || !r.ok) { if (r && r.message) toast(`接回对话失败：${r.message}`, 5000); return; }
+  const cleared = new Set(r.cleared || []);
+  for (const s of data.sessions) {
+    if (!s.moorSid || !cleared.has(s.moorSid)) continue;
+    s.moorSid = null;
+    s.lastSeq = 0;
+    save(s.id);
+  }
+  if (cleared.size) renderSidebar();
 }
 api.onState(({ state, message }) => {
   vmState = state;
