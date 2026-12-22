@@ -7,8 +7,9 @@
 - 参考代码只从 `reference/` 读，不读 `C:\Users\12953\Desktop\orca` 或其他工作区。
 - 不对整个 `reference/` 跑 `du` 或不带路径的搜索，先定位到子目录。
 - 改中文或多行文本用 Edit；用 sed 改完要 grep 确认生效。
-- 宿主机的 `python3` 是商店占位程序，不执行也不报错：一次性改文件用 `node -e`，替换前查 `includes`，变异后先 `git diff` 确认生效。
-- 脚本改文件不用 `String.replace(a, b)`：替换串里的 `` $` ``、`$&` 会被解释；写成 `.cjs` 文件，用 `indexOf` 加 `slice` 拼接。
+- 改代码、测试和文档一律用 Edit 或 Write，不写 python、node、sed 一次性脚本；变异检查也用 Edit 改，先 `git diff` 确认生效再跑测试。
+- 宿主机的 `python3` 是商店占位程序，不执行也不报错；只在开发 VM 上用 `python3`。
+- 确实要脚本批量改文件时不用 `String.replace(a, b)`：替换串里的 `` $` ``、`$&` 会被解释；写成 `.cjs` 文件，用 `indexOf` 加 `slice` 拼接。
 
 ## 测试脚本和 Node 进程
 

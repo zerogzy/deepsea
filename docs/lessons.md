@@ -220,3 +220,9 @@
 - 现象：p1c 任务 7.6 第一次用 `_electron.launch` 启动打包到临时目录的应用，用例卡满 60 秒超时；之后 `tasklist` 还能看到这次启动的 `electron.exe`（命令行指向本次的 uiapp 目录），只好按 PID 手动结束。日志里是 `App threw an error during load`、`Cannot find module 'ssh2'`。
 - 原因：主进程加载出错时 Electron 弹出错误框、进程不退出，`launch()` 一直等不到窗口，不返回进程对象，`trackChild` 没机会登记，测试文件结束时的清理也就结束不了它。`ssh2` 是 external，临时应用目录下没有 `node_modules`，而 Electron 主进程不认 `NODE_PATH`。
 - 做法：界面测试用 `-r` 预加载的文件把 `dialog.showErrorBox` 换成"写 stderr 并 `app.exit`"，并在最开始把 `process.pid` 写进文件；`launch()` 抛错时按这个 PID 结束进程。`launch` 和 `firstWindow` 的期限要比用例超时短。打包到别处运行的产物不依赖 `node_modules`：只把可选的原生模块（`*.node`、`cpu-features`）标为 external。
+
+## 2026-12-23 用一次性脚本改代码，接连出错返工
+
+- 现象：p1c 实施中两次用临时脚本改代码出了问题（详见同日的两条记录）：3.3 在 Git Bash 里用 `python3 - <<'EOF'` 做变异检查，文件根本没改，测试照样通过，差点得出"测试守不住"的错误结论；5.4 用 `node -e` 的 `s.replace(a, b)` 改 `session-helpers.ts`，替换串里的 `` $` `` 被解释，文件被插进一大段内容，只好从 HEAD 恢复重做。再加上 2026-12-20 sed 改文档悄悄没生效，同类问题已经出了三次，每次都要排查、重做、记录，拖慢了进度。
+- 原因：一次性脚本匹配不上时不报错（sed、没检查 `includes` 的 replace），解释器本身也可能不可靠（宿主机的 `python3` 是商店占位程序），替换串还要经过 shell 和 JS 两层转义，出错了也看不出来。Edit 工具要求原文恰好出现一次，匹配不上会直接报错。
+- 做法：改代码、测试和文档一律用 Edit 或 Write 工具，不写 python、node、sed 的一次性脚本；多处相同的替换用 Edit 的 `replace_all`。变异检查同样用 Edit 改，改完先 `git diff` 确认改动生效，再跑测试，查完用 `git checkout -- <文件>` 恢复。确实要脚本批量处理时（比如几十个文件的机械替换），写成单独的 `.cjs` 文件，每处替换先确认目标恰好出现一次，替换用 `indexOf` 加 `slice` 拼接，跑完看 `git diff --stat`。
