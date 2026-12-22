@@ -36,6 +36,7 @@ import {
   waitTurnEnd,
 } from './chat-helpers.ts';
 import { argAfter, callsFrom, cliFixture, cliOutLines, cliOuts, cliResult, contextCategories } from './exec-fixtures.ts';
+import { allEmitted, isInit, isResult, lineOf, results, waitEmitted, waitEmittedNth } from './chat-recording.ts';
 import type { Json } from './chat-recording.ts';
 
 const chat = sharedChat();
@@ -131,6 +132,43 @@ test('本轮改过的文件 / 一轮里新建了文件', async () => {
     const list = w.getByTestId(ids.messages.changedFiles);
     await visible(list);
     await visible(byAttr(list, ids.messages.changedFile, ATTRS.name, 'moor-new.txt'));
+  });
+});
+
+// 审查第 1 轮 M7：claude 自己开的一轮（后台任务完成后，不是这个窗口发消息开始的）结束后，也报这一轮改过的文件。
+// 回放 bg-after，在 claude 自己那一轮的 system/init 之前等 5 秒（同 chat-turn.ui 的「claude 自己开了新的一轮」：
+// 比 3 秒的安静期长，第一轮先按「一轮结束」的规则结束）。第一轮里不建文件；claude 自己那一轮开始后（停止按钮重新出现）
+// 在工作目录里新建文件，这一轮结束后「改过的文件」里有它。
+// 耗时接近 10 秒预算（本机约 9 秒）：注入的 5 秒等待，加上两轮各自的 3 秒安静期。
+test('本轮改过的文件 / claude 自己开的一轮', async () => {
+  const base = recording('bg-after');
+  const firstResult = results(base)[0]!.fileLine;
+  const selfInit = lineOf(base, isInit, firstResult);
+  const script = recording('bg-after', () => [{ kind: 'delay', beforeLine: selfInit, ms: 5_000 }]);
+  const isTasksEmpty = (o: Json): boolean => o.type === 'system' && o.subtype === 'background_tasks_changed' && Array.isArray(o.tasks) && o.tasks.length === 0;
+  await chat([script], async ({ be, replay, w }) => {
+    const d = path.join(be.sandbox.home, 'moor-changed-self-ui');
+    mkdirSync(d, { recursive: true });
+    await newChat(w, { cwd: d });
+    await send(w, userInputText(script));
+    const stop = w.getByTestId(ids.composer.stop);
+    await visible(stop);
+    // 第一轮结束（任务完成后安静 3 秒）；这一轮没有改过的文件
+    await waitEmitted(replay, isTasksEmpty, '空的 background_tasks_changed', 20_000);
+    await hidden(stop);
+    expect(allEmitted(replay, isInit).length, '第一轮结束时 claude 还没开新的一轮').toBe(1);
+    expect(await w.getByTestId(ids.messages.changedFiles).count()).toBe(0);
+
+    // claude 自己开新的一轮：停止按钮重新出现后新建文件，等这一轮结束
+    await waitEmittedNth(replay, 2, isInit, ' system/init', 20_000);
+    await visible(stop);
+    writeFileSync(path.join(d, 'moor-self-turn.txt'), 'moor file from the self-started turn\n');
+    await waitEmittedNth(replay, 2, isResult, ' result', 20_000);
+    await hidden(stop);
+
+    const list = w.getByTestId(ids.messages.changedFiles);
+    await visible(list);
+    await visible(byAttr(list, ids.messages.changedFile, ATTRS.name, 'moor-self-turn.txt'));
   });
 });
 
