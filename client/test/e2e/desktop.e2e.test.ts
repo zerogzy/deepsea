@@ -65,7 +65,12 @@ const PROMPT_UPLOADED = 'I attached a file. Do not read it and do not use any to
 const PROMPT_OK = 'Reply with exactly the word: ok. Do not use any tools.';
 const PROMPT_STOP = `Use the Bash tool to run exactly this command in the foreground (not in the background): ${pyWait(120)} — then reply with just: done`;
 const BACK_WORD = 'moorback';
-const PROMPT_BACK = `Use the Bash tool to run exactly this command in the foreground (not in the background): ${pyWait(15)} — then reply with exactly the word: ${BACK_WORD}`;
+/**
+ * 接回那一项前台等待的秒数：要长过「看到调用 → 关掉应用 → 查状态」（关应用要等主进程退出和两个输出流结束，几秒），
+ * 关掉后这一轮一定还在进行。
+ */
+const BACK_WAIT_S = 30;
+const PROMPT_BACK = `Use the Bash tool to run exactly this command in the foreground (not in the background): ${pyWait(BACK_WAIT_S)} — then reply with exactly the word: ${BACK_WORD}`;
 const PROMPT_FORK_1 = 'Remember the word walnut. Reply with exactly the word: ok';
 const PROMPT_FORK_2 = 'Now also remember the word maple. Reply with exactly the word: ok';
 const PROMPT_FORK_ASK = 'List every word I asked you to remember, separated by spaces. Reply with just the words.';
@@ -164,6 +169,10 @@ describe('P1c 端到端：桌面应用', () => {
     await syncToVm();
     gw = await startTestGateway({ recordRpcs: true });
     cleanups.add(() => gw.close());
+    // 登记在 startVmAgent 和启动应用之前：清理按登记的倒序执行，删 VM 上的目录和会话记录排在关应用、
+    // 停中转端（连同它的 claude）之后，不会删到 claude 还在写的文件
+    cleanups.add(async () => void (await vmExec(`rm -rf -- ${REMOTE}`).catch(() => {})));
+    cleanups.add(async () => void (await vmExec(`rm -rf -- "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/"${TRANSCRIPT_PREFIX}-*`).catch(() => {})));
     agent = await startVmAgent(gw);
     cleanups.add(() => agent.stop());
     raw = await gw.connectClient(CLIENT);
@@ -175,8 +184,6 @@ describe('P1c 端到端：桌面应用', () => {
     userData = makeTempDir('e2edeskdata');
     cleanups.add(async () => void (await moor?.close().catch(() => {})));
 
-    cleanups.add(async () => void (await vmExec(`rm -rf -- ${REMOTE}`).catch(() => {})));
-    cleanups.add(async () => void (await vmExec(`rm -rf -- "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/"${TRANSCRIPT_PREFIX}-*`).catch(() => {})));
     const mk = await vmExec(`mkdir -m 700 -- ${REMOTE} && mkdir -- ${DIR_D} ${DIR_H}`);
     expect(mk.code, mk.stderr).toBe(0);
   }, 900_000);
@@ -392,7 +399,7 @@ describe('P1c 端到端：桌面应用', () => {
     await send(w, PROMPT_BACK);
     const sid = await sentSid(from, 'reattach');
     // 进入要测的状态：前台的等待已经开始，这一轮还没结束
-    const fg = await nextEvent(raw, sid, 0, (m) => hasForegroundBash(m, 'time.sleep(15)') || isResult(m), TURN_TIMEOUT, 'foreground wait call');
+    const fg = await nextEvent(raw, sid, 0, (m) => hasForegroundBash(m, `time.sleep(${BACK_WAIT_S})`) || isResult(m), TURN_TIMEOUT, 'foreground wait call');
     expect(isResult(fg.msg), 'the turn ended before claude ran the foreground wait; the app could not quit mid-turn').toBe(false);
 
     onTestFailed(() => {
@@ -400,6 +407,9 @@ describe('P1c 端到端：桌面应用', () => {
     });
     moor = undefined;
     await app.close();
+    // 关掉应用时这一轮还在进行：还没有 result，会话仍是 running（否则测的不是「回复中退出」）
+    expect(eventsOf(raw, sid).some((e) => e.seq > fg.seq && isResult(e.msg)), 'the turn ended before the app finished closing').toBe(false);
+    expect(await listed(sid)).toMatchObject({ state: 'running' });
     // 退出时没有停会话
     expect(rpcsFrom(from, 'session.interrupt').filter((p) => p.sid === sid)).toEqual([]);
     expect(rpcsFrom(from, 'session.close').filter((p) => p.sid === sid)).toEqual([]);

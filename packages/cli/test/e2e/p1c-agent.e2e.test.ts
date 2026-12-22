@@ -163,6 +163,11 @@ describe('P1c 端到端：中转端的启动参数、后台任务、分叉、禁
     await syncToVm();
     gw = await startTestGateway();
     cleanups.add(() => gw.close());
+    // 先登记清理再建：建到一半失败也删。会话记录在中转端（claude）的配置目录下。
+    // 登记在 startVmAgent 之前：清理按登记的倒序执行，这两条在中转端（连同它的 claude）停下之后才执行，
+    // 不会删到 claude 还在写的会话记录和工作目录
+    cleanups.add(async () => void (await vmExec(`rm -rf -- ${REMOTE}`).catch(() => {})));
+    cleanups.add(async () => void (await vmExec(`rm -rf -- "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/"${TRANSCRIPT_PREFIX}-*`).catch(() => {})));
     agent = await startVmAgent(gw, AGENT_OPTIONS);
     cleanups.add(() => agent.stop());
     raw = await gw.connectClient(CLIENT);
@@ -171,9 +176,6 @@ describe('P1c 端到端：中转端的启动参数、后台任务、分叉、禁
       for (const sid of openSids) await call(raw, 'session.close', { sid }, RPC_TIMEOUT).catch(() => {});
     });
 
-    // 先登记清理再建：建到一半失败也删。会话记录在中转端（claude）的配置目录下
-    cleanups.add(async () => void (await vmExec(`rm -rf -- ${REMOTE}`).catch(() => {})));
-    cleanups.add(async () => void (await vmExec(`rm -rf -- "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/"${TRANSCRIPT_PREFIX}-*`).catch(() => {})));
     const mk = await vmExec(`mkdir -m 700 -- ${REMOTE} && mkdir -- ${DIR_MD} ${DIR_PLAIN} ${DIR_FORK} ${DIR_MCP} ${DIR_MCP}/.claude`);
     expect(mk.code, mk.stderr).toBe(0);
     await vmWrite(`${DIR_MD}/CLAUDE.md`, CLAUDE_MD);
@@ -182,8 +184,9 @@ describe('P1c 端到端：中转端的启动参数、后台任务、分叉、禁
     const where = await vmExec(`command -v node && printf '%s\\n' "${'$'}HOME/moor-e2e/work/${MCP_SCRIPT_REL}"`);
     expect(where.code, where.stderr).toBe(0);
     const [nodePath, scriptPath] = where.stdout.trim().split('\n');
-    expect(nodePath, 'node on the VM').toMatch(/^\/\S+$/);
-    expect(scriptPath, 'MCP server script on the VM').toMatch(/^\/\S+$/);
+    expect(nodePath, 'node on the VM').toMatch(/^\/[A-Za-z0-9/._-]+$/);
+    // 这个路径要放进 vmExec 的单引号里和 .mcp.json：只接受不需要转义的字符
+    expect(scriptPath, 'MCP server script on the VM').toMatch(/^\/[A-Za-z0-9/._-]+$/);
     const present = await vmExec(`test -f '${scriptPath}'`);
     expect(present.code, `${scriptPath} synced to the VM`).toBe(0);
     await vmWrite(`${DIR_MCP}/.mcp.json`, JSON.stringify({ mcpServers: { [MCP_SERVER]: { command: nodePath, args: [scriptPath] } } }, null, 2));
@@ -323,10 +326,9 @@ describe('P1c 端到端：中转端的启动参数、后台任务、分叉、禁
     );
     expect(note.msg.status).toBe('stopped');
     // 进程在 VM 上没了；会话不再报告后台任务
-    const deadline = Date.now() + RPC_TIMEOUT;
-    let left = await vmProcessCount(`sleep ${BG_SECONDS}`);
-    while (left > 0 && Date.now() < deadline) left = await vmProcessCount(`sleep ${BG_SECONDS}`);
-    expect(left, `sleep ${BG_SECONDS} still running on the VM`).toBe(0);
+    await expect
+      .poll(() => vmProcessCount(`sleep ${BG_SECONDS}`), { timeout: RPC_TIMEOUT, interval: 1_000, message: `sleep ${BG_SECONDS} still running on the VM` })
+      .toBe(0);
     await waitUntil(() => currentTasks(eventsOf(raw, sid), Number.MAX_SAFE_INTEGER).length === 0, RPC_TIMEOUT, 'background_tasks_changed without the task');
     expect(await listed(sid)).toMatchObject({ backgroundTasks: 0 });
   }, 600_000);
