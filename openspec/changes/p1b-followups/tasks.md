@@ -27,7 +27,7 @@
 
 ## 2. 补发从消息中间开始和连续缺口（cli-client 的「断线自动重连并补发」；client-core）
 
-- [ ] 2.1 派子代理按 `specs/cli-client`「断线自动重连并补发」里新加的 4 个场景，在 `packages/cli/test/scenarios/cli-client/reconnect.int.test.ts` 补场景测试：
+- [x] 2.1 派子代理按 `specs/cli-client`「断线自动重连并补发」里新加的 4 个场景，在 `packages/cli/test/scenarios/cli-client/reconnect.int.test.ts` 补场景测试：
   - 4 个场景：「接着订阅时又超出保留范围」「收到事件丢失的通知后接着订阅又超出保留范围」「补发从一条消息的中间开始」「缺口落在一条消息的中间」；
   - 中转端用 `packages/cli/test/fake-agent.ts`，做法和断言按 design.md 决策 2、3；
   - 需要时在 `fake-agent.ts` 加一个回错误响应的帮手；
@@ -38,10 +38,14 @@
   验证：
   - 4 个测试都能运行；
   - 记下哪些通过、哪些没通过，没通过的交给 2.3。
-- [ ] 2.2 按 design.md 决策 3 在 `packages/client-core/test/client.int.test.ts` 加两个单元测试：连续两次 `STREAM_GAP`；`subscription_lost` 之后接着订阅时返回 `STREAM_GAP`。用文件里已有的测试服务端。
+
+  结果：4 个都通过（`reconnect.int.test.ts` 9/9）。`fake-agent.ts` 加了 `replyError`。
+- [x] 2.2 按 design.md 决策 3 在 `packages/client-core/test/client.int.test.ts` 加两个单元测试：连续两次 `STREAM_GAP`；`subscription_lost` 之后接着订阅时返回 `STREAM_GAP`。用文件里已有的测试服务端。
 
   验证：两个测试都能运行，记下结果，交给 2.3。
-- [ ] 2.3 变异检查和收尾：
+
+  结果：两个都通过。
+- [x] 2.3 变异检查和收尾：
   - 2.1、2.2 有没通过的：先查清是现有实现的缺陷还是测试写错了。
     - 实现的缺陷在这里修，提交说明按修 bug 的规则写，写上引入问题的提交；
     - 测试写错的，回到对应任务改测试，不改断言迁就实现。
@@ -55,6 +59,13 @@
   - 改回后 `git diff` 里没有变异留下的改动；
   - 本能力的全部场景测试通过：`pnpm test:related packages/cli/src/render.ts packages/cli/src/main.ts packages/client-core/src/client.ts packages/client-core/test/client.int.test.ts packages/cli/test/scenarios/cli-client` 退出码为 0。本组没有改 Linux 测试，那部分在 1.1 已经跑过；
   - `npx tsc --noEmit -p .` 退出码为 0。
+
+  结果：
+  - 2.1、2.2 没有失败的测试，没有发现实现缺陷。
+  - 变异 1（render.ts 去掉 `this.current !== undefined` 对显示的限制）：「补发从一条消息的中间开始」失败，「缺口落在一条消息的中间」也失败（`gap()` 清掉当前消息后同样靠这个条件）。
+  - 变异 2（main.ts 的 `onGap` 去掉 `renderer.gap()`）：「缺口落在一条消息的中间」失败，其余通过。
+  - 变异 3：按原写法（只在 `STREAM_GAP` 分支里计数）只有两个"连续两次 `STREAM_GAP`"的测试失败；按修正后的 design.md 决策 3（记号记在 `recoverFromGap`）四个都失败。
+  - 改回后 `git status` 里 src 没有改动；`pnpm test:related`（上面的文件加 `packages/cli/test/fake-agent.ts`）24 个文件 192 个用例通过；`pnpm exec tsc --noEmit -p .` 退出码 0（`npx tsc` 在本机解析错路径，main 上也一样，用 `pnpm exec` 代替）。
 
 ## 3. test:vm 每个 worktree 用自己的 VM 目录（不写场景测试：开发用的测试脚本，没有规格场景）
 
