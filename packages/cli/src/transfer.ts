@@ -316,18 +316,30 @@ function forward(from: Readable, to: Writable): Promise<void> {
   });
 }
 
+/** 返回之后才来的 EPIPE（最后一块输出还在写）由它接住，不以未捕获异常退出（统一审查第 2 轮 F2-client-1）。 */
+let lateOutputErrorsIgnored = false;
+function ignoreLateOutputErrors(): void {
+  if (lateOutputErrorsIgnored) return;
+  lateOutputErrorsIgnored = true;
+  process.stdout.on('error', () => {});
+  process.stderr.on('error', () => {});
+}
+
 export async function runExecStream(client: MoorClient, command: string): Promise<number> {
   const intr = new Interrupt();
   let offOutputError = (): void => {};
   try {
     const h = await client.execStream({ command });
     intr.attach(h);
-    // 本地的输出被关掉（例如 `| head -1` 之后 EPIPE）：取消流，不再写，以 1 退出，不打印堆栈（统一审查第 1 轮 F-cli-6）
+    // 本地的输出被关掉（例如 `| head -1` 之后 EPIPE）：取消流，不再写，以 1 退出，不打印堆栈（统一审查第 1 轮 F-cli-6）。
+    // pipe 出错后只解除管道、不结束源头，所以把两路源头销毁，转写才会完成；远端已经结束时 cancel 什么也不做（第 2 轮 F2-client-1）
     let outputBroken = false;
     const onOutputError = (): void => {
       if (outputBroken) return;
       outputBroken = true;
       h.cancel();
+      h.stdout.destroy();
+      h.stderr.destroy();
     };
     process.stdout.on('error', onOutputError);
     process.stderr.on('error', onOutputError);
@@ -349,12 +361,14 @@ export async function runExecStream(client: MoorClient, command: string): Promis
       throw err;
     }
     await Promise.all([outDone, errDone]);
+    if (outputBroken) return 1;
     return execExitCode(r);
   } catch (err) {
     if (intr.fired) return await intr.settle();
     throw err;
   } finally {
     intr.dispose();
+    ignoreLateOutputErrors();
     offOutputError();
   }
 }
