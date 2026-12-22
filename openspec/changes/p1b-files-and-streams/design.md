@@ -147,6 +147,7 @@ orca 的 Open 帧只带"主机加端口"。我们打开时要带命令、路径�
 
 **使用端（client-core）**：
 - 打开的 RPC 超时后，对这个流发 CANCEL，让中转端收尾，再以 `timeout` 失败。
+- 打开的 RPC 回了结果、但结果形状不合格时，中转端那头的流已经打开：发 CANCEL，以 `bad_response` 失败，等中转端的终止帧再释放 ID 和名额。打开中已经收尾（违规、终止帧、取消）的流，打开再失败时不重复收尾。
 - 连接断开时，所有未结束的流以 `ClientError('disconnected')` 失败。
 - 中转端的 ERROR 帧，转成 `RpcCallError`（带错误码和 `data`）交给调用方。
 - 中转端违规，或者终止帧的载荷不合格：发 CANCEL，以 `ClientError('bad_response')` 失败。
@@ -160,6 +161,9 @@ orca 的 Open 帧只带"主机加端口"。我们打开时要带命令、路径�
 - stdout、stderr 的数据按 64 KiB 切块，用 DATA、DATA_STDERR 发出，两路共用一个流的额度。额度用完或积压高时，暂停读这两个管道，子进程写满管道后自然停下。
 - 结束：进程退出，并且两路管道都读完、数据都发出去之后，再发 END。
 - 超时、取消、`client_gone`、和管理端断开，都向整个进程组发 SIGKILL。超时的 END 带 `timedOut: true`；其他三种情况，进程结束后只收尾，不再发帧（取消时发 ERROR `CANCELLED`）。
+- 超时后的兜底：Windows 上只能结束 shell 本身，Linux 上自己 `setsid` 逃出进程组的子进程也杀不到，它们可能还拿着管道，`close` 一直不来。所以超时后：
+  - 管道空闲 1 秒就断开两路管道。"空闲"指没有正在发的数据（等额度、等积压期间不算空闲），也没读到新数据。这样超时时已经产生、还在等额度的输出不会被丢掉。
+  - 不论是否空闲，超时 10 秒后一律断开两路管道，免得一直在写的孤儿进程让流永远不结束。已经交给发送的数据照常送完，再发 END。
 - `timeoutMs` 的范围和 `exec` 相同。不给就不超时：claude-remote 的 `/btw` 跑 `claude -p`，可能要几分钟。使用端断开最迟在心跳超时后被发现，进程随之结束。
 - 输出不设总量上限：额度会让发送跟着接收方的速度走。
 
@@ -298,7 +302,7 @@ upload(path: string, source: AsyncIterable<Uint8Array>, options?: { overwrite?: 
 };
 ```
 
-- 外层的 Promise 在打开的 RPC 有结果时完成，打开失败时以 `RpcCallError` 失败。
+- 外层的 Promise 在打开的 RPC 有结果时完成。打开失败时，中转端回了错误的以 `RpcCallError` 失败；超时、结果不合格、连接断开等以 `ClientError`（`timeout`、`bad_response`、`disconnected` 等）失败，见决策 4。
 - `result` 在 END 到来时完成，在 ERROR、断开、违规时失败。
 - 额度在 Readable 被读走时补；用 `'data'` 事件读，就是读一块补一块。
 - 上传按额度从 `source` 取数据，切成不超过 64 KiB 的块发出，`source` 读完后发 END。
@@ -377,7 +381,8 @@ moor exec --stream [连接选项] -- <命令...>
 - `exec --stream`：
   - 远端输出原样写到本地的标准输出和标准错误。不过滤：和现在的 `exec` 一样，这是用户自己要看的命令输出；
   - 退出码规则和 `exec` 相同；
-  - SIGINT 时取消流，等 ERROR 到达（最多 5 秒）后以 130 退出。
+  - SIGINT 时取消流，等 ERROR 到达（最多 5 秒）后以 130 退出；
+  - 本地的标准输出或标准错误被关掉（例如接了 `| head`，写入得到 EPIPE）：不再往本地写，取消流（远端已经结束的不用取消），等终止帧（最多 5 秒）后以 1 退出，不打印堆栈。
 - `upload`、`download` 在 SIGINT 时同样取消流、等终止帧（最多 5 秒），`download` 删掉本地的临时文件，以 130 退出。
 - FS 错误打印成 `moor: FS_FAILED (<reason>)`，其他 RPC 和流的错误沿用现在的 `describe`。
 - 都不显示进度：命令行只用来验收。进度在 P1c 的使用端界面里显示，client-core 的 `onProgress` 已经提供。
