@@ -226,3 +226,21 @@
 - 现象：p1c 实施中两次用临时脚本改代码出了问题（详见同日的两条记录）：3.3 在 Git Bash 里用 `python3 - <<'EOF'` 做变异检查，文件根本没改，测试照样通过，差点得出"测试守不住"的错误结论；5.4 用 `node -e` 的 `s.replace(a, b)` 改 `session-helpers.ts`，替换串里的 `` $` `` 被解释，文件被插进一大段内容，只好从 HEAD 恢复重做。再加上 2026-12-20 sed 改文档悄悄没生效，同类问题已经出了三次，每次都要排查、重做、记录，拖慢了进度。
 - 原因：一次性脚本匹配不上时不报错（sed、没检查 `includes` 的 replace），解释器本身也可能不可靠（宿主机的 `python3` 是商店占位程序），替换串还要经过 shell 和 JS 两层转义，出错了也看不出来。Edit 工具要求原文恰好出现一次，匹配不上会直接报错。
 - 做法：改代码、测试和文档一律用 Edit 或 Write 工具，不写 python、node、sed 的一次性脚本；多处相同的替换用 Edit 的 `replace_all`。变异检查同样用 Edit 改，改完先 `git diff` 确认改动生效，再跑测试，查完用 `git checkout -- <文件>` 恢复。确实要脚本批量处理时（比如几十个文件的机械替换），写成单独的 `.cjs` 文件，每处替换先确认目标恰好出现一次，替换用 `indexOf` 加 `slice` 拼接，跑完看 `git diff --stat`。
+
+## 2026-12-23 子代理还在工作区里跑测试，主代理 git stash 了工作区
+
+- 现象：p1c 第 13 组想单独验证"只暂存了一部分改动"的提交，用 `git stash push --keep-index` 收起没暂存的改动。当时子代理正在同一个工作区里改测试、跑 caps.ui，它有一次构建读到了 `main.js` 里的冲突标记。`git stash pop` 回到"部分已暂存"的索引上，`main.js` 冲突，`app.js` 自动合并后多出一份重复的 `uploadCwd` 定义，只好用 `git checkout stash@{0} -- <文件>` 逐个恢复再核对。
+- 原因：stash 会改动工作区的文件，同一个工作区里的子代理会读到中间状态。pop 时索引里已经有部分改动，零上下文的合并会把同一段插入再做一次。
+- 做法：子代理在工作区里干活时，主代理不 stash、不 checkout、不 reset 工作区的文件。要单独验证一个只暂存了部分改动的提交，不动工作区：用 `git show :<文件>` 取出暂存的内容做 `node --check` 等检查，或者等子代理结束再开临时 worktree。真用了 stash，pop 之后先 `git diff stash@{0} --stat` 确认工作区和 stash 一致，再 drop。
+
+## 2026-12-23 用零上下文的补丁挑一部分改动暂存，插入的行落到了别处
+
+- 现象：p1c 第 13 组把 `main.js` 的改动拆成几个提交，用 `git diff -U0` 生成补丁，删掉不属于本提交的块，再 `git apply --cached --unidiff-zero`。补丁应用成功，提交后才发现：一行注释插进了 `CAPS_DETAIL_SCRIPT` 的 Python 字符串里（VM 上的脚本会语法错误）；`app.js` 的 `uploadCwd` 插进了 `addFiles` 函数体里面。
+- 原因：零上下文的纯插入块没有上下文可以核对位置。前面的块被删掉之后行号对不上，git 按偏移量找位置，放错了也不报错。
+- 做法：挑块暂存用带上下文的补丁（至少 `-U1`），放错地方时 `git apply` 会直接失败。暂存后用 `git show :<文件> | grep -n -B2 -A2 <新加的行>` 逐处核对插入的位置，再提交。
+
+## 2026-12-23 Edit 的替换文本以空格结尾，空格被吞掉，属性和等号粘在一起
+
+- 现象：p1c 第 13 组用 Edit 给 `index.html` 的按钮加 `data-testid`，原文和替换文本都以空格结尾（`class="icon-btn" `），结果写成了 `data-testid="composer-attach"title=...`。`exec-claude.ts` 也同样变成了 `export const FIND_PY ='...'`。语法检查和测试都没发现，是暂存前看 diff 才看出来的。
+- 原因：替换文本末尾的空白被去掉了，原文末尾的空格却照样被替换掉。
+- 做法：Edit 的原文和替换文本都不以空白结尾，把后面紧跟的内容（如 `title=`）一起写进去。改完 grep `"[a-z-]*"[a-z]` 这类粘连，提交前看一遍 `git diff`。
