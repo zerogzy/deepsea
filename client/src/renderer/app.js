@@ -3125,12 +3125,6 @@ async function openSettings(tab) {
   if (typeof newUi !== 'undefined') newUi.themePane(paneT);
   const [paneRo, paneR] = titled('远程控制', 'nt-pane');
   paneG.appendChild(body);
-  // 功能介绍：第一次打开时自动放过一遍，这里可以再看
-  const tourRow = el('div', 'st-tour', `<div><b>功能介绍</b><span class="help">两三分钟带你看一遍：服务器上的会话、公司 VPN、拓展功能、飞书通知、手机远程控制</span></div>`);
-  const tourBtn = el('button', 'btn', '再看一遍');
-  tourBtn.onclick = () => { closeModal(tourBtn); setTimeout(() => tour.start(true), 300); };
-  tourRow.appendChild(tourBtn);
-  paneG.appendChild(tourRow);
   paneW.appendChild(net);
   const capsEl = $('#view-caps');
   const plEl = $('#view-plugins');
