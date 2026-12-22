@@ -150,7 +150,6 @@ body.side-dragging * { pointer-events: none; }
 .side-acct .sa-main:hover, .side-acct .sa-phone:hover { background: var(--side-hover); }
 .side-acct .sa-ava { width: 22px; height: 22px; border-radius: 50%; background: #f0a23b; color: #fff; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center; flex: none; }
 .side-acct .sa-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.side-acct .sa-plan { color: var(--text-3); font-size: 12.5px; white-space: nowrap; flex: none; }
 .side-acct .sa-main .svg { width: 14px; height: 14px; color: var(--text-3); flex: none; }
 .side-acct .sa-phone { width: 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; flex: none; color: var(--text); }
 .side-acct .sa-phone .svg { width: 18px; height: 18px; }

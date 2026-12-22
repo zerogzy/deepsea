@@ -1,7 +1,3 @@
-
-// 套餐名：官方把 Max 20x 改名叫 Ultra。Claude Code 报的 subscriptionType 仍是 max，要看 planTier 才分得出来（和 main.js 的 planOf 同一条规则）
-const planOf = (j) => (/20x/i.test((j && j.planTier) || '') ? 'ultra' : (j && j.subscriptionType) || '');
-const planLabel = (p) => (p ? String(p).replace(/^./, (c) => c.toUpperCase()) : '');
 /* global api, modal, curServer, serverLabel, usageKey, windowLabel, msgText, el, esc, toast, data, save, modelsKey, remoteInfo, chatCwd, shortPath, pickFolder, startNewChatIn, openFile, openUsagePanel, refreshUsage, openStatus, exportChat, copyLastReply, updateClaude, findSession, currentId, startNewChat, openSession, branchFrom, rewindTo, inlineRename, renameSession, openCapsPanel, showView, openSettings, fmtTime, modelList, modelInfo, effortLevels, effortFor, loadModels, customModel, EFFORT_LABEL, EFFORT_DESC, modelLabel, currentModel, currentEffort, renderModel, setModel, setEffort, caps, sendMessage, autoGrow, live */
 'use strict';
 
@@ -341,40 +337,18 @@ async function restartClaude() {
 }
 
 // ---------- 终端专用命令的软件版 ----------
-// /status：Claude Code 版本、账号、登录方式、当前模型、工作目录、MCP 连接、额度
+// /status：只显示 VM 上 Claude Code 的版本和到 VM 的连接状态（p1c 决策 8）。
+// Claude 账号由管理员管，账号、套餐、组织、额度都不显示；也不查 claude auth status
 async function openStatus() {
   const body = el('div', 'stx');
-  body.innerHTML = '<div class="thinking"><span class="spin"></span><span>正在读取服务器上的 Claude Code 状态…</span></div>';
+  body.dataset.testid = 'status-panel';
+  const conn = (document.getElementById('conn-status') || {}).textContent || '';
+  const row = (k, id, v) => `<div class="stx-row"><span>${esc(k)}</span><b data-testid="${id}">${esc(v)}</b></div>`;
+  body.innerHTML = row('Claude Code', 'status-claude-version', '正在读取…') + row('连接', 'status-connection', conn);
   const p = modal({ title: '状态', body, buttons: [{ text: '关闭', value: null }] });
-  const [st, mcp] = await Promise.all([api.claudeStatus(), api.capsMcpStatus()]);
-  const srv = curServer();
-  const s = findSession(currentId);
-  const key = typeof modelsKey === 'function' ? modelsKey() : '';
-  const acc = ((data.ui.claudeAccount || {})[key]) || null;
-  const a = (st.ok && st.auth) || {};
-  // 顺便更新状态栏里的账号（可能在终端里换过号）
-  if (st.ok && srv && st.auth && 'loggedIn' in st.auth) {
-    srv.account = { email: a.email || '', plan: planOf(a), method: a.authMethod || '', loggedIn: !!a.loggedIn, os: st.host, at: Date.now() };
-    save();
-    if (typeof renderUsage === 'function') renderUsage();
-  }
-  const method = { 'claude.ai': 'Claude 账号登录', oauth_token: '长期令牌（setup-token）', api_key: 'API Key', apiKey: 'API Key' }[a.authMethod] || a.authMethod || '';
-  const u = data.ui.usage && data.ui.usage[usageKey()];
-  const quota = u ? Object.entries(u.windows).map(([k, w]) => `${windowLabel(k)} ${Math.round((w.utilization || 0) * 100)}%`).join(' · ') : '';
-  const mcps = mcp.ok ? Object.entries(mcp.status) : [];
-  const bad = mcps.filter(([, v]) => !v.ok);
-  const rows = [
-    ['Claude Code', st.ok ? st.version || '读不到版本' : '读取失败：' + st.message],
-    ['服务器', srv ? `${serverLabel(srv)}${st.host ? ' · ' + st.host : ''}` : ''],
-    ['登录方式', a.loggedIn === false ? '未登录' : method],
-    ['账号', a.email ? `${a.email}${planOf(a) ? ' · ' + planLabel(planOf(a)) : ''}` : acc && acc.email ? `${acc.email}${acc.subscriptionType ? ' · ' + acc.subscriptionType : ''}` : a.authMethod === 'oauth_token' ? '长期令牌不带账号信息（换账号用 /login）' : ''],
-    ['组织', a.orgName || (acc && acc.organization) || ''],
-    ['模型', `${modelLabel(currentModel())}${effortFor(currentModel()) ? ' · 思考强度 ' + (EFFORT_LABEL[effortFor(currentModel())] || effortFor(currentModel())) : ''}`],
-    ['工作目录', (s && s.cwd) || (typeof chatCwd === 'function' && chatCwd()) || ''],
-    ['MCP', mcp.ok ? (mcps.length ? `${mcps.length - bad.length} 个已连接${bad.length ? `，${bad.length} 个连不上：${bad.map(([n]) => n).join('、')}` : ''}` : '没有配置') : '读取失败'],
-    ['额度', quota || '还没有数据（/usage 刷新）'],
-  ].filter(([, v]) => v);
-  body.innerHTML = rows.map(([k, v]) => `<div class="stx-row"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+  const st = await api.claudeStatus();
+  const v = body.querySelector('[data-testid="status-claude-version"]');
+  if (v) v.textContent = st.ok ? st.version || '读不到版本' : '读取失败：' + st.message;
   return p;
 }
 

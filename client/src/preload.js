@@ -90,7 +90,6 @@ contextBridge.exposeInMainWorld('api', {
   onPluginProgress: (cb) => ipcRenderer.on('plugins:progress', (_e, p) => cb(p)),
   contextDetail: (args) => ipcRenderer.invoke('claude:context', args),
   makeTitle: (args) => ipcRenderer.invoke('claude:title', args),
-  account: () => ipcRenderer.invoke('claude:account'),
   usageRefresh: () => ipcRenderer.invoke('usage:refresh'),
   historyList: (folder) => ipcRenderer.invoke('history:list', folder || ''),
   historyLoad: (sid, server) => ipcRenderer.invoke('history:load', sid, server),

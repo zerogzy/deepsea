@@ -1986,11 +1986,9 @@ async function loadModels(force, quiet) {
   if (!r.ok) { if (force && !quiet) toast('读取模型列表失败：' + r.message, 5000); return null; }
   data.ui.models = data.ui.models || {};
   data.ui.models[key] = { list: r.models, at: Date.now() };
-  // 斜杠命令和账号也是这一次拿到的
+  // 斜杠命令也是这一次拿到的（账号在 VM 上就去掉了，不传回来）
   data.ui.commands = data.ui.commands || {};
   if (r.commands) data.ui.commands[key] = r.commands;
-  data.ui.claudeAccount = data.ui.claudeAccount || {};
-  if (r.account) data.ui.claudeAccount[key] = r.account;
   save();
   renderModel();
   return r.models;
@@ -2710,8 +2708,6 @@ function onRunEventInner({ sessionId, ev, seq }) {
       }
       delete live[sessionId];
       s.updatedAt = Date.now();
-      // 因为没登录而失败：顺便刷新状态栏里的账号（显示「未登录 Claude」）
-      if (msg.error && /「登录 Claude」/.test(msg.error) && typeof refreshAccount === 'function') refreshAccount();
       save();
       renderSidebar();
       if (sessionId === currentId) renderComposerState();
@@ -3345,7 +3341,6 @@ function vmReady() {
   vmInfoLoaded = true;
   refreshRemoteInfo().then((r) => {
     if (!r.ok) { vmInfoLoaded = false; toast(r.message, 5000); return; }
-    refreshAccount();
     adoptOrphansQuietly();
   });
   resumeRuns();

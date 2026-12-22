@@ -248,21 +248,19 @@ const newUi = {
     }), 0);
   },
 
-  // 底部：左边是「服务器 · 套餐」（点开是菜单），右边是手机入口
+  // 底部：左边是服务器名（点开是菜单），右边是手机入口
   renderAcct() {
     const box = $('#side-acct');
     if (!box) return;
     const srv = typeof curServer === 'function' ? curServer() : null;
     const name = (srv && srv.name) || '未配置服务器';
-    const a = (srv && srv.account) || {};
-    const plan = a.plan ? String(a.plan).replace(/^./, (c) => c.toUpperCase()) : '';
     const c = $('#conn');
     const conn = (c.className.match(/connected|connecting|disconnected|error/) || [''])[0];
-    box.innerHTML = `<button class="sa-main" title="${esc(c.title || '设置、用量、切换服务器')}"><span class="sa-ava">${esc(name.trim().slice(0, 1) || '?')}<i class="sa-conn ${esc(conn)}"></i></span><span class="sa-name">${esc(name)}</span>${plan ? `<span class="sa-plan">· ${esc(plan)}</span>` : ''}${icon('chevDown')}</button><button class="sa-phone" title="在手机上继续：扫码或输入连接码，在手机上查看和回复这台电脑上的对话">${icon('phone')}</button>`;
-    box.querySelector('.sa-main').onclick = (e) => { e.stopPropagation(); this.acctMenu(e.currentTarget, a); };
+    box.innerHTML = `<button class="sa-main" title="${esc(c.title || '设置、用量、切换服务器')}"><span class="sa-ava">${esc(name.trim().slice(0, 1) || '?')}<i class="sa-conn ${esc(conn)}"></i></span><span class="sa-name">${esc(name)}</span>${icon('chevDown')}</button><button class="sa-phone" title="在手机上继续：扫码或输入连接码，在手机上查看和回复这台电脑上的对话">${icon('phone')}</button>`;
+    box.querySelector('.sa-main').onclick = (e) => { e.stopPropagation(); this.acctMenu(e.currentTarget); };
     box.querySelector('.sa-phone').onclick = (e) => { e.stopPropagation(); this.phonePop(box.querySelector('.sa-phone')); };
   },
-  async acctMenu(anchor, a) {
+  async acctMenu(anchor) {
     const r = anchor.getBoundingClientRect();
     const v = await api.appVersion().catch(() => '');
     const srv = curServer();

@@ -16,40 +16,24 @@ function serverLabel() {
   return 'VM';
 }
 
-// 邮箱不需要打码（用户确认过），保留函数名方便以后改
-function maskEmail(e) {
-  return e || '';
-}
-
-// VM 上 Claude 用的账号：Claude 账号登录能拿到邮箱和套餐；长期令牌只能靠备注
-function accountText(s) {
-  if (!s) return '';
-  const a = s.account || {};
-  if (a.loggedIn === false) return '未登录 Claude';
-  const plan = a.plan ? { ultra: 'Ultra', max: 'Max', pro: 'Pro', team: 'Team', enterprise: 'Enterprise' }[a.plan] || a.plan : '';
-  if (a.email) return [maskEmail(a.email), plan].filter(Boolean).join(' · ');
-  if (s.accountLabel) return s.accountLabel;
-  if (a.method === 'oauth_token') return '长期令牌';
-  if (a.method) return a.method;
-  return '';
-}
-
-async function refreshAccount() {
-  const s = curServer();
-  if (!s) return;
-  const r = await api.account();
-  if (!r.ok) return;
-  s.account = { email: r.email, plan: r.plan, method: r.method, loggedIn: r.known ? r.loggedIn : null, os: r.os, at: Date.now() };
-  save();
-  if (typeof renderUsage === 'function') renderUsage();
-}
-
-// 启动时：服务器固定为这一台 VM，所有对话和分组都归它
+// 启动时：服务器固定为这一台 VM，所有对话和分组都归它。
+// Claude 账号信息（邮箱、组织、套餐）不显示也不存（规格「不显示 Claude 账号信息和额度」）：以前存下的一并清掉
 function migrateServers() {
   let changed = false;
   const s = curServer();
   if (!s || s.id !== VM_SERVER_ID || data.servers.length !== 1) {
-    data.servers = [{ id: VM_SERVER_ID, workdir: data.settings.workdir || '~/workspace', ...(s && s.account ? { account: s.account } : {}) }];
+    data.servers = [{ id: VM_SERVER_ID, workdir: data.settings.workdir || '~/workspace' }];
+    changed = true;
+  }
+  for (const x of data.servers) {
+    if ('account' in x || 'accountLabel' in x) {
+      delete x.account;
+      delete x.accountLabel;
+      changed = true;
+    }
+  }
+  if (data.ui && 'claudeAccount' in data.ui) {
+    delete data.ui.claudeAccount;
     changed = true;
   }
   if (data.currentServer !== VM_SERVER_ID) {
