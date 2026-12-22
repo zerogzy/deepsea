@@ -18,9 +18,11 @@ afterEach(() => {
   // 只结束测试自己起的孤儿进程（按它写下的 PID）
   for (const f of pidFiles.splice(0)) {
     try {
-      process.kill(Number(readFileSync(f, 'utf8').trim()), 'SIGKILL');
+      const pid = Number(readFileSync(f, 'utf8').trim());
+      // 0、负数会打到整个进程组，只认正常的 PID（统一审查第 3 轮 F3-1、S3-1）
+      if (Number.isInteger(pid) && pid > 1) process.kill(pid, 'SIGKILL');
     } catch {
-      // 已经因管道断开退出了
+      // 已经因管道断开退出了（PID 文件先写临时文件再改名，读不到写了一半的内容，不会 kill(0)）
     }
   }
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
@@ -89,7 +91,7 @@ test('超时后有逃出进程组的孤儿一直在写：超时 10 秒后断开�
   const h = m.register('c1', 1, 'out');
   const sh = testShell();
   // setsid 让孤儿自成会话、不在命令的进程组里，SIGKILL 杀不到它；它每 50 ms 写一行，拿着 stdout
-  const command = `setsid sh -c 'echo $$ > "${pidFile}"; while :; do echo x; sleep 0.05; done' & sleep 100`;
+  const command = `setsid sh -c 'echo $$ > "${pidFile}.tmp" && mv "${pidFile}.tmp" "${pidFile}"; while :; do echo x; sleep 0.05; done' & sleep 100`;
   const startedAt = Date.now();
   expect(await runExecStream({ streamId: 1, command, timeoutMs: 500 }, h, { shell: sh.path, shellArgs: sh.args })).toEqual({});
   m.opened('c1', 1);
