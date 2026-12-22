@@ -208,3 +208,9 @@
 - 现象：p1c 任务 5.2 按 tasks.md 写的范围（cli、client-core、agent、manager 的测试和 `*.linux.test.ts`）grep 出清单，5.4 改完 schema 跑单项测试，又冒出 5 处：`packages/protocol/test/` 里 3 个文件拿缺新字段的"合法项"断言 `parseResult` 通过；`agent/test/scenarios/agent-connection/reconnect.int.test.ts:104` 手写了完整的列表项；`packages/cli/test/scenarios/cli-client/sessions.int.test.ts:88` 直接 `toEqual` 一项，清单里却被判成"只比命令行输出，不受影响"。
 - 原因：范围是照抄计划的，没想到协议包自己的测试也拿结果形状当样例；grep `fakeClaudeSessionId(sid), pending: 0` 这类写法时只看了替身文件；判断"不受影响"时只看了同一文件里的另一处断言。
 - 做法：改一个方法的结果或参数形状时，grep 范围固定包括 `packages/protocol/test/`；按字段名（如 `pending: 0`、`claudeSessionId:`）在全仓库 `--include=*.ts` 搜，不按文件夹挑；每个命中看它是 `toEqual`（受影响）还是 `toMatchObject`、逐字段 `toBe`（不受影响），逐行判断，不按文件判断。
+
+## 2026-12-23 用 String.replace 改代码，替换文本里的 `$` 加反引号被当成"匹配之前的全文"
+
+- 现象：p1c 任务 5.4 用 `node -e` 的 `s.replace(a, b)` 改 `session-helpers.ts`，`b` 里有一段模板字符串 `` `^(${...})$` ``。写出的文件在那一行后面被插进了整个文件开头到匹配处的内容，tsc 报几十个语法错误，只好从 HEAD 恢复重做。
+- 原因：`String.prototype.replace` 的替换串里 `` $` `` 表示"匹配之前的文本"，`$&`、`$'`、`$1` 也各有含义；替换串在 shell 里又转义了一层，看不出来。
+- 做法：一次性改文件的脚本写成单独的 `.cjs` 文件（不内联在 `node -e` 里），替换用 `indexOf` 加 `slice` 拼接，不用 `replace`；或者用 `replace(a, () => b)` 让替换串不被解释。同时检查目标文本恰好出现一次。
