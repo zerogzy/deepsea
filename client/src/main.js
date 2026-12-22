@@ -9,7 +9,7 @@ const { pathToFileURL } = require('url');
 // 图标、渲染层这些静态文件仍在 src/ 下
 const SRC_DIR = path.join(__dirname, '..', 'src');
 const crypto = require('crypto');
-const pluginProtocol = require('./plugin-protocol');
+const pluginProtocol = require('./page-protocol');
 const { PluginManager } = require('./plugins');
 const history = require('./history');
 const { haptic, stopHaptic } = require('./haptic');
