@@ -14,7 +14,8 @@ const caps = {
       this.loading = (async () => {
         const c = await api.connect();
         if (!c.ok) throw new Error('连接服务器失败：' + c.message);
-        const r = await api.capsGlobal();
+        // 按当前对话的工作目录读（local、project 范围的 MCP 跟着目录走）
+        const r = await api.capsGlobal(typeof chatCwd === 'function' ? chatCwd() || undefined : undefined);
         if (!r.ok) throw new Error(r.message);
         return r;
       })()
@@ -39,7 +40,26 @@ const SCOPE_LABEL = { user: '全局', local: '本目录', project: '项目' };
 function mcpSummary(cfg) {
   if (!cfg) return '';
   if (cfg.url) return `${cfg.type || 'http'} · ${cfg.url}`;
-  return [cfg.command, ...(cfg.args || [])].join(' ');
+  return [cfg.command, ...(Array.isArray(cfg.args) ? cfg.args : [])].join(' ');
+}
+// 列表里 env、headers 只有名字（值在 VM 上就去掉了，见 main/caps.ts 的 CAPS_SCRIPT）
+const mcpNames = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []);
+
+// 点 MCP 列表项看详情：范围、命令或地址、env 名和 header 名（没有值）
+function showMcpDetail(m) {
+  const cfg = m.config || {};
+  const env = mcpNames(cfg.env);
+  const headers = mcpNames(cfg.headers);
+  const names = (list, testid) => (list.length ? list.map((k) => `<span class="pl-ext" data-testid="${testid}">${esc(k)}</span>`).join('') : '<span class="help">无</span>');
+  const body = el('div', 'cd-body');
+  body.dataset.testid = 'mcp-detail';
+  body.innerHTML = `
+    <div class="cd-meta">${esc(SCOPE_LABEL[m.scope] || m.scope)}</div>
+    <div class="cd-sec">${cfg.url ? '地址' : '启动命令'}</div><div class="cd-path">${esc(mcpSummary(cfg))}</div>
+    <div class="cd-sec">环境变量</div><div class="pl-exts">${names(env, 'mcp-env-name')}</div>
+    <div class="cd-sec">请求头</div><div class="pl-exts">${names(headers, 'mcp-header-name')}</div>
+    <p class="help">这里只显示名字，值保存在 VM 上，不会传到这台电脑。</p>`;
+  return modal({ title: m.name, body, buttons: [{ text: '关闭', value: null }] });
 }
 
 // ---------- 全局页面 ----------
@@ -85,7 +105,8 @@ const capsView = {
       v.querySelector('#cp-refresh').onclick = () => { this.cplug = null; this.reload(true); };
       v.dataset.built = '1';
     }
-    this.reload(false);
+    // 每次打开都重新读：VM 上的配置可能在别处改过
+    this.reload(true);
   },
 
   async reload(force) {
@@ -98,7 +119,8 @@ const capsView = {
     const box = document.querySelector('#cp-list');
     if (!box) return;
     document.querySelectorAll('.cp-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === this.tab));
-    if (loading && !caps.global) {
+    // 重新读的时候先只显示"正在读取"，读完再画一次：不先画旧的列表，免得读完重画时按钮换掉、正在点的那一下丢了
+    if (loading) {
       box.innerHTML = '<div class="fm-empty"><span class="spin"></span><span>正在读取服务器上的配置…</span></div>';
       return;
     }
@@ -115,12 +137,13 @@ const capsView = {
   renderMcp(box) {
     const bar = el('div', 'cp-bar');
     const add = el('button', 'btn primary', `${icon('plus')}<span>添加 MCP 服务器</span>`);
+    add.dataset.testid = 'mcp-add';
     add.onclick = () => this.addMcp();
     const check = el('button', 'btn', `${icon('refresh')}<span>检测连接</span>`);
     check.onclick = async () => {
       check.disabled = true;
       check.innerHTML = '<span class="spin"></span><span>检测中…</span>';
-      const r = await api.capsMcpStatus();
+      const r = await api.capsMcpStatus(typeof chatCwd === 'function' ? chatCwd() || undefined : undefined);
       caps.status = r.ok ? r.status : null;
       if (!r.ok) toast(r.message, 5000);
       this.render();
@@ -128,42 +151,52 @@ const capsView = {
     bar.append(add, check);
     box.appendChild(bar);
     this.addSearch(bar, box, '搜索 MCP 服务器');
+    const listEl = el('div', 'cp-items');
+    listEl.dataset.testid = 'mcp-list';
+    box.appendChild(listEl);
     const list = (caps.global && caps.global.mcp) || [];
     if (!list.length) {
-      box.appendChild(el('div', 'fm-empty', '还没有 MCP 服务器。MCP 能让 Claude 连接外部工具和数据，比如数据库、网页搜索、公司内部系统'));
+      listEl.appendChild(el('div', 'fm-empty', '还没有 MCP 服务器。MCP 能让 Claude 连接外部工具和数据，比如数据库、网页搜索、公司内部系统'));
       return;
     }
     for (const m of list) {
       const st = caps.status && caps.status[m.name];
-      const c = el('div', 'pl-card');
-      const envKeys = Object.keys((m.config && (m.config.env || m.config.headers)) || {});
+      const c = el('div', 'pl-card clickable');
+      c.dataset.testid = 'mcp-item';
+      c.dataset.name = m.name;
+      c.title = '点击查看详情';
+      const env = mcpNames(m.config && m.config.env);
+      const headers = mcpNames(m.config && m.config.headers);
       c.innerHTML = `
         <div class="pl-ico">${icon('plug')}</div>
         <div class="pl-main">
           <div class="pl-name">${esc(m.name)} <span class="pl-ver">${esc(SCOPE_LABEL[m.scope] || m.scope)}</span>
             ${st ? `<span class="cp-st ${st.ok ? 'ok' : 'bad'}">${st.ok ? '已连接' : esc(st.text || '连接失败')}</span>` : ''}</div>
           <div class="pl-desc mono">${esc(mcpSummary(m.config))}</div>
-          ${envKeys.length ? `<div class="pl-exts">${envKeys.map((k) => `<span class="pl-ext">${esc(k)}=••••</span>`).join('')}</div>` : ''}
+          ${env.length || headers.length ? `<div class="pl-exts">${env.map((k) => `<span class="pl-ext" data-testid="mcp-env-name">${esc(k)}</span>`).join('')}${headers.map((k) => `<span class="pl-ext" data-testid="mcp-header-name">${esc(k)}</span>`).join('')}</div>` : ''}
         </div>
         <div class="pl-act"></div>`;
+      c.onclick = (e) => { if (!e.target.closest('button')) showMcpDetail(m); };
       if (m.scope === 'user' || m.scope === 'local') {
         const del = el('button', 'btn', '删除');
+        del.dataset.testid = 'mcp-remove';
         del.onclick = async () => {
-          if (!(await confirmModal('删除 MCP 服务器', `删除「${m.name}」后，所有对话都不能再用它。`, '删除'))) return;
-          const r = await api.capsMcpRemove(m.name, m.scope);
+          if (!(await confirmModal('删除 MCP 服务器', `删除「${m.name}」后，所有对话都不能再用它。`, '删除', 'caps-remove-confirm'))) return;
+          const r = await api.capsMcpRemove(m.name, m.scope, typeof chatCwd === 'function' ? chatCwd() || undefined : undefined);
           if (!r.ok) return toast(r.message, 5000);
           toast('已删除');
           this.reload(true);
         };
         c.querySelector('.pl-act').appendChild(del);
       }
-      box.appendChild(c);
+      listEl.appendChild(c);
     }
   },
 
   renderSkills(box) {
     const bar = el('div', 'cp-bar');
     const add = el('button', 'btn primary', `${icon('plus')}<span>添加 Skill</span>`);
+    add.dataset.testid = 'skill-add';
     add.onclick = async () => {
       const r = await api.capsSkillAdd();
       if (r.canceled) return;
@@ -175,13 +208,18 @@ const capsView = {
     box.appendChild(bar);
     this.addSearch(bar, box, '搜索 Skill');
     box.appendChild(el('div', 'cp-hint block', '添加：选择一个含有 SKILL.md 的文件夹，或者单个 SKILL.md 文件'));
+    const listEl = el('div', 'cp-items');
+    listEl.dataset.testid = 'skill-list';
+    box.appendChild(listEl);
     const skills = caps.allSkills();
     if (!skills.length) {
-      box.appendChild(el('div', 'fm-empty', '还没有 Skill。发一条消息后，这里会显示 Claude Code 自带的 Skill'));
+      listEl.appendChild(el('div', 'fm-empty', '还没有 Skill。发一条消息后，这里会显示 Claude Code 自带的 Skill'));
       return;
     }
     for (const s of skills) {
       const c = el('div', 'pl-card');
+      c.dataset.testid = 'skill-item';
+      c.dataset.name = s.name;
       c.innerHTML = `
         <div class="pl-ico">${icon('spark')}</div>
         <div class="pl-main">
@@ -194,8 +232,9 @@ const capsView = {
       c.onclick = (e) => { if (!e.target.closest('button')) this.showDetail('skill', s); };
       if (!s.builtin) {
         const del = el('button', 'btn', '删除');
+        del.dataset.testid = 'skill-remove';
         del.onclick = async () => {
-          if (!(await confirmModal('删除 Skill', `删除「${s.name}」后，所有对话都不能再用它。`, '删除'))) return;
+          if (!(await confirmModal('删除 Skill', `删除「${s.name}」后，所有对话都不能再用它。`, '删除', 'caps-remove-confirm'))) return;
           const r = await api.capsSkillRemove(s.dir);
           if (!r.ok) return toast(r.message, 5000);
           toast('已删除');
@@ -203,7 +242,7 @@ const capsView = {
         };
         c.querySelector('.pl-act').appendChild(del);
       }
-      box.appendChild(c);
+      listEl.appendChild(c);
     }
   },
 
@@ -229,13 +268,18 @@ const capsView = {
     this.addSearch(bar, box, '搜索插件');
     box.appendChild(el('div', 'cp-hint block', 'Claude Code 插件可以一次带来多个命令、Skill、钩子和 MCP。装好、启用或停用后，从下一条消息开始生效。'));
     if (this.cplug.error) { box.appendChild(el('div', 'err-box', `${icon('alert')}<span>${esc(this.cplug.error)}</span>`)); return; }
+    const listEl = el('div', 'cp-items');
+    listEl.dataset.testid = 'plugin-list';
+    box.appendChild(listEl);
     const list = this.cplug.installed || [];
-    if (!list.length) { box.appendChild(el('div', 'fm-empty', '还没有安装 Claude Code 插件')); return; }
+    if (!list.length) { listEl.appendChild(el('div', 'fm-empty', '还没有安装 Claude Code 插件')); return; }
     const loaded = data.ui.lastPlugins || [];
     for (const p of list) {
       const [name, market] = String(p.id).split('@');
       const scope = p.scope === 'user' ? '所有项目' : `只在 ${p.projectPath || '某个项目'}`;
       const c = el('div', 'pl-card' + (p.enabled ? '' : ' off'));
+      c.dataset.testid = 'plugin-item';
+      c.dataset.name = String(p.id);
       c.innerHTML = `<div class="pl-ico">${icon('puzzle')}</div><div class="pl-main">
         <div class="pl-name">${esc(name)}${p.version && p.version !== 'unknown' ? `<span class="pl-ver">${esc(p.version)}</span>` : ''}${p.enabled ? '' : '<span class="pl-tag">已停用</span>'}${loaded.includes(name) ? '<span class="pl-tag on">上一条对话已加载</span>' : ''}</div>
         <div class="pl-desc">${esc(market ? '来自 ' + market : '')} · ${esc(scope)}</div></div><div class="pl-act"></div>`;
@@ -251,7 +295,7 @@ const capsView = {
       btn(p.enabled ? '停用' : '启用', p.enabled ? 'disable' : 'enable');
       btn('更新', 'update');
       btn('卸载', 'uninstall', 'danger-text');
-      box.appendChild(c);
+      listEl.appendChild(c);
     }
   },
 
@@ -369,17 +413,17 @@ const capsView = {
   addMcp() {
     const body = el('div');
     body.innerHTML = `
-      <div class="field"><label>名称</label><input id="mc-name" placeholder="例如 search" /></div>
+      <div class="field"><label>名称</label><input id="mc-name" data-testid="mcp-add-name" placeholder="例如 search" /></div>
       <div class="seg" id="mc-type"><button data-t="stdio" class="on">命令行程序</button><button data-t="http">网址（HTTP）</button><button data-t="sse">网址（SSE）</button></div>
       <div id="mc-stdio">
-        <div class="field"><label>启动命令</label><input id="mc-cmd" placeholder="例如 npx -y @modelcontextprotocol/server-filesystem /home/claude/workspace" /></div>
-        <div class="field"><label>环境变量（可选，每行一个 KEY=VALUE）</label><textarea id="mc-env" rows="3"></textarea></div>
+        <div class="field"><label>启动命令</label><input id="mc-cmd" data-testid="mcp-add-command" placeholder="例如 npx -y @modelcontextprotocol/server-filesystem /home/claude/workspace" /></div>
+        <div class="field"><label>环境变量（可选，每行一个 KEY=VALUE）</label><textarea id="mc-env" data-testid="mcp-add-env" rows="3"></textarea></div>
       </div>
       <div id="mc-http" class="hidden">
         <div class="field"><label>地址</label><input id="mc-url" placeholder="https://example.com/mcp" /></div>
-        <div class="field"><label>请求头（可选，每行一个 Key: Value）</label><textarea id="mc-headers" rows="3"></textarea></div>
+        <div class="field"><label>请求头（可选，每行一个 Key: Value）</label><textarea id="mc-headers" data-testid="mcp-add-headers" rows="3"></textarea></div>
       </div>
-      <div class="help">会以全局范围添加到服务器上的 Claude Code，所有对话默认都能用。</div>`;
+      <div class="help">会以全局范围添加到 VM 上的 Claude Code，所有对话默认都能用。环境变量和请求头的值只保存在 VM 上，之后这里只显示名字。</div>`;
     let type = 'stdio';
     body.querySelectorAll('#mc-type button').forEach((b) => (b.onclick = () => {
       type = b.dataset.t;
@@ -393,7 +437,7 @@ const capsView = {
       body,
       buttons: [
         { text: '取消', value: null },
-        { text: '添加', cls: 'primary', onClick: async () => {
+        { text: '添加', cls: 'primary', testid: 'mcp-add-submit', onClick: async () => {
           const spec = { name: body.querySelector('#mc-name').value.trim(), transport: type };
           if (type === 'stdio') {
             const parts = (body.querySelector('#mc-cmd').value.match(/"[^"]*"|'[^']*'|\S+/g) || []).map((x) => x.replace(/^["']|["']$/g, ''));
@@ -422,6 +466,12 @@ function sessionCaps() {
   return (newChatCaps = newChatCaps || { mcpOff: [], skillsOff: [] });
 }
 
+// 对话已经发出过消息：禁用列表定下来了
+function capsLocked() {
+  const s = findSession(currentId);
+  return !!(s && (s.started || (s.messages && s.messages.length)));
+}
+
 function renderCapsButton() {
   const b = document.querySelector('#btn-caps');
   if (!b) return;
@@ -447,7 +497,7 @@ async function openCapsPanel() {
     // 点「⋯」弹出的菜单、确认框时不要关掉面板
     if (!pop.contains(e.target) && !e.target.closest('#btn-caps, #menu, .overlay')) { pop.remove(); document.removeEventListener('mousedown', close); }
   }), 0);
-  await caps.load(false);
+  await caps.load(true);
   if (pop.isConnected) drawCapsPanel(pop);
   // 插件列表要跑一次 claude plugin list，单独异步读
   if (!capsView.cplug || capsView.cplug.error) await capsView.loadPlugins(true);
@@ -468,8 +518,10 @@ function drawCapsPanel(pop) {
     if (!m) return null;
     return m.status === 'connected' ? ['ok', '已连接'] : m.status === 'pending' ? ['', '连接中'] : ['bad', '未连接'];
   };
+  // 禁用哪些只能在开对话时选（开会话时交给中转端，之后接上用同一份），发出第一条消息后只能看
+  const locked = capsLocked();
   const keep = pop.scrollTop;
-  pop.innerHTML = '<div class="cp-pop-head">这个对话可以用的能力</div>';
+  pop.innerHTML = `<div class="cp-pop-head">这个对话可以用的能力${locked ? '<span class="help">（对话开始后不能改）</span>' : ''}</div>`;
   const section = (title, n) => pop.appendChild(el('div', 'cp-sec', esc(title) + (n ? `<i>${n}</i>` : '')));
   const row = ({ kind, name, desc, off, state, tag, menu }) => {
     const r = el('div', 'cp-row' + (tag === '已停用' ? ' off' : ''));
@@ -478,7 +530,11 @@ function drawCapsPanel(pop) {
       const cb = el('input');
       cb.type = 'checkbox';
       cb.checked = !off;
+      cb.dataset.testid = kind === 'mcp' ? 'chat-mcp-checkbox' : 'chat-skill-checkbox';
+      cb.dataset.name = name;
+      cb.disabled = locked;
       cb.onchange = () => {
+        if (capsLocked()) { cb.checked = !off; return; }
         const list = kind === 'mcp' ? sc.mcpOff : sc.skillsOff;
         const k = list.indexOf(name);
         if (cb.checked && k >= 0) list.splice(k, 1);
@@ -573,7 +629,7 @@ function drawCapsPanel(pop) {
     }
   }
 
-  const foot = el('div', 'cp-pop-foot', '<span>改动从下一条消息开始生效</span><a href="#">全局管理</a>');
+  const foot = el('div', 'cp-pop-foot', `<span>${locked ? '新建对话时可以选' : '勾掉的在这个对话里不用'}</span><a href="#">全局管理</a>`);
   foot.querySelector('a').onclick = (e) => { e.preventDefault(); pop.remove(); openSettings('caps'); };
   pop.appendChild(foot);
   if (caps.error) pop.appendChild(el('div', 'err-box', esc(caps.error)));
@@ -582,6 +638,13 @@ function drawCapsPanel(pop) {
 }
 
 document.querySelector('#btn-caps').onclick = openCapsPanel;
+// Esc 收起能力面板（正在回复时 Esc 先停止回复；有弹窗、菜单时留给它们）
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+  if (document.querySelector('.overlay, #menu:not(.hidden)')) return;
+  const pop = document.querySelector('.caps-pop');
+  if (pop) pop.remove();
+});
 
 // /plugin：打开设置里的 Claude 插件页
 function openClaudePlugins() {

@@ -4,7 +4,8 @@
 // ---------- 视图切换：聊天 / 服务器文件 / 预览插件 / MCP 与 Skill / 服务器会话 ----------
 function showView(name) {
   // MCP 与 Skill、预览插件已经并入「设置」
-  if (name === 'caps' || name === 'plugins') return openSettings(name);
+  if (name === 'caps') return openSettings('caps');
+  if (name === 'plugins') return openSettings('ext');
   document.body.dataset.view = name;
   document.querySelector('#btn-files').classList.toggle('on', name === 'files');
   document.querySelector('#btn-history').classList.toggle('on', name === 'history');
@@ -243,6 +244,8 @@ class FileBrowser {
   row(it) {
     const r = el('div', 'fm-row' + (it.isDir ? ' dir' : '') + (this.selected === it.path ? ' sel' : ''));
     r.dataset.path = it.path;
+    r.dataset.testid = 'file-item';
+    r.dataset.name = it.name;
     r.innerHTML = `<span class="c-name">${icon(it.isDir ? 'folder' : iconFor(it.name))}<span class="nm">${esc(it.name)}</span></span>
       <span class="c-size">${it.isDir ? '' : fmtSize(it.size)}</span>${this.opts.compact ? '' : `<span class="c-time">${fmtTime(it.mtime)}</span><span class="c-time c-btime">${it.btime ? fmtTime(it.btime) : '—'}</span><span class="c-time">${this.lastOpen(it) ? fmtTime(this.lastOpen(it)) : '—'}</span>`}`;
     const act = el('span', 'c-act');
@@ -254,6 +257,7 @@ class FileBrowser {
     }
     const dl = el('button', 'mini-btn', icon('download'));
     dl.title = it.isDir ? '下载整个文件夹' : '下载';
+    dl.dataset.testid = 'file-download';
     dl.onclick = (e) => { e.stopPropagation(); this.download(it); };
     act.appendChild(dl);
     r.appendChild(act);

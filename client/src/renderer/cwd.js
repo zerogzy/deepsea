@@ -239,6 +239,14 @@ const filePane = {
 };
 
 document.querySelector('#btn-filepane').onclick = () => filePane.toggle();
+document.querySelector('#btn-filepane').dataset.testid = 'files-open';
+filePane.el.dataset.testid = 'files-panel';
+// Esc 关掉文件面板（正在回复时 Esc 先停止回复，见 app.js 的 escStop；有弹窗、菜单时留给它们）
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+  if (document.querySelector('.overlay, #menu:not(.hidden)')) return;
+  if (filePane.open && dock.active === 'files') filePane.hide();
+});
 
 // 右上角区域的宽度随文件夹路径变化，标题按它让位，避免窄窗口时重叠
 (() => {

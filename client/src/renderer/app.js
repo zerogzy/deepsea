@@ -527,6 +527,7 @@ function showMenu(items, e) {
     if (it === '-') { m.appendChild(el('div', 'sep')); continue; }
     if (it.label && !it.onClick) { m.appendChild(el('div', 'label', esc(it.label))); continue; }
     const b = el('button', (it.danger ? 'danger ' : '') + (it.current ? 'current' : ''), (it.icon ? icon(it.icon) : '') + `<span>${esc(it.text)}</span>` + (it.desc ? `<span class="desc">${esc(it.desc)}</span>` : ''));
+    if (it.testid) b.dataset.testid = it.testid;
     b.onclick = () => { hideMenu(); it.onClick(); };
     m.appendChild(b);
   }
@@ -2115,6 +2116,8 @@ function renderAttachments() {
     else if (p.status === 'done') inner += `<span class="fmeta">${p.isDir ? p.count + ' 个文件 · ' : ''}${fmtSize(p.size)}</span>`;
     else inner += '<span>上传失败</span>';
     c.innerHTML = inner;
+    c.dataset.testid = 'composer-attachment';
+    c.dataset.name = p.name;
     if (p.status === 'done' && !p.isDir && typeof openFile === 'function') c.onclick = (e) => { if (!e.target.closest('.x')) openFile(p.remotePath); };
     const x = el('button', 'x', icon('close'));
     x.title = '移除';
@@ -2943,7 +2946,7 @@ $('#btn-stop').onclick = () => currentId && stopRun(currentId);
 $('#btn-attach').onclick = (e) => {
   const r = e.currentTarget.getBoundingClientRect();
   showMenu([
-    { text: '上传文件', icon: 'file', onClick: async () => addFiles(await api.pickFiles()) },
+    { text: '上传文件', icon: 'file', testid: 'composer-attach-file', onClick: async () => addFiles(await api.pickFiles()) },
     { text: '上传文件夹', icon: 'folder', onClick: async () => addFiles(await api.pickFiles('dir')) },
   ], { clientX: r.left, above: r.top });
 };
@@ -3039,6 +3042,8 @@ function modal({ title, body, buttons, wide, locked, fit }) {
       foot.appendChild(btn);
     }
     const onKey = (e) => {
+      // 叠着几层弹窗时（设置页上点开的详情、确认框）只处理最上面那一层
+      if ([...document.querySelectorAll('#modal-root .overlay')].pop() !== ov) return;
       if (e.key === 'Escape' && !locked) close(null);
       if (e.key === 'Enter' && !e.isComposing && e.target.tagName === 'INPUT') {
         const primary = foot.querySelector('.btn.primary, .btn.danger');
@@ -3097,13 +3102,17 @@ function customRepoOf(s) {
 const PERM_DEFAULTS = [['auto', '自动', '自动：Claude 自己判断，拿不准才问你'], ['manual', '默认', '默认：改文件、运行命令前都先问你'], ['bypass', '危险', '危险：全部放行，什么都不问']];
 const SETTINGS_NAV = [
   ['设置', [['general', '常规', 'gear', ''], ['theme', '主题', 'spark', '主题 外观 颜色 配色 雾灰 默认 对话列表 按时间 分组'], ['notify', '通知', 'bell', '通知 系统通知 飞书 Webhook 回复完成 出错 完成提醒'], ['remote', '远程控制', 'phone', '远程 手机 iPhone 安卓 中转 二维码 配对 睡眠']]],
-  ['自定义', [['caps', 'MCP · Skill · 插件', 'puzzle', 'MCP Skill 插件 服务器 扩展 能力'], ['plugins', '拓展功能', 'plug', '拓展 PDF Word Excel PPT 预览 仓库']]],
+  // skills、mcp、plugins 三页共用一个面板（caps.js 的 capsView），按页切换它显示的内容
+  ['自定义', [['skills', 'Skill', 'spark', 'Skill 技能'], ['mcp', 'MCP 服务器', 'plug', 'MCP 服务器 环境变量 请求头'], ['plugins', 'Claude 插件', 'puzzle', '插件 Claude Code 插件'], ['ext', '拓展功能', 'plug', '拓展 PDF Word Excel PPT 预览 仓库']]],
   ['用量', [['stats', '用量统计', 'chart', '用量 统计 token 金额 模型 对话']]],
 ];
 const HAPTIC_LEVELS = { 1: 'light', 2: 'medium', 3: 'strong' };
 async function openSettings(tab) {
   // 按钮直接绑定时传进来的是点击事件，不是标签名：一律从「常规」开始
-  if (typeof tab !== 'string' || !['general', 'theme', 'caps', 'plugins', 'notify', 'remote', 'stats'].includes(tab)) tab = 'general';
+  // 'caps'：打开 Skill、MCP、插件里上次看的那一页
+  const CAPS_PAGE = { skill: 'skills', mcp: 'mcp', plugin: 'plugins' };
+  if (tab === 'caps') tab = CAPS_PAGE[capsView.tab] || 'mcp';
+  if (typeof tab !== 'string' || !['general', 'theme', 'skills', 'mcp', 'plugins', 'ext', 'notify', 'remote', 'stats'].includes(tab)) tab = 'general';
   if (document.querySelector('.overlay .st-wrap')) return;
   const s = data.settings;
   const body = el('div');
@@ -3206,7 +3215,7 @@ async function openSettings(tab) {
   // 分页：MCP 与 Skill、预览插件两页直接借用原来的页面，关闭时还回去
   const wrap = el('div', 'st-wrap');
   const tabs = el('nav', 'st-nav st-tabs', `<div class="st-search">${icon('search')}<input id="st-q" placeholder="搜索" spellcheck="false" /></div>`
-    + SETTINGS_NAV.map(([g, items]) => `<div class="st-group"><div class="st-glabel">${g}</div>${items.map(([t, name, ico]) => `<button data-t="${t}">${icon(ico)}<span>${esc(name)}</span></button>`).join('')}</div>`).join('')
+    + SETTINGS_NAV.map(([g, items]) => `<div class="st-group"><div class="st-glabel">${g}</div>${items.map(([t, name, ico]) => `<button data-t="${t}" data-testid="settings-tab" data-name="${t}">${icon(ico)}<span>${esc(name)}</span></button>`).join('')}</div>`).join('')
     + '<div class="st-nohit" hidden>没有找到</div>');
   const main = el('div', 'st-main');
   const scroll = el('div', 'st-scroll');
@@ -3235,21 +3244,22 @@ async function openSettings(tab) {
   paneP.appendChild(plEl);
   capsEl.classList.add('embedded');
   plEl.classList.add('embedded');
-  const panes = { general: paneG, theme: paneTo, caps: paneC, plugins: paneP, notify: paneNo, remote: paneRo, stats: paneSo };
+  const panes = { general: paneG, theme: paneTo, skills: paneC, mcp: paneC, plugins: paneC, ext: paneP, notify: paneNo, remote: paneRo, stats: paneSo };
+  const CAPS_TAB = { skills: 'skill', mcp: 'mcp', plugins: 'plugin' };
   scroll.append(paneG, paneTo, paneC, paneP, paneNo, paneRo, paneSo);
   wrap.append(tabs, main);
   let cur = '';
   const showTab = (t) => {
     tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
-    for (const k in panes) panes[k].hidden = k !== t;
+    for (const k in panes) panes[k].hidden = panes[k] !== panes[t];
     if (t !== cur) scroll.scrollTop = 0;
     cur = t;
     // 「保存」按钮只管常规页
     const m = wrap.closest('.modal');
     if (m) m.classList.toggle('no-foot', t !== 'general');
     if (t === 'theme' && typeof newUi !== 'undefined') newUi.themePane(paneT);
-    if (t === 'caps') capsView.open();
-    if (t === 'plugins') pluginsView.open();
+    if (CAPS_TAB[t]) { capsView.tab = CAPS_TAB[t]; capsView.open(); }
+    if (t === 'ext') pluginsView.open();
     if (t === 'stats') statsView.open(paneS);
     if (t === 'notify') notifyView.open(paneN);
     if (t === 'remote') remoteView.open(paneR);
@@ -3289,14 +3299,16 @@ async function openSettings(tab) {
     wide: 'xl',
     buttons: [
       { left },
-      { text: '取消', value: null },
       { text: '保存', cls: 'primary', onClick: () => read() },
     ],
   });
   const md = wrap.closest('.modal');
   md.classList.add('st-modal');
+  md.dataset.testid = 'settings-page';
+  md.querySelector('.modal-head .icon-btn').dataset.testid = 'settings-close';
   main.appendChild(md.querySelector('.modal-foot'));
-  const v = await pending;
+  // 关掉设置页（右上角、Esc、点外面）也保存：和这一页上其他马上生效的开关一致
+  const v = (await pending) || (await read());
   capsEl.classList.remove('embedded');
   plEl.classList.remove('embedded');
   homeOf.appendChild(capsEl);

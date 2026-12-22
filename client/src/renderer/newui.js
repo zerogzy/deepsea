@@ -256,9 +256,20 @@ const newUi = {
     const name = (srv && srv.name) || '未配置服务器';
     const c = $('#conn');
     const conn = (c.className.match(/connected|connecting|disconnected|error/) || [''])[0];
-    box.innerHTML = `<button class="sa-main" title="${esc(c.title || '设置、用量、切换服务器')}"><span class="sa-ava">${esc(name.trim().slice(0, 1) || '?')}<i class="sa-conn ${esc(conn)}"></i></span><span class="sa-name">${esc(name)}</span>${icon('chevDown')}</button><button class="sa-phone" title="在手机上继续：扫码或输入连接码，在手机上查看和回复这台电脑上的对话">${icon('phone')}</button>`;
-    box.querySelector('.sa-main').onclick = (e) => { e.stopPropagation(); this.acctMenu(e.currentTarget); };
-    box.querySelector('.sa-phone').onclick = (e) => { e.stopPropagation(); this.phonePop(box.querySelector('.sa-phone')); };
+    // 按钮只建一次，之后只换里面的字：侧栏经常重画，按钮换掉的话按下和松开落在两个元素上，点击就丢了
+    if (!box.querySelector('.sa-main')) {
+      box.innerHTML = `<button class="sa-main"></button><button class="sa-phone sa-set" title="设置">${icon('gear')}</button><button class="sa-phone sa-mobile" title="在手机上继续：扫码或输入连接码，在手机上查看和回复这台电脑上的对话">${icon('phone')}</button>`;
+      box.querySelector('.sa-main').onclick = (e) => { e.stopPropagation(); this.acctMenu(e.currentTarget); };
+      box.querySelector('.sa-set').onclick = (e) => { e.stopPropagation(); openSettings(); };
+      box.querySelector('.sa-mobile').onclick = (e) => { e.stopPropagation(); this.phonePop(e.currentTarget); };
+    }
+    const main = box.querySelector('.sa-main');
+    main.title = c.title || '设置、用量、切换服务器';
+    main.innerHTML = `<span class="sa-ava">${esc(name.trim().slice(0, 1) || '?')}<i class="sa-conn ${esc(conn)}"></i></span><span class="sa-name">${esc(name)}</span>${icon('chevDown')}`;
+    // 打开设置的入口：这个主题里是底部的齿轮，默认主题里是侧栏底部的「设置」（那边在这个主题里藏起来了）
+    const sideSet = $('#btn-settings-side');
+    if (this.on()) { box.querySelector('.sa-set').dataset.testid = 'open-settings'; sideSet.removeAttribute('data-testid'); }
+    else { sideSet.dataset.testid = 'open-settings'; box.querySelector('.sa-set').removeAttribute('data-testid'); }
   },
   async acctMenu(anchor) {
     const r = anchor.getBoundingClientRect();
