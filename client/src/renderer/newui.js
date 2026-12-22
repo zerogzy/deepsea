@@ -1,4 +1,4 @@
-/* global foldGroup, moveSession, retheme, groupsHere, modal, serverItems, renderAll, animateHeight, serverMenu, api, data, save, el, esc, icon, toast, live, currentId, searchText, findGroup, findSession, curServer, sessionOnCurrentServer, sortedSessions, renderItem, renderSidebar, unreadOf, pendingOf, togglePin, toHistory, showMenu, openSettings, msgSearch, renderPendingChip, animPhase, HISTORY, $ */
+/* global foldGroup, moveSession, groupsHere, modal, serverItems, renderAll, animateHeight, serverMenu, api, data, save, el, esc, icon, toast, live, currentId, searchText, findGroup, findSession, curServer, sessionOnCurrentServer, sortedSessions, renderItem, renderSidebar, unreadOf, pendingOf, togglePin, toHistory, showMenu, openSettings, msgSearch, renderPendingChip, animPhase, HISTORY, $ */
 'use strict';
 
 // 新界面（灰白风格）：侧栏改成一列入口 + 状态筛选 + 按时间自动分段的对话列表，底部是账号菜单和设置；侧栏宽度可以拖。
@@ -121,7 +121,6 @@ const newUi = {
     this.apply();
     if (typeof renderAll === 'function') renderAll();
     window.dispatchEvent(new Event('resize'));
-    if (typeof retheme === 'function') retheme();
   },
   // 两个主题的对比卡片：设置 → 主题、更新后的介绍弹窗都用它。onPick 不传就是点了直接换
   cards(onPick) {
@@ -232,7 +231,7 @@ const newUi = {
     const v = await api.appVersion().catch(() => '');
     const srv = curServer();
     // 从上到下：服务器列表（切换最常用）→ 分组 → 检查更新 → 管理 / 添加服务器 → 设置。
-    // 设置放最下面，离鼠标最近、也符合习惯；用量统计、MCP · Skill、拓展功能不放这里，它们都在设置里
+    // 设置放最下面，离鼠标最近、也符合习惯；用量统计、MCP · Skill 不放这里，它们都在设置里
     const sv = serverItems();
     const cut = sv.lastIndexOf('-');
     const list = cut >= 0 ? sv.slice(0, cut) : sv;      // 「切换服务器」和各台服务器

@@ -3012,7 +3012,7 @@ function modal({ title, body, buttons, wide, locked, fit }) {
     const foot = el('div', 'modal-foot');
     const close = (v) => { ov.remove(); document.removeEventListener('keydown', onKey); resolve(v); };
     // 别的地方要关掉这个弹窗时用 closeModal()：走正常的关闭流程（直接删掉元素的话，
-    // 设置页借走的「MCP」「拓展功能」页面就还不回去了，键盘监听也会留着）
+    // 设置页借走的「MCP」页面就还不回去了，键盘监听也会留着）
     ov._close = close;
     x.onclick = () => close(null);
     if (locked) x.style.display = 'none'; // 必须点下面的按钮才关：给一定要让人看到的提示用
@@ -3075,20 +3075,12 @@ function confirmModal(title, text, okText, okTestId) {
   }).then((v) => !!v);
 }
 
-// 自定义拓展仓库：以前的版本只有一个「拓展功能仓库」输入框（填了别的仓库就是替换官方的），换成「官方 + 额外的自定义仓库」
-const OFFICIAL_PLUGIN_REPO = 'TomEageer/claude-remote-plugins';
-function customRepoOf(s) {
-  if (s.customRepo != null || s.customRepoOn != null) return { on: !!s.customRepoOn, repo: s.customRepo || '' };
-  const old = String(s.pluginRepo || '').trim();
-  return old && old.toLowerCase() !== OFFICIAL_PLUGIN_REPO.toLowerCase() ? { on: true, repo: old } : { on: false, repo: '' };
-}
-
 // ---------- 设置 ----------
 const PERM_DEFAULTS = [['auto', '自动', '自动：Claude 自己判断，拿不准才问你'], ['manual', '默认', '默认：改文件、运行命令前都先问你'], ['bypass', '危险', '危险：全部放行，什么都不问']];
 const SETTINGS_NAV = [
   ['设置', [['general', '常规', 'gear', ''], ['theme', '主题', 'spark', '主题 外观 颜色 配色 雾灰 默认 对话列表 按时间 分组'], ['notify', '通知', 'bell', '通知 系统通知 回复完成 出错 完成提醒']]],
   // skills、mcp、plugins 三页共用一个面板（caps.js 的 capsView），按页切换它显示的内容
-  ['自定义', [['skills', 'Skill', 'spark', 'Skill 技能'], ['mcp', 'MCP 服务器', 'plug', 'MCP 服务器 环境变量 请求头'], ['plugins', 'Claude 插件', 'puzzle', '插件 Claude Code 插件'], ['ext', '拓展功能', 'plug', '拓展 PDF Word Excel PPT 预览 仓库']]],
+  ['自定义', [['skills', 'Skill', 'spark', 'Skill 技能'], ['mcp', 'MCP 服务器', 'plug', 'MCP 服务器 环境变量 请求头'], ['plugins', 'Claude 插件', 'puzzle', '插件 Claude Code 插件']]],
   ['用量', [['stats', '用量统计', 'chart', '用量 统计 token 金额 模型 对话']]],
 ];
 const HAPTIC_LEVELS = { 1: 'light', 2: 'medium', 3: 'strong' };
@@ -3097,7 +3089,7 @@ async function openSettings(tab) {
   // 'caps'：打开 Skill、MCP、插件里上次看的那一页
   const CAPS_PAGE = { skill: 'skills', mcp: 'mcp', plugin: 'plugins' };
   if (tab === 'caps') tab = CAPS_PAGE[capsView.tab] || 'mcp';
-  if (typeof tab !== 'string' || !['general', 'theme', 'skills', 'mcp', 'plugins', 'ext', 'notify', 'stats'].includes(tab)) tab = 'general';
+  if (typeof tab !== 'string' || !['general', 'theme', 'skills', 'mcp', 'plugins', 'notify', 'stats'].includes(tab)) tab = 'general';
   if (document.querySelector('.overlay .st-wrap')) return;
   const s = data.settings;
   const body = el('div');
@@ -3205,7 +3197,6 @@ async function openSettings(tab) {
   };
   const [paneG] = titled('常规');
   const paneC = el('div', 'st-pane');
-  const paneP = el('div', 'st-pane');
   const [paneSo, paneS] = titled('用量统计', 'sx-pane');
   paneSo.dataset.testid = 'stats-page';
   const [paneNo, paneN] = titled('通知', 'nt-pane');
@@ -3213,15 +3204,12 @@ async function openSettings(tab) {
   if (typeof newUi !== 'undefined') newUi.themePane(paneT);
   paneG.appendChild(body);
   const capsEl = $('#view-caps');
-  const plEl = $('#view-plugins');
   const homeOf = capsEl.parentNode;
   paneC.appendChild(capsEl);
-  paneP.appendChild(plEl);
   capsEl.classList.add('embedded');
-  plEl.classList.add('embedded');
-  const panes = { general: paneG, theme: paneTo, skills: paneC, mcp: paneC, plugins: paneC, ext: paneP, notify: paneNo, stats: paneSo };
+  const panes = { general: paneG, theme: paneTo, skills: paneC, mcp: paneC, plugins: paneC, notify: paneNo, stats: paneSo };
   const CAPS_TAB = { skills: 'skill', mcp: 'mcp', plugins: 'plugin' };
-  scroll.append(paneG, paneTo, paneC, paneP, paneNo, paneSo);
+  scroll.append(paneG, paneTo, paneC, paneNo, paneSo);
   wrap.append(tabs, main);
   let cur = '';
   const showTab = (t) => {
@@ -3234,7 +3222,6 @@ async function openSettings(tab) {
     if (m) m.classList.toggle('no-foot', t !== 'general');
     if (t === 'theme' && typeof newUi !== 'undefined') newUi.themePane(paneT);
     if (CAPS_TAB[t]) { capsView.tab = CAPS_TAB[t]; capsView.open(); }
-    if (t === 'ext') pluginsView.open();
     if (t === 'stats') statsView.open(paneS);
     if (t === 'notify') notifyView.open(paneN);
   };
@@ -3284,9 +3271,7 @@ async function openSettings(tab) {
   // 关掉设置页（右上角、Esc、点外面）也保存：和这一页上其他马上生效的开关一致
   const v = (await pending) || (await read());
   capsEl.classList.remove('embedded');
-  plEl.classList.remove('embedded');
   homeOf.appendChild(capsEl);
-  homeOf.appendChild(plEl);
   if (v) {
     data.settings = { ...data.settings, ...v };
     syncServerFromSettings();
@@ -3430,7 +3415,7 @@ function migrateGroupsPerServer() {
   save();
 }
 
-// 等所有脚本（preview.js / files.js / plugins-ui.js）都执行完再启动
+// 等所有脚本（preview.js / files.js 等）都执行完再启动
 document.addEventListener('DOMContentLoaded', async function init() {
   if (api.platform === 'darwin') document.body.classList.add('mac');
   hydrateIcons();

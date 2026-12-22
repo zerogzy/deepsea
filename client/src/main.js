@@ -9,14 +9,12 @@ const { pathToFileURL } = require('url');
 // 图标、渲染层这些静态文件仍在 src/ 下
 const SRC_DIR = path.join(__dirname, '..', 'src');
 const crypto = require('crypto');
-const pluginProtocol = require('./page-protocol');
-const { PluginManager } = require('./plugins');
+const pageProtocol = require('./page-protocol');
 const history = require('./history');
 const { haptic, stopHaptic } = require('./haptic');
 const { WriteQueue, cleanTmp } = require('./write-queue');
 
-pluginProtocol.registerSchemePrivileges();
-let plugins;
+pageProtocol.registerSchemePrivileges();
 
 // 到 VM 的连接（p1c design.md 决策 4）：只有一台 VM，命令和文件操作经网关转给中转端（agent-remote.ts）。
 // 登录后 ConnectionManager 把客户端交给它（见文件末尾「登录和到网关的连接」）
@@ -110,7 +108,6 @@ const DEFAULT_SETTINGS = {
   port: 22,
   user: '',
   workdir: '~/workspace',
-  pluginRepo: 'TomEageer/claude-remote-plugins', // 官方仓库（固定）；自定义仓库是 customRepo，勾选 customRepoOn 后作为额外来源
   model: '',
   appendPrompt: DEFAULT_PROMPT,
 };
@@ -230,7 +227,7 @@ function createWindow() {
   win.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'Escape') send('win:esc'); });
   // 预览框（插件、网页）里点链接不能跳到外部网站
   win.webContents.on('will-frame-navigate', (e) => {
-    if (!e.isMainFrame && !/^(crpage|crplugin|about|blob|data):/.test(e.url)) e.preventDefault();
+    if (!e.isMainFrame && !/^(crpage|about|blob|data):/.test(e.url)) e.preventDefault();
   });
   // 窗口最小化 / 隐藏时告诉页面：停掉动画、流式回复先不重画，省 CPU（连接和推送照常跑）
   const vis = () => send('win:visible', win.isVisible() && !win.isMinimized());
@@ -961,45 +958,6 @@ ipcMain.handle('preview:drop', (_e, localPath) => {
   return true;
 });
 
-// ---------- 插件 ----------
-ipcMain.handle('plugins:list', wrap(async () => ({ items: plugins.list() })));
-// 拓展功能的来源：始终有开发者的官方仓库；设置里勾了「自定义仓库」时，那个仓库是额外的来源（不是替换）
-const OFFICIAL_REPO = DEFAULT_SETTINGS.pluginRepo;
-function pluginRepos() {
-  const st = remote.settings || {};
-  const custom = String(st.customRepo || '').trim().replace(/\/+$/, '');
-  const list = [OFFICIAL_REPO];
-  if (st.customRepoOn && /^[\w.-]+\/[\w.-]+$/.test(custom) && custom.toLowerCase() !== OFFICIAL_REPO.toLowerCase()) list.push(custom);
-  return list;
-}
-const verNum = (v) => String(v || '0').split('.').map((x) => parseInt(x, 10) || 0);
-const verGt = (a, b) => { const x = verNum(a); const y = verNum(b); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
-// 拓展功能页里改了自定义仓库：只更新这一项，不重新配置连接（不会断开服务器）
-ipcMain.handle('plugins:setSource', (_e, { on, repo } = {}) => {
-  if (remote.settings) { remote.settings.customRepoOn = !!on; remote.settings.customRepo = String(repo || '').trim(); }
-  return true;
-});
-ipcMain.handle('plugins:store', wrap(async () => {
-  const repos = pluginRepos();
-  const got = await Promise.all(repos.map((r) => plugins.fetchStore(r).then((items) => ({ r, items }), (e) => ({ r, error: e.message }))));
-  const byId = new Map();
-  for (const g of got) {
-    for (const it of g.items || []) {
-      const prev = byId.get(it.id);
-      // 两个仓库里有同一个拓展：用版本新的，一样新就用官方的
-      if (!prev || verGt(it.version, prev.version)) byId.set(it.id, { ...it, source: g.r, official: g.r === OFFICIAL_REPO });
-    }
-  }
-  const errors = got.filter((g) => g.error).map((g) => `${g.r === OFFICIAL_REPO ? '官方仓库' : g.r}：${g.error}`);
-  if (!byId.size && errors.length) throw new Error(errors.join('；'));
-  return { items: [...byId.values()], errors };
-}));
-ipcMain.handle('plugins:install', wrap(async (item) => {
-  const source = item && pluginRepos().includes(item.source) ? item.source : OFFICIAL_REPO;
-  return plugins.install(source, item, (p) => send('plugins:progress', { id: item.id, ...p }));
-}));
-ipcMain.handle('plugins:uninstall', wrap(async (id) => plugins.uninstall(id)));
-
 // ---------- 版本 ----------
 // 版本号读自己这份代码里的 package.json
 const OWN_VERSION = require('../package.json').version;
@@ -1124,9 +1082,7 @@ app.whenReady().then(() => {
       { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
     ]));
   }
-  plugins = new PluginManager(path.join(app.getPath('userData'), 'plugins'));
-  pluginProtocol.handleProtocol([plugins.dir]);
-  pluginProtocol.handlePageProtocol(cacheDir);
+  pageProtocol.handlePageProtocol(cacheDir);
   cleanPreviewCache();
   try { startHidden = process.argv.includes('--hidden') || (process.platform === 'darwin' && app.isPackaged && !!app.getLoginItemSettings().wasOpenedAtLogin); } catch (_) { startHidden = false; }
   createWindow();

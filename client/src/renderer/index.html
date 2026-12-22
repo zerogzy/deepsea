@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: https: file:; media-src 'self' file: blob:; frame-src crplugin: crpage:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: https: file:; media-src 'self' file: blob:; frame-src crpage:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
   <title>Claude 远程助手</title>
   <script src="theme-early.js"></script>
   <link rel="stylesheet" href="style.css" />
@@ -51,7 +51,7 @@
         <div class="conn-row"><span id="conn-status" data-testid="connection-status" class="conn-status"></span><button id="btn-logout" data-testid="logout" class="side-link conn-logout">退出登录</button></div>
         <button id="btn-new-group" class="side-btn"><span class="ico" data-ico="folderPlus"></span>新建分组</button>
         <button id="btn-files" class="side-btn"><span class="ico" data-ico="folder"></span>服务器文件</button>
-        <button id="btn-settings-side" class="side-btn" title="设置：连接、网络、MCP · Skill · 拓展功能、通知、远程控制、用量统计"><span class="ico" data-ico="gear"></span>设置<span id="ver-link" class="side-sub ver-link" title="点击检查更新"></span></button>
+        <button id="btn-settings-side" class="side-btn" title="设置：常规、主题、Skill · MCP · Claude 插件、通知、用量统计"><span class="ico" data-ico="gear"></span>设置<span id="ver-link" class="side-sub ver-link" title="点击检查更新"></span></button>
       </div>
     </aside>
 
@@ -108,7 +108,6 @@
         </div>
       </footer>
       <section id="view-files" class="view"></section>
-      <section id="view-plugins" class="view"></section>
       <section id="view-caps" class="view"></section>
       <section id="view-history" class="view"></section>
       <div id="timeline" class="timeline chat-part"></div>
@@ -151,7 +150,6 @@
   <script src="cwd.js"></script>
   <script src="dock.js"></script>
   <script src="modelpicker.js"></script>
-  <script src="plugins-ui.js"></script>
   <script src="caps.js"></script>
   <script src="history-ui.js"></script>
   <script src="timeline.js"></script>

@@ -20,11 +20,9 @@ const KIND_ICON = { image: 'image', video: 'film', audio: 'film', pdf: 'file', w
 // 交付给用户的文件类型（代码、日志、依赖锁等算"程序文件"）
 const DELIVERABLE = new Set(['image', 'video', 'audio', 'pdf', 'word', 'sheet', 'slides', 'archive', 'doc']);
 const BUILTIN_VIEW = { image: 'image', video: 'video', audio: 'audio' };
-// 没装代码插件时，这些纯文本用内置的简单查看
+// 这些纯文本用内置的简单查看
 const PLAIN_TEXT = new Set(['txt', 'log', 'md', 'csv', 'json', 'yaml', 'yml', 'toml', 'ini', 'conf', 'xml', 'py', 'js', 'ts', 'sh', 'sql', 'html', 'css', 'groovy', 'gradle', 'properties', 'kts', 'scala', 'lua', 'dart', 'pl', 'r', 'proto', 'tsv', 'cfg', 'env', 'jsp', 'ftl', 'vm', 'java', 'go', 'rs', 'c', 'cpp', 'h', 'hpp', 'cs', 'rb', 'php', 'kt', 'swift', 'vue', 'tsx', 'jsx', 'mjs', 'cjs', 'scss', 'bash', 'zsh', 'ps1', 'bat']);
-// 同一扩展名有多个插件时的优先顺序
 const SNIFF_LIMIT = 5 * 1024 * 1024; // 不认识的文件超过 5MB 就不试着当文本打开了
-const PLUGIN_PRIORITY = ['excel-viewer', 'word-viewer', 'ppt-viewer', 'pdf-viewer', 'code-viewer'];
 
 const extOf = (name) => {
   const m = /\.([A-Za-z0-9]{1,8})$/.exec(String(name));
@@ -33,23 +31,6 @@ const extOf = (name) => {
 const kindOf = (name) => KIND_OF[extOf(name)] || 'other';
 const iconFor = (name) => KIND_ICON[kindOf(name)] || 'file';
 const baseName = (p) => String(p).split('/').pop();
-
-let installedPlugins = [];
-async function refreshInstalledPlugins() {
-  const r = await api.pluginsList();
-  installedPlugins = r.ok ? r.items : [];
-  return installedPlugins;
-}
-
-function pluginFor(ext) {
-  const cands = installedPlugins.filter((p) => p.extensions.includes(ext));
-  cands.sort((a, b) => {
-    const ia = PLUGIN_PRIORITY.indexOf(a.id);
-    const ib = PLUGIN_PRIORITY.indexOf(b.id);
-    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
-  });
-  return cands[0] || null;
-}
 
 // ---------- 路径解析 ----------
 async function resolveRemote(p) {
@@ -249,7 +230,6 @@ function renderOutputs(files) {
 
 // ---------- 预览窗口 ----------
 let previewSession = 0;
-const theme = () => (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 
 // 拖动左边缘调整预览栏宽度（记住上次的宽度）
 
@@ -258,47 +238,14 @@ function closePreview() {
   dock.closeActivePreview();
 }
 
-// 关掉一个预览页面：移除页面、断开它的拓展、删掉它的缓存文件
+// 关掉一个预览页面：移除页面、删掉它的缓存文件
 function disposePreviewPane(pane) {
   if (!pane) return;
-  pane.querySelectorAll('iframe').forEach((f) => { for (const [k, c] of pluginCtxs) if (c.frame === f) pluginCtxs.delete(k); });
   if (pane.dataset.local) api.previewDrop(pane.dataset.local);
   pane.remove();
   const pv = document.querySelector('#preview');
   if (!pv.querySelector('.pv-pane')) pv.classList.remove('max');
 }
-
-// 每个预览页面里的拓展（iframe）各一份上下文，按消息来自哪个 iframe 区分
-const pluginCtxs = new Map(); // frame → { frame, pane, localPath, name, ext, sent }
-async function onPluginMessage(e) {
-  let ctx = null;
-  for (const c of pluginCtxs.values()) if (c.frame.contentWindow === e.source) { ctx = c; break; }
-  if (!ctx) return;
-  const msg = e.data || {};
-  if (msg.type === 'cr:ready' && !ctx.sent) {
-    ctx.sent = true;
-    const r = await api.previewRead(ctx.localPath);
-    if (!r.ok) return paneError(ctx.pane, r.message);
-    const u8 = r.data;
-    const buf = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
-    ctx.frame.contentWindow.postMessage(
-      { type: 'cr:file', name: ctx.name, ext: ctx.ext, size: u8.byteLength, mime: '', theme: theme(), palette: typeof newUi !== 'undefined' ? newUi.palette() : null, data: buf },
-      '*',
-      [buf]
-    );
-  } else if (msg.type === 'cr:rendered') {
-    const l = ctx.pane.querySelector('.pv-loading');
-    if (l) l.remove();
-  } else if (msg.type === 'cr:error') {
-    paneError(ctx.pane, msg.message || '这个拓展无法显示这个文件');
-  }
-}
-window.addEventListener('message', onPluginMessage);
-// 明暗变了、换了主题：告诉已经打开的预览插件（palette 是当前主题的颜色，默认主题是 null）
-function retheme() {
-  for (const c of pluginCtxs.values()) if (c.frame.contentWindow) c.frame.contentWindow.postMessage({ type: 'cr:theme', theme: theme(), palette: typeof newUi !== 'undefined' ? newUi.palette() : null }, '*');
-}
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => setTimeout(retheme, 50));
 
 function paneError(pane, text, extra) {
   const body = pane && pane.querySelector('.pv-body');
@@ -381,34 +328,10 @@ async function renderPreview(remotePath, opts = {}, pane) {
   const modeBtn = p.querySelector('#pv-mode');
   if (modeBtn) modeBtn.onclick = () => openPreview(remotePath, { source: !opts.source });
 
-  await refreshInstalledPlugins();
-  const plugin = BUILTIN_VIEW[kind] || isPage ? null : pluginFor(ext);
   const builtin = isPage ? 'page' : BUILTIN_VIEW[kind];
-  const plainFallback = !plugin && PLAIN_TEXT.has(ext);
-  let sniffText = false; // 不认识的扩展名：下载后看内容，是文本就直接显示
+  // 不认识的扩展名：下载后看内容，是文本就直接显示
+  const sniffText = !builtin && !PLAIN_TEXT.has(ext);
   const unsupported = () => paneError(p, ext ? `暂不支持预览 .${ext} 文件，可以点右上角"下载"后用电脑上的软件打开` : '暂不支持预览这个文件，可以下载后查看');
-
-  if (!builtin && !plugin && !plainFallback) {
-    // 看看商店里有没有能打开它的插件
-    const store = await api.pluginsStore();
-    if (stale()) return;
-    const cand = store.ok ? store.items.find((x) => (x.extensions || []).includes(ext)) : null;
-    if (cand) {
-      const wrap = el('div', 'pv-actions');
-      const b = el('button', 'btn primary', `安装「${esc(cand.name)}」并预览`);
-      b.onclick = async () => {
-        b.disabled = true;
-        b.textContent = '正在安装…';
-        const r = await api.pluginsInstall(cand);
-        if (!r.ok) { b.disabled = false; b.textContent = '重试安装'; return toast(r.message, 5000); }
-        toast(`已安装 ${cand.name}`);
-        openPreview(remotePath);
-      };
-      wrap.appendChild(b);
-      return paneError(p, `预览 .${ext} 文件需要安装拓展「${cand.name}」（${fmtSize(cand.size)}）`, wrap);
-    }
-    sniffText = true;
-  }
 
   previewDl.set(remotePath, { pane: p, start: Date.now(), samples: [] });
   const r = await api.previewFetch(remotePath, sniffText ? { maxSize: SNIFF_LIMIT } : undefined);
@@ -442,14 +365,6 @@ async function renderPreview(remotePath, opts = {}, pane) {
     return;
   }
 
-  if (plugin) {
-    const frame = el('iframe', 'pv-frame');
-    pluginCtxs.set(frame, { frame, pane: p, localPath: r.localPath, name, ext, sent: false });
-    frame.src = `crplugin://${plugin.id}/${plugin.entry || 'index.html'}`;
-    body.appendChild(frame);
-    return;
-  }
-
   // 内置纯文本查看（最多 1MB）
   const t = await api.previewRead(r.localPath);
   if (stale()) return;
@@ -466,15 +381,12 @@ async function renderPreview(remotePath, opts = {}, pane) {
   const pre = el('pre', 'pv-text');
   pre.textContent = text;
   body.appendChild(pre);
-  const tip = el('div', 'pv-tip', '在「设置 → 拓展功能」里安装「代码与文本预览」，可以获得语法高亮和 Markdown 排版');
-  body.appendChild(tip);
 }
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !document.querySelector('#preview').classList.contains('hidden') && !document.querySelector('.overlay')) closePreview();
 });
 
-refreshInstalledPlugins();
 
 
 // ---------- 图片：滚轮 / 触控板缩放（以指针为中心）、按住拖动、双击在「适应窗口」和 100% 之间切换、工具条 ----------

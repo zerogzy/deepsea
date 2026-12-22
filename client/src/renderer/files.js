@@ -1,11 +1,10 @@
-/* global api, el, esc, icon, toast, fmtSize, fmtTime, showMenu, promptModal, confirmModal, downloadFile, openPreview, iconFor, uid, pluginsView, capsView, historyView, timeline, data, save */
+/* global api, el, esc, icon, toast, fmtSize, fmtTime, showMenu, promptModal, confirmModal, downloadFile, openPreview, iconFor, uid, capsView, historyView, timeline, data, save */
 'use strict';
 
-// ---------- 视图切换：聊天 / 服务器文件 / 预览插件 / MCP 与 Skill / 服务器会话 ----------
+// ---------- 视图切换：聊天 / 服务器文件 / MCP 与 Skill / 服务器会话 ----------
 function showView(name) {
-  // MCP 与 Skill、预览插件已经并入「设置」
+  // MCP 与 Skill 已经并入「设置」
   if (name === 'caps') return openSettings('caps');
-  if (name === 'plugins') return openSettings('ext');
   document.body.dataset.view = name;
   document.querySelector('#btn-files').classList.toggle('on', name === 'files');
   document.querySelector('#btn-history').classList.toggle('on', name === 'history');
