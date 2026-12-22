@@ -41,6 +41,7 @@ import {
   backoffDelay,
   decodeAtClient,
   encodeFrame,
+  encodeStreamFrame,
   parseResult,
   parseStreamGapData,
 } from '@moor/protocol';
@@ -236,9 +237,25 @@ export function createClient(options: ClientOptions): MoorClient {
     });
 
   const streams = createStreamTable({
-    send: () => false,
+    send: (frame) => {
+      const sock = ws;
+      if (!connected || sock === undefined || sock.readyState !== WebSocket.OPEN) return false;
+      sock.send(encodeStreamFrame(frame), { binary: true });
+      return true;
+    },
     call: (method, params) => call(method, params),
   });
+
+  /** 缺口（STREAM_GAP、subscription_lost）：真的丢了事件时回调 onGap，把 lastSeq 置为 oldestSeq - 1。 */
+  const recoverFromGap = (sub: Sub, oldestSeq: number): void => {
+    if (sub.lastSeq >= oldestSeq - 1) return;
+    try {
+      sub.handlers.onGap?.(oldestSeq);
+    } catch {
+      // 回调的异常不影响订阅
+    }
+    sub.lastSeq = oldestSeq - 1;
+  };
 
   const doSubscribe = (sub: Sub): void => {
     if (sub.closed || !connected) return;
@@ -249,14 +266,7 @@ export function createClient(options: ClientOptions): MoorClient {
         if (err instanceof RpcCallError && err.code === 'STREAM_GAP') {
           const gap = parseStreamGapData(err.data);
           if (gap.ok) {
-            if (sub.lastSeq < gap.data.oldestSeq - 1) {
-              try {
-                sub.handlers.onGap?.(gap.data.oldestSeq);
-              } catch {
-                // 回调的异常不影响订阅
-              }
-              sub.lastSeq = gap.data.oldestSeq - 1;
-            }
+            recoverFromGap(sub, gap.data.oldestSeq);
             doSubscribe(sub);
             return;
           }
@@ -303,7 +313,15 @@ export function createClient(options: ClientOptions): MoorClient {
       }
       return;
     }
-    if (frame.type !== 'agent_status') return; // subscription_lost 的处理在任务 9.3 实现
+    if (frame.type === 'subscription_lost') {
+      // 按 STREAM_GAP 同样处理（p1b design.md 决策 11）
+      for (const sub of subs) {
+        if (sub.closed || sub.sid !== frame.sid) continue;
+        recoverFromGap(sub, frame.oldestSeq);
+        doSubscribe(sub);
+      }
+      return;
+    }
     emit({ type: 'agent_status', online: frame.online });
     if (frame.online) resubscribeAll();
   };
@@ -381,6 +399,7 @@ export function createClient(options: ClientOptions): MoorClient {
         return;
       }
       if (decoded.kind === 'ok') onFrame(decoded.frame);
+      else if (decoded.kind === 'stream') streams.handleFrame(decoded.frame);
       // drop、reply：丢弃，连接保持（客户端不回复服务端）
     });
     sock.on('close', (code: number) => {
@@ -389,6 +408,8 @@ export function createClient(options: ClientOptions): MoorClient {
       if (opened) {
         connected = false;
         failPending(endReason?.kind === 'closed' ? 'closed' : 'disconnected');
+        if (endReason?.kind === 'closed') streams.closed();
+        else streams.disconnected();
         // 调用方自己 close() 的不算断线，不发状态（命令行客户端会据此提示"断线，重连中"）
         if (endReason?.kind !== 'closed') emit({ type: 'disconnected', code: code || null });
       }
@@ -482,6 +503,7 @@ export function createClient(options: ClientOptions): MoorClient {
       }
       subs.clear();
       failPending('closed');
+      streams.closed();
       const sock = ws;
       if (sock === undefined || sock.readyState === WebSocket.CLOSED) return;
       const closed = new Promise<void>((r) => sock.once('close', () => r()));

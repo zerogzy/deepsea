@@ -2,7 +2,17 @@
 import https from 'node:https';
 import type { IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { FORWARDED_FRAME_MAX_BYTES } from '@moor/protocol';
+import {
+  FORWARDED_FRAME_MAX_BYTES,
+  MAX_STREAMS_PER_CONNECTION,
+  STREAM_MAX_DATA_BYTES,
+  STREAM_WINDOW_BYTES,
+  decodeStreamFrame,
+  encodeStreamFrame,
+  streamEndFrame,
+  streamErrorFrame,
+} from '@moor/protocol';
+import type { StreamFrame } from '@moor/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
@@ -35,6 +45,8 @@ interface Server {
   conns: WebSocket[];
   /** 收到的帧（解析后），按连接。 */
   frames: Array<any[]>;
+  /** 收到的二进制消息按流帧解码后的结果（不合格的记为 undefined），按连接。 */
+  streams: Array<Array<StreamFrame | undefined>>;
   /** 握手时回的状态码；undefined 表示升级。 */
   reject: number | undefined;
   /** 自动应答：收到请求时调用，返回要回的帧（或 undefined 不回）。 */
@@ -53,6 +65,7 @@ async function startServer(): Promise<Server> {
     handshakes: [],
     conns: [],
     frames: [],
+    streams: [],
     reject: undefined,
     reply: undefined,
     last: () => s.conns.at(-1)!,
@@ -65,9 +78,16 @@ async function startServer(): Promise<Server> {
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       const frames: any[] = [];
+      const streams: Array<StreamFrame | undefined> = [];
       s.conns.push(ws);
       s.frames.push(frames);
-      ws.on('message', (data) => {
+      s.streams.push(streams);
+      ws.on('message', (data, isBinary) => {
+        if (isBinary) {
+          const r = decodeStreamFrame(new Uint8Array(data as Buffer), { withCid: false });
+          streams.push(r.ok ? r.frame : undefined);
+          return;
+        }
         const f = JSON.parse(data.toString());
         frames.push(f);
         const r = s.reply?.(f, ws);
@@ -465,5 +485,311 @@ describe('订阅', () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(got).toEqual([]);
     expect(s.frames[1]!.filter((f) => f.method === 'session.subscribe')).toEqual([]);
+  });
+});
+
+describe('流（p1b-files-and-streams 任务 9.3）', () => {
+  const sendStream = (ws: WebSocket, frame: StreamFrame) => ws.send(encodeStreamFrame(frame), { binary: true });
+  const downloads = (s: Server) => s.frames[0]!.filter((f) => f.method === 'fs.download');
+
+  test('同时超过 8 个流：第 9 个在本地排队，前一个结束后才发出打开请求，流 ID 不和还没结束的重复', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'fs.download' ? { ch: 'rpc', id: req.id, result: { size: 0, mtimeMs: 0 } } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const opened = Array.from({ length: MAX_STREAMS_PER_CONNECTION }, (_, i) => c.download(`/f${i}`));
+    const handles = await Promise.all(opened);
+    const ninth = c.download('/f9');
+    await new Promise((r) => setTimeout(r, 100));
+    expect(downloads(s)).toHaveLength(MAX_STREAMS_PER_CONNECTION);
+    const ids = downloads(s).map((f) => f.params.streamId as number);
+    expect(new Set(ids).size).toBe(MAX_STREAMS_PER_CONNECTION);
+    // 第一个流结束
+    sendStream(s.last(), streamEndFrame(ids[0]!, { bytes: 0 }));
+    await expect(handles[0]!.result).resolves.toEqual({ bytes: 0 });
+    await waitUntil(() => downloads(s).length === MAX_STREAMS_PER_CONNECTION + 1, 5000, 'ninth open request');
+    const ninthReq = downloads(s)[MAX_STREAMS_PER_CONNECTION]!;
+    expect(ninthReq.params.path).toBe('/f9');
+    expect(ids.slice(1)).not.toContain(ninthReq.params.streamId);
+    await expect(ninth).resolves.toMatchObject({ size: 0, mtimeMs: 0 });
+  });
+
+  test('打开超时：对这个流发 CANCEL，再以 timeout 失败；名额释放', async () => {
+    const s = await startServer();
+    s.reply = () => undefined; // 不回应
+    const { c } = client(s, { rpcTimeoutMs: 200 });
+    await c.waitConnected(5000);
+    const err = await c.download('/slow').then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(ClientError);
+    expect((err as ClientError).kind).toBe('timeout');
+    const id = downloads(s)[0]!.params.streamId as number;
+    await waitUntil(() => s.streams[0]!.length > 0, 2000, 'cancel frame');
+    expect(s.streams[0]).toEqual([{ op: 'cancel', streamId: id }]);
+    // 名额已释放：再开 8 个都立即发出
+    for (let i = 0; i < MAX_STREAMS_PER_CONNECTION; i++) void c.download(`/g${i}`).catch(() => {});
+    await waitUntil(() => downloads(s).length === 1 + MAX_STREAMS_PER_CONNECTION, 2000, 'eight more open requests');
+  });
+});
+
+describe('上传、执行和取消（p1b-files-and-streams 任务 9.3）', () => {
+  const downloads = (s: Server) => s.frames[0]!.filter((f) => f.method === 'fs.download');
+  const sendStream = (ws: WebSocket, frame: StreamFrame) => ws.send(encodeStreamFrame(frame), { binary: true });
+  const dataBytes = (s: Server) =>
+    s.streams[0]!.reduce((n, f) => n + (f?.op === 'data' ? f.data.byteLength : 0), 0);
+
+  async function* chunks(total: number, size: number): AsyncGenerator<Uint8Array> {
+    for (let off = 0; off < total; off += size) yield new Uint8Array(Math.min(size, total - off)).fill(off / size);
+  }
+
+  test('上传：等打开成功再发；按额度发，不超过 512 KiB 窗口；每块不超过 64 KiB；source 读完发 END；中转端的 END 给出结果', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'fs.upload' ? { ch: 'rpc', id: req.id, result: {} } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const total = 1024 * 1024;
+    const progress: number[] = [];
+    const up = c.upload('/dst', chunks(total, 100 * 1024), { overwrite: true, onProgress: (n) => progress.push(n) });
+    const req = await (async () => {
+      await waitUntil(() => s.frames[0]!.some((f) => f.method === 'fs.upload'));
+      return s.frames[0]!.find((f) => f.method === 'fs.upload');
+    })();
+    expect(req.params).toEqual({ path: '/dst', overwrite: true, streamId: req.params.streamId });
+    const id = req.params.streamId as number;
+    await waitUntil(() => dataBytes(s) === STREAM_WINDOW_BYTES, 5000, 'first window');
+    await new Promise((r) => setTimeout(r, 100));
+    // 没有额度：停在窗口上
+    expect(dataBytes(s)).toBe(STREAM_WINDOW_BYTES);
+    expect(s.streams[0]!.every((f) => f !== undefined && f.op === 'data' && f.streamId === id && f.data.byteLength <= STREAM_MAX_DATA_BYTES)).toBe(true);
+    sendStream(s.last(), { op: 'credit', streamId: id, credit: STREAM_WINDOW_BYTES });
+    await waitUntil(() => s.streams[0]!.some((f) => f?.op === 'end'), 5000, 'end frame');
+    expect(dataBytes(s)).toBe(total);
+    expect(s.streams[0]!.at(-1)).toEqual({ op: 'end', streamId: id, payload: new Uint8Array() });
+    expect(progress.at(-1)).toBe(total);
+    sendStream(s.last(), streamEndFrame(id, { bytes: total }));
+    await expect(up.result).resolves.toEqual({ bytes: total });
+  });
+
+  test('上传打开失败：result 以 RpcCallError 失败，不发数据', async () => {
+    const s = await startServer();
+    s.reply = (req) =>
+      req.method === 'fs.upload'
+        ? { ch: 'rpc', id: req.id, error: { code: 'FS_FAILED', message: 'file operation failed', data: { reason: 'exists' } } }
+        : undefined;
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const up = c.upload('/dst', chunks(1000, 100));
+    const err = await up.result.then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(RpcCallError);
+    expect((err as RpcCallError).code).toBe('FS_FAILED');
+    expect((err as RpcCallError).data).toEqual({ reason: 'exists' });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.streams[0]).toEqual([]);
+  });
+
+  test('上传的 source 抛错：发 CANCEL，result 以这个错误失败', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'fs.upload' ? { ch: 'rpc', id: req.id, result: {} } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const boom = new Error('source broke');
+    async function* broken(): AsyncGenerator<Uint8Array> {
+      yield new Uint8Array(10);
+      throw boom;
+    }
+    const up = c.upload('/dst', broken());
+    await expect(up.result).rejects.toBe(boom);
+    await waitUntil(() => s.streams[0]!.some((f) => f?.op === 'cancel'));
+    expect(s.streams[0]!.map((f) => f?.op)).toEqual(['data', 'cancel']);
+  });
+
+  test('执行：DATA 交给 stdout、DATA_STDERR 交给 stderr，END 给出退出结果', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'exec.stream' ? { ch: 'rpc', id: req.id, result: {} } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const h = await c.execStream({ command: 'echo hi', timeoutMs: 1000 });
+    const req = s.frames[0]!.find((f) => f.method === 'exec.stream');
+    expect(req.params).toEqual({ command: 'echo hi', timeoutMs: 1000, streamId: req.params.streamId });
+    const id = req.params.streamId as number;
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    h.stdout.on('data', (d: Buffer) => out.push(d));
+    h.stderr.on('data', (d: Buffer) => err.push(d));
+    sendStream(s.last(), { op: 'data', streamId: id, data: Buffer.from('out1 ') });
+    sendStream(s.last(), { op: 'data_stderr', streamId: id, data: Buffer.from('err1') });
+    sendStream(s.last(), { op: 'data', streamId: id, data: Buffer.from('out2') });
+    sendStream(s.last(), streamEndFrame(id, { exitCode: 3, signal: null, timedOut: false }));
+    await expect(h.result).resolves.toEqual({ exitCode: 3, signal: null, timedOut: false });
+    await waitUntil(() => h.stdout.readableEnded && h.stderr.readableEnded);
+    expect(Buffer.concat(out).toString()).toBe('out1 out2');
+    expect(Buffer.concat(err).toString()).toBe('err1');
+  });
+
+  test('下载流收到 DATA_STDERR：违规，发 CANCEL，result 以 bad_response 失败', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'fs.download' ? { ch: 'rpc', id: req.id, result: { size: 1, mtimeMs: 0 } } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const h = await c.download('/x');
+    const id = s.frames[0]!.find((f) => f.method === 'fs.download').params.streamId as number;
+    sendStream(s.last(), { op: 'data_stderr', streamId: id, data: Buffer.from('x') });
+    await expect(h.result).rejects.toMatchObject({ kind: 'bad_response' });
+    await waitUntil(() => s.streams[0]!.length > 0);
+    expect(s.streams[0]).toEqual([{ op: 'cancel', streamId: id }]);
+  });
+
+  test('ERROR 帧：result 以 RpcCallError 失败，带错误码和 data', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'fs.download' ? { ch: 'rpc', id: req.id, result: { size: 1, mtimeMs: 0 } } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const h = await c.download('/x');
+    const id = s.frames[0]!.find((f) => f.method === 'fs.download').params.streamId as number;
+    sendStream(s.last(), streamErrorFrame(id, { code: 'FS_FAILED', message: 'file operation failed', data: { reason: 'other' } }));
+    const err = await h.result.then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(RpcCallError);
+    expect(err).toMatchObject({ code: 'FS_FAILED', data: { reason: 'other' } });
+  });
+
+  test('打开结果、DATA、END 在同一批里到达：外层照常完成，数据和结果都在', async () => {
+    const s = await startServer();
+    s.reply = (req, ws) => {
+      if (req.method !== 'fs.download') return undefined;
+      // 结果和流帧一起写出，使用端很可能在同一次读取里收到
+      ws.send(JSON.stringify({ ch: 'rpc', id: req.id, result: { size: 3, mtimeMs: 7 } }));
+      sendStream(ws, { op: 'data', streamId: req.params.streamId, data: Buffer.from('abc') });
+      sendStream(ws, streamEndFrame(req.params.streamId, { bytes: 3 }));
+      return undefined;
+    };
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const h = await c.download('/x');
+    expect(h).toMatchObject({ size: 3, mtimeMs: 7 });
+    const parts: Buffer[] = [];
+    for await (const d of h.data) parts.push(d as Buffer);
+    expect(Buffer.concat(parts).toString()).toBe('abc');
+    await expect(h.result).resolves.toEqual({ bytes: 3 });
+  });
+
+  test('cancel()：已打开的流发 CANCEL，result 立即以 cancelled 失败；之后的数据丢弃；终止帧到了才释放名额', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'fs.download' ? { ch: 'rpc', id: req.id, result: { size: 1, mtimeMs: 0 } } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const handles = await Promise.all(Array.from({ length: MAX_STREAMS_PER_CONNECTION }, (_, i) => c.download(`/f${i}`)));
+    const ids = downloads(s).map((f) => f.params.streamId as number);
+    handles[0]!.cancel();
+    await expect(handles[0]!.result).rejects.toMatchObject({ kind: 'cancelled' });
+    await waitUntil(() => s.streams[0]!.length > 0);
+    expect(s.streams[0]).toEqual([{ op: 'cancel', streamId: ids[0] }]);
+    // 名额还没释放：第 9 个排队
+    const ninth = c.download('/f9');
+    sendStream(s.last(), { op: 'data', streamId: ids[0]!, data: Buffer.from('late') });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(downloads(s)).toHaveLength(MAX_STREAMS_PER_CONNECTION);
+    // 中转端回 ERROR CANCELLED：释放，第 9 个发出
+    sendStream(s.last(), streamErrorFrame(ids[0]!, { code: 'CANCELLED', message: 'stream cancelled' }));
+    await waitUntil(() => downloads(s).length === MAX_STREAMS_PER_CONNECTION + 1);
+    await expect(ninth).resolves.toMatchObject({ size: 1 });
+    expect(c.connected).toBe(true);
+  });
+
+  test('cancel()：排队中的流直接移出队列，外层以 cancelled 失败，不发打开请求', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'fs.upload' ? { ch: 'rpc', id: req.id, result: {} } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const never = (async function* (): AsyncGenerator<Uint8Array> {
+      await new Promise(() => {});
+    })();
+    for (let i = 0; i < MAX_STREAMS_PER_CONNECTION; i++) c.upload(`/u${i}`, never);
+    const queued = c.upload('/queued', chunks(10, 10));
+    queued.cancel();
+    await expect(queued.result).rejects.toMatchObject({ kind: 'cancelled' });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(s.frames[0]!.filter((f) => f.method === 'fs.upload')).toHaveLength(MAX_STREAMS_PER_CONNECTION);
+  });
+
+  test('连接断开：未结束的流和排队中的流以 disconnected 失败；重连后流 ID 从 1 起', async () => {
+    const s = await startServer();
+    s.reply = (req) => (req.method === 'fs.download' ? { ch: 'rpc', id: req.id, result: { size: 1, mtimeMs: 0 } } : undefined);
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const handles = await Promise.all(Array.from({ length: MAX_STREAMS_PER_CONNECTION }, (_, i) => c.download(`/f${i}`)));
+    const ninth = c.download('/f9');
+    s.last().terminate();
+    for (const h of handles) await expect(h.result).rejects.toMatchObject({ kind: 'disconnected' });
+    await expect(ninth).rejects.toMatchObject({ kind: 'disconnected' });
+    await waitUntil(() => s.conns.length === 2 && c.connected, 5000, 'reconnect');
+    await c.download('/again');
+    expect(s.frames[1]!.find((f) => f.method === 'fs.download').params.streamId).toBe(1);
+  });
+});
+
+describe('subscription_lost（p1b-files-and-streams 任务 9.3）', () => {
+  test('收到 subscription_lost：先回调 onGap，再以 oldestSeq - 1 重新订阅', async () => {
+    const s = await startServer();
+    s.reply = okReply;
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const got: number[] = [];
+    const gaps: number[] = [];
+    const sub = c.subscribe('s1', 0, { onEvent: (seq) => got.push(seq), onGap: (o) => gaps.push(o) });
+    await sub.ready;
+    for (let seq = 1; seq <= 3; seq++) s.last().send(ev('s1', seq));
+    await waitUntil(() => got.length === 3);
+    s.last().send(JSON.stringify({ ch: 'ctl', type: 'subscription_lost', sid: 's1', oldestSeq: 10 }));
+    await waitUntil(() => s.frames[0]!.filter((f) => f.method === 'session.subscribe').length === 2);
+    expect(gaps).toEqual([10]);
+    expect(sub.lastSeq).toBe(9);
+    expect(s.frames[0]!.filter((f) => f.method === 'session.subscribe').map((f) => f.params)).toEqual([
+      { sid: 's1', afterSeq: 0 },
+      { sid: 's1', afterSeq: 9 },
+    ]);
+    // 之后的事件照常交出
+    s.last().send(ev('s1', 10));
+    await waitUntil(() => got.length === 4);
+    expect(got).toEqual([1, 2, 3, 10]);
+  });
+
+  test('收到 subscription_lost 时已经收到了 oldestSeq - 1 及之后的事件：不报缺口、不调低 lastSeq，以当前 lastSeq 再订阅', async () => {
+    const s = await startServer();
+    s.reply = okReply;
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const gaps: number[] = [];
+    const sub = c.subscribe('s1', 0, { onEvent: () => {}, onGap: (o) => gaps.push(o) });
+    await sub.ready;
+    for (let seq = 1; seq <= 5; seq++) s.last().send(ev('s1', seq));
+    await waitUntil(() => sub.lastSeq === 5);
+    s.last().send(JSON.stringify({ ch: 'ctl', type: 'subscription_lost', sid: 's1', oldestSeq: 4 }));
+    await waitUntil(() => s.frames[0]!.filter((f) => f.method === 'session.subscribe').length === 2);
+    expect(gaps).toEqual([]);
+    expect(sub.lastSeq).toBe(5);
+    expect(s.frames[0]!.filter((f) => f.method === 'session.subscribe').at(-1).params).toEqual({ sid: 's1', afterSeq: 5 });
+  });
+
+  test('没有这个 sid 的订阅、或订阅已关闭：忽略，不发请求', async () => {
+    const s = await startServer();
+    s.reply = okReply;
+    const { c } = client(s);
+    await c.waitConnected(5000);
+    const sub = c.subscribe('s1', 0, { onEvent: () => {} });
+    await sub.ready;
+    sub.close();
+    s.last().send(JSON.stringify({ ch: 'ctl', type: 'subscription_lost', sid: 's1', oldestSeq: 4 }));
+    s.last().send(JSON.stringify({ ch: 'ctl', type: 'subscription_lost', sid: 'other', oldestSeq: 4 }));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(s.frames[0]!.filter((f) => f.method === 'session.subscribe')).toHaveLength(1);
+    expect(c.connected).toBe(true);
   });
 });

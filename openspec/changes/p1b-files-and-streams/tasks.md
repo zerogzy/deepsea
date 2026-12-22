@@ -234,12 +234,12 @@
   - `subscription_lost` 的处理写进文件头的约定。
   
   验证：`pnpm typecheck` 通过
-- [ ] 9.2 派子代理写场景测试，放在 `packages/client-core/test/scenarios/stream-channel/`：
+- [x] 9.2 派子代理写场景测试，放在 `packages/client-core/test/scenarios/stream-channel/`：
   - 「合法的数据帧」「结束帧的载荷不合格」「中转端超出额度」「使用端断线」；
   - 「格式不对的流帧」里使用端这一侧（连接保持，其他流照常）。
   
   中转端用测试连接模拟，经真实的 test-kit 网关。`isUsableLocalName` 不在场景里单独测，由 cli-client「远端名字不能用作本地文件名」（第 10 组）覆盖。验证：测试能运行，并且因为还没有实现而失败
-- [ ] 9.3 实现 design.md 决策 11：
+- [x] 9.3 实现 design.md 决策 11：
   - 流 ID 分配；
   - 额度在 Readable 被读走时补；
   - 超过 8 个流本地排队；
@@ -252,6 +252,11 @@
   - 第 9 个流排队，前一个结束后才发出；
   - 打开超时后发出了 CANCEL；
   - 收到 `subscription_lost` 后以 `oldestSeq - 1` 重新订阅
+  - 实施中的调整：
+    - 流 ID 每条连接从 1 起递增，断开后重新从 1 起；一个流从发出打开请求起占 ID 和名额，到终止帧、打开失败或连接断开才释放（取消、违规发了 CANCEL 的也等终止帧）。
+    - ws 一次交出的多条消息里，流的终止帧可能先于打开 RPC 的结果被处理：外层 Promise 照常按 RPC 结果结算，流上的 ERROR 只让 `result` 失败。
+    - 终止帧（END）的载荷不合格时也发 CANCEL，但管理端收到 END 时已注销这个流，CANCEL 会被丢弃；中转端那边流已结束，不影响。
+    - `subscription_lost` 与 `STREAM_GAP` 共用一段处理：真的丢了事件才回调 `onGap`，把 lastSeq 置为 `oldestSeq - 1` 再订阅；再订阅时又遇到 `STREAM_GAP` 就按错误里的 `oldestSeq` 照此再来一次。
 - [x] 9.4 `isUsableLocalName`：从 orca `src/main/filesystem/windows-entry-name.ts` 摘用，按决策 11 改动；文件头写明来源和改动，`THIRD_PARTY_NOTICES` 登记。验证：
   - 单元测试覆盖保留设备名（含带扩展名、带尾随空格和点、`com¹`）、结尾的点和空格、`<>:"|?*`、`/` 和 `\`、控制字符、`.` 和 `..`、空名字、超过 255 字节，以及一组普通名字（含中文）能通过；
   - 在 Linux 上（`pnpm test:vm`）结果相同
