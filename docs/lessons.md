@@ -190,3 +190,9 @@
 - 现象：p1b 11.4 第一次跑端到端测试，`exec --stream` 跑 `claude -p ... --tools '' '<提示词>'` 以 1 退出，stderr 是 `"<提示词>" was read as a value of --tools, not as a prompt`。这个测试在 11.1 写完后只做了类型检查，第一次真实运行才暴露。
 - 原因：claude 的 `--tools` 是可变参数，会吞掉后面所有不以 `-` 开头的参数。照抄 claude-remote askBtw 的参数时没注意它是从 stdin 送提示词的，改成命令行参数后顺序就错了。
 - 做法：给 claude 命令行传提示词时，提示词前加 `--`，或者从 stdin 送。照参考代码搬参数时，连同"输入怎么送"一起对照。写完的端到端命令先在开发 VM 上手动跑一次（不费额度的部分可以用 `--help` 之类确认参数解析），不要等到 11.4 才第一次运行。
+
+## 2026-12-23 测试等文件出现就读，写方用 copyFileSync 直接写到目标，读到半截内容
+
+- 现象：p1b-followups 任务 3.3 两个 worktree 同时跑 `pnpm test:vm`，`scripts/lib/e2e-vm-agent.linux.test.ts`「给了 reclaim」报 `Unexpected end of JSON input`。单独跑一直通过。
+- 原因：假中转端用 `copyFileSync` 把配置拷到测试轮询的路径；`copyFileSync` 先建出目标再写内容，测试 `expect.poll(() => existsSync(copy))` 一见到文件就 `JSON.parse`，负载高时读到空文件。
+- 做法：测试靠"文件出现"作为信号时，写方先写到同目录的临时文件，再 `renameSync` 到目标（同一文件系统里改名是原子的）。不要靠加重试、放宽超时，也不要改成"等文件非空"（内容仍可能写到一半）。
