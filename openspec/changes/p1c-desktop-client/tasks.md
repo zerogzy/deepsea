@@ -32,12 +32,12 @@
 
 ## 1. 设计文档（不写场景测试：这一组只改文档）
 
-- [ ] 1.1 按 design.md 决策 15 修改 `docs/architecture.md` 的 3.3、5.2、第 7 节，单独提交。验证：
+- [x] 1.1 按 design.md 决策 15 修改 `docs/architecture.md` 的 3.3、5.2、第 7 节，单独提交。验证：
   - 这次提交只改了 `docs/architecture.md`；
   - 3.3 的方法列表里有 `session.pendingRequests`；
   - 5.2 的"新增"一行没有"分到多台 VM 时的选择页"；
   - 5.2 的"品牌"一行没有"改更新源"。
-- [ ] 1.2 需用户（已事先同意）：按决策 15 修改 `docs/review-and-testing.md`「什么时候跑什么」，加上界面测试层和 `pnpm test:ui`，单独提交，提交说明写明依据是用户 2026-12-22 的决定。验证：
+- [x] 1.2 需用户（已事先同意）：按决策 15 修改 `docs/review-and-testing.md`「什么时候跑什么」，加上界面测试层和 `pnpm test:ui`，单独提交，提交说明写明依据是用户 2026-12-22 的决定。验证：
   - 这次提交只改了这一个文件；
   - 文件里写明 `*.ui.test.ts` 在宿主机 Windows 上跑；
   - 文件里写明 `pnpm test:full` 包括 `pnpm test:ui`。
