@@ -103,7 +103,7 @@
   - `npx tsc --noEmit -p .` 退出码为 0。
 
   结果：`git grep -n "moor-vm/work"` 在代码和 docs 里只剩上面两类；另外是本变更自己的 proposal.md、design.md、tasks.md 描述旧目录的地方（说明变更内容，不改）。`pnpm exec tsc --noEmit -p .` 退出码 0。
-- [ ] 3.3 按 design.md 决策 4「验证并发」，两个 worktree 同时跑 `test:vm`：
+- [x] 3.3 按 design.md 决策 4「验证并发」，两个 worktree 同时跑 `test:vm`：
   - 在 `C:\Users\12953\Desktop\moor-test-vm-check` 用 `git worktree add --detach` 建临时 worktree，指向本分支当前的提交；
   - 和本变更的 worktree 同时跑 `node scripts/test-vm.ts`；
   - 跑完删掉临时 worktree（`git worktree remove`），以及 VM 里它对应的 `~/moor-vm/<slug>`。
@@ -114,6 +114,12 @@
   - 两次都以 0 退出，打印的 VM 目录不同，两次的用时写进本任务下面；
   - `git worktree list` 里没有 `moor-test-vm-check`；
   - `ssh moor-dev ls ~/moor-vm` 里没有它的目录。
+
+  结果：
+  - 第一次同时跑（临时 worktree 在 7a31c87）：本 worktree 以 0 退出（75 秒）；临时 worktree 以 1 退出（79 秒），`scripts/lib/e2e-vm-agent.linux.test.ts`「给了 reclaim」报 `Unexpected end of JSON input`。原因：假中转端用 `copyFileSync` 直接拷到测试轮询的路径，目标先建出、后写内容，测试见到文件就读，负载高时读到空文件。是测试自己的竞态（引入：e3c995b），和 VM 目录无关。修正见 6d4557d（先写临时文件再改名），没有放宽超时、没有加重试。
+  - 修正后重跑（两边都在 6d4557d）：两次都以 0 退出，都是 77 秒，各 21 个文件 71 个用例通过；打印的 VM 目录分别是 `~/moor-vm/moor-p1b-followups-5184c844`、`~/moor-vm/moor-test-vm-check-bb8a36df`。
+  - 另外验证了同一个 worktree 同时跑两次：后一次以 75 退出，提示另一次正在使用 `~/moor-vm/moor-test-vm-check-bb8a36df`；前一次以 0 退出。
+  - 已删掉临时 worktree（`git worktree list` 里没有它）和 VM 里的 `~/moor-vm/moor-test-vm-check-bb8a36df`（`ls ~/moor-vm` 只剩 `deps-stamp`、`lock`、`moor-p1b-followups-5184c844`、`work`）。
 
 ## 4. 收尾
 
