@@ -148,7 +148,6 @@ const statsView = {
     const since = new Date(st.since);
 
     pane.innerHTML = `
-      ${typeof quotaSectionHTML === 'function' ? quotaSectionHTML() : ''}
       <div class="sx-sec">用量</div>
       <div class="sx-head">
         <div class="seg sx-range">

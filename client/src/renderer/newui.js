@@ -44,17 +44,16 @@ const newUi = {
       };
       grip.ondblclick = () => { delete data.ui.sideWidth; this.width(); save(); window.dispatchEvent(new Event('resize')); };
     }
-    // 雾灰主题没有底部状态栏：额度挪到输入框下面那一行的最右边，连接状态显示在账号头像上；
+    // 雾灰主题没有底部状态栏：连接状态显示在账号头像上；
     // 发送按钮放在输入框里的右下角（默认主题在工具栏最右边）
-    const usage = $('#usage-box');
     const slot = document.querySelector('.send-slot');
     const cbar = document.querySelector('.composer-bar');
     const cbody = $('#composer-body');
     // 发送按钮不能放进输入框里面：输入框内容多了会自己滚动，按钮会跟着滚走。放在输入框后面一个不占高度的容器里，往上贴到输入框的右下角
     let anchor = document.querySelector('.send-anchor');
     if (!anchor) { anchor = el('div', 'send-anchor'); cbody.parentNode.insertBefore(anchor, cbody.nextSibling); }
-    if (on) { if (usage.parentNode !== cbar) cbar.appendChild(usage); if (slot.parentNode !== anchor) anchor.appendChild(slot); }
-    else { if (usage.parentNode === cbar) document.querySelector('#statusbar .sb-right').appendChild(usage); if (slot.parentNode !== cbar) cbar.appendChild(slot); }
+    if (on) { if (slot.parentNode !== anchor) anchor.appendChild(slot); }
+    else if (slot.parentNode !== cbar) cbar.appendChild(slot);
     // 收起 / 展开侧栏的按钮：位置固定在左上角（Mac 上在红绿灯右边），收起后还在原处
     let tg = $('#side-toggle');
     if (!tg) {

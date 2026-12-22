@@ -2645,9 +2645,6 @@ function onRunEventInner({ sessionId, ev, seq }) {
       }
       lv.status = ev.status;
       break;
-    case 'ratelimit':
-      if (typeof recordRateLimit === 'function') recordRateLimit(ev.info, lv.model, s.serverId);
-      break;
     case 'compacted':
       msg.blocks.push({ type: 'text', text: '已压缩上下文：之前的对话已经总结成一份摘要，后面接着聊不受影响，占用的上下文会明显下降。' });
       s.usage = null;
@@ -3296,7 +3293,6 @@ async function openSettings(tab) {
   if (v) {
     data.settings = { ...data.settings, ...v };
     syncServerFromSettings();
-    if (typeof renderUsage === 'function') renderUsage();
     save();
     toast('设置已保存');
   }
@@ -3406,7 +3402,7 @@ function escStop(e) {
   if (typeof side !== 'undefined' && side.btwOn) return;
   if (document.querySelector('.overlay, .wizard, .edit-box')) return;
   // 后台任务、上下文、额度这几个小面板自己不处理 Esc：顺手关掉，别让它们挡住停止
-  document.querySelectorAll('.tk-pop, .ctx-pop, .us-pop').forEach((n) => (n.classList.contains('tk-pop') ? tasksPanel.close() : n.remove()));
+  document.querySelectorAll('.tk-pop, .ctx-pop').forEach((n) => (n.classList.contains('tk-pop') ? tasksPanel.close() : n.remove()));
   if (e) { e.preventDefault(); e.stopPropagation(); } // 停止优先：预览框不跟着关
   stopRun(currentId);
   toast('已停止');
@@ -3493,7 +3489,6 @@ document.addEventListener('DOMContentLoaded', async function init() {
     save();
   }
   renderSidebar();
-  if (typeof renderUsage === 'function') renderUsage();
   if (typeof remoteCtl !== 'undefined') remoteCtl.start();
   api.closeToBg(data.settings.closeToBg !== false);
   api.autoStart(data.settings.autoStart !== false); // 默认开；每次启动都同步一次，升级后老用户也会被登记上
