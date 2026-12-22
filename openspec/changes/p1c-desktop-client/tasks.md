@@ -573,7 +573,15 @@
     - 手动启动解出的 `Moor.exe`：窗口标题 Moor，stderr 为空。
   - 场景测试 `notify.ui` 2/2、`secrets.ui` 4/4、`links.ui` 4/4、`package.ui` 2/2（约 55 s）、`log-redact` 3/3 通过。
   - 没改：版本号仍是 claude-remote 的 1.10.4，产物名 `Moor-1.10.4-win-x64.zip`；规格和设计没规定版本号，留到 16.5 报告。
-- [ ] 15.4 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言；15.0 列出的安全项逐条有测试。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
+- [x] 15.4 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言；15.0 列出的安全项逐条有测试。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
+
+  结果：
+  - 规格的覆盖：
+    - 「外部链接和授权链接」「凭据不进日志和数据文件」「便携版」「通知」的每个场景都有同名测试；
+    - 「数据目录」两个场景在前面的组的 `userdata.test.ts`。
+  - `secrets.ui` 重写后，原有断言全部保留，只是变量 `be` 改名为 `backend`。
+  - T1–T7 的测试位置同 15.0。
+  - 门槛 47 个文件、286 个用例全部通过，耗时 315 s。
 
 ## 16. 收尾
 
