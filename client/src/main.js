@@ -21,7 +21,7 @@ let plugins;
 
 // 到 VM 的连接（p1c design.md 决策 4）：只有一台 VM，命令和文件操作经网关转给中转端（agent-remote.ts）。
 // 登录后 ConnectionManager 把客户端交给它（见文件末尾「登录和到网关的连接」）
-const { AgentRemote, CLAUDE_PATH_PREFIX } = require('./main/agent-remote.ts');
+const { AgentRemote } = require('./main/agent-remote.ts');
 const { SessionBridge } = require('./main/session-bridge.ts');
 const { TASK_ID_RE, taskFile, readTaskOutput } = require('./main/task-output.ts');
 const remote = new AgentRemote();
@@ -69,7 +69,7 @@ function showMain() {
 // 点关闭：默认收到后台接着跑（回复、后台任务都不停）；⌘Q / 托盘里的「退出」才真的退出
 let quitting = false;
 let closeToBg = true;
-app.on('before-quit', () => { quitting = true; try { tmuxMode.unwatchAll(); } catch (_) {} try { for (const st of tmuxTerms.values()) { st.cleanup(); st.close(); } } catch (_) {} });
+app.on('before-quit', () => { quitting = true; });
 let tray = null;
 function ensureTray() {
   if (process.platform === 'darwin' || tray) return;
@@ -283,9 +283,6 @@ const SKILL_RE = /^[A-Za-z0-9:_.-]{1,80}$/;
 // caps = { mcpOff: [名称], skillsOff: [名称] }：这个会话里关掉的 MCP 和 Skill。
 // server：这个对话所在服务器的连接参数（可能不是当前服务器）
 // plan：计划模式（只调研、出方案，你批准后才动手）
-// 权限模式（界面上的叫法 → Claude Code 的参数）：默认 = 改文件、跑命令前问你；自动 = Claude 自己判断，拿不准才问；危险 = 全部放行
-const PERM_MODES = { manual: 'default', auto: 'auto', bypass: 'bypassPermissions' };
-const permArg = (perm) => PERM_MODES[perm] || 'auto';
 // ---------- 对话：经中转端的会话（session-bridge.ts，p1c design.md 决策 5） ----------
 const MODEL_RE = /^[a-z0-9.\-\[\]]+$/i;
 const EFFORT_RE = /^[a-z]{2,10}$/;
@@ -392,13 +389,6 @@ function noteNames(set, v, depth = 0) {
 }
 
 
-function previewOf(content) {
-  let text = '';
-  if (typeof content === 'string') text = content;
-  else if (Array.isArray(content)) text = content.map((c) => (c.type === 'text' ? c.text : c.type === 'image' ? '（这是一张图片，点右上角「预览」查看）' : `[${c.type}]`)).join('\n');
-  return text.length > 1500 ? text.slice(0, 1500) + '\n…' : text;
-}
-
 // Claude 一轮以错误结束时给出的原文（英文）→ 用户能看懂的说明
 // Claude 由管理员在后台登录（p1c design.md 决策 11），使用端没有登录 Claude 的入口
 function explainResultError(text) {
@@ -504,7 +494,6 @@ ipcMain.handle('claude:run', async (_e, args) => {
   const sid = args && args.sessionId;
   // 正在开会话：告诉界面「忙」，由界面转成排队
   if (starting.has(sid)) return { ok: false, busy: true, message: '这个对话正在回复中' };
-  if (claudeTermOf.has(sid)) return { ok: false, message: '这个对话正在「终端」视图里使用：切回「聊天」后再发' };
   const st = { cancelled: false };
   starting.set(sid, st);
   let timer;
@@ -525,82 +514,8 @@ ipcMain.handle('claude:run', async (_e, args) => {
   }
 });
 ipcMain.handle('claude:stop', (_e, sessionId) => stopClaude(sessionId));
-// 主进程这边认为还在一轮中的对话（含正在发送的、tmux 模式下正在看着的）：界面用它核对「思考中」的对话是不是真的还在跑
-ipcMain.handle('claude:alive', () => [...new Set([...bridge.alive(), ...starting.keys(), ...tmuxMode.watching()])]);
-
-// ---------- tmux 模式（实验功能，见 tmuxmode.js） ----------
-const tmuxMode = require('./tmuxmode').createTmuxMode({
-  send,
-  shQuote,
-  previewOf,
-  permArg: (p) => permArg(p),
-  claudeEnv: `${CLAUDE_PATH_PREFIX};`,
-});
-const tmuxConn = () => remote;
-// 接上这个对话的 tmux 窗口：start 时保证窗口里有 Claude 在跑；然后开始读它的会话记录（from = 上次读到第几行）
-ipcMain.handle('tmux:attach', async (_e, a) => {
-  try {
-    const conn = tmuxConn(a.server);
-    let r;
-    if (a.start) {
-      r = await tmuxMode.ensure({ conn, sid: a.sessionId, t: a.tmux, cwd: a.cwd ? conn.toShell(a.cwd) : null, claudeId: a.claudeId, isNew: !!a.isNew, model: a.model, perm: a.perm, restart: !!a.restart });
-    } else {
-      // 只接上看着，不启动任何东西：窗口里的 Claude 如果已经换了会话（/clear）就跟着它走
-      const q = await tmuxMode.resolve({ conn, sid: a.sessionId, t: a.tmux, claudeId: a.claudeId });
-      const sid = q.sessionId || a.claudeId;
-      r = { claudeId: sid, adopted: sid !== a.claudeId, started: false, wid: q.wid, pid: q.pid, old: !!q.old };
-    }
-    // 刚在窗口里启动的 Claude：从启动前的位置读钩子事件，它的「会话开始」通知也能看到
-    await tmuxMode.watch(a.sessionId, { conn, cfg: { ...a.tmux, wid: r.wid || undefined }, claudeId: r.claudeId, from: r.adopted ? NaN : a.from, hfrom: r.started ? r.hline : r.adopted ? NaN : a.hfrom, pid: r.pid, started: !r.started, busy: !!a.busy });
-    return { ok: true, ...r };
-  } catch (e) { return { ok: false, message: e.message, code: e.code || '', foreignSession: e.sessionId || null }; }
-});
-ipcMain.handle('tmux:send', async (_e, { sessionId, text }) => { try { await tmuxMode.sendText(sessionId, text); return { ok: true }; } catch (e) { return { ok: false, message: e.message }; } });
-ipcMain.handle('tmux:answer', async (_e, a) => { try { await tmuxMode.answer(a.sessionId, a); return { ok: true }; } catch (e) { return { ok: false, message: e.message }; } });
-ipcMain.handle('tmux:key', async (_e, a) => { try { await tmuxMode.key(a.sessionId, a); return { ok: true }; } catch (e) { return { ok: false, message: e.message }; } });
-ipcMain.handle('tmux:snapshot', async (_e, sessionId, a) => tmuxMode.snapshot(sessionId, a && a.tmux ? { conn: tmuxConn(a.server), t: a.tmux } : null).catch(() => ''));
-// 可操作的终端：界面打开一个终端窗口，按键原样送进去，画面原样传回来
-const tmuxTerms = new Map(); // 终端编号 -> 流
-let tmuxTermSeq = 0;
-const claudeTermOf = new Map(); // 对话 id -> 普通模式终端视图的终端编号（这时聊天那边不能同时发，不然两个 Claude 抢同一个会话）
-ipcMain.handle('tmux:term:open', async (_e, a) => {
-  try {
-    let stream;
-    let isNew = false;
-    if (a.mode === 'claude') {
-      if (bridge.alive().includes(a.sessionId) || starting.has(a.sessionId)) throw new Error('这个对话还在回复，等这一轮结束再切到终端');
-      if (claudeTermOf.has(a.sessionId)) throw new Error('这个对话的终端已经开着');
-      const conn = tmuxConn(a.server);
-      const r = await tmuxMode.claudeTerminal({ conn, cwd: a.cwd ? conn.toShell(a.cwd) : null, claudeId: a.claudeId, model: a.model, perm: a.perm, rows: a.rows, cols: a.cols });
-      stream = r.stream;
-      isNew = r.isNew;
-    } else stream = await tmuxMode.terminal(a.sessionId, { conn: tmuxConn(a.server), t: a.tmux, rows: a.rows, cols: a.cols });
-    const id = ++tmuxTermSeq;
-    tmuxTerms.set(id, stream);
-    if (a.mode === 'claude') { claudeTermOf.set(a.sessionId, id); stream.on('close', () => { if (claudeTermOf.get(a.sessionId) === id) claudeTermOf.delete(a.sessionId); }); }
-    stream.on('data', (d) => send('tmux:term', { id, data: d }));
-    if (stream.stderr) stream.stderr.on('data', (d) => send('tmux:term', { id, data: d }));
-    stream.on('close', () => { if (tmuxTerms.get(id) === stream) { tmuxTerms.delete(id); stream.cleanup(); send('tmux:term', { id, exit: true }); } });
-    return { ok: true, id, isNew };
-  } catch (e) { return { ok: false, message: e.message }; }
-});
-ipcMain.on('tmux:term:input', (_e, { id, data }) => { const st = tmuxTerms.get(id); if (st) st.write(data); });
-ipcMain.on('tmux:term:resize', (_e, { id, rows, cols }) => { const st = tmuxTerms.get(id); if (st && rows > 0 && cols > 0) st.resize(rows, cols); });
-ipcMain.on('tmux:term:close', (_e, id) => {
-  const st = tmuxTerms.get(id);
-  if (!st) return;
-  tmuxTerms.delete(id);
-  for (const [k, v] of claudeTermOf) if (v === id) claudeTermOf.delete(k);
-  try { st.end(); } catch (_) {}
-  try { st.close(); } catch (_) {}
-  st.cleanup();
-});
-ipcMain.handle('tmux:detach', async (_e, sessionId, opts) => {
-  let exit = '';
-  if (opts && opts.exit) exit = await tmuxMode.exitClaude(sessionId).catch(() => 'error');
-  tmuxMode.unwatch(sessionId);
-  return { ok: true, exit };
-});
+// 主进程这边认为还在一轮中的对话（含正在发送的）：界面用它核对「思考中」的对话是不是真的还在跑
+ipcMain.handle('claude:alive', () => [...new Set([...bridge.alive(), ...starting.keys()])]);
 // 回复中途换模型 / 思考强度 / 权限模式：发给中转端的会话，下一次调用模型起生效。还没开会话的，下次开会话时带上
 ipcMain.handle('claude:setModel', async (_e, { sessionId, model, effort }) => {
   try {

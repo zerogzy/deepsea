@@ -268,7 +268,6 @@ async function noteServerState(sid) {
 }
 async function syncBeforeSend(s) {
   if (!s || !s.claudeId || !s.started || s.pendingFork || s._syncing) return false;
-  if (typeof tmuxUi !== 'undefined' && tmuxUi.on(s)) return false; // tmux 模式本来就是实时同步的
   s._syncing = true;
   try {
     const st = await Promise.race([api.historyStat(s.claudeId, srvOf(s)).catch(() => null), new Promise((r) => setTimeout(() => r(null), 6000))]);

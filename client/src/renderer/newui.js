@@ -62,7 +62,7 @@ const newUi = {
       tg.id = 'side-toggle';
       document.body.appendChild(tg);
       tg.onclick = () => this.toggleSide();
-      document.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && this.on() && !(document.activeElement && document.activeElement.closest('#term-view'))) { e.preventDefault(); this.toggleSide(); } });
+      document.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'b' && this.on()) { e.preventDefault(); this.toggleSide(); } });
     }
     tg.title = `收起 / 展开侧栏（${api.platform === 'darwin' ? '⌘' : 'Ctrl+'}B）`;
     this.sideOff(on && !!data.ui.sideOff);

@@ -438,7 +438,6 @@ function renderItem(s) {
     it.appendChild(dot);
     it.classList.add('unread', 'unread-' + s.unread);
   }
-  if (typeof tmuxUi !== 'undefined' && tmuxUi.on(s)) it.appendChild(el('span', 'tm-ico', icon('terminal')));
   const nm = el('span', 'iname', esc(s.title || '新对话'));
   nm.dataset.testid = 'conversation-title';
   nm.ondblclick = (e) => { e.stopPropagation(); inlineRename(s.id, nm); };
@@ -587,7 +586,6 @@ function sessionMenu(sid, e) {
   }, 0) });
   items.push('-', s.history ? { text: '放回原来的分组', icon: 'back', onClick: () => fromHistory(sid) } : { text: '放进历史版本', icon: 'history', onClick: () => toHistory(sid) });
   if (s.started && s.claudeId && !live[sid]) items.push('-', { text: '从服务器重新载入', icon: 'refresh', onClick: () => reloadFromServer(sid) });
-  if (typeof tmuxUi !== 'undefined') items.push(...tmuxUi.menuItems(sid));
   items.push('-', { text: '删除对话', icon: 'close', danger: true, onClick: () => deleteSession(sid) });
   showMenu(items, e);
 }
@@ -673,7 +671,6 @@ async function deleteSession(sid) {
     forceEndRun(sid, { stopped: true });
     delete live[sid];
   }
-  if (s && s.tmux && s.tmux.on) { api.tmuxDetach(sid); if (typeof tmuxUi !== 'undefined') { delete tmuxUi.status[sid]; delete tmuxUi.prompts[sid]; } }
   if (typeof dock !== 'undefined') dock.forget(sid);
   data.sessions = data.sessions.filter((x) => x.id !== sid);
   clearDraft(sid);
@@ -738,8 +735,6 @@ function renderTitle() {
     t.innerHTML = '';
   }
   renderSidChip(s);
-  if (typeof tmuxUi !== 'undefined') tmuxUi.render();
-  if (typeof termView !== 'undefined') termView.sync();
 }
 
 // 标题旁边的会话 ID：点一下复制，想在终端里接着聊就 /resume 这个 ID
@@ -1248,16 +1243,12 @@ function msgActions(s, m, index, buttons = true) {
     return b;
   };
   add('copy', '复制', () => { navigator.clipboard.writeText(msgText(m)); toast('已复制'); });
-  const tmuxOn = typeof tmuxUi !== 'undefined' && tmuxUi.on(s);
-  if (m.role === 'user' && tmuxOn) {
-    add('pencil', '编辑', null, true, 'tmux 模式下暂不支持编辑：先在「…」菜单里关掉 tmux 模式');
-    add('back', '回退到这里', null, true, 'tmux 模式下暂不支持回退：先在「…」菜单里关掉 tmux 模式');
-  } else if (m.role === 'user') {
+  if (m.role === 'user') {
     const prev = s.messages[index - 1];
     const ok = index === 0 || (prev && prev.anchor);
     add('pencil', '编辑', () => startEdit(s.id, index), !ok, ok ? '修改这条消息并重新发送，原对话会另存一份' : '这是旧版本产生的消息，不支持编辑');
     add('back', '回退到这里', () => rewindTo(s.id, index), !ok, ok ? '撤回这条消息及之后的对话，可以改了再发；原对话会另存一份' : '这是旧版本产生的消息，不支持回退');
-  } else if (m.anchor && !tmuxOn) {
+  } else if (m.anchor) {
     // 不再先确认（规格「分叉」：选了就新建对话）。点错了也只是多一个放在「历史版本」里的分支，原对话不受影响
     const fb = add('branch', '从这里分叉', () => branchFrom(s.id, index), false, '从这条回复分出一个新对话，原对话不受影响');
     fb.dataset.testid = 'message-fork';
@@ -1686,7 +1677,6 @@ function openSession(id) {
   renderAll();
   renderModel();
   if (typeof side !== 'undefined') { side.renderButtons(); side.renderPanel(); }
-  if (typeof tmuxUi !== 'undefined') { tmuxUi.ensureWatching(findSession(id)); tmuxUi.renderAsk(); }
   // 打开对话时顺手核对一次：在别处接着聊过就把最新内容同步过来
   if (typeof syncBeforeSend === 'function') { const so = findSession(id); if (so && so.started && !live[id]) syncBeforeSend(so); }
   $('#input').focus();
@@ -2371,8 +2361,6 @@ async function sendMessage(payload) {
   // 都查不到才用新对话的默认，并且明说
   if (!knownModel(s.model)) await settleSessionModel(s, true);
   s.model = with1m(s.model); // 能用 1M 的都用 1M，没有开关
-  // tmux 模式：粘贴进服务器 tmux 窗口里的 Claude，回复从它的会话记录里读（见 tmux.js）
-  if (typeof tmuxUi !== 'undefined' && tmuxUi.on(s)) { await tmuxUi.send(s, prompt, fail); return; }
   const effort = runEffort(s);
   live[s.id].model = s.model;
   live[s.id].effort = effort;
@@ -2432,8 +2420,6 @@ function settleCard(s, ev) {
 }
 
 function onRunEventInner({ sessionId, ev, seq }) {
-  // tmux 模式读到的事件（都带 tline）：先交给 tmux.js，它处理完的不再往下走
-  if (ev && ev.tline !== undefined && typeof tmuxUi !== 'undefined' && tmuxUi.onEvent(sessionId, ev)) return;
   const s = findSession(sessionId);
   if (!s) return;
   // 收到的最后一个事件序号：重启后从这里接着订阅（p1c design.md 决策 5「本机记录」）
@@ -2768,7 +2754,6 @@ function forceEndRun(sid, how) {
 // 点停止：先请主进程停；它那边没有这一轮了会通知强制收尾（forceEnd 事件）；再没动静就在这里强制结束
 function stopRun(sid) {
   if (!sid) return;
-  if (typeof tmuxUi !== 'undefined' && tmuxUi.on(findSession(sid))) return tmuxUi.stop(sid);
   api.stop(sid);
   const run = live[sid];
   setTimeout(() => { if (run && live[sid] === run) forceEndRun(sid, { stopped: true }); }, 12000);
@@ -3184,15 +3169,6 @@ async function openSettings(tab) {
     body.querySelector('#st-submodel').disabled = !e.target.checked;
     save();
   };
-  // tmux 模式已下线（设置里不再有这一项），这段只在元素存在时才绑定
-  if (body.querySelector('#st-tmux')) body.querySelector('#st-tmux').onchange = (e) => {
-    data.settings.tmuxFeature = e.target.checked;
-    // 关掉实验功能：所有 tmux 对话停止监视，并让窗口里的 Claude 退出（不然普通模式再用同一个会话会冲突）
-    if (!e.target.checked) for (const x of data.sessions) if (x.tmux && x.tmux.on) { if (live[x.id]) forceEndRun(x.id, { stopped: true }); api.tmuxDetach(x.id, { exit: true }); delete tmuxUi.status[x.id]; delete tmuxUi.prompts[x.id]; }
-    save();
-    renderTitle();
-    tmuxUi.renderAsk();
-  };
   const cbg = body.querySelector('#st-closebg');
   cbg.onchange = () => { data.settings.closeToBg = cbg.checked; api.closeToBg(cbg.checked); save(); };
   const ast = body.querySelector('#st-autostart');
@@ -3419,7 +3395,6 @@ function escStop(e) {
   const menu = document.querySelector('#menu:not(.hidden)');
   if (menu) { if (e) e.preventDefault(); hideMenu(); return; }
   if (!currentId || !live[currentId]) return;
-  if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#term-view')) return; // 终端视图里的 Esc 是给终端里的 Claude 的
   if (typeof slash !== 'undefined' && slash.open) return;
   // 旁问模式下 Esc 是退出旁问
   if (typeof side !== 'undefined' && side.btwOn) return;
@@ -3473,7 +3448,6 @@ document.addEventListener('DOMContentLoaded', async function init() {
   try { migrateGroupsPerServer(); } catch (e) { console.error('分组拆分失败，保持原样：', e); }
   // 刚更新到新版本：界面出来后弹一下这次更新了什么
   setTimeout(() => { if (typeof releaseNotes !== 'undefined') releaseNotes.onStart().catch(() => {}); }, 1500);
-  setTimeout(() => { if (typeof tmuxUi !== 'undefined') tmuxUi.resumeAll(); }, 3000);
   // 一次性：默认模型改为「跟随 Claude Code 默认（当前最高档）+ 1M」，清掉之前被选成 Sonnet 等的保存值，之后在设置里自己选的不再动
   if (!data.settings.modelDefaultV2) {
     data.settings.modelDefaultV2 = true;

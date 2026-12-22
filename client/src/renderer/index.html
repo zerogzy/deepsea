@@ -61,7 +61,6 @@
         <button id="sid-chip" class="sid-chip" hidden></button>
         <button id="pending-chip" class="pending-chip hidden"></button>
         <div class="top-right">
-          <div id="view-switch" class="view-switch hidden"><button data-v="chat">聊天</button><button data-v="term">终端</button></div>
           <button id="cwd-chip" class="cwd-chip"></button>
           <button id="btn-filepane" class="model-btn" title="打开这个对话文件夹的文件面板"><span class="ico" data-ico="folder"></span><span>文件</span></button>
         </div>
@@ -96,7 +95,6 @@
             <button id="btn-caps" class="model-btn" data-testid="chat-caps-toggle" title="这个对话可以用的 MCP 和 Skill"><span class="ico" data-ico="plug"></span><span>能力</span></button>
             <button id="btn-plan" class="model-btn toggle" data-testid="chat-permission-mode" title="计划模式：Claude 先调研、写方案，你批准后才动手（/plan）"><span class="ico" data-ico="list"></span><span>计划</span></button>
             <button id="btn-btw" class="model-btn toggle" title="旁问：带着对话上下文插问一句，不进入对话、不打断 Claude（/btw）"><span class="ico" data-ico="chat"></span><span>旁问</span></button>
-            <button id="btn-tmux" class="model-btn toggle hidden" title="tmux 模式"><span class="ico" data-ico="terminal"></span><span>tmux</span><i class="tm-dot"></i></button>
             <button id="btn-tasks" class="model-btn tasks-btn hidden" title="后台运行的命令和派出的助手"><span class="ico" data-ico="terminal"></span><span class="tk-label">后台任务</span></button>
             <div class="spacer"></div>
             <span id="run-timer" class="run-timer hidden" data-testid="composer-running"></span>
@@ -109,7 +107,6 @@
           <div class="run-strip" aria-hidden="true"><i></i></div>
         </div>
       </footer>
-      <section id="term-view" class="term-view chat-part"></section>
       <section id="view-files" class="view"></section>
       <section id="view-plugins" class="view"></section>
       <section id="view-caps" class="view"></section>
@@ -168,8 +165,6 @@
   <script src="find.js"></script>
   <script src="msgsearch.js"></script>
   <script src="notes.js"></script>
-  <script src="termview.js"></script>
-  <script src="tmux.js"></script>
   <script src="quote.js"></script>
   <script src="diff.js"></script>
   <script src="ask.js"></script>
