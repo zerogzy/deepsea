@@ -230,7 +230,7 @@ const newUi = {
     const r = anchor.getBoundingClientRect();
     const v = await api.appVersion().catch(() => '');
     const srv = curServer();
-    // 从上到下：服务器列表（切换最常用）→ 分组 → 检查更新 → 管理 / 添加服务器 → 设置。
+    // 从上到下：服务器列表（切换最常用）→ 分组 → 管理 / 添加服务器 → 设置。
     // 设置放最下面，离鼠标最近、也符合习惯；用量统计、MCP · Skill 不放这里，它们都在设置里
     const sv = serverItems();
     const cut = sv.lastIndexOf('-');
