@@ -37,8 +37,8 @@ function recordRateLimit(info, model, serverId) {
 function quotaSectionHTML() {
   const u = data.ui.usage && data.ui.usage[usageKey()];
   const keys = u ? Object.keys(u.windows).sort((a, b) => (a === 'five_hour' ? -1 : b === 'five_hour' ? 1 : a.localeCompare(b))) : [];
-  let html = `<div class="sx-sec">订阅额度 <span class="sx-sub">${esc(serverLabel(curServer()))}${u ? ' · 更新于 ' + ago(u.at) : ''}</span><button class="btn sx-qrefresh">${icon('refresh')}<span>刷新</span></button></div><div class="sx-quota">`;
-  if (!keys.length) html += '<div class="cx-none">还没有额度数据：发一条消息，或者点右边的「刷新」</div>';
+  let html = `<div class="sx-sec">订阅额度 <span class="sx-sub">${esc(serverLabel(curServer()))}${u ? ' · 更新于 ' + ago(u.at) : ''}</span></div><div class="sx-quota">`;
+  if (!keys.length) html += '<div class="cx-none">还没有额度数据：发一条消息后显示</div>';
   for (const k of keys) {
     const w = u.windows[k];
     const p = pctOf(w);
@@ -94,31 +94,6 @@ function renderUsage() {
   box.title = '点击查看所有额度和重置时间';
 }
 
-async function refreshUsage(btn) {
-  if (btn) { btn.disabled = true; btn.innerHTML = '<span class="spin"></span><span>正在获取…</span>'; }
-  // 账号可能在终端里换过（claude /login）：顺便重新读一次
-  if (typeof refreshAccount === 'function') refreshAccount();
-  const r = await api.usageRefresh();
-  if (!r.ok) {
-    toast('刷新额度失败：' + r.message, 5000);
-  } else if (r.source === 'usage') {
-    // Claude Code /usage 给的是完整的一份：整个替换（rate_limit_event 只报部分窗口，所以平时是合并）
-    data.ui.usage = data.ui.usage || {};
-    const at = Date.now();
-    const windows = {};
-    for (const [k, w] of Object.entries(r.windows)) windows[k] = { ...w, at };
-    data.ui.usage[usageKey()] = { windows, at, source: 'usage', detail: r.detail || [] };
-    save();
-    renderUsage();
-  } else {
-    for (const x of r.results) recordRateLimit(x.info, x.model);
-    if (r.note) toast(r.note + '，改用发小请求的方式读取了额度', 4000);
-  }
-  const pop = document.querySelector('.us-pop');
-  if (pop) { pop.remove(); openUsagePanel(); }
-  if (typeof statsView !== 'undefined' && statsView.pane && statsView.pane.isConnected) statsView.render();
-}
-
 // /usage 里「用量都花在哪了」那段翻成中文；认不出的原样显示
 function usageDetailZh(line) {
   return line
@@ -146,13 +121,13 @@ function openUsagePanel() {
   let html = `<div class="cx-head">额度 <span>${esc(serverLabel(curServer()))}</span></div>`;
   if (acct) html += `<div class="usp-acct">${icon('user')}<span>${esc(acct)}</span>${curServer() && curServer().account && curServer().account.loggedIn === false ? '<button class="btn primary" id="usp-login">登录 Claude</button>' : ''}</div>`;
   const keys = u ? Object.keys(u.windows).sort((a, b) => (a === 'five_hour' ? -1 : b === 'five_hour' ? 1 : a.localeCompare(b))) : [];
-  if (!keys.length) html += '<div class="cx-none">还没有额度数据：发一条消息，或者点下面的「刷新」</div>';
+  if (!keys.length) html += '<div class="cx-none">还没有额度数据：发一条消息后显示</div>';
   for (const k of keys) {
     const w = u.windows[k];
     const p = pctOf(w);
     html += `<div class="usp-row${levelCls(p)}"><span class="usp-name">${esc(windowLabel(k))}</span><span class="us-bar"><i style="width:${Math.min(100, p)}%"></i></span><span class="usp-pct">${p}%</span><span class="usp-reset">${esc(fmtReset(w.resetsAt))}</span></div>`;
   }
-  html += `<div class="cx-foot"><button class="btn" id="usp-refresh">${icon('refresh')}<span>刷新</span></button><span class="cx-tip">${u ? '更新于 ' + ago(u.at) + '，每条消息后自动更新' : ''}</span></div>
+  html += `<div class="cx-foot"><span class="cx-tip">${u ? '更新于 ' + ago(u.at) + '，每条消息后自动更新' : ''}</span></div>
     ${u && u.detail && u.detail.length ? `<details class="usp-detail"><summary>用量都花在哪了（Claude Code 按这台服务器上的会话估算）</summary><div>${u.detail.map((l) => `<div class="${/^(Last|最近)/.test(l) ? 'usp-dh' : ''}">${esc(usageDetailZh(l))}</div>`).join('')}</div></details>` : ''}
     <div class="cx-tip">数据来自 Claude Code 的 /usage，刷新不消耗额度</div>`;
   pop.innerHTML = html;
@@ -168,7 +143,6 @@ function openUsagePanel() {
   place();
   requestAnimationFrame(place);
   setTimeout(place, 150);
-  pop.querySelector('#usp-refresh').onclick = (e) => refreshUsage(e.currentTarget);
   const lg = pop.querySelector('#usp-login');
   if (lg) lg.onclick = () => { pop.remove(); openLogin(); };
   setTimeout(() => document.addEventListener('mousedown', function close(e) {

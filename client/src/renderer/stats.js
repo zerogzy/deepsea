@@ -176,8 +176,6 @@ const statsView = {
       </div>`;
 
     pane.querySelectorAll('.sx-range button').forEach((b) => (b.onclick = () => { this.range = b.dataset.r; this.render(); }));
-    const qr = pane.querySelector('.sx-qrefresh');
-    if (qr) qr.onclick = (e) => refreshUsage(e.currentTarget);
     const sel = pane.querySelector('.sx-server');
     if (sel) sel.onchange = () => { this.server = sel.value; this.render(); };
     pane.querySelector('.sx-reset').onclick = () => {

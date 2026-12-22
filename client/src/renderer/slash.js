@@ -1,4 +1,4 @@
-/* global api, modal, curServer, serverLabel, usageKey, windowLabel, msgText, el, esc, toast, data, save, modelsKey, remoteInfo, chatCwd, shortPath, pickFolder, startNewChatIn, openFile, openUsagePanel, refreshUsage, openStatus, exportChat, copyLastReply, updateClaude, findSession, currentId, startNewChat, openSession, branchFrom, rewindTo, inlineRename, renameSession, openCapsPanel, showView, openSettings, fmtTime, modelList, modelInfo, effortLevels, effortFor, loadModels, customModel, EFFORT_LABEL, EFFORT_DESC, modelLabel, currentModel, currentEffort, renderModel, setModel, setEffort, caps, sendMessage, autoGrow, live */
+/* global api, modal, curServer, serverLabel, usageKey, windowLabel, msgText, el, esc, toast, data, save, modelsKey, remoteInfo, chatCwd, shortPath, pickFolder, startNewChatIn, openFile, openUsagePanel, openStatus, exportChat, copyLastReply, updateClaude, findSession, currentId, startNewChat, openSession, branchFrom, rewindTo, inlineRename, renameSession, openCapsPanel, showView, openSettings, fmtTime, modelList, modelInfo, effortLevels, effortFor, loadModels, customModel, EFFORT_LABEL, EFFORT_DESC, modelLabel, currentModel, currentEffort, renderModel, setModel, setEffort, caps, sendMessage, autoGrow, live */
 'use strict';
 
 // 输入框里的斜杠命令：打 / 弹出菜单，方向键选择，回车执行。
@@ -25,7 +25,7 @@ const SLASH_APP = [
   { cmd: 'mcp', alias: ['skills', 'caps'], label: '这个对话可用的 MCP 和 Skill', run: () => openCapsPanel() },
   // 下面这些在 Claude Code 里是终端界面专用的（无界面模式下不能用），软件自己实现
   { cmd: 'status', alias: ['version'], label: '状态：Claude Code 版本、账号、登录方式、模型、MCP 连接', run: () => openStatus() },
-  { cmd: 'usage', alias: ['cost'], label: '订阅额度（5 小时 / 本周）和用量都花在哪了', run: () => { openUsagePanel(); refreshUsage(document.querySelector('#usp-refresh')); } },
+  { cmd: 'usage', alias: ['cost'], label: '订阅额度（5 小时 / 本周）和用量都花在哪了', run: () => openUsagePanel() },
   { cmd: 'stats', label: '用量统计：各模型的 token 和折合的 API 金额', run: () => openSettings('stats') },
   { cmd: 'effort', label: '调思考强度', sub: 'models' },
   { cmd: 'export', label: '把这个对话导出成 Markdown 文件', run: () => exportChat() },

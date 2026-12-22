@@ -3,7 +3,6 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
-const { parseClaudeJson } = require('./main/claude-json.ts');
 const execClaude = require('./main/exec-claude.ts');
 const { pathToFileURL } = require('url');
 // 主进程打包成 out/main.js 运行（p1c design.md 决策 2）：__dirname 是 out/，preload 也在 out/；
@@ -769,87 +768,6 @@ ipcMain.handle('claude:title', wrap(async ({ user, reply }) => {
   const wd = await workdirAbs();
   return { title: await execClaude.genTitle(remote, { wd, user: String(user || ''), reply: String(reply || '') }) };
 }));
-// 额度：先读 Claude Code 自己的 /usage（无界面模式也能用，不调用模型、不花额度），
-// 它的用量接口被限流或没给出额度时，才退回到用 Haiku 和 Fable 各发一个极小的请求、从 rate_limit_event 里读
-ipcMain.handle('usage:refresh', wrap(async () => {
-  const wd = await workdirAbs();
-  const u = await remote.exec(`cd ${shQuote(remote.toShell(wd))} && ${CLAUDE} -p --no-session-persistence --output-format json /usage`);
-  let text = '';
-  try { text = String(parseClaudeJson(u.out).result || ''); } catch (_) { /* 老版本 */ }
-  const parsed = parseUsageText(text);
-  if (Object.keys(parsed.windows).length) return { source: 'usage', ...parsed };
-  return { source: 'probe', results: await probeUsage(wd), note: /rate limited/i.test(text) ? 'Claude Code 的用量接口暂时被限流' : '' };
-}));
-
-// 解析 /usage 的文字：
-//   Current session: 6% used · resets Oct 14 at 6:59pm (Asia/Shanghai)
-//   Current week (all models): 86% used · resets Oct 16 at 5:59am (Asia/Shanghai)
-//   Current week (Fable): 92% used · …
-// 窗口名和每条消息里 rate_limit_event 的一致（five_hour / seven_day / …），界面上合在一起显示
-const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
-function zonedEpoch(y, mo, d, h, mi, tz) {
-  const guess = Date.UTC(y, mo, d, h, mi);
-  try {
-    const f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
-    const p = Object.fromEntries(f.formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
-    const wall = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute));
-    return guess - (wall - guess);
-  } catch (_) {
-    return new Date(y, mo, d, h, mi).getTime();
-  }
-}
-function parseReset(str) {
-  const m = /(?:([A-Za-z]{3})[a-z]*\s+(\d{1,2})\s+at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?:\s*\(([^)]+)\))?/i.exec(str || '');
-  if (!m) return null;
-  const now = new Date();
-  let h = Number(m[3]) % 12 + (m[5].toLowerCase() === 'pm' ? 12 : 0);
-  const mi = Number(m[4] || 0);
-  const tz = m[6] || Intl.DateTimeFormat().resolvedOptions().timeZone;
-  let mo = m[1] ? MONTHS[m[1].toLowerCase()] : now.getMonth();
-  let d = m[2] ? Number(m[2]) : now.getDate();
-  if (mo == null) return null;
-  let t = zonedEpoch(now.getFullYear(), mo, d, h, mi, tz);
-  if (!m[1] && t < Date.now()) t += 86400000; // 只写了时间：已经过了就是明天
-  if (t < Date.now() - 2 * 86400000) t = zonedEpoch(now.getFullYear() + 1, mo, d, h, mi, tz); // 跨年
-  return Math.round(t / 1000);
-}
-function parseUsageText(text) {
-  const windows = {};
-  const detail = [];
-  let inDetail = false;
-  for (const raw of String(text).split('\n')) {
-    const line = raw.trim();
-    const m = /^Current (session|week)(?:\s*\(([^)]+)\))?:\s*(\d+(?:\.\d+)?)%\s*used(?:\s*·\s*resets?\s*(.+))?$/i.exec(line);
-    if (m) {
-      const scope = (m[2] || '').toLowerCase();
-      const key = m[1].toLowerCase() === 'session' ? 'five_hour'
-        : !scope || scope === 'all models' ? 'seven_day'
-        : scope === 'fable' ? 'seven_day_overage_included'
-        : 'seven_day_' + scope.replace(/[^a-z0-9]+/g, '_');
-      windows[key] = { utilization: Number(m[3]) / 100, resetsAt: parseReset(m[4]), seenWith: scope === 'fable' ? 'fable' : null };
-      continue;
-    }
-    if (/^What's contributing/i.test(line)) { inDetail = true; continue; }
-    if (inDetail && line && !/^Approximate, based on/i.test(line)) detail.push(line);
-  }
-  return { windows, detail };
-}
-
-async function probeUsage(wd) {
-  const one = (m) => `echo "##MODEL ${m}"; ${CLAUDE} -p --no-session-persistence --model ${m} --output-format stream-json --verbose <<'__CR_Q__'\n只回复 1\n__CR_Q__`;
-  const r = await remote.exec(`cd ${shQuote(remote.toShell(wd))} && { ${one('haiku')}\n${one('fable')}\n}`);
-  const results = [];
-  let model = null;
-  for (const line of r.out.split('\n')) {
-    const m = /^##MODEL (\w+)/.exec(line);
-    if (m) { model = m[1]; continue; }
-    if (!line.startsWith('{')) continue;
-    try { const d = JSON.parse(line); if (d.type === 'rate_limit_event') results.push({ model, info: d.rate_limit_info }); } catch (_) {}
-  }
-  if (!results.length) throw new Error('没有拿到额度信息');
-  return results;
-}
-
 // ---------- 服务器上的历史会话 ----------
 ipcMain.handle('history:list', wrap(async (folder) => ({ items: await history.listSessions(remote, typeof folder === 'string' ? folder : '') })));
 // 列表名字跟服务器同步：读这些会话在服务器上最新的手动改名（custom-title）和 Claude Code 自动标题（ai-title），只读含这两种记录的行
