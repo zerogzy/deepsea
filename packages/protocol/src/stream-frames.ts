@@ -20,7 +20,8 @@
 
 import { rpcError } from './errors.ts';
 import type { RpcError } from './errors.ts';
-import { MAX_ID_LENGTH } from './methods.ts';
+import { valueDepthExceeds } from './json-depth.ts';
+import { MAX_ID_LENGTH, MAX_JSON_DEPTH } from './methods.ts';
 import { rpcErrorSchema } from './schemas.ts';
 
 export const STREAM_FRAME_VERSION = 1;
@@ -225,12 +226,15 @@ export function streamErrorFrame(streamId: number, error: RpcError): StreamFrame
 /** 载荷按 UTF-8 JSON 解析；超长、不是 UTF-8、不是 JSON、嵌套过深的返回 undefined。 */
 function parseJsonPayload(payload: Uint8Array): { value: unknown } | undefined {
   if (payload.byteLength > STREAM_CONTROL_PAYLOAD_MAX_BYTES) return undefined;
+  let value: unknown;
   try {
     // 载荷不超过 1 KiB，嵌套最多 512 层，JSON.parse 不会栈溢出
-    return { value: JSON.parse(utf8Decoder.decode(payload)) };
+    value = JSON.parse(utf8Decoder.decode(payload));
   } catch {
     return undefined;
   }
+  // 和 JSON 帧的规则一致：嵌套超过 MAX_JSON_DEPTH 层的不收（统一审查第 1 轮 F-protocol-1）
+  return valueDepthExceeds(value, MAX_JSON_DEPTH) ? undefined : { value };
 }
 
 /** 最终接收方解析 END 的载荷：空载荷得到 {}；不是 UTF-8 JSON 对象的返回 ok: false。按方法校验字段由调用方用 parseStreamEnd 做。 */
