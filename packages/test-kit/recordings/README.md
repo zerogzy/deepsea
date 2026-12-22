@@ -90,6 +90,25 @@ claude 每一轮开始时都发一条 `system/init`，不只在进程启动时�
 - `fork-2` 的 `session_id` 等于指定的 ID：是。`fork-1` 的会话记录在分叉前后大小和哈希都不变。
 - `stop-tasks` 两个任务都出现 `stopped`：是，第二段的任务也是 `stopped`。
 
-脱敏：五个场景的录制和它们的会话记录在一次 `redact-recording.ts` 里处理（会话记录用 `--transcript`），共用一套占位符，同一个 UUID 在录制和会话记录里是同一个占位 UUID。录制里账号同步下来的连接器和插件落在 `mcp_servers`、`tools`、`commands` 里，按原有规则去掉。
+脱敏：五个场景的录制、它们的会话记录和 claude 命令行的录制在一次 `redact-recording.ts` 里处理（会话记录用 `--transcript`），共用一套占位符，同一个 UUID 在录制和会话记录里是同一个占位 UUID。录制里账号同步下来的连接器和插件落在 `mcp_servers`、`tools`、`commands` 里，按原有规则去掉。
 
-`test/recordings.test.ts` 扫描这里的全部 `.jsonl`，查不到邮箱和 token 形式的字符串。
+## 会话记录和 claude 命令行
+
+- `../fixtures/transcripts/`：上面五个场景在 VM 上的会话记录（`~/.claude/projects/<目录>/<对话 ID>.jsonl`），文件名同录制名，供历史对话、重建、分叉的界面测试用。脱敏时只保留 `user`、`assistant`、`ai-title`、`last-prompt` 四类条目，其余条目（`attachment`、`api-request*`、`session-owner`、`cost-state` 等）整条去掉：加载 user 设置后，它们带着账号同步下来的插件和技能列表、claude.ai 连接器、会话上下文（含账号邮箱）和整份系统提示，和对话内容无关。去掉的条目在 `parentUuid` 链上时，留下的条目接到最近的保留祖先，SDK 的 `getSessionMessages` 照样读得出完整的对话（`fork-1` 读出两轮，第一轮回复的 `uuid` 就是 `fork-2` 的分叉点）。规则见 `src/redact.ts` 的 `filterTranscriptEntries`。
+- `../fixtures/claude-cli/`：使用端经 exec 调用的 claude 命令行的输出，`scripts/record-claude-cli.ts` 在 VM 上录制（任务 2.3），格式和录制旁路相同，meta 行另带 `command`（命令行）、`recordedAt`（录制时间）、`claudeVersion`（版本）、`config`（`vm-login` 用 VM 的登录，`temp` 用临时的 `CLAUDE_CONFIG_DIR`）。
+
+  | 文件 | 命令 | stdin | 配置 |
+  |---|---|---|---|
+  | `title.jsonl` | `-p --no-session-persistence --model haiku --output-format json` | 起标题的提示词 | vm-login |
+  | `context.jsonl` | `-p --no-session-persistence --output-format json --resume <对话 ID>` | `/context` | vm-login |
+  | `models.jsonl` | `-p --no-session-persistence --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio` | 一条 initialize 控制请求 | vm-login |
+  | `btw.jsonl` | 旁问：照 claude-remote `askBtw` 的参数，加 `--resume <对话 ID> --fork-session --model haiku` | 问题 | vm-login |
+  | `version.jsonl` | `--version` | | temp |
+  | `mcp-add.jsonl` | `mcp add-json -s user -- moor-mcp -` | 带 env（`API_KEY=moor-mcp-secret`，假凭据）的 stdio 配置 | temp |
+  | `mcp-list.jsonl` | `mcp list` | | temp |
+  | `mcp-remove.jsonl` | `mcp remove -s user moor-mcp` | | temp |
+  | `plugin-list.jsonl` | `plugin list --json` | | temp |
+
+  `context` 和 `btw` 接的是脚本先用 `-p --session-id` 开的一轮对话（不录）。录制前后 VM 上 `~/.claude.json` 的 `mcpServers` 相同（脚本检查）。`models` 的初始化响应里账号邮箱已换成占位符，`commands` 按账号列表规则清空。
+
+`test/recordings.test.ts` 扫描这里的全部 `.jsonl` 和上面两个目录，查不到邮箱和 token 形式的字符串。

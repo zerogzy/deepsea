@@ -1,0 +1,4 @@
+{"kind":"meta","format":1,"args":["mcp","add-json","-s","user","--","moor-mcp","-"],"command":"claude mcp add-json -s user -- moor-mcp -","recordedAt":"2026-12-22T15:47:21.595Z","claudeVersion":"2.1.330 (Claude Code)","config":"temp"}
+{"t":0,"dir":"in","line":"{\"type\":\"stdio\",\"command\":\"node\",\"args\":[\"server.js\"],\"env\":{\"API_KEY\":\"redacted\"}}"}
+{"t":188,"dir":"out","line":"Added stdio MCP server moor-mcp to user config"}
+{"t":418,"kind":"exit","code":0,"signal":null}

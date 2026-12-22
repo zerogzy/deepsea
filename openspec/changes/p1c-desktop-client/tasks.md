@@ -60,7 +60,7 @@
   验证：
   - `pnpm test:related packages/test-kit/test/recordings.test.ts` 通过（查不到邮箱和 token 形式的字符串）；
   - 每段录制用 `createReplaySpawn` 按 README 写的顺序写入时，都以 README 写的退出码结束（在 `packages/test-kit/test/` 里加一个检查录制可回放的单元测试）。
-- [ ] 2.3 需用户（已事先同意）：录制会话记录和 claude 命令行的输出，做法照决策 14「录制」：
+- [x] 2.3 需用户（已事先同意）：录制会话记录和 claude 命令行的输出，做法照决策 14「录制」：
   - 五个场景在 VM 上的会话记录文件，放进 `packages/test-kit/fixtures/transcripts/`；
   - claude 命令行的输出，放进 `packages/test-kit/fixtures/claude-cli/`，每个文件头写明命令、录制时间和版本；
   - `mcp`、`plugin`、`--version` 用临时的 `CLAUDE_CONFIG_DIR` 录。
