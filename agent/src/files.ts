@@ -19,7 +19,8 @@
 //
 // 上传（openUpload，流方向 'in'）：
 // - lstat 目标：是目录回 is_dir；已存在且不覆盖回 exists；
-// - 在目标目录建临时文件 `.<目标名>.moor-<8 位随机十六进制>.part`（O_CREAT | O_EXCL | O_WRONLY，0o666）；
+// - 在目标目录建临时文件 `.<目标名>.moor-<8 位随机十六进制>.part`（O_CREAT | O_EXCL | O_WRONLY，0o666；目标名太长时只取开头一段，
+//   临时文件名不超过 255 字节）；
 //   上一级目录不存在得到 ENOENT，回 not_found；
 // - 打开完成时 stream.throwIfCancelled()；收到的 DATA 按顺序写入，写完 stream.consumed(n)；
 // - 收到使用端的 END：关闭文件，覆盖时 rename，不覆盖时 link 到目标再删临时文件（目标已存在得到 EEXIST，
@@ -31,7 +32,7 @@ import type { Stats } from 'node:fs';
 import { link, lstat, mkdir, open, opendir, realpath, rename, rm, rmdir, stat, unlink } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
-import { FS_LIST_MAX_ENTRIES, STREAM_MAX_DATA_BYTES, rpcError } from '@moor/protocol';
+import { FS_LIST_MAX_ENTRIES, STREAM_MAX_DATA_BYTES, partFileName, rpcError } from '@moor/protocol';
 import type { FsEntry, FsEntryType, FsFailReason, FsStat, ParamsOf, ResultOf } from '@moor/protocol';
 import { RpcFailure } from './connection.ts';
 import type { StreamHandle } from './streams.ts';
@@ -279,7 +280,8 @@ export async function openUpload(
   // 查目标期间被取消了就不建临时文件
   stream.throwIfCancelled();
 
-  const temp = path.join(path.dirname(target), `.${path.basename(target)}.moor-${randomBytes(4).toString('hex')}.part`);
+  // 名字太长时只取开头一段，临时文件名不超过 255 字节（决策 6）
+  const temp = path.join(path.dirname(target), partFileName(path.basename(target), randomBytes(4).toString('hex')));
   let fh: FileHandle | undefined;
   let fhClosed = false;
   let tempCreated = false;

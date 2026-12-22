@@ -138,6 +138,19 @@ describe('上传不留下临时文件', () => {
     expect(await readdir(dir)).toEqual(['target.bin']);
   });
 
+  test('目标名 250 字节：临时文件名截短后建得出来，上传成功（统一审查第 1 轮 F-agent-4）', async () => {
+    const { streams, sent } = setup();
+    const name = 'a'.repeat(250);
+    const handle = streams.register(CID, SID, 'in');
+    expect(await openUpload({ streamId: SID, path: name }, handle, { homeDir: dir })).toEqual({});
+    streams.opened(CID, SID);
+    streams.handleFrame({ cid: CID, op: 'data', streamId: SID, data: new Uint8Array(10).fill(1) });
+    streams.handleFrame({ cid: CID, op: 'end', streamId: SID, payload: new Uint8Array() });
+    await until(() => terminal(sent) !== undefined);
+    expect(terminal(sent)!.op).toBe('end');
+    expect(await readdir(dir)).toEqual([name]);
+  });
+
   test('失败（放到目标时目标已存在）：回 exists，删掉临时文件，已有的文件不变', async () => {
     const { streams, sent } = setup();
     await openWithData(streams);
