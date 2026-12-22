@@ -263,12 +263,12 @@
 
 ## 10. 命令行客户端（cli-client）
 
-- [ ] 10.1 派子代理按 `specs/cli-client` 修改和补充 `packages/cli/test/scenarios/cli-client/`：
+- [x] 10.1 派子代理按 `specs/cli-client` 修改和补充 `packages/cli/test/scenarios/cli-client/`：
   - 按 MODIFIED 补「收到事件丢失的通知」；
   - 新增「上传文件」「下载文件」「列目录」「流式执行命令」的全部场景。「按 Ctrl+C」写成 `*.linux.test.ts`。
   
   测试以子进程方式运行 CLI，连 test-kit 启动的管理端和中转端，远端文件放在测试自己的临时目录。输出格式以 design.md 决策 14 为准。验证：测试能运行，并且因为还没有实现而失败
-- [ ] 10.2 实现 design.md 决策 14：
+- [x] 10.2 实现 design.md 决策 14：
   - `upload`、`download`、`ls`、`exec --stream` 的参数解析和执行；
   - 下载的临时文件和改名；
   - `ls` 名字的转义；
@@ -278,6 +278,11 @@
   同时更新 `main.ts` 文件头的约定和 `USAGE`。验证：
   - cli-client 的全部场景测试通过，含 `pnpm test:vm` 跑的 Linux 测试；
   - `args` 的单元测试覆盖新子命令：缺参数、多余参数以 2 退出，并打印用法
+  - 实施中的调整：
+    - 「名字含控制字符」也写成 `*.linux.test.ts`：Windows 上建不出名字含控制字符的文件。
+    - client-core 的 handle 加了 `closed`（决策 11 的补充，ec79f0a、029cc21），`exec --stream` 按 Ctrl+C 后用它等终止帧最多 5 秒；`upload`、`download` 按 Ctrl+C 同样处理，`download` 删临时文件（决策 14 的补充）。
+    - 远端名字不能用作本地文件名时以 2 退出，不打印用法；本地写失败打印 `moor: cannot write local file`，以 1 退出。
+    - `ls` 的转义用小写十六进制（`\x1b`、`\u{202e}`），和审批参数里的 `\uXXXX` 一致。
 
 ## 11. 收尾
 

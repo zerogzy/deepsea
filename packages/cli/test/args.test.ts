@@ -51,6 +51,73 @@ describe('parseCliArgs', () => {
   });
 });
 
+describe('parseCliArgs：文件和流式执行的子命令（p1b design.md 决策 14）', () => {
+  test('upload、download、ls、exec --stream', () => {
+    expect(parseCliArgs(['upload', 'a.txt', '/r/a.txt']).command).toEqual({ kind: 'upload', local: 'a.txt', remote: '/r/a.txt', overwrite: false });
+    expect(parseCliArgs(['upload', '--overwrite', 'a.txt', '/r/a.txt']).command).toMatchObject({ overwrite: true });
+    expect(parseCliArgs(['download', '/r/x/report.txt', 'out.txt']).command).toEqual({
+      kind: 'download',
+      remote: '/r/x/report.txt',
+      local: 'out.txt',
+      overwrite: false,
+    });
+    expect(parseCliArgs(['download', '--overwrite', '/r/x/report.txt']).command).toEqual({
+      kind: 'download',
+      remote: '/r/x/report.txt',
+      local: 'report.txt',
+      overwrite: true,
+    });
+    // 远端相对路径、没有 "/"：整个就是名字
+    expect(parseCliArgs(['download', 'notes.md']).command).toMatchObject({ local: 'notes.md' });
+    expect(parseCliArgs(['ls', '/r']).command).toEqual({ kind: 'ls', path: '/r' });
+    expect(parseCliArgs(['exec', '--stream', '--', 'echo', 'a']).command).toEqual({ kind: 'exec', command: 'echo a', stream: true });
+  });
+
+  test('远端名字不能用作本地文件名、又没给本地路径：参数错误，不打印用法，不回显名字；给了本地路径就不查', () => {
+    for (const remote of ['/tmp/x/aux.txt', '/tmp/x/con', '/tmp/x/a:b', '/tmp/x/x.', '/tmp/x/x ', '/tmp/x/', '/tmp/..', '/tmp/x/a\\b', '/tmp/x/a\u0001b']) {
+      let err: unknown;
+      try {
+        parseCliArgs(['download', remote]);
+      } catch (e) {
+        err = e;
+      }
+      expect(err, remote).toBeInstanceOf(UsageError);
+      expect((err as UsageError).message).toBe('remote name cannot be used as a local file name; give a local path');
+      expect((err as UsageError).showUsage).toBe(false);
+    }
+    expect(parseCliArgs(['download', '/tmp/x/aux.txt', 'local.txt']).command).toMatchObject({ local: 'local.txt' });
+  });
+
+  test('缺参数、多余参数、选项用错子命令：参数错误，打印用法', () => {
+    const cases = [
+      ['upload'],
+      ['upload', 'a'],
+      ['upload', 'a', 'b', 'c'],
+      ['download'],
+      ['download', 'a', 'b', 'c'],
+      ['ls'],
+      ['ls', 'a', 'b'],
+      ['exec', '--stream'],
+      ['exec', '--stream', 'ls'],
+      ['ls', '--overwrite', '/r'],
+      ['exec', '--overwrite', '--', 'ls'],
+      ['upload', '--stream', 'a', 'b'],
+      ['sessions', '--stream'],
+      ['download', '--session', 's', '/r/a'],
+    ];
+    for (const argv of cases) {
+      let err: unknown;
+      try {
+        parseCliArgs(argv);
+      } catch (e) {
+        err = e;
+      }
+      expect(err, argv.join(' ')).toBeInstanceOf(UsageError);
+      expect((err as UsageError).showUsage, argv.join(' ')).toBe(true);
+    }
+  });
+});
+
 describe('parseCliArgs：chat 的 P1a 参数（p1a design.md 决策 10）', () => {
   test('--resume、--permission-mode、--effort', () => {
     const id = '0f8fad5b-d9cb-469f-a165-70867728950e';

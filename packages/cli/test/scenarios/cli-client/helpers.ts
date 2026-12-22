@@ -103,6 +103,11 @@ export function cliEnv(extra: Record<string, string | undefined> = {}): NodeJS.P
   return env;
 }
 
+export interface CliOptions {
+  /** 子进程的当前目录（download 不给本地路径时存到这里），默认继承测试进程的。 */
+  cwd?: string;
+}
+
 /** 一个运行中的 CLI 子进程：收集标准输出和标准错误，提供等待工具。 */
 export class Cli {
   readonly child: ChildProcess;
@@ -112,8 +117,12 @@ export class Cli {
   private readonly waiters = new Set<() => void>();
   private readonly closed: Promise<ExitInfo>;
 
-  constructor(args: string[], env: NodeJS.ProcessEnv) {
-    this.child = spawnTracked(process.execPath, [CLI_MAIN, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  constructor(args: string[], env: NodeJS.ProcessEnv, options: CliOptions = {}) {
+    this.child = spawnTracked(process.execPath, [CLI_MAIN, ...args], {
+      env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    });
     this.child.stdout!.setEncoding('utf8');
     this.child.stderr!.setEncoding('utf8');
     this.child.stdout!.on('data', (d: string) => {
@@ -258,8 +267,8 @@ export class Cli {
 }
 
 /** 启动 CLI。 */
-export function runCli(args: string[], env: NodeJS.ProcessEnv, cleanups: Cleanups): Cli {
-  const cli = new Cli(args, env);
+export function runCli(args: string[], env: NodeJS.ProcessEnv, cleanups: Cleanups, options: CliOptions = {}): Cli {
+  const cli = new Cli(args, env, options);
   cleanups.add(async () => {
     if (cli.running) {
       cli.child.kill('SIGKILL');
