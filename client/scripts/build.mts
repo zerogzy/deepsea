@@ -1,35 +1,12 @@
 // 打包使用端的主进程和 preload（p1c design.md 决策 2）：
 //   pnpm --filter @moor/client build
-// 用 esbuild 把 src/main.js 和 src/preload.js 各打成一个 CJS 文件，放在 out/main.js、out/preload.js。
-// 渲染层仍是 src/renderer/ 下的静态文件，不打包。
-//
-// external：
-// - electron：运行时由 Electron 提供；
-// - bufferutil、utf-8-validate：ws 的可选原生依赖，没装时 ws 退回纯 JS；
-// - ssh2：还没删的原生依赖（任务 9.5 用 agent-remote 取代 SSH 后删掉），暂时不打进包里，运行时从 node_modules 加载；
+// 产物放在 out/main.js、out/preload.js，打包规则见 bundle.mts。
 // 出错时设 process.exitCode 后返回（lessons：不在模块加载阶段调 process.exit）。
-import { build } from 'esbuild';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const CLIENT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-
-export const EXTERNAL = ['electron', 'bufferutil', 'utf-8-validate', 'ssh2'];
+import { bundleClient } from './bundle.mts';
 
 async function main(): Promise<void> {
   process.exitCode = 1;
-  const common = {
-    bundle: true,
-    platform: 'node',
-    format: 'cjs',
-    target: 'node24',
-    external: EXTERNAL,
-    sourcemap: 'linked',
-    logLevel: 'warning',
-    absWorkingDir: CLIENT_ROOT,
-  } as const;
-  await build({ ...common, entryPoints: ['src/main.js'], outfile: 'out/main.js' });
-  await build({ ...common, entryPoints: ['src/preload.js'], outfile: 'out/preload.js' });
+  await bundleClient('out');
   process.exitCode = 0;
 }
 
