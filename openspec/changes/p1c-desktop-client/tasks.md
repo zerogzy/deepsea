@@ -247,7 +247,7 @@
   - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
-- [ ] 10.5 主代理给界面测试脚手架加两样（决策 14「界面层的提速」）：`startUiBackend` 按用例换 claude 回放的接口；同一个测试文件共用一套后端和一个已登录应用的辅助函数（每个用例新建对话）。补 `client/test/ui-kit/` 的测试。验证：`pnpm test:related client/test/ui-kit/` 通过。
+- [x] 10.5 主代理给界面测试脚手架加两样（决策 14「界面层的提速」）：`startUiBackend` 按用例换 claude 回放的接口；同一个测试文件共用一套后端和一个已登录应用的辅助函数（每个用例新建对话）。补 `client/test/ui-kit/` 的测试。验证：`pnpm test:related client/test/ui-kit/` 通过。
 - [ ] 10.6 派子代理按决策 14「场景放在哪一层」重排第 10 组的场景测试：
   - 主进程逻辑的场景改写成桥接集成测试 `client/test/scenarios/desktop-client/chat-*.int.test.ts`（`startUiBackend` + `MoorClient` + `SessionBridge`，断言 ev 和 RPC 记录）；
   - `chat-*.ui.test.ts` 每条需求只留一两个用例，测渲染和操作，改用 10.5 的共用应用；

@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { loadRecording } from '../../../packages/test-kit/src/index.ts';
+import { createReplaySpawnSequence, loadRecording } from '../../../packages/test-kit/src/index.ts';
 import { startUiBackend } from './index.ts';
 import type { UiBackend } from './index.ts';
 
@@ -23,6 +23,30 @@ test('第二个使用端经中转端 exec 调到沙箱里的假 claude，RPC 记
   expect(path.resolve(home!)).toBe(be.sandbox.home);
   expect(be.claudeCalls()).toEqual([{ args: ['--version'], stdin: '', fixture: 'version.jsonl', code: 0 }]);
   expect(be.gateway.rpcs).toContainEqual({ agentId: 'agent-a', method: 'exec', params: { command: 'claude --version; cd ~ && (pwd -W 2>/dev/null || pwd)' } });
+});
+
+test('useClaude 之后新开的会话用新的回放，已经开的不变', async () => {
+  const first = createReplaySpawnSequence([loadRecording('single')]);
+  const second = createReplaySpawnSequence([loadRecording('single')]);
+  be = await startUiBackend({ claude: first });
+  const other = await be.connectOtherClient();
+  const open = async (): Promise<void> => {
+    const { sid } = await other.call('session.open', { cwd: be!.sandbox.home });
+    await other.call('session.send', { sid, message: { type: 'user', message: { role: 'user', content: 'ping' } } });
+  };
+  await open();
+  await expect.poll(() => first.spawns.length, { timeout: 5_000 }).toBe(1);
+  be.useClaude(second);
+  await open();
+  await expect.poll(() => second.spawns.length, { timeout: 5_000 }).toBe(1);
+  expect(first.spawns.length).toBe(1);
+  expect(first.errors).toEqual([]);
+  expect(second.errors).toEqual([]);
+});
+
+test('useClaude 不接受空的一组脚本', async () => {
+  be = await startUiBackend({ claude: loadRecording('single') });
+  expect(() => be!.useClaude([])).toThrow('at least one script is required');
 });
 
 test('agentOffline 之后网关报中转端离线，agentOnline 之后恢复', async () => {
