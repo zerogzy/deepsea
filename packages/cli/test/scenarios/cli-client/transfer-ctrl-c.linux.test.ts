@@ -1,5 +1,6 @@
-// 场景测试（Linux 专有）：cli-client / 上传、下载时按 Ctrl+C（审查意见 F-cli-2）
-// 依据：design.md 决策 14（upload、download 在 SIGINT 时取消流、等终止帧（最多 5 秒），download 删掉本地的临时文件，
+// 场景测试（Linux 专有）：cli-client / 上传文件 / 上传中按 Ctrl+C，cli-client / 下载文件 / 下载中按 Ctrl+C
+// 来源：这个测试来自 P1b 审查意见 F-cli-2。
+// 实现依据：p1b-files-and-streams design.md 决策 14（upload、download 在 SIGINT 时取消流、等终止帧（最多 5 秒），download 删掉本地的临时文件，
 // 以 130 退出）、决策 6（上传在失败、取消时关闭文件、删除远端临时文件 .<目标名>.moor-<随机>.part）、决策 3（额度窗口）。
 // Linux 专有：要向 CLI 发真实的 SIGINT（Windows 上 child.kill('SIGINT') 直接结束进程）。由 pnpm test:vm 在开发 VM 里跑。
 //
@@ -35,8 +36,8 @@ async function gatedEnv(remote: string): Promise<{ proxy: GateProxy; connArgs: s
   };
 }
 
-describe('cli-client / 下载文件 / 下载中按 Ctrl+C（审查意见 F-cli-2）', () => {
-  test('F-cli-2：下载进行中按 Ctrl+C，退出码 130，本地没有临时文件也没有目标文件', async () => {
+describe('cli-client / 下载文件 / 下载中按 Ctrl+C', () => {
+  test('下载进行中按 Ctrl+C，退出码 130，本地没有临时文件也没有目标文件', async () => {
     const remote = workDir('cli-down-remote');
     const local = workDir('cli-down-local');
     const { proxy, connArgs, env } = await gatedEnv(remote);
@@ -68,8 +69,8 @@ describe('cli-client / 下载文件 / 下载中按 Ctrl+C（审查意见 F-cli-2
   }, 50_000);
 });
 
-describe('cli-client / 上传文件 / 上传中按 Ctrl+C（审查意见 F-cli-2）', () => {
-  test('F-cli-2：上传进行中按 Ctrl+C，退出码 130，远端没有临时文件也没有目标文件', async () => {
+describe('cli-client / 上传文件 / 上传中按 Ctrl+C', () => {
+  test('上传进行中按 Ctrl+C，退出码 130，远端没有临时文件也没有目标文件', async () => {
     const remote = workDir('cli-up-remote');
     const local = workDir('cli-up-local');
     const { proxy, connArgs, env } = await gatedEnv(remote);

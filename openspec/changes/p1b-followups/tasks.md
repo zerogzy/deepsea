@@ -14,7 +14,7 @@
 
 ## 1. 上传、下载按 Ctrl+C（cli-client 的「上传文件」「下载文件」）
 
-- [ ] 1.1 派子代理按 `specs/cli-client` 的「上传中按 Ctrl+C」「下载中按 Ctrl+C」，按 design.md 决策 1 修改 `packages/cli/test/scenarios/cli-client/transfer-ctrl-c.linux.test.ts`：
+- [x] 1.1 派子代理按 `specs/cli-client` 的「上传中按 Ctrl+C」「下载中按 Ctrl+C」，按 design.md 决策 1 修改 `packages/cli/test/scenarios/cli-client/transfer-ctrl-c.linux.test.ts`：
   - `describe` 改成 `cli-client / 上传文件 / 上传中按 Ctrl+C`、`cli-client / 下载文件 / 下载中按 Ctrl+C`；
   - `test` 的名字去掉 `F-cli-2：` 前缀；
   - 文件头的依据改成这两个规格场景，保留一句说明来自审查意见 F-cli-2；
