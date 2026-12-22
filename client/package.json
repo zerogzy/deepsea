@@ -20,8 +20,7 @@
     "productName": "Claude 远程助手",
     "files": [
       "src/**/*",
-      "package.json",
-      "CHANGELOG.md"
+      "package.json"
     ],
     "directories": {
       "output": "dist"

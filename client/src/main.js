@@ -996,8 +996,6 @@ ipcMain.on('app:attention', () => {
 // 触控板震感（只有 macOS；渲染进程按设置决定要不要发）
 ipcMain.on('haptic', (_e, kind) => haptic(kind));
 ipcMain.handle('app:version', () => currentVersion());
-// 更新日志（随软件一起打包）：版本变了以后弹窗告诉用户这次改了什么
-ipcMain.handle('app:changelog', () => { try { return fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8'); } catch (_) { return ''; } });
 
 // 打开预览时窗口向外加宽（不挤压对话），关闭预览时恢复原来的大小和位置
 let preExpandBounds = null;

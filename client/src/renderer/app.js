@@ -3429,8 +3429,12 @@ document.addEventListener('DOMContentLoaded', async function init() {
     save();
   }
   try { migrateGroupsPerServer(); } catch (e) { console.error('分组拆分失败，保持原样：', e); }
-  // 刚更新到新版本：界面出来后弹一下这次更新了什么
-  setTimeout(() => { if (typeof releaseNotes !== 'undefined') releaseNotes.onStart().catch(() => {}); }, 1500);
+  // 默认用「雾灰」主题：每个人只切一次，之后自己在 设置 → 主题 里选了哪个就是哪个
+  if (typeof newUi !== 'undefined' && !data.ui.slateDefault) {
+    data.ui.slateDefault = true;
+    if (!newUi.on()) newUi.setStyle('slate');
+    save();
+  }
   // 一次性：默认模型改为「跟随 Claude Code 默认（当前最高档）+ 1M」，清掉之前被选成 Sonnet 等的保存值，之后在设置里自己选的不再动
   if (!data.settings.modelDefaultV2) {
     data.settings.modelDefaultV2 = true;

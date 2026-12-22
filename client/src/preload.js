@@ -91,7 +91,6 @@ contextBridge.exposeInMainWorld('api', {
   capsSkillRemove: (dir) => ipcRenderer.invoke('caps:skillRemove', dir),
   capsDetail: (a) => ipcRenderer.invoke('caps:detail', a),
   appVersion: () => ipcRenderer.invoke('app:version'),
-  changelog: () => ipcRenderer.invoke('app:changelog'),
   winExpand: (px) => ipcRenderer.invoke('win:expand', px),
   winRestore: () => ipcRenderer.invoke('win:restore'),
   onMenuSettings: (cb) => ipcRenderer.on('menu:settings', () => cb()),
