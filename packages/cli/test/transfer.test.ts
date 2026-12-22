@@ -1,6 +1,9 @@
 // ls 的排序和每行的格式（p1b design.md 决策 14）。
-import { describe, expect, test } from 'vitest';
-import { compareCodePoints, formatEntry } from '../src/transfer.ts';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, test } from 'vitest';
+import { makeTempDir } from '../../test-kit/src/index.ts';
+import { compareCodePoints, formatEntry, placeDownloaded } from '../src/transfer.ts';
 
 describe('compareCodePoints', () => {
   test('按码点排序：增补平面的字符排在 U+E000–U+FFFF 之后（按 UTF-16 码元会排在前面）', () => {
@@ -27,5 +30,43 @@ describe('formatEntry', () => {
 
   test('修改时间超出 Date 的范围：写成 ?，不抛错', () => {
     expect(formatEntry({ type: 'file', size: 0, mtimeMs: 9e15, atimeMs: 0, name: 'a' })).toBe('- 0 ? a');
+  });
+});
+
+describe('placeDownloaded（下载放到目标，统一审查第 1 轮 S-client-3）', () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  const setup = () => {
+    const dir = makeTempDir('place');
+    dirs.push(dir);
+    const tmp = path.join(dir, '.t.moor-00000000.part');
+    const target = path.join(dir, 't');
+    writeFileSync(tmp, 'new');
+    return { tmp, target };
+  };
+
+  test('不覆盖、目标不存在：放到目标，临时文件不在了', async () => {
+    const { tmp, target } = setup();
+    expect(await placeDownloaded(tmp, target, false)).toBe('ok');
+    expect(readFileSync(target, 'utf8')).toBe('new');
+    expect(existsSync(tmp)).toBe(false);
+  });
+
+  test('不覆盖、目标在下载期间被建出来：回 exists，目标不变，临时文件留给调用方删', async () => {
+    const { tmp, target } = setup();
+    writeFileSync(target, 'old');
+    expect(await placeDownloaded(tmp, target, false)).toBe('exists');
+    expect(readFileSync(target, 'utf8')).toBe('old');
+    expect(existsSync(tmp)).toBe(true);
+  });
+
+  test('覆盖：替换已有的目标', async () => {
+    const { tmp, target } = setup();
+    writeFileSync(target, 'old');
+    expect(await placeDownloaded(tmp, target, true)).toBe('ok');
+    expect(readFileSync(target, 'utf8')).toBe('new');
+    expect(existsSync(tmp)).toBe(false);
   });
 });

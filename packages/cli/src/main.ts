@@ -94,8 +94,11 @@
 //   上传中途读失败同样打印这一行。成功时不输出，以 0 退出。远端已存在且没有 --overwrite：moor: FS_FAILED (exists)。
 // - download：不给本地路径时取远端路径最后一段（"/" 之后），过不了 isUsableLocalName 的打印
 //   moor: remote name cannot be used as a local file name; give a local path，以 2 退出（不打印用法）。
-//   本地目标已存在（任何类型）且没有 --overwrite：moor: local file exists (use --overwrite)，以 1 退出，不连接。
-//   先写到目标所在目录的 .<名字>.moor-<8 位十六进制>.part，END 到了再改名为目标；失败、取消时删除临时文件。
+//   本地目标已存在（任何类型）且没有 --overwrite：moor: local file exists (use --overwrite)，以 1 退出，不连接；
+//   查不了本地目标（lstat 的错误不是 ENOENT）：moor: cannot write local file，以 1 退出，不连接。
+//   先写到目标所在目录的 .<名字>.moor-<8 位十六进制>.part（名字太长时只取开头一段，不超过 255 字节），END 到了再放到
+//   目标：--overwrite 用 rename；不覆盖时 link 到目标再删临时文件，目标在下载期间被建出来时同样打印 local file exists，
+//   以 1 退出（不支持硬链接的文件系统先 lstat 再 rename）。失败、取消时删除临时文件。
 //   本地写失败：moor: cannot write local file，以 1 退出。成功时不输出。
 // - ls：每个条目一行 "<类型> <大小> <修改时间> <名字>"，类型 d 目录、- 文件、l 符号链接、? 其他；修改时间是 UTC 的
 //   ISO 8601；按名字的码点排序。名字里控制字符写成 \xhh、双向控制和其他不可见字符写成 \u{hhhh}、反斜杠写成 \\。

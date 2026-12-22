@@ -152,3 +152,74 @@ describe('cli-client / 下载文件 / 下载中途失败', () => {
     expect(names(local)).toEqual([]);
   }, 40_000);
 });
+
+describe('cli-client / 下载文件 / 远端名字很长（审查意见 F-cli-1）', () => {
+  // 决策 14：本地临时文件名 .<名字>.moor-<随机>.part 按 UTF-8 不超过 255 字节，名字太长时只取开头一段。
+  // 250 字节的名字本身合法，但不截短的话临时文件名有 250 + 20 字节，超过 255 建不出来。
+  test('F-cli-1：远端文件名是 250 字节的 ASCII 名字，download 不给本地路径，下载成功，本地目录里只有这个文件', async () => {
+    const { connArgs, env: e, remote, local } = await env();
+    const name = `${'n'.repeat(246)}.bin`;
+    // 前提：名字正好 250 字节，不加截短的临时文件名会超过 255 字节
+    expect(Buffer.byteLength(name)).toBe(250);
+    expect(Buffer.byteLength(`.${name}.moor-00000000.part`)).toBeGreaterThan(255);
+    const src = path.join(remote, name);
+    const data = writeRandomFile(src, 200_000);
+
+    const cli = runCli(['download', ...connArgs, remotePath(src)], e, cleanups, { cwd: local });
+    const exit = await cli.waitExit(15_000);
+
+    expect(exit.code, cli.describe()).toBe(0);
+    expect(names(local)).toEqual([name]);
+    expect(readFileSync(path.join(local, name)).equals(data)).toBe(true);
+  }, 20_000);
+});
+
+describe('cli-client / 下载文件 / 下载期间本地目标被建出来', () => {
+  // 决策 14：不加 --overwrite 时 link 到目标再删临时文件，目标在下载期间被建出来时 link 得到 EEXIST，
+  // 打印 "moor: local file exists (use --overwrite)"，以 1 退出，不覆盖。
+  // 做法同「下载中途失败」：代理卡住中转端到管理端方向，让下载停在中途；建出目标后放行，让下载走完。
+  test('下载不覆盖时目标在下载期间被建出来：退出码 1，提示 local file exists，本地目标内容没被改，没有临时文件', async () => {
+    const remote = workDir('cli-down-remote');
+    const local = workDir('cli-down-local');
+    const gw = await startTestGateway();
+    cleanups.add(() => gw.close());
+    const proxy = await startGateProxy(gw.port);
+    cleanups.add(() => proxy.close());
+    const agent = await startTestAgent(gw, { claude: loadRecording('single'), homeDir: remote, via: proxy });
+    cleanups.add(() => agent.close());
+    await agent.waitConnected();
+    const connArgs = ['--url', `${gw.url}/client`, '--ca', writeCaFile(gw.ca)];
+    const e = cliEnv({ MOOR_TOKEN: gw.clientToken(CLIENT) });
+
+    const size = 8 * MiB;
+    const src = path.join(remote, 'big.bin');
+    const data = writeRandomFile(src, size);
+    const target = path.join(local, 'big.bin');
+
+    const base = proxy.upstreamBytes();
+    proxy.holdAfter(base + MiB);
+    const cli = runCli(['download', ...connArgs, remotePath(src), target], e, cleanups);
+
+    // 前提：下载停在中途，CLI 已经在写本地临时文件，目标还不存在
+    await waitUntil(() => proxy.holding(), 20_000, 'proxy holds agent data');
+    expect(proxy.upstreamBytes() - base).toBeLessThan(size / 2);
+    await waitUntil(
+      () => names(local).some((n) => n.endsWith('.part') && statSync(path.join(local, n)).size > 0),
+      10_000,
+      'local temp file with data',
+    );
+    expect(cli.running).toBe(true);
+    expect(existsSync(target)).toBe(false);
+
+    // 下载期间建出目标，再放行
+    const old = writeRandomFile(target, 1000);
+    proxy.release();
+    const exit = await cli.waitExit(30_000);
+
+    expect(exit.code, cli.describe()).toBe(1);
+    expect(cli.stderrLines()).toContain('moor: local file exists (use --overwrite)');
+    expect(readFileSync(target).equals(old)).toBe(true);
+    expect(readFileSync(target).equals(data)).toBe(false);
+    expect(names(local)).toEqual(['big.bin']);
+  }, 50_000);
+});

@@ -2,12 +2,13 @@
 // 每个子命令分两步：prepare 在连接之前做本地检查（本地文件读不出来、本地目标已存在时不连接）；run 连上之后执行。
 // 远端的错误（RpcCallError、ClientError）抛给 main 统一打印；本地的问题在这里打印。
 import { randomBytes } from 'node:crypto';
-import { lstat, open, rename, rm } from 'node:fs/promises';
+import { link, lstat, open, rename, rm } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import process from 'node:process';
 import type { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { partFileName } from '@moor/protocol';
 import type { FsEntry, FsEntryType } from '@moor/protocol';
 import type { MoorClient } from '@moor/client-core';
 import type { Command } from './args.ts';
@@ -126,19 +127,58 @@ async function runUpload(client: MoorClient, cmd: Extract<Command, { kind: 'uplo
 // ---------- download ----------
 
 export async function prepareDownload(cmd: Extract<Command, { kind: 'download' }>): Promise<Prepared> {
-  if (!cmd.overwrite) {
-    let exists = true;
-    try {
-      await lstat(cmd.local);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') exists = false;
-    }
-    if (exists) {
-      say('local file exists (use --overwrite)');
+  let exists = true;
+  try {
+    await lstat(cmd.local);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+      // 例如 ENOTDIR、EACCES：查不了，也写不进去（统一审查第 1 轮 F-cli-5）
+      say('cannot write local file');
       return { code: 1 };
     }
+    exists = false;
+  }
+  if (exists && !cmd.overwrite) {
+    say('local file exists (use --overwrite)');
+    return { code: 1 };
   }
   return { run: (client) => runDownload(client, cmd) };
+}
+
+/** 文件系统不支持硬链接时 link 的错误码。 */
+const NO_HARD_LINK = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV']);
+
+/**
+ * 把下载好的临时文件放到目标（决策 14）。覆盖时 rename；不覆盖时 link 到目标再删临时文件，目标在下载期间
+ * 被建出来时得到 EEXIST，不覆盖；文件系统不支持硬链接时先 lstat 确认目标不存在再 rename。
+ * 返回 'ok'（临时文件已经不在了）、'exists'、'failed'（后两种临时文件还在，由调用方删）。
+ */
+export async function placeDownloaded(tmp: string, target: string, overwrite: boolean): Promise<'ok' | 'exists' | 'failed'> {
+  const renameTo = async (): Promise<'ok' | 'failed'> => {
+    try {
+      await rename(tmp, target);
+      return 'ok';
+    } catch {
+      return 'failed';
+    }
+  };
+  if (overwrite) return renameTo();
+  try {
+    await link(tmp, target);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? '';
+    if (code === 'EEXIST') return 'exists';
+    if (!NO_HARD_LINK.has(code)) return 'failed';
+    try {
+      await lstat(target);
+      return 'exists';
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return 'failed';
+    }
+    return renameTo();
+  }
+  await rm(tmp, { force: true }).catch(() => undefined);
+  return 'ok';
 }
 
 async function runDownload(client: MoorClient, cmd: Extract<Command, { kind: 'download' }>): Promise<number> {
@@ -148,9 +188,8 @@ async function runDownload(client: MoorClient, cmd: Extract<Command, { kind: 'do
   try {
     const h = await client.download(cmd.remote);
     intr.attach(h);
-    // 先写到目标所在目录的临时文件，END 到了再改名
-    const path = `.${basename(cmd.local)}.moor-${randomBytes(4).toString('hex')}.part`;
-    const tmpPath = join(dirname(cmd.local), path);
+    // 先写到目标所在目录的临时文件，END 到了再放到目标；名字太长时只取开头一段（决策 14）
+    const tmpPath = join(dirname(cmd.local), partFileName(basename(cmd.local), randomBytes(4).toString('hex')));
     let fh: FileHandle;
     try {
       fh = await open(tmpPath, 'wx');
@@ -183,9 +222,12 @@ async function runDownload(client: MoorClient, cmd: Extract<Command, { kind: 'do
       }
       throw err;
     }
-    try {
-      await rename(tmpPath, cmd.local);
-    } catch {
+    const placed = await placeDownloaded(tmpPath, cmd.local, cmd.overwrite);
+    if (placed === 'exists') {
+      say('local file exists (use --overwrite)');
+      return 1;
+    }
+    if (placed === 'failed') {
       say('cannot write local file');
       return 1;
     }
