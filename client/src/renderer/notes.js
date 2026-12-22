@@ -101,13 +101,14 @@ const releaseNotes = {
     const seen = data.ui.notesSeen;
     data.ui.notesSeen = cur;
     save();
-    // 第一次装的人不弹；以前没有这个记录的老用户（这一版之前装的），只给看这一版
-    const old = seen || ((data.sessions || []).length ? null : cur);
+    // 第一次打开（没有记录）不弹。Moor 没有 claude-remote 的老用户：不再按「有没有对话」猜老用户
+    //（登录后 1.5 秒内就新建了对话会被误判，弹出的窗口挡住界面）
+    const old = seen || cur;
     // 从这一版起默认用「雾灰」主题：每个人只切一次（之后自己选了哪个就是哪个）。
     // 以前就在用的人（已经有对话）切过去的同时弹一个说明，讲清楚怎么换回去，必须点「知道了」才关；新装的人直接是雾灰，不弹
     const hasNew = typeof newUi !== 'undefined';
     const switched = hasNew && !data.ui.slateDefault;
-    const intro = switched && (data.sessions || []).length > 0;
+    const intro = false; // 新主题的介绍只给 claude-remote 的老用户看，Moor 没有老用户
     if (switched) {
       data.ui.slateDefault = true;
       data.ui.themeIntro = true;
