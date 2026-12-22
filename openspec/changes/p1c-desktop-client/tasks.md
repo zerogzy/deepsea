@@ -88,7 +88,7 @@
 
 ## 4. 中转端：开会话的新参数（agent-session「开会话」「接上一个旧对话」「同一个对话同时只有一个会话」「默认系统提示和思考摘要」「附加系统提示」「按对话禁用 Skill」「按对话禁用 MCP 服务器」「分叉对话」）
 
-- [ ] 4.1 主代理写接口定义，不含实现：
+- [x] 4.1 主代理写接口定义，不含实现：
   - `packages/protocol`：`session.open` 的新参数类型、决策 7 的常量、`normalizeMcpServerName` 的签名；schema 先写成拒绝一切新参数的占位；
   - `agent`：`FindMessage` 类型和 `SessionManagerOptions.findMessage`；
   - `test-kit`：`startTestAgent` 的 `findMessage` 选项。
@@ -103,7 +103,7 @@
   「开会话」「接上一个旧对话」「同一个对话同时只有一个会话」原有的场景已有测试，只是描述改了，不重写，子代理核对这些测试的断言仍符合新文字。「分叉后还没发消息就休眠」里"claude 有没有写下记录"的真实情况，由第 16 组的端到端测试覆盖。
 
   验证：新测试能运行，并且因为还没有实现而失败。
-- [ ] 4.3 实现 protocol 的 schema 和 `normalizeMcpServerName`，按决策 6「参数校验」，数组用 `failFastArray`。补单元测试，包括"帧上限内塞满非法元素"的解码耗时测试。验证：
+- [x] 4.3 实现 protocol 的 schema 和 `normalizeMcpServerName`，按决策 6「参数校验」，数组用 `failFastArray`。补单元测试，包括"帧上限内塞满非法元素"的解码耗时测试。验证：
   - `pnpm test:related packages/protocol/src/ packages/protocol/test/scenarios/agent-session/` 通过；
   - 解码耗时测试在 1 秒内完成。
 - [ ] 4.4 实现中转端：决策 6 的 SessionSettings、startRun 的默认选项、附加系统提示、禁用列表、分叉（含回收时现查记录），补单元测试。验证：

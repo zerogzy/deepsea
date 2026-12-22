@@ -10,9 +10,14 @@ import {
   FS_PATH_MAX_BYTES,
   ID_PATTERN,
   MAX_ID_LENGTH,
+  MAX_APPEND_SYSTEM_PROMPT_BYTES,
+  MAX_DISABLED_ENTRIES,
+  MAX_DISABLED_NAME_LENGTH,
   MAX_TASK_ID_LENGTH,
   PERMISSION_MODES,
+  SKILL_NAME_PATTERN,
 } from './methods.ts';
+import { normalizeMcpServerName } from './mcp-name.ts';
 import type { Method, ParamsOf, ResultOf } from './methods.ts';
 
 export const idSchema = z.string().min(1).max(MAX_ID_LENGTH).regex(ID_PATTERN);
@@ -100,17 +105,47 @@ const fsStatSchema = z.object({
   atimeMs: timeMsSchema,
 });
 
+/**
+ * 附加系统提示（p1c design.md 决策 6）：不含 NUL、按 UTF-8 不超过 MAX_APPEND_SYSTEM_PROMPT_BYTES 字节，空字符串可以。
+ * 不含落单的代理项：编码成 UTF-8 时会被换成 U+FFFD，交给 claude 的就不是收到的那份。
+ */
+const appendSystemPromptSchema = z
+  .string()
+  .refine(
+    (v) =>
+      !v.includes('\0') &&
+      v.isWellFormed() &&
+      v.length <= MAX_APPEND_SYSTEM_PROMPT_BYTES &&
+      utf8Encoder.encode(v).byteLength <= MAX_APPEND_SYSTEM_PROMPT_BYTES,
+  );
+
+const skillNameSchema = z.string().max(MAX_DISABLED_NAME_LENGTH).regex(SKILL_NAME_PATTERN);
+
+/** MCP 服务器名：非空、不含控制字符、最长 MAX_DISABLED_NAME_LENGTH，并且能规范化（normalizeMcpServerName 不为 null）。 */
+const mcpServerNameSchema = z
+  .string()
+  .min(1)
+  .max(MAX_DISABLED_NAME_LENGTH)
+  .refine((v) => !/[\u0000-\u001f\u007f]/.test(v) && normalizeMcpServerName(v) !== null);
+
 type ParamSchemas = { [M in Method]: z.ZodType<ParamsOf<M>> };
 type ResultSchemas = { [M in Method]: z.ZodType<ResultOf<M>> };
 
 export const paramSchemas: ParamSchemas = {
-  'session.open': z.object({
-    cwd: safeText.optional(),
-    model: safeText.optional(),
-    permissionMode: permissionModeSchema.optional(),
-    effort: effortSchema.optional(),
-    resume: uuidSchema.optional(),
-  }),
+  'session.open': z
+    .object({
+      cwd: safeText.optional(),
+      model: safeText.optional(),
+      permissionMode: permissionModeSchema.optional(),
+      effort: effortSchema.optional(),
+      resume: uuidSchema.optional(),
+      appendSystemPrompt: appendSystemPromptSchema.optional(),
+      disabledSkills: failFastArray(skillNameSchema, MAX_DISABLED_ENTRIES).optional(),
+      disabledMcpServers: failFastArray(mcpServerNameSchema, MAX_DISABLED_ENTRIES).optional(),
+      forkAt: uuidSchema.optional(),
+    })
+    // 分叉点只能和 resume 一起出现（p1c design.md 决策 6）
+    .refine((p) => p.forkAt === undefined || p.resume !== undefined, { path: ['forkAt'] }),
   'session.send': z.object({ sid: idSchema, message: userMessageSchema }) as z.ZodType<ParamsOf<'session.send'>>,
   'session.interrupt': z.object({ sid: idSchema }),
   'session.close': z.object({ sid: idSchema }),

@@ -102,6 +102,15 @@ export const DEFAULT_PERMISSION_MODE: PermissionMode = 'auto';
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
+/** session.open 的 appendSystemPrompt 按 UTF-8 最多多少字节（p1c design.md 决策 6、7）。 */
+export const MAX_APPEND_SYSTEM_PROMPT_BYTES = 32768;
+/** session.open 的 disabledSkills、disabledMcpServers 各自最多多少项。 */
+export const MAX_DISABLED_ENTRIES = 256;
+/** 要禁用的 Skill 名和 MCP 服务器名最长多少个字符。 */
+export const MAX_DISABLED_NAME_LENGTH = 128;
+/** 要禁用的 Skill 名：字母、数字和 . _ : -，首字符是字母或数字（另有 MAX_DISABLED_NAME_LENGTH）。 */
+export const SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+
 /** session.stopTask 的 taskId 最长多少个字符。 */
 export const MAX_TASK_ID_LENGTH = 256;
 
@@ -180,6 +189,9 @@ export interface ExecResult {
  * - timeoutMs 是 1 到 EXEC_MAX_TIMEOUT_MS 的整数；
  * - session.open 和 session.list 的 params 可以省略，省略等同于 {}；
  * - session.open 的 resume 是 UUID，permissionMode 取 PERMISSION_MODES，effort 取 EFFORT_LEVELS；
+ *   P1c：appendSystemPrompt 不含 NUL、按 UTF-8 不超过 MAX_APPEND_SYSTEM_PROMPT_BYTES；disabledSkills 每项匹配
+ *   SKILL_NAME_PATTERN，disabledMcpServers 每项非空、不含控制字符且 normalizeMcpServerName 不为 null，两者每项最长
+ *   MAX_DISABLED_NAME_LENGTH、最多 MAX_DISABLED_ENTRIES 项；forkAt 是 UUID，只能和 resume 一起出现；
  * - requestId 和 sid 一样是 ID（MAX_ID_LENGTH、ID_PATTERN）；setModel 的 model 和 open 的一样，不带表示恢复默认；
  *   setEffort 的 effort 取 EFFORT_LEVELS 或 null（恢复默认）；taskId 是非空、不含 NUL、最长 MAX_TASK_ID_LENGTH 的字符串。
  * - P1b：streamId 是 1 到 MAX_STREAM_ID 的整数；文件路径（path、from、to）非空、不含 NUL、按 UTF-8 不超过 FS_PATH_MAX_BYTES 字节；
@@ -189,7 +201,21 @@ export interface ExecResult {
  */
 export interface MethodSpec {
   'session.open': {
-    params: { cwd?: string; model?: string; permissionMode?: PermissionMode; effort?: EffortLevel; resume?: string };
+    params: {
+      cwd?: string;
+      model?: string;
+      permissionMode?: PermissionMode;
+      effort?: EffortLevel;
+      resume?: string;
+      /** 附在默认系统提示后面（p1c 规格 agent-session「附加系统提示」）；空字符串等同于不带。 */
+      appendSystemPrompt?: string;
+      /** 这个会话禁用的 Skill（「按对话禁用 Skill」）。 */
+      disabledSkills?: string[];
+      /** 这个会话禁用的 MCP 服务器，规范化前的名字（「按对话禁用 MCP 服务器」）。 */
+      disabledMcpServers?: string[];
+      /** 分叉点：resume 对话里一条消息的 uuid，只能和 resume 一起出现（「分叉对话」）。 */
+      forkAt?: string;
+    };
     /** attached：resume 的对话已经有一个未结束的会话，返回的是那个会话（规格 agent-session「同一个对话同时只有一个会话」）。 */
     result: { sid: string; claudeSessionId: string; attached: boolean };
   };

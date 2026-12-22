@@ -6,3 +6,4 @@ export * from './codec.ts';
 export * from './backoff.ts';
 export * from './stream-frames.ts';
 export * from './part-file.ts';
+export * from './mcp-name.ts';
