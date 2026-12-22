@@ -1,4 +1,4 @@
-/* global foldGroup, moveSession, groupsHere, modal, renderAll, animateHeight, api, data, save, el, esc, icon, toast, live, currentId, searchText, findGroup, findSession, curServer, sessionOnCurrentServer, sortedSessions, renderItem, renderSidebar, unreadOf, pendingOf, togglePin, toHistory, showMenu, openSettings, msgSearch, renderPendingChip, animPhase, HISTORY, $ */
+/* global foldGroup, moveSession, groupsHere, modal, renderAll, animateHeight, api, data, save, el, esc, icon, toast, live, currentId, searchText, findGroup, findSession, serverLabel, sessionOnCurrentServer, sortedSessions, renderItem, renderSidebar, unreadOf, pendingOf, togglePin, toHistory, showMenu, openSettings, msgSearch, renderPendingChip, animPhase, HISTORY, $ */
 'use strict';
 
 // 新界面（灰白风格）：侧栏改成一列入口 + 状态筛选 + 按时间自动分段的对话列表，底部是账号菜单和设置；侧栏宽度可以拖。
@@ -204,12 +204,11 @@ const newUi = {
     sync();
   },
 
-  // 底部：左边是服务器名（点开是菜单），右边是设置
+  // 底部：左边是 VM（点开是菜单），右边是设置。连接只有一个，固定显示「VM」，状态看头像上的圆点（p1c 审查意见 R2）
   renderAcct() {
     const box = $('#side-acct');
     if (!box) return;
-    const srv = typeof curServer === 'function' ? curServer() : null;
-    const name = (srv && srv.name) || '未配置服务器';
+    const name = serverLabel();
     const c = $('#conn');
     const conn = (c.className.match(/connected|connecting|disconnected|error/) || [''])[0];
     // 按钮只建一次，之后只换里面的字：侧栏经常重画，按钮换掉的话按下和松开落在两个元素上，点击就丢了
