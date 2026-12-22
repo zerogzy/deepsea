@@ -52,7 +52,7 @@
   - `npx tsc --noEmit -p .` 通过；
   - 在宿主机运行这个脚本，以 2 退出并打印用法（不在开发 VM 里）；
   - 在开发 VM 上以不存在的场景名运行，以 2 退出。
-- [ ] 2.2 需用户（已事先同意）：在开发 VM 上录制这五个场景，用 `redact-recording.ts` 脱敏后放进 `packages/test-kit/recordings/`，更新 `recordings/README.md`：
+- [x] 2.2 需用户（已事先同意）：在开发 VM 上录制这五个场景，用 `redact-recording.ts` 脱敏后放进 `packages/test-kit/recordings/`，更新 `recordings/README.md`：
   - 场景表；
   - "SDK 依次写入"表；
   - 录制时确认的事项：`midturn` 只有一个 `result`；`bg-after` 第一段 claude 自己开的一轮正常结束、第二段被中断；`thinking` 的思考文本非空；`fork-2` 的 `session_id` 等于指定的 ID；`stop-tasks` 两个任务都出现 `stopped`。

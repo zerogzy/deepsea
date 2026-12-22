@@ -36,6 +36,13 @@ test('P0 design.md 决策 15 和 P1a design.md 决策 11 要求的场景都有�
       'resume-1.jsonl',
       'resume-2.jsonl',
       'auto-default.jsonl',
+      // p1c-desktop-client design.md 决策 14
+      'midturn.jsonl',
+      'bg-after.jsonl',
+      'thinking.jsonl',
+      'fork-1.jsonl',
+      'fork-2.jsonl',
+      'stop-tasks.jsonl',
     ]),
   );
 });
@@ -67,3 +74,4 @@ describe.each(files)('%s', (name) => {
     expect(recs.at(-1)?.kind).toBe('exit');
   });
 });
+

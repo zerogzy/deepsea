@@ -55,4 +55,41 @@ P1a 的录制（p1a-session-interaction design.md 决策 11，任务 1.3、1.4�
 
 另外一处和设计不一致：claude 不校验 `stop_task` 的任务 ID，不存在的 ID 也回成功。已按实际行为改规格（session-control「任务不存在」回 `{}`），拒绝格式改从 `controls-reject` 取（用户确认，2026-12-21）。
 
+## P1c 的录制
+
+p1c-desktop-client design.md 决策 14「录制」，任务 2.1、2.2：2026-12-22 在开发 VM 里用 VM 自己的 Claude 登录录制，经用户同意（2026-12-22），版本同上，模型 `haiku`。`scripts/sdk-spike.ts --scenario <场景> --transcript-dir <目录>` 录下原始文件和会话记录。
+
+这五个场景的选项和改好后的中转端一致：preset 系统提示（初始化请求里没有 `systemPrompt`）、`thinking: {type:'adaptive', display:'summarized'}`（启动参数 `--thinking=adaptive`、`--thinking-display=summarized`）、`settingSources: ['user','project','local']`（`--setting-sources=user,project,local`）。前台等待用 `python3 -c "import time; time.sleep(N)"`。
+
+| 文件 | 场景 |
+|---|---|
+| `midturn.jsonl` | 跳过审批模式，claude 用 Bash 在前台等 8 秒；看到这次工具调用、`result` 还没到时再发一条消息。claude 把两条合进同一轮，只有一个 `result`，回复 `waited` 和 `extra` |
+| `bg-after.jsonl` | 两段。第一段 claude 后台跑 `sleep 10` 并回复 `started`；`result` 之后任务完成，依次出现 `task_updated` → `task_notification` → 空的 `background_tasks_changed` → `system/init`，claude 自己开一轮并以 `success` 结束。第二段再发一条，同样后台跑 `sleep 10`；claude 自己开的那一轮一出现 `system/init` 就中断，这一轮以 `error_during_execution` 结束 |
+| `thinking.jsonl` | 要求逐步推理的乘法题，`assistant` 里有非空的 `thinking` 块（338 个字符） |
+| `fork-1.jsonl`、`fork-2.jsonl` | 同一个工作目录先后两个进程。`fork-1` 两轮对话（先记 walnut，再记 maple）；`fork-2` 以 `resume` + `resumeSessionAt`（第一轮 `assistant` 的 `uuid`）+ `forkSession` + `sessionId` 分叉，启动参数带 `--resume=`、`--resume-session-at=`、`--fork-session`、`--session-id=`，再发一轮，回复只有 walnut |
+| `stop-tasks.jsonl` | 两段。第一段 claude 后台跑 `sleep 600`、`sleep 601`，前台等 30 秒；前台进行中、两个任务都在跑时中断（`error_during_execution`），再逐个 `stop_task`。第二段后台跑 `sleep 602`，这一轮结束后停掉它 |
+
+claude 每一轮开始时都发一条 `system/init`，不只在进程启动时发；`bg-after` 第二段用户发起的那一轮也有。
+
+| 录制 | SDK 依次写入 | 审批请求的工具 | stdin 结束后的退出码 |
+|---|---|---|---|
+| `midturn` | initialize → user → user | | 0 |
+| `bg-after` | initialize → user → user → interrupt | | 1 |
+| `thinking` | initialize → user | | 0 |
+| `fork-1` | initialize → user → user | | 0 |
+| `fork-2` | initialize → user | | 0 |
+| `stop-tasks` | initialize → user → interrupt → stop_task → stop_task → user → stop_task | | 0 |
+
+`test/recordings-replayable.test.ts` 按这张表写入，检查回放吐完全部输出、以表里的退出码结束。
+
+录制时确认的事项（任务 2.2，探测脚本里都有断言，没进入要测的状态就判这次录制无效）：
+
+- `midturn` 只有一个 `result`：是。之后安静 15 秒没有新的 `result`。
+- `bg-after` 第一段 claude 自己开的一轮正常结束、第二段被中断：是。第一段 `success`，第二段 `error_during_execution`。
+- `thinking` 的思考文本非空：是，338 个字符。
+- `fork-2` 的 `session_id` 等于指定的 ID：是。`fork-1` 的会话记录在分叉前后大小和哈希都不变。
+- `stop-tasks` 两个任务都出现 `stopped`：是，第二段的任务也是 `stopped`。
+
+脱敏：五个场景的录制和它们的会话记录在一次 `redact-recording.ts` 里处理（会话记录用 `--transcript`），共用一套占位符，同一个 UUID 在录制和会话记录里是同一个占位 UUID。录制里账号同步下来的连接器和插件落在 `mcp_servers`、`tools`、`commands` 里，按原有规则去掉。
+
 `test/recordings.test.ts` 扫描这里的全部 `.jsonl`，查不到邮箱和 token 形式的字符串。
