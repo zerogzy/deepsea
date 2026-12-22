@@ -1,4 +1,4 @@
-/* global ensureMsgRendered, TOOL_LABELS, mcpLabel, api, el, esc, icon, toast, data, save, findSession, currentId, live, confirmModal, renderMessages, scheduleLiveRender, fmtMsgTime */
+/* global ensureMsgRendered, TOOL_LABELS, mcpLabel, api, el, esc, icon, toast, data, save, findSession, currentId, live, confirmModal, renderMessages, scheduleLiveRender, fmtMsgTime, stopRun */
 'use strict';
 
 // ---------- 后台任务：后台运行的命令（local_bash）和派出的助手（local_agent） ----------
@@ -237,7 +237,7 @@ const tasksPanel = {
       b.title = '停止整轮回复，后台任务会一起结束';
       b.onclick = async () => {
         if (!(await confirmModal('结束这一轮', 'Claude 的回复已经完成，正在等后台任务。结束这一轮后，还在运行的后台任务会一起停止，之后可以接着发消息。', '结束'))) return;
-        api.stop(s.id);
+        stopRun(s.id);
       };
       foot.appendChild(b);
       foot.appendChild(el('span', 'cx-tip', '后台任务没结束前，新发的消息会排队'));
@@ -292,7 +292,7 @@ const tasksPanel = {
   async stop(s, t) {
     if (t.kind === 'agent') {
       if (!(await confirmModal('停止助手', '派出的助手不能单独停止。要停止整轮回复吗？其他后台任务也会一起结束。', '停止整轮'))) return;
-      return api.stop(s.id);
+      return stopRun(s.id);
     }
     const r = await api.stopTask({ sessionId: s.id, taskId: t.id });
     if (!r.ok) return toast('停止失败：' + r.message, 5000);

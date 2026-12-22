@@ -2776,12 +2776,21 @@ function forceEndRun(sid, how) {
   onRunEvent({ sessionId: sid, ev: { type: 'end' } });
   if (live[sid]) finishLiveFallback(sid); // 最后一条不是 Claude 的回复等特殊情况，上面没处理到
 }
-// 点停止：先请主进程停；它那边没有这一轮了会通知强制收尾（forceEnd 事件）；再没动静就在这里强制结束
-function stopRun(sid) {
-  if (!sid) return;
-  api.stop(sid);
+// 点停止：先请主进程停；它那边没有这一轮了会通知强制收尾（forceEnd 事件）；再没动静就在这里强制结束。
+// 中转端明确回了失败：停止没成，不收尾，停止按钮留着可以再点（p1c 审查意见 R7）。返回停止请求是否发成了
+async function stopRun(sid) {
+  if (!sid) return false;
   const run = live[sid];
-  setTimeout(() => { if (run && live[sid] === run) forceEndRun(sid, { stopped: true }); }, 12000);
+  let failed = false;
+  const timer = setTimeout(() => { if (!failed && run && live[sid] === run) forceEndRun(sid, { stopped: true }); }, 12000);
+  const r = await api.stop(sid);
+  if (r && r.ok === false) {
+    failed = true;
+    clearTimeout(timer);
+    toast(`停止没有发出去：${r.message || '未知原因'}。可以再点一次停止`, 6000);
+    return false;
+  }
+  return true;
 }
 
 // 核对「思考中」的对话是不是真的还在跑：主进程那边已经没有它（连接断了、电脑睡眠醒来、程序卡过）就强制结束，
@@ -3392,8 +3401,7 @@ function escStop(e) {
   // 后台任务、上下文、额度这几个小面板自己不处理 Esc：顺手关掉，别让它们挡住停止
   document.querySelectorAll('.tk-pop, .ctx-pop').forEach((n) => (n.classList.contains('tk-pop') ? tasksPanel.close() : n.remove()));
   if (e) { e.preventDefault(); e.stopPropagation(); } // 停止优先：预览框不跟着关
-  stopRun(currentId);
-  toast('已停止');
+  stopRun(currentId).then((ok) => { if (ok) toast('已停止'); });
 }
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.isComposing) return;

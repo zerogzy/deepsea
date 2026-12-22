@@ -497,6 +497,19 @@ describe('SessionBridge', () => {
     expect(types()).toEqual(['bound', 'init', 'text', 'stopped', 'end']);
   });
 
+  it('停止失败：抛出错误、不发 stopped；这一轮之后的出错结果照常显示', async () => {
+    const { fake, b, out, types } = bridge();
+    await b.run(RUN);
+    fake.push(INIT, TEXT);
+    fake.failOnce['session.interrupt'] = Object.assign(new Error('停不下来'), { code: 'CONTROL_FAILED' });
+    await expect(b.stop('local1')).rejects.toThrow('停不下来');
+    expect(types()).not.toContain('stopped');
+    fake.push({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'boom' });
+    vi.advanceTimersByTime(TURN_QUIET_MS);
+    expect(out.map((x) => x.ev).find((e) => e.type === 'result')).toMatchObject({ isError: true });
+    expect(types().at(-1)).toBe('end');
+  });
+
   it('不在一轮中时停止：不发 interrupt，让界面强制收尾', async () => {
     const { fake, b, out } = bridge();
     await b.stop('nope');

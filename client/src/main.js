@@ -427,14 +427,17 @@ function explainResultError(text) {
   return text;
 }
 
-// 停止：session.interrupt 带 stopTasks，返回后桥接发 stopped。连接断了没有回音时，界面那边到点会强行收尾
+// 停止：session.interrupt 带 stopTasks，返回后桥接发 stopped。连接断了没有回音时，界面那边到点会强行收尾。
+// 中转端回了错误（停止没成）就告诉界面，界面不当成已停止（p1c 审查意见 R7）
 async function stopClaude(sessionId) {
   const st = starting.get(sessionId);
   if (st) st.cancelled = true;
   try {
     await bridge.stop(sessionId);
+    return { ok: true };
   } catch (e) {
     logError('stop', e);
+    return { ok: false, message: e.message };
   }
 }
 

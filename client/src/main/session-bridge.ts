@@ -943,7 +943,13 @@ export class SessionBridge extends EventEmitter {
       return;
     }
     s.conv.translator.stopped = true;
-    await s.client.call('session.interrupt', { sid: s.sid, stopTasks: true });
+    try {
+      await s.client.call('session.interrupt', { sid: s.sid, stopTasks: true });
+    } catch (err) {
+      // 停止没成：这一轮照常进行，之后的出错结果照常显示
+      s.conv.translator.stopped = false;
+      throw err;
+    }
     this.send(s.conv, { type: 'stopped' });
   }
 
