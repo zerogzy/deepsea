@@ -228,7 +228,7 @@
 
 ## 9. client-core：流接口（stream-channel 里使用端的部分）
 
-- [ ] 9.1 主代理写接口定义：
+- [x] 9.1 主代理写接口定义：
   - `MoorClient` 加 `execStream`、`download`、`upload`（design.md 决策 11）；
   - `isUsableLocalName`；
   - `subscription_lost` 的处理写进文件头的约定。

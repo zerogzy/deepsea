@@ -8,7 +8,7 @@
 //   ClientError('auth_failed') 失败。
 // - 心跳：每 intervalMs 发 ping，timeoutMs 内没收到服务端的任何数据就断开重连。
 // - 收到的帧用 decodeAtClient 解码：非法帧和不合格的二进制消息丢弃，连接保持；超大帧关闭连接（之后照常重连）。
-//   合格的流帧在流接口实现之前（任务 9.3）先丢弃。
+//   合格的流帧交给 streams.ts 的 StreamTable；连接断开、客户端关闭时通知它。
 //
 // RPC：
 // - call 发出的请求帧编码后超过 MAX_FRAME_BYTES 时不发，以 ClientError('too_large') 失败。
@@ -28,6 +28,12 @@
 // - 其他错误（含 NO_SUCH_SESSION、AGENT_OFFLINE、disconnected）交给 onError，订阅保持登记，下次重连或上线时再试。
 // - 同一个 sid 同时只能有一个未关闭的订阅，再订阅抛错；关掉旧的之后可以再订阅（design.md 决策 14）。
 //   同一连接上的订阅在中转端共用一个 cid，中转端以最后一次订阅为准，两个订阅会互相截断补发。
+// - 收到 subscription_lost（p1b design.md 决策 10、11：中转端按游标推送时事件被挤出缓冲，订阅已被取消）：
+//   按 STREAM_GAP 同样处理：先调 onGap(oldestSeq)，把 lastSeq 置为 oldestSeq - 1，再以它订阅。
+//   已经收到了 oldestSeq - 1 及之后的事件时不调 onGap、不调低 lastSeq（同 STREAM_GAP 的例外）。
+//   再订阅时又遇到 STREAM_GAP 的，按上面的规则接着处理。没有这个 sid 的未关闭订阅时忽略。
+//
+// 流（streams.ts，p1b design.md 决策 11）：execStream、download、upload，约定见 streams.ts 文件头。
 import {
   DEFAULT_BACKOFF,
   FORWARDED_FRAME_MAX_BYTES,
@@ -41,6 +47,8 @@ import {
 import type { BackoffOptions, ClientInbound, ErrorCode, Method, ParamsOf, ResultOf } from '@moor/protocol';
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
+import { createStreamTable } from './streams.ts';
+import type { DownloadHandle, ExecStreamHandle, ExecStreamParams, UploadHandle, UploadOptions } from './streams.ts';
 
 export interface ClientOptions {
   /** wss://<主机>:<端口>/client。只接受 wss。 */
@@ -63,7 +71,7 @@ export type ClientStatus =
   | { type: 'auth_failed'; status: number }
   | { type: 'agent_status'; online: boolean };
 
-export type ClientErrorKind = 'disconnected' | 'timeout' | 'closed' | 'auth_failed' | 'too_large' | 'bad_response';
+export type ClientErrorKind = 'disconnected' | 'timeout' | 'closed' | 'auth_failed' | 'too_large' | 'bad_response' | 'cancelled';
 
 /** 客户端自己的失败（没有走到服务端，或服务端的响应不合格）。message 里不带 token。 */
 export class ClientError extends Error {
@@ -115,7 +123,13 @@ export interface MoorClient {
   call<M extends Method>(method: M, params: ParamsOf<M>, options?: { timeoutMs?: number }): Promise<ResultOf<M>>;
   /** 同一个 sid 同时只能有一个未关闭的订阅，再订阅抛错。 */
   subscribe(sid: string, afterSeq: number, handlers: SubscriptionHandlers): Subscription;
-  /** 停止重连，关闭连接；未完成的 RPC 以 'closed' 失败。 */
+  /** 流式执行命令（exec.stream）。见 streams.ts。 */
+  execStream(params: ExecStreamParams): Promise<ExecStreamHandle>;
+  /** 下载文件（fs.download）。见 streams.ts。 */
+  download(path: string): Promise<DownloadHandle>;
+  /** 上传文件（fs.upload）。见 streams.ts。 */
+  upload(path: string, source: AsyncIterable<Uint8Array>, options?: UploadOptions): UploadHandle;
+  /** 停止重连，关闭连接；未完成的 RPC 以 'closed' 失败，未结束的流同样。 */
   close(): Promise<void>;
 }
 
@@ -220,6 +234,11 @@ export function createClient(options: ClientOptions): MoorClient {
       pending.set(id, { method, resolve: resolve as (r: unknown) => void, reject, timer });
       sock.send(text);
     });
+
+  const streams = createStreamTable({
+    send: () => false,
+    call: (method, params) => call(method, params),
+  });
 
   const doSubscribe = (sub: Sub): void => {
     if (sub.closed || !connected) return;
@@ -412,6 +431,9 @@ export function createClient(options: ClientOptions): MoorClient {
       });
     },
     call,
+    execStream: (params) => streams.execStream(params),
+    download: (path) => streams.download(path),
+    upload: (path, source, uploadOptions) => streams.upload(path, source, uploadOptions),
     subscribe(sid, afterSeq, handlers) {
       for (const other of subs) {
         if (other.sid === sid) throw new Error('already subscribed to this session; close the existing subscription first');
