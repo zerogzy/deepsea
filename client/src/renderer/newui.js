@@ -273,8 +273,7 @@ const newUi = {
     const list = cut >= 0 ? sv.slice(0, cut) : sv;      // 「切换服务器」和各台服务器
     const manage = (cut >= 0 ? sv.slice(cut + 1) : []).reverse(); // 管理服务器… 在上，添加服务器… 在下
     const items = [
-      ...list,
-      '-',
+      ...(list.length ? [...list, '-'] : []),
       { text: '新建分组', icon: 'folderPlus', onClick: () => $('#btn-new-group').click() },
       { text: '整理分组…', icon: 'folder', desc: groupsHere().length + ' 个', onClick: () => this.tidyGroups() },
       '-',

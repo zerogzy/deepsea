@@ -749,14 +749,6 @@ body.pv-dragging iframe { pointer-events: none; }
 .pl-ico img { width: 40px; height: 40px; border-radius: 10px; display: block; }
 
 /* ---------- 服务器切换 ---------- */
-.server-switch { display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--bg); font-size: 13px; color: var(--text); text-align: left; }
-.server-switch:hover { border-color: var(--line-strong); background: var(--panel); }
-.server-switch .svg { width: 15px; height: 15px; color: var(--text-2); flex: none; }
-.server-switch .sv-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.server-switch .sv-count { font-size: 11px; color: var(--text-3); background: var(--side); border-radius: 5px; padding: 0 5px; }
-.sv-list { display: flex; flex-direction: column; }
-.sv-list > .btn { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; margin-top: 4px; }
-.sv-list > .btn .svg { width: 15px; height: 15px; }
 .err-box .err-act { margin-left: auto; flex: none; height: 28px; }
 
 /* ---------- 对话文件夹 / 文件面板 ---------- */
@@ -846,10 +838,6 @@ body[data-view="files"] #view-files { display: flex; }
 /* ---------- 隐私遮挡 / 账号 ---------- */
 input.secret { -webkit-text-security: disc; }
 .reveal .svg { width: 16px; height: 16px; }
-.sv-addr { cursor: pointer; }
-.sv-addr .sv-shown { display: none; }
-.sv-addr.show .sv-shown { display: inline; }
-.sv-addr.show .sv-hidden { display: none; }
 .us-acct { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--text-2); margin-bottom: 3px; overflow: hidden; }
 .us-acct .svg { width: 13px; height: 13px; flex: none; color: var(--text-3); }
 .us-acct span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -875,9 +863,6 @@ input.secret { -webkit-text-security: disc; }
 .sb-right { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; margin-left: auto; }
 .statusbar .conn { gap: 5px; }
 .statusbar .conn .conn-text { display: none; }
-.statusbar .server-switch { width: auto; max-width: 200px; height: 26px; padding: 0 6px 0 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--bg); font-size: 12px; gap: 5px; }
-.statusbar .server-switch .svg { width: 13px; height: 13px; }
-.statusbar .server-switch .sv-count { display: none; }
 .statusbar .usage-box { display: flex; flex-direction: row; align-items: center; gap: 8px; margin: 0; padding: 0 8px; height: 26px; border-radius: 7px; border: 1px solid transparent; background: none; font-size: 12px; color: var(--text-2); cursor: pointer; }
 .statusbar .usage-box:hover { border-color: var(--line); background: var(--bg); }
 .us-acct { display: inline-flex; align-items: center; gap: 4px; margin: 0; color: var(--text-2); font-size: 12px; max-width: 240px; }

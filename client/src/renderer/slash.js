@@ -10,7 +10,6 @@ const planLabel = (p) => (p ? String(p).replace(/^./, (c) => c.toUpperCase()) : 
 const SLASH_APP = [
   { cmd: 'resume', label: '切换到其他对话', sub: 'sessions' },
   { cmd: 'model', label: '切换模型', sub: 'models' },
-  { cmd: 'server', label: '切换服务器', sub: 'servers' },
   { cmd: 'login', label: '登录 Claude（令牌过期或换账号时用）', run: () => openLogin() },
   { cmd: 'clear', alias: ['new'], label: '开始一个新对话', run: () => startNewChat(null) },
   { cmd: 'restart', alias: ['reload'], label: '重新加载 Claude Code（装了新插件、钩子、规则后用）', run: () => restartClaude() },
@@ -186,11 +185,6 @@ const slash = {
         .slice(0, 30)
         .map((s) => ({ kind: 'session', id: s.id, cmd: s.title || '新对话', label: fmtTime(s.updatedAt) + (s.id === currentId ? ' · 当前' : '') }));
       items.push({ kind: 'more', cmd: '服务器上的会话…', label: '导入在终端里聊过的会话' });
-    } else if (mode === 'servers') {
-      items = (data.servers || [])
-        .filter((s) => !q || serverLabel(s).toLowerCase().includes(q) || (s.host || '').includes(q))
-        .map((s) => ({ kind: 'server', id: s.id, cmd: serverLabel(s), label: (accountText(s) || '') + (s.id === data.currentServer ? ' · 当前' : '') }));
-      items.push({ kind: 'addserver', cmd: '添加服务器…', label: '用配置向导连接一台新服务器' });
     } else if (mode === 'models') {
       // 和模型菜单一样，来自服务器上的 Claude Code（/model 的同一份列表）
       const cur = modelInfo(currentModel());
@@ -299,8 +293,6 @@ const slash = {
     this.setInput('');
     this.close();
     if (it.kind === 'session') return openSession(it.id);
-    if (it.kind === 'server') return switchServer(it.id);
-    if (it.kind === 'addserver') return openWizard(true, { add: true });
     if (it.kind === 'more') return showView('history');
     if (it.kind === 'model') return setModel(it.id);
     if (it.kind === 'custommodel') return customModel();

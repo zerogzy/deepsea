@@ -2960,30 +2960,14 @@ async function openSettings(tab) {
       <button class="btn st-modelbtn" id="st-model"></button></div>
     <div class="st-row"><div class="st-rt"><b>指定子代理使用的模型</b><span>打开后，Claude 分派子代理时会被自动要求必须用右边选的模型；关闭时由 Claude 自己决定</span></div>
       <div class="st-ctl"><button class="btn st-modelbtn" id="st-submodel"></button><label class="st-sw"><input type="checkbox" id="st-subon" ${s.subagentModelOn ? 'checked' : ''} /></label></div></div>
-    <div class="st-sec">连接</div>
-    <div class="field"><label>服务器名称（界面上只显示这个）</label><input id="st-name" value="${esc((curServer() && curServer().name) || '')}" placeholder="例如 公司服务器" /></div>
-    ${s.mode === 'local' ? '<div class="help st-local">本机：Claude 直接在这台电脑上运行，不经过 SSH，用的是这台电脑上的 Claude 登录</div>' : ''}
-    <div class="ssh-only"${s.mode === 'local' ? ' hidden' : ''}>
-    <div class="field"><label>服务器地址</label><div class="row"><input id="st-host" class="secret" value="${esc(s.host)}" /><button class="icon-btn reveal" title="显示 / 隐藏">${icon('eye')}</button></div></div>
-    <div class="field"><label>端口</label><input id="st-port" value="${esc(s.port)}" /></div>
-    <div class="field"><label>用户名</label><div class="row"><input id="st-user" class="secret" value="${esc(s.user)}" /><button class="icon-btn reveal" title="显示 / 隐藏">${icon('eye')}</button></div></div>
-    </div>
-    <div class="field"><label>Claude 账号备注（可选）</label><input id="st-acct" value="${esc((curServer() && curServer().accountLabel) || '')}" placeholder="用长期令牌登录时看不到账号，可以在这里备注是哪个号" /></div>
-    <div class="field ssh-only"${s.mode === 'local' ? ' hidden' : ''}><label>密钥文件</label>
-      <div class="row"><input id="st-key" class="secret" value="${esc(s.keyPath)}" /><button class="icon-btn reveal" title="显示 / 隐藏">${icon('eye')}</button><button class="btn" id="st-key-pick">选择…</button></div>
-      <div class="help">这台电脑上的 SSH 私钥（对应的公钥需要管理员加到服务器上）</div>
-    </div>
-    <div class="field"><label>服务器上的工作文件夹</label><input id="st-wd" value="${esc(s.workdir)}" />
+    <div class="st-sec">VM</div>
+    <div class="field"><label>VM 上的工作文件夹</label><input id="st-wd" value="${esc(s.workdir)}" />
       <div class="help">上传的文件会放在这里面的 uploads 文件夹</div>
     </div>
     <div class="field"><label>给 Claude 的额外说明</label><textarea id="st-prompt" rows="4">${esc(s.appendPrompt || '')}</textarea>
       <div class="help">每次对话都会附带这段话，比如让它用什么语气、文件放哪里</div>
     </div>
     <div class="field st-actions"><button class="btn" id="st-login">重新登录 Claude</button><button class="btn" id="st-wizard">重新运行配置向导</button></div>`;
-  body.querySelector('#st-key-pick').onclick = async () => {
-    const p = await api.pickKey();
-    if (p) body.querySelector('#st-key').value = p;
-  };
   // 网络：公司 VPN、代理、绕过本机代理（每台服务器各自的连接方式，和通用一起保存）
   const net = el('div', 'st-net');
   net.innerHTML = `
@@ -3001,14 +2985,8 @@ async function openSettings(tab) {
     </div>`;
   const read = async () => ({
     vpn: await vpnUi.read(),
-    host: body.querySelector('#st-host').value.trim(),
-    port: Number(body.querySelector('#st-port').value) || 22,
-    user: body.querySelector('#st-user').value.trim(),
-    keyPath: body.querySelector('#st-key').value.trim(),
     workdir: body.querySelector('#st-wd').value.trim() || '~/workspace',
     proxy: net.querySelector('#st-proxy').value.trim(),
-    _name: body.querySelector('#st-name').value.trim(),
-    _acct: body.querySelector('#st-acct').value.trim(),
     bindDirect: net.querySelector('#st-direct').checked,
     haptics: body.querySelector('#st-haptic') ? body.querySelector('#st-haptic').value !== '0' : s.haptics !== false,
     hapticLevel: body.querySelector('#st-haptic') && body.querySelector('#st-haptic').value !== '0' ? HAPTIC_LEVELS[body.querySelector('#st-haptic').value] : s.hapticLevel || 'strong',
@@ -3200,11 +3178,7 @@ async function openSettings(tab) {
   homeOf.appendChild(capsEl);
   homeOf.appendChild(plEl);
   if (v) {
-    const meta = { name: v._name, accountLabel: v._acct };
-    delete v._name;
-    delete v._acct;
     data.settings = { ...data.settings, ...v };
-    if (curServer()) Object.assign(curServer(), meta);
     syncServerFromSettings();
     if (typeof renderUsage === 'function') renderUsage();
     save();
@@ -3520,7 +3494,24 @@ api.onSetupLog((p) => setupLogHandler && setupLogHandler(p));
 // 状态来自 agent-remote（connecting、connected、reconnecting、agent_offline、auth_failed、closed），message 是对应的文字；
 // 样式沿用原来的四种：connected、connecting、disconnected、error
 const STATE_CLASS = { connected: 'connected', connecting: 'connecting', reconnecting: 'connecting', closed: 'disconnected', agent_offline: 'error', auth_failed: 'error' };
+// 登录或重连后连上 VM 时取一次工作文件夹等信息；启动流程（读本机数据）走完之前先记着，走完再取。
+// 退出登录后清掉，下次登录再取
+let vmState = '';
+let appStarted = false;
+let vmInfoLoaded = false;
+function vmReady() {
+  if (!appStarted || vmState !== 'connected' || vmInfoLoaded) return;
+  vmInfoLoaded = true;
+  refreshRemoteInfo().then((r) => {
+    if (!r.ok) { vmInfoLoaded = false; toast(r.message, 5000); return; }
+    refreshAccount();
+    adoptOrphansQuietly();
+  });
+}
 api.onState(({ state, message }) => {
+  vmState = state;
+  if (state === 'closed') vmInfoLoaded = false;
+  vmReady();
   const c = $('#conn');
   c.className = 'conn ' + (STATE_CLASS[state] || 'error');
   if (typeof newUi !== 'undefined') newUi.renderAcct();
@@ -3649,17 +3640,12 @@ document.addEventListener('DOMContentLoaded', async function init() {
     for (const x of data.sessions) if (!x.history && !live[x.id] && /（(编辑|回退)前[^）]*）$/.test(x.title || '')) { x.history = { kind: 'old', at: Date.now() }; x.pinned = false; }
     save();
   }
-  await migrateLocalServers();
-  renderServerSwitcher();
   renderSidebar();
   if (typeof renderUsage === 'function') renderUsage();
   if (typeof remoteCtl !== 'undefined') remoteCtl.start();
   api.closeToBg(data.settings.closeToBg !== false);
   api.autoStart(data.settings.autoStart !== false); // 默认开；每次启动都同步一次，升级后老用户也会被登记上
-  // Moor 经网关连 VM，不用 SSH 配置向导（p1c design.md 决策 4；任务 9.5 把服务器改成固定的一台）
-  if (!curServer()) return;
   $('#input').focus();
-  const r = await refreshRemoteInfo();
-  if (!r.ok) toast(r.message, 5000);
-  else { refreshAccount(); adoptOrphansQuietly(); }
+  appStarted = true;
+  vmReady();
 });
