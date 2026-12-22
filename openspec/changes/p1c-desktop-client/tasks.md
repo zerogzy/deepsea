@@ -349,7 +349,7 @@
   - S5 下载的本地路径（集成层）：VM 上的文件名 `con.txt`、`a:b.txt`、`a\b.txt` 下载时提示改名、本地不写；下载文件夹时文件夹本身的名字不能用（如 `..\x`）也一个文件不写、L 外面没有新文件。现有 `files:downloadDir` 没检查文件夹本身的名字，要改。
   - S6 exec 拼接注入（集成层）：MCP 名、插件名含 `;`、`$(...)`、引号、空格时在 exec 之前拒绝，假 claude 没被调用；工作目录含单引号和 `$(touch <标记文件>)` 时，起标题、`/context`、旁问、MCP 列表照常跑且标记文件没有出现。
   - S7 MCP 凭据（见 13.1 的安全项）：命令行里没有 env、headers 的值（集成层）；stdin 的 JSON 里有（集成层）；VM 上的列表脚本去掉值（`client/test/vm-scripts/caps.linux.test.ts`）；传给渲染进程的数据里没有值，包括 MCP 详情（界面层）；`add-json` 失败时 claude 的输出里带了值，返回给渲染层的错误里这些值被替换掉（集成层，假 claude 的录制里回显值）；主进程日志文件里没有值（界面层，加完、列完后读日志目录）。
-- [ ] 13.1 派子代理按这七条需求写场景测试，逐个场景写明放在哪一层（决策 14）：
+- [x] 13.1 派子代理按这七条需求写场景测试，逐个场景写明放在哪一层（决策 14）：
   - 集成层或单元层：上传白名单的判定（集合外拒绝、文件夹、符号链接）、exec 命令行里有没有 MCP 的 env 值、MCP 名和插件名的拼接、列表去掉值、按对话禁用传给 `session.open` 的参数、附加说明的保存；
   - 界面层 `files-*.ui.test.ts`、`caps-*.ui.test.ts`：必须经过渲染层的，例如文件选择框和保存框（用 `stubs`）、拖放（Playwright 构造 `DataTransfer`，带测试临时目录里的真实文件）、传给渲染进程的数据里没有 env 和 headers 的值、管理页能增删、勾选框。用沙箱的家目录和假 claude 命令行。
 
@@ -358,18 +358,59 @@
   安全项（审查规则「凭据不出现在日志里」）：exec 的命令行参数里没有 env 的值，在集成层测；传给渲染进程的数据里没有 env、headers 的值，在界面层测。另外照 13.0 的 S2～S7 写（S1 是 13.2 的单元测试，由主代理写）。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 13.2 实现 `upload-allowlist.ts` 并接进所有上传入口：去掉 `text/uri-list` 的退路，preload 登记 `pathForFile`（决策 12）。补单元测试：
+
+  结果：34 个用例，实现前 33 个失败。实现时退回子代理改了三处测试缺陷：
+  - `files.int.test.ts` 数 parent 下的文件时没排除 makeTempDir 写的 `moor-test.pid`；
+  - `caps.ui.test.ts`「改了说明不影响已有对话」：假 claude 不写会话记录，中转端 resume 前查不到对话。
+    改成给共用应用传 `findConversation`，只认本用例登记过的对话 ID 和工作目录；
+  - `chat-helpers.ts` 的 `filesContaining` 读到应用运行时 Chromium 锁着的 LevelDB `LOCK` 文件报 EBUSY。
+    只对列出的空锁文件跳过，其他读不了的文件报错并带上路径。
+- [x] 13.2 实现 `upload-allowlist.ts` 并接进所有上传入口：去掉 `text/uri-list` 的退路，preload 登记 `pathForFile`（决策 12）。补单元测试：
   - 集合外的路径被拒绝、没有读文件；
   - 文件夹下的文件可以上传；
   - 跳过符号链接；
   - 带 `..` 解析到外面的、只是前缀相同的路径被拒绝（13.0 的 S1）。
 
   验证：`pnpm test:related client/src/main/upload-allowlist.ts` 通过。
-- [ ] 13.3 实现决策 9：MCP 用 `add-json` 加 stdin、列表去值、按对话禁用的勾选框、附加说明的设置和本机记录。验证：
+
+  结果：单元测试 11 个通过；变异检查去掉跳过符号链接有 2 个失败，去掉 `..` 的判断有 4 个失败（be57e7a）。
+  接进入口的提交是 deb161e：选择框、粘贴临时文件、preload 用 `sendSync` 登记的真实拖放路径进白名单；
+  `files:upload`、`files:uploadTo` 先查白名单，不在里面的不 stat、直接 `ok:false`。
+- [x] 13.3 实现决策 9：MCP 用 `add-json` 加 stdin、列表去值、按对话禁用的勾选框、附加说明的设置和本机记录。验证：
   - 改代码时 `pnpm test:related <改动的文件...> <本组的场景测试文件...>` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
-- [ ] 13.4 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言；13.0 列出的安全项逐条有测试。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
+
+  结果：提交是 15817bf（caps.ts）、9944c99（附加说明）、7534ee2（界面）。`pnpm test:vm` 26 个文件 92 个用例通过。
+  本组的场景测试都通过：caps-cli.int 10、files.int 3、caps.ui 10、files.ui 6、caps.linux 4。tasks 没写到、实现时定的几处：
+  - 设置页关掉（右上角、Esc、点外面）也保存，去掉「取消」。规格要求关掉设置页时保存额外说明，页上其他开关本来就是改了马上生效；
+  - 对话的禁用列表在发出第一条消息后锁定（勾选框禁用）。原来的界面写着"从下一条消息开始生效"，和规格「对话开始后不能改」不符；
+  - 雾灰主题（启动后默认切过去）的侧栏底部藏了「设置」，底栏加一个齿轮。`open-settings` 跟着主题放在看得见的那个入口上；
+  - 设置页、能力面板每次打开都重新读列表。读的时候先只显示"正在读取"，免得读完重画时正在点的按钮被换掉；
+  - 上传目录取对话的工作目录。新对话页上填了工作目录时，`chatCwd()` 也认它（文件面板、能力列表跟着用）；
+  - `insideRoot` 认盘符开头的路径，盘符开头的把 `\` 统一成 `/` 再比较（只在测试里中转端跑在 Windows 宿主机上时出现）。
+- [x] 13.4 提交前自查：对照本组规格，每个场景都有测试、测试名按「能力 / 需求 / 场景名」；`git diff` 里没有改弱的断言；13.0 列出的安全项逐条有测试。验证：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过。
+
+  结果：`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 跑了 41 个文件。第 13 组和之前各组的 40 个文件 260 个用例全部通过。
+  失败的只有第 14 组先写好的 `removed.ui.test.ts`（7 个，等第 14 组删完才会通过）。
+  已有测试文件只改了 `chat-helpers.ts`（加 `moor`、`filesContaining` 的锁文件例外）和 `ids.ts`（加 testid），没有删断言。
+  场景对照（desktop-client）：
+  - 上传文件 / 选择文件上传、同名文件已存在、拖放文件夹：`files.ui.test.ts` 同名用例；
+  - 只上传用户选中的文件 / 选过的文件可以上传、请求上传没选过的文件：`files.ui.test.ts` 同名用例。白名单的判定在 `client/test/upload-allowlist.test.ts`；
+  - 下载文件 / 下载一个文件：`files.ui.test.ts`；下载文件 / 文件名在本机不能用（含下载文件夹）：`files.int.test.ts`；
+  - Skill、MCP 和插件管理 / 添加一个 Skill、删除一个 MCP 服务器、列出插件：`caps.ui.test.ts` 同名用例，命令行和名字检查在 `caps-cli.int.test.ts`；
+  - MCP 凭据不经命令行、不回传 / 添加带 env 的 MCP 服务器、列出带 env 的 MCP 配置：
+    - `caps-cli.int.test.ts`：命令行和 stdin、出错时去值；
+    - `caps.ui.test.ts`：推给渲染进程的数据、详情、数据目录；
+    - `client/test/vm-scripts/caps.linux.test.ts`：VM 上的列表脚本；
+  - 按对话禁用 Skill 和 MCP 服务器 / 禁用后开对话、对话开始后不能改：`caps.ui.test.ts`；
+  - 附加说明 / 新对话带上额外说明、改了说明不影响已有对话、设置页的提示：`caps.ui.test.ts`。
+  13.0 的安全项：
+  - S1 单元测试；
+  - S2 `files.ui`「请求上传没选过的文件」；
+  - S3、S5 `files.int`；
+  - S4、S6 `caps-cli.int`；
+  - S7 `caps-cli.int`、`caps.linux`、`caps.ui`。
 
 ## 14. 删除其余功能（desktop-client「删掉的功能」）
 

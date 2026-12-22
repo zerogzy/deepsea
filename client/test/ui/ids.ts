@@ -106,6 +106,8 @@ export const ids = {
     running: 'composer-running',
     /** 选文件上传（stubs.openDialog）。 */
     attach: 'composer-attach',
+    /** 点 attach 后弹出的菜单里的"上传文件"：弹文件选择框，选文件（不是文件夹）（上传文件）。 */
+    attachFile: 'composer-attach-file',
     /** 待发消息里附上的文件，带 ATTRS.name。 */
     attachment: 'composer-attachment',
     /** 斜杠命令列表（删掉的功能），列表项带 ATTRS.name（如 /usage）。 */
@@ -258,6 +260,10 @@ export const ids = {
     mcpEnvName: 'mcp-env-name',
     mcpHeaderName: 'mcp-header-name',
     mcpRemove: 'mcp-remove',
+    /** 删除 Skill、MCP 服务器前的确认框里的"删除"（Skill、MCP 和插件管理）。 */
+    removeConfirm: 'caps-remove-confirm',
+    /** 点 MCP 列表项打开的详情：命令或地址、env 名、header 名，不含值（MCP 凭据不经命令行、不回传）。按 Esc 关闭。 */
+    mcpDetail: 'mcp-detail',
     /** 添加 MCP 的表单：名字、命令、env（每行 KEY=VALUE）、headers（每行 Name: value）、提交。 */
     mcpAdd: 'mcp-add',
     mcpAddName: 'mcp-add-name',

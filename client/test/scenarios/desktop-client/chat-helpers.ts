@@ -32,6 +32,8 @@ export const TURN_QUIET_MS = 3_000;
 export interface UiCtx {
   be: UiBackend;
   replay: TrackedReplay;
+  /** 应用（主进程里换文件选择框、保存框时用：moor.app.evaluate）。 */
+  moor: MoorApp;
   w: Page;
   /** 应用的数据目录（MOOR_USERDATA）。 */
   userData: string;
@@ -127,6 +129,7 @@ export function sharedChat(backend: Omit<UiBackendOptions, 'claude'> = {}): (scr
     await body({
       be: shared.be,
       replay,
+      moor: shared.moor,
       w: shared.w,
       userData: shared.moor.userData,
       rpcs: (method) => shared.rpcs(method) as Rpc[],
@@ -317,11 +320,27 @@ export function listFiles(dir: string): string[] {
   return out;
 }
 
-/** 含有 needle 的文件（按字节搜 UTF-8 和 UTF-16LE 两种编码：Chromium 的存储有用 UTF-16 的）。 */
+/**
+ * 应用运行时 Chromium 锁着、读会 EBUSY 的文件（相对数据目录）：LevelDB 的锁文件，Chromium 自己建、Moor 的代码不写，
+ * 内容总是空的。只有这几个、而且大小为 0 时才跳过；别的文件读不了一律报错。
+ */
+const CHROMIUM_LOCKED_FILES: readonly string[] = [path.join('Local Storage', 'leveldb', 'LOCK'), path.join('Session Storage', 'LOCK')];
+
+/**
+ * 含有 needle 的文件（按字节搜 UTF-8 和 UTF-16LE 两种编码：Chromium 的存储有用 UTF-16 的）。
+ * dir 是正在运行的应用的数据目录时，CHROMIUM_LOCKED_FILES 里的空锁文件读不了，跳过；其他读不了的文件报错（带路径）。
+ */
 export function filesContaining(dir: string, needle: string): string[] {
   const needles = [Buffer.from(needle, 'utf8'), Buffer.from(needle, 'utf16le')];
   return listFiles(dir).filter((f) => {
-    const bytes = readFileSync(f);
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(f);
+    } catch (e) {
+      const rel = path.relative(dir, f);
+      if ((e as NodeJS.ErrnoException).code === 'EBUSY' && CHROMIUM_LOCKED_FILES.includes(rel) && lstatSync(f).size === 0) return false;
+      throw new Error(`读不了 ${rel}：${(e as Error).message}`);
+    }
     return needles.some((n) => bytes.includes(n));
   });
 }
