@@ -591,6 +591,35 @@ describe('SessionBridge', () => {
     expect(out.find((o) => o.ev.type === 'end')!.sessionId).toBe('a');
   });
 
+  it('接回：空闲、只剩后台任务的，任务列表变空后安静满了发 end；变空之前的其他事件不提前结束', async () => {
+    const { fake, b, types } = bridge();
+    fake.sessions = [{ sid: 'bg', state: 'idle', lastSeq: 2, claudeSessionId: 'c2', backgroundTasks: 1 }];
+    await b.resume([{ sessionId: 'b', sid: 'bg', lastSeq: 2, perm: 'auto' }]);
+    expect(types()).toEqual(['turn']);
+    // 任务还在跑：进度之类的事件不让这一轮结束
+    fake.push({ type: 'system', subtype: 'task_updated', task_id: 'b1' });
+    vi.advanceTimersByTime(TURN_QUIET_MS * 2);
+    expect(types()).not.toContain('end');
+    expect(b.alive()).toEqual(['b']);
+    // 停掉任务：claude 不再开新的一轮，只报任务列表变空
+    fake.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+    vi.advanceTimersByTime(TURN_QUIET_MS);
+    expect(types().filter((t) => t === 'end')).toHaveLength(1);
+    expect(b.alive()).toEqual([]);
+  });
+
+  it('接回：在跑的会话没收到 result 之前，任务列表变空也不结束', async () => {
+    const { fake, b, types } = bridge();
+    fake.sessions = [{ sid: 'run', state: 'running', lastSeq: 2, claudeSessionId: 'c1', backgroundTasks: 1 }];
+    await b.resume([{ sessionId: 'a', sid: 'run', lastSeq: 2, perm: 'auto' }]);
+    fake.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+    vi.advanceTimersByTime(TURN_QUIET_MS * 2);
+    expect(types()).not.toContain('end');
+    fake.push(RESULT);
+    vi.advanceTimersByTime(TURN_QUIET_MS);
+    expect(types().filter((t) => t === 'end')).toHaveLength(1);
+  });
+
   it('接回：待回答的请求从 session.pendingRequests 发卡片，和补发来的按 request_id 去重', async () => {
     const { fake, b, out } = bridge();
     fake.sessions = [{ sid: 's', state: 'running', lastSeq: 5, claudeSessionId: 'c', pending: 2 }];

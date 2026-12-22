@@ -445,11 +445,14 @@ export class TurnTracker {
     this.cancel();
   }
 
-  /** 接回时会话正在进行（不是这个窗口发起的）：开始一轮并调 onTurn。已在一轮中时什么都不做。 */
-  resume(): void {
+  /**
+   * 接回时会话正在进行（不是这个窗口发起的）：开始一轮并调 onTurn。已在一轮中时什么都不做。
+   * resultSeen：这一轮的 result 已经收到过（会话空闲、只剩后台任务），之后任务数归零就开始计时。
+   */
+  resume(options: { resultSeen?: boolean } = {}): void {
     if (this.active || this.disposed) return;
     this.active = true;
-    this.resultSeen = false;
+    this.resultSeen = options.resultSeen === true;
     this.onTurn();
   }
 
@@ -567,6 +570,11 @@ interface Conv {
   readonly settled: Set<string>;
   /** 收到过缺口：这一轮结束后发 rebuild。 */
   gap: boolean;
+  /**
+   * 接回时 session.list 报的后台任务数：接回前的任务列表不会补发，翻译器不知道在跑的任务，
+   * 收到下一条 background_tasks_changed（带完整列表）之前用它算任务数。
+   */
+  tasksHint: number | null;
   toksTimer: NodeJS.Timeout | null;
   toksSent: number;
 }
@@ -633,7 +641,9 @@ export class SessionBridge extends EventEmitter {
         conv.claudeSessionId = info.claudeSessionId;
         conv.ended = false;
         conv.perm = rc.perm;
-        if (info.state === 'running' || info.pending > 0 || info.backgroundTasks > 0) conv.tracker.resume();
+        conv.tasksHint = info.backgroundTasks > 0 ?info.backgroundTasks : null;
+        // 只剩后台任务（这一轮的 result 已经在关掉应用前收到，不会再补发）：当作已见过 result，任务数归零后照常收尾
+        if (info.state === 'running' || info.pending > 0 || info.backgroundTasks > 0) conv.tracker.resume({ resultSeen: info.state !== 'running' && info.pending === 0 });
         try {
           await this.subscribe(conv, info.sid, Math.min(rc.lastSeq, info.lastSeq));
           if (info.pending > 0) {
@@ -708,6 +718,7 @@ export class SessionBridge extends EventEmitter {
         answered: new Set(),
         settled: new Set(),
         gap: false,
+        tasksHint: null,
         toksTimer: null,
         toksSent: -1,
       };
@@ -756,8 +767,9 @@ export class SessionBridge extends EventEmitter {
       evs.push({ type: 'settled', requestId: msg.request_id, outcome, byMe });
     }
     if (msg.type === 'moor_session_state' && msg.state === 'ended') conv.ended = true;
+    if (msg.type === 'system' && msg.subtype === 'background_tasks_changed') conv.tasksHint = null;
     // turn 要在这条事件的 ev（比如 init）之前发
-    conv.tracker.onEvent(msg, t.requests.size, t.runningTasks.size);
+    conv.tracker.onEvent(msg, t.requests.size, conv.tasksHint ?? t.runningTasks.size);
     for (const ev of evs) this.send(conv, ev, seq);
     if (t.tokens !== before) this.scheduleToks(conv);
     // claude 退出或会话被关掉：这一轮不会再有 result，立即收尾
