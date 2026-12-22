@@ -3,7 +3,8 @@
 // - 事件来源：订阅收到的会话事件 msg。SDK 的消息和 stream-json 的行形状相同，中转端合成的 control_request 和 claude 线上的
 //   审批请求格式一致，所以沿用原来 runClaude 里"stream-json 消息 → ev"的翻译（EventTranslator）。
 // - 新增的 ev：turn（一轮不是这个窗口发起的）、settled（请求被回答或作废）、notice（有消息没显示、有一段输出没收到）、
-//   bound（会话开好后告诉界面中转端的 sid，界面存进本机记录）。
+//   bound（会话开好后告诉界面中转端的 sid，界面存进本机记录）、rebuild（缺口之后按会话记录重建显示）。
+// - 启动时 resume 接回本机记着的会话；退出应用只 dispose，不停会话；删除对话用 close。
 // - 一轮结束由桥接合成（TurnTracker）：收到 result、没有待回答的请求、没有在跑的后台任务，安静满 3 秒发 end。
 // - 发给界面的每个 ev 都带上它来自的事件序号（lastSeq），界面存进本机记录，接回时从这里订阅。
 import { EventEmitter } from 'node:events';
@@ -44,7 +45,23 @@ export interface BoundEv {
   claudeSessionId: string;
 }
 
-export type BridgeEv = LegacyEv | TurnEv | SettledEv | NoticeEv | BoundEv;
+/** 收到过缺口的一轮结束了（或缺口出现时不在一轮中）：界面按 VM 上的会话记录重建这个对话的显示。 */
+export interface RebuildEv {
+  type: 'rebuild';
+  claudeSessionId: string | null;
+}
+
+export type BridgeEv = LegacyEv | TurnEv | SettledEv | NoticeEv | BoundEv | RebuildEv;
+
+/** resume 的一项：本机记着中转端 sid 的对话。 */
+export interface ResumeConv {
+  sessionId: string;
+  sid: string;
+  /** 本机收到的最后序号，从它之后订阅。 */
+  lastSeq: number;
+  /** 这个对话的基础权限模式（批准计划时切回它）。 */
+  perm: UiPermMode;
+}
 
 /** 发给渲染层的一条：sessionId 是本机的对话 ID；seq 是这条 ev 来自的会话事件序号（不是来自事件的没有）。 */
 export interface BridgeOutput {
@@ -528,6 +545,10 @@ interface Conv {
   perm: UiPermMode;
   /** 这个窗口回答过的请求（moor_request_settled 到达时用来区分"已在别处回答"）。 */
   readonly answered: Set<string>;
+  /** 已经结束的请求（接回时 session.pendingRequests 的结果晚于 settled 到达，不再发卡片）。 */
+  readonly settled: Set<string>;
+  /** 收到过缺口：这一轮结束后发 rebuild。 */
+  gap: boolean;
   toksTimer: NodeJS.Timeout | null;
   toksSent: number;
 }
@@ -555,6 +576,78 @@ export class SessionBridge extends EventEmitter {
     this.client = client;
   }
 
+  /** 退出应用：取消所有订阅和计时器，不发任何 RPC（不 interrupt、不 close，会话在 VM 里接着跑）。 */
+  dispose(): void {
+    for (const conv of this.convs.values()) this.drop(conv);
+    this.convs.clear();
+    this.client = null;
+  }
+
+  /**
+   * 启动接回（决策 5「启动和接回」）：调一次 session.list；
+   * - 列表里有且未结束的：在跑、有待回答的请求或有后台任务的先发 turn，再从 lastSeq 之后订阅；
+   *   有待回答的请求的再调 session.pendingRequests 发卡片，和补发来的按 request_id 去重；
+   * - 列表里没有或已结束的放进 cleared（主进程清掉本机记的 sid），不订阅。
+   * 一个对话接回失败不影响其他对话。
+   */
+  async resume(convs: ResumeConv[]): Promise<{ cleared: string[] }> {
+    const client = this.need();
+    const { sessions } = await client.call('session.list', {});
+    const cleared: string[] = [];
+    await Promise.all(
+      convs.map(async (rc) => {
+        const info = sessions.find((s) => s.sid === rc.sid);
+        if (info === undefined || info.state === 'ended') {
+          cleared.push(rc.sid);
+          return;
+        }
+        const conv = this.conv(rc.sessionId);
+        conv.sid = info.sid;
+        conv.claudeSessionId = info.claudeSessionId;
+        conv.ended = false;
+        conv.perm = rc.perm;
+        if (info.state === 'running' || info.pending > 0 || info.backgroundTasks > 0) conv.tracker.resume();
+        try {
+          await this.subscribe(conv, info.sid, Math.min(rc.lastSeq, info.lastSeq));
+          if (info.pending > 0) {
+            const { requests } = await client.call('session.pendingRequests', { sid: info.sid });
+            if (conv.sub === null) return; // 期间会话结束或对话被删
+            for (const req of requests) this.onEvent(conv, undefined, req as unknown as Record<string, unknown>);
+          }
+        } catch {
+          // 订阅失败：下次发消息时按 run 的规则重新接上
+          conv.tracker.abort();
+        }
+      }),
+    );
+    return { cleared };
+  }
+
+  /** 删除对话：会话在中转端还在时 session.close（不在就跳过），取消订阅，忘掉这个对话。 */
+  async close(sessionId: string, sid?: string | null): Promise<void> {
+    const conv = this.convs.get(sessionId);
+    const target = conv?.sid ?? sid ?? null;
+    if (conv !== undefined) {
+      this.drop(conv);
+      this.convs.delete(sessionId);
+    }
+    if (target === null) return;
+    const client = this.need();
+    if ((await this.liveSession(target)) === null) return;
+    try {
+      await client.call('session.close', { sid: target });
+    } catch (err) {
+      // 查完列表到 close 之间会话结束了：当作已经关掉
+      const code = (err as { code?: unknown }).code;
+      if (code !== 'NO_SUCH_SESSION' && code !== 'SESSION_ENDED') throw err;
+    }
+  }
+
+  private rebuild(conv: Conv): void {
+    conv.gap = false;
+    this.send(conv, { type: 'rebuild', claudeSessionId: conv.translator.claudeSessionId ?? conv.claudeSessionId });
+  }
+
   private need(): MoorClient {
     if (this.client === null) throw new Error('还没有登录');
     return this.client;
@@ -580,11 +673,14 @@ export class SessionBridge extends EventEmitter {
             this.flushToks(c);
             c.translator.stopped = false;
             this.send(c, { type: 'end' });
+            if (c.gap) this.rebuild(c);
           },
           onTurn: () => this.send(c, { type: 'turn' }),
         }),
         perm: 'auto',
         answered: new Set(),
+        settled: new Set(),
+        gap: false,
         toksTimer: null,
         toksSent: -1,
       };
@@ -620,11 +716,14 @@ export class SessionBridge extends EventEmitter {
     this.send(conv, { type: 'toks', n });
   }
 
-  private onEvent(conv: Conv, seq: number, msg: Record<string, unknown>): void {
+  private onEvent(conv: Conv, seq: number | undefined, msg: Record<string, unknown>): void {
     const t = conv.translator;
+    // 接回时同一个请求可能从补发和 session.pendingRequests 各来一次：按 request_id 只发一张卡片；已经结束的不再发
+    if (msg.type === 'control_request' && typeof msg.request_id === 'string' && (t.requests.has(msg.request_id) || conv.settled.has(msg.request_id))) return;
     const before = t.tokens;
     const evs = t.translate(msg);
     if (msg.type === 'moor_request_settled' && typeof msg.request_id === 'string') {
+      conv.settled.add(msg.request_id);
       const outcome = msg.outcome === 'cancelled' ? 'cancelled' : 'answered';
       const byMe = conv.answered.delete(msg.request_id) && outcome === 'answered';
       evs.push({ type: 'settled', requestId: msg.request_id, outcome, byMe });
@@ -651,7 +750,11 @@ export class SessionBridge extends EventEmitter {
         if (conv.sub === sub) this.onEvent(conv, seq, msg);
       },
       onGap: () => {
-        if (conv.sub === sub) this.send(conv, { type: 'notice', kind: 'gap' });
+        if (conv.sub !== sub) return;
+        this.send(conv, { type: 'notice', kind: 'gap' });
+        // 这一轮结束后按会话记录重建；不在一轮中时现在就重建
+        if (conv.tracker.inTurn) conv.gap = true;
+        else this.rebuild(conv);
       },
     });
     conv.sub = sub;

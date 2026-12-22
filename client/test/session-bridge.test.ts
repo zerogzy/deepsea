@@ -221,7 +221,11 @@ interface Call {
 class FakeClient {
   calls: Call[] = [];
   subs: Array<{ sid: string; afterSeq: number; handlers: SubscriptionHandlers; closed: boolean }> = [];
-  sessions: Array<{ sid: string; state: string; lastSeq: number; claudeSessionId: string }> = [];
+  sessions: Array<{ sid: string; state: string; lastSeq: number; claudeSessionId: string; pending?: number; backgroundTasks?: number }> = [];
+  /** session.pendingRequests 按 sid 返回的请求。 */
+  pending: Record<string, Array<Record<string, unknown>>> = {};
+  /** session.pendingRequests 返回之前调一下（模拟期间到达的事件）。 */
+  beforePending: (() => void) | null = null;
   fail: Record<string, Error> = {};
   private n = 0;
   async call(method: string, params: Record<string, unknown>): Promise<unknown> {
@@ -231,7 +235,11 @@ class FakeClient {
       const sid = `s${++this.n}`;
       return { sid, claudeSessionId: `c${this.n}`, attached: false };
     }
-    if (method === 'session.list') return { sessions: this.sessions };
+    if (method === 'session.list') return { sessions: this.sessions.map((s) => ({ pending: 0, backgroundTasks: 0, ...s })) };
+    if (method === 'session.pendingRequests') {
+      this.beforePending?.();
+      return { requests: this.pending[params.sid as string] ?? [] };
+    }
     return {};
   }
   subscribe(sid: string, afterSeq: number, handlers: SubscriptionHandlers) {
@@ -449,5 +457,167 @@ describe('SessionBridge', () => {
     expect(fake.methods()).not.toContain('session.interrupt');
     expect(fake.methods()).not.toContain('session.close');
     await expect(b.run(RUN)).rejects.toThrow('还没有登录');
+  });
+
+  const REQ = (id: string) => ({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' }, tool_use_id: `t-${id}` } });
+
+  it('接回：列表里没有或已结束的放进 cleared，不订阅；空闲的从 lastSeq 订阅、不发 turn', async () => {
+    const { fake, b, out } = bridge();
+    fake.sessions = [
+      { sid: 'idle', state: 'idle', lastSeq: 9, claudeSessionId: 'c-idle' },
+      { sid: 'over', state: 'ended', lastSeq: 4, claudeSessionId: 'c-over' },
+    ];
+    const r = await b.resume([
+      { sessionId: 'a', sid: 'idle', lastSeq: 6, perm: 'auto' },
+      { sessionId: 'b', sid: 'over', lastSeq: 4, perm: 'auto' },
+      { sessionId: 'c', sid: 'missing', lastSeq: 1, perm: 'auto' },
+    ]);
+    expect([...r.cleared].sort()).toEqual(['missing', 'over']);
+    expect(fake.methods()).toEqual(['session.list']);
+    expect(fake.subs.map((s) => [s.sid, s.afterSeq])).toEqual([['idle', 6]]);
+    expect(out).toEqual([]);
+    expect(b.sessionOf('a')).toEqual({ sid: 'idle', claudeSessionId: 'c-idle' });
+    expect(b.sessionOf('b')).toBeNull();
+  });
+
+  it('接回：本机的 lastSeq 比中转端的还大（中转端重启过）时从中转端的 lastSeq 订阅', async () => {
+    const { fake, b } = bridge();
+    fake.sessions = [{ sid: 's', state: 'idle', lastSeq: 3, claudeSessionId: 'c' }];
+    await b.resume([{ sessionId: 'a', sid: 's', lastSeq: 8, perm: 'auto' }]);
+    expect(fake.subs.map((s) => s.afterSeq)).toEqual([3]);
+  });
+
+  it('接回：在跑、有后台任务的先发 turn，再订阅；之后 result 安静满了发 end', async () => {
+    const { fake, b, out, types } = bridge();
+    fake.sessions = [
+      { sid: 'run', state: 'running', lastSeq: 2, claudeSessionId: 'c1' },
+      { sid: 'bg', state: 'idle', lastSeq: 2, claudeSessionId: 'c2', backgroundTasks: 1 },
+    ];
+    await b.resume([
+      { sessionId: 'a', sid: 'run', lastSeq: 2, perm: 'auto' },
+      { sessionId: 'b', sid: 'bg', lastSeq: 2, perm: 'auto' },
+    ]);
+    expect(out.map((o) => [o.sessionId, o.ev.type])).toEqual([
+      ['a', 'turn'],
+      ['b', 'turn'],
+    ]);
+    expect([...b.alive()].sort()).toEqual(['a', 'b']);
+    expect(fake.methods()).not.toContain('session.pendingRequests');
+    fake.subs[0]!.handlers.onEvent(3, RESULT);
+    vi.advanceTimersByTime(TURN_QUIET_MS);
+    expect(types().filter((t) => t === 'end')).toHaveLength(1);
+    expect(out.find((o) => o.ev.type === 'end')!.sessionId).toBe('a');
+  });
+
+  it('接回：待回答的请求从 session.pendingRequests 发卡片，和补发来的按 request_id 去重', async () => {
+    const { fake, b, out } = bridge();
+    fake.sessions = [{ sid: 's', state: 'running', lastSeq: 5, claudeSessionId: 'c', pending: 2 }];
+    fake.pending = { s: [REQ('r1'), REQ('r2')] };
+    // 补发里已经有 r1：session.pendingRequests 返回之前先到
+    fake.beforePending = () => fake.subs[0]!.handlers.onEvent(4, REQ('r1'));
+    await b.resume([{ sessionId: 'a', sid: 's', lastSeq: 3, perm: 'manual' }]);
+    expect(fake.calls.find((c) => c.method === 'session.pendingRequests')!.params).toEqual({ sid: 's' });
+    // 补发又来一次 r2（从更早订阅时两边都有）：不再发
+    fake.subs[0]!.handlers.onEvent(5, REQ('r2'));
+    const cards = out.filter((o) => o.ev.type === 'perm');
+    expect(cards.map((o) => (o.ev as { requestId?: unknown }).requestId)).toEqual(['r1', 'r2']);
+    expect(cards[0]!.seq).toBe(4);
+    expect(cards[1]!.seq).toBeUndefined();
+    expect(out[0]!.ev).toEqual({ type: 'turn' });
+    // 接回之后能回答
+    await b.answerPerm('a', 'r2', true, false);
+    expect(fake.calls.at(-1)).toMatchObject({ method: 'session.answer', params: { sid: 's', requestId: 'r2' } });
+  });
+
+  it('接回：session.pendingRequests 返回之前请求已经结束的，不再发卡片', async () => {
+    const { fake, b, out } = bridge();
+    fake.sessions = [{ sid: 's', state: 'running', lastSeq: 5, claudeSessionId: 'c', pending: 1 }];
+    fake.pending = { s: [REQ('r1')] };
+    fake.beforePending = () => fake.subs[0]!.handlers.onEvent(6, { type: 'moor_request_settled', request_id: 'r1', outcome: 'answered' });
+    await b.resume([{ sessionId: 'a', sid: 's', lastSeq: 5, perm: 'manual' }]);
+    expect(out.filter((o) => o.ev.type === 'perm')).toEqual([]);
+  });
+
+  it('接回时订阅失败：这个对话回到空闲，不影响其他对话', async () => {
+    const { fake, b } = bridge();
+    fake.sessions = [
+      { sid: 'bad', state: 'running', lastSeq: 1, claudeSessionId: 'c1' },
+      { sid: 'ok', state: 'running', lastSeq: 1, claudeSessionId: 'c2' },
+    ];
+    const orig = fake.subscribe.bind(fake);
+    fake.subscribe = (sid, afterSeq, handlers) => {
+      const s = orig(sid, afterSeq, handlers);
+      return sid === 'bad' ? { ...s, ready: Promise.reject(new Error('NO_SUCH_SESSION')) } : s;
+    };
+    const r = await b.resume([
+      { sessionId: 'a', sid: 'bad', lastSeq: 1, perm: 'auto' },
+      { sessionId: 'b', sid: 'ok', lastSeq: 1, perm: 'auto' },
+    ]);
+    expect(r.cleared).toEqual([]);
+    expect(b.alive()).toEqual(['b']);
+  });
+
+  it('缺口：这一轮结束后紧接着发 rebuild；不在一轮中时立即发', async () => {
+    const { fake, b, out, types } = bridge();
+    await b.run(RUN);
+    fake.push(INIT);
+    fake.subs[0]!.handlers.onGap?.(5);
+    expect(types().includes('rebuild')).toBe(false);
+    fake.push(RESULT);
+    vi.advanceTimersByTime(TURN_QUIET_MS);
+    expect(types().slice(-2)).toEqual(['end', 'rebuild']);
+    expect(out.at(-1)!.ev).toEqual({ type: 'rebuild', claudeSessionId: 'c0000000-0000-4000-8000-000000000001' });
+    // 下一轮没有缺口：不再重建
+    await b.run(RUN);
+    fake.push(INIT, RESULT);
+    vi.advanceTimersByTime(TURN_QUIET_MS);
+    expect(types().filter((t) => t === 'rebuild')).toHaveLength(1);
+    fake.subs[0]!.handlers.onGap?.(9);
+    expect(types().slice(-2)).toEqual(['notice', 'rebuild']);
+  });
+
+  it('退出应用（dispose）：关掉订阅和计时器，不发任何 RPC，之后不再发 ev', async () => {
+    const { fake, b, out } = bridge();
+    await b.run(RUN);
+    fake.push(INIT, RESULT);
+    const calls = fake.calls.length;
+    const n = out.length;
+    b.dispose();
+    vi.advanceTimersByTime(TURN_QUIET_MS * 2);
+    expect(fake.subs[0]!.closed).toBe(true);
+    expect(fake.calls.length).toBe(calls);
+    expect(out.length).toBe(n);
+  });
+
+  it('删除对话：会话还在时 session.close 并忘掉这个对话；不在时跳过；没开过会话的不发 RPC', async () => {
+    const { fake, b } = bridge();
+    await b.run(RUN);
+    fake.sessions = [{ sid: 's1', state: 'idle', lastSeq: 1, claudeSessionId: 'c1' }];
+    await b.close('local1');
+    expect(fake.calls.slice(-2)).toEqual([
+      { method: 'session.list', params: {} },
+      { method: 'session.close', params: { sid: 's1' } },
+    ]);
+    expect(fake.subs[0]!.closed).toBe(true);
+    expect(b.sessionOf('local1')).toBeNull();
+
+    // 桥接不认识这个对话（重启后没接回）：用传入的 sid；会话已结束时不 close
+    fake.sessions = [{ sid: 'old', state: 'ended', lastSeq: 1, claudeSessionId: 'c' }];
+    const before = fake.calls.length;
+    await b.close('other', 'old');
+    expect(fake.methods().slice(before)).toEqual(['session.list']);
+
+    const c0 = fake.calls.length;
+    await b.close('never');
+    expect(fake.calls.length).toBe(c0);
+  });
+
+  it('删除对话：查完列表到 close 之间会话结束了，不报错；其他错误照常抛出', async () => {
+    const { fake, b } = bridge();
+    fake.sessions = [{ sid: 'x', state: 'idle', lastSeq: 1, claudeSessionId: 'c' }];
+    fake.fail['session.close'] = Object.assign(new Error('ended'), { code: 'NO_SUCH_SESSION' });
+    await expect(b.close('a', 'x')).resolves.toBeUndefined();
+    fake.fail['session.close'] = Object.assign(new Error('boom'), { code: 'INTERNAL' });
+    await expect(b.close('a', 'x')).rejects.toThrow('boom');
   });
 });
