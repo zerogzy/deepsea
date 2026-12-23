@@ -553,6 +553,15 @@ describe('SessionBridge', () => {
     expect(stopTimeoutMs(0)).toBe(40_000);
   });
 
+  it('停止请求的期限：重开应用接回时任务列表不补发，按 session.list 报的后台任务数算', async () => {
+    const { fake, b } = bridge();
+    fake.sessions = [{ sid: 'run', state: 'running', lastSeq: 2, claudeSessionId: 'c1', backgroundTasks: 3 }];
+    await b.resume([{ sessionId: 'a', sid: 'run', lastSeq: 2, perm: 'auto' }]);
+    await b.stop('a');
+    expect(fake.calls.at(-1)!.method).toBe('session.interrupt');
+    expect(fake.callOptions.at(-1)).toEqual({ timeoutMs: stopTimeoutMs(3) });
+  });
+
   it('停止时会话已经没了（SESSION_ENDED）：按已停止收尾，不报错', async () => {
     const { fake, b, types } = bridge();
     await b.run(RUN);
