@@ -90,7 +90,7 @@
 
 ## 3. 协议（wire-protocol「P2 新增的错误码」「管理端专用的方法和保留的 cid」的协议部分）
 
-- [ ] 3.1 主代理写接口定义（决策 9、15、5）：
+- [x] 3.1 主代理写接口定义（决策 9、15、5）：
   - `MANAGER_METHODS` 和七个方法的参数、结果类型，schema 先写成占位；
   - 错误码 `SIGN_IN_FAILED` 和它的 `data` 类型；
   - `RESERVED_CID = 'mgr'`；
@@ -98,18 +98,25 @@
   - `ControlFailedData` 的可省略字段 `step`。
 
   验证：`pnpm typecheck` 通过。
-- [ ] 3.2 列出会受影响的旧测试：grep `ERROR_CODES`、`CONTROL_FAILED`、`ControlFailedData`、`toEqual` 和错误码列表，范围包括 `packages/protocol/test/`、`packages/client-core/test/`、`packages/cli/test/`、`agent/test/`、`manager/test/`、`client/test/`、`*.linux.test.ts` 和测试替身手写的回应。把清单写进本任务下面，作为 3.4 的输入（lessons「改协议形状时 grep 要包括……」）。验证：清单里每一项都写了文件和断言的位置。
-- [ ] 3.3 派子代理写场景测试，放在 `packages/protocol/test/scenarios/wire-protocol/p2.test.ts`：
+- [x] 3.2 列出会受影响的旧测试：grep `ERROR_CODES`、`CONTROL_FAILED`、`ControlFailedData`、`toEqual` 和错误码列表，范围包括 `packages/protocol/test/`、`packages/client-core/test/`、`packages/cli/test/`、`agent/test/`、`manager/test/`、`client/test/`、`*.linux.test.ts` 和测试替身手写的回应。把清单写进本任务下面，作为 3.4 的输入（lessons「改协议形状时 grep 要包括……」）。验证：清单里每一项都写了文件和断言的位置。
+
+  清单（2026-12-24 grep，范围如上，含 `*.linux.test.ts` 和测试替身）：
+  - 本组要改：`packages/protocol/test/scenarios/wire-protocol/error-response.test.ts:17-34`，`toEqual` 断言错误码正好是十三个，加 `SIGN_IN_FAILED`、标题改成十四个。同一文件 `:36`、`:61` 按 `ERROR_CODES` 遍历，自动覆盖新码，不改。
+  - 不受影响（部分比较或只列旧码）：`p1a-error-codes.test.ts:7,36`、`p1b-stream-and-ctl.test.ts:153,158`、`stream-channel/end-and-error-payload.test.ts:135`；`agent/test/sessions.int.test.ts:732,759` 用 `toMatchObject`。
+  - 第 10 组（中转端实现决策 15 的 `step`）要改：`agent/test/scenarios/session-helpers.ts:468` 的 `controlFails` 用 `toEqual({ reason })`，`agent/test/scenarios/agent-session/stop-and-list.int.test.ts:191` 经它断言 `session.interrupt` 的 data，加了 `step` 后要带上 `step`。其余调用（`controls.int.test.ts`、`dormant.int.test.ts` 的 setModel、setEffort、stopTask）不带 `step`，不改。
+  - 心跳关闭码 4001 → 4004：`manager/test/gateway.int.test.ts:53`、`scenarios/gateway-routing/flow-control.int.test.ts:554`、`rate-limit.int.test.ts:198,236,339,376`、`send-buffer.int.test.ts:207` 都按常量名 `CLOSE_CODES.heartbeatTimeout` 断言，不改；`gateway.int.test.ts:52` 的注释写着"4001"，改成按常量说。`auth.int.test.ts:55` 按 `CLOSE_CODES.replaced`，不改。
+  - `*.linux.test.ts`（agent、manager、cli、client-core、test-kit、client 共 23 个）里没有 `ERROR_CODES`、`CONTROL_FAILED`、4001、`heartbeatTimeout`；测试替身里没有手写 `mgr` 和 `agent.*` 的回应。
+- [x] 3.3 派子代理写场景测试，放在 `packages/protocol/test/scenarios/wire-protocol/p2.test.ts`：
   - 「P2 新增的错误码」的"管理端认得 SIGN_IN_FAILED"（解码层）；"原因不在列表里"里"后台显示授权失败"那一半放第 11 组；
   - `agent.*` 七个方法的参数、结果 schema：合法的通过，缺字段、类型不对、多余字段的不通过；
   - 「管理端专用的方法和保留的 cid」的"cid 不对的管理端方法""管理端发来的方法"放第 9 组（中转端），"使用端连接的 cid"放第 8 组（网关）。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 3.4 实现 schema 和常量，按 3.2 的清单改旧测试，补单元测试：新数组字段用 `failFastArray`，用"帧上限内塞满非法元素"测解码耗时（lessons）。`pnpm test:vm` 当组就跑。验证：
+- [x] 3.4 实现 schema 和常量，按 3.2 的清单改旧测试，补单元测试：新数组字段用 `failFastArray`，用"帧上限内塞满非法元素"测解码耗时（lessons）。`pnpm test:vm` 当组就跑。验证：
   - `pnpm test:related packages/protocol/src/ packages/protocol/test/scenarios/wire-protocol/` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
-- [ ] 3.5 提交前自查：对照本组的规格逐条看，每个场景都有测试或写明了去处；`git diff` 里测试文件的删除行只有 3.2 清单里的形状修改。验证：查出的问题已改掉，或写明留到哪一组。
+- [x] 3.5 提交前自查：对照本组的规格逐条看，每个场景都有测试或写明了去处；`git diff` 里测试文件的删除行只有 3.2 清单里的形状修改。验证：查出的问题已改掉，或写明留到哪一组。
 
 ## 4. 存储、数据目录、`init` 和 `serve`（admin-console「初始化数据目录」「中转端入口的证书」「后台只监听本机」）
 

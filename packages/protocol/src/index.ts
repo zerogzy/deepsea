@@ -7,3 +7,5 @@ export * from './backoff.ts';
 export * from './stream-frames.ts';
 export * from './part-file.ts';
 export * from './mcp-name.ts';
+export * from './manager-methods.ts';
+export * from './close-codes.ts';
