@@ -292,3 +292,15 @@
 - 现象：`git worktree add` 之后在新 worktree 里按 CLAUDE.md 跑 `node scripts/dev-init.ts`，报 `ERR_MODULE_NOT_FOUND: Cannot find package 'reflect-metadata' imported from manager/src/tls.ts`。
 - 原因：`node_modules/` 不进仓库，新 worktree 里没有依赖；dev-init 要 import manager 的代码，依赖没装就加载失败。
 - 做法：新 worktree 先 `pnpm install --frozen-lockfile`，再 `node scripts/dev-init.ts`。删 worktree 时 `git worktree remove` 删不掉被忽略的 `node_modules`，目录会留下，确认里面的 junction 都指向自己之后再手动删。
+
+## 2026-12-24 gh run view --log-failed 把 ESC 写成字面的 ^[，按 \u001b 去颜色的解析一条失败都找不到
+
+- 现象：fix/dev-scripts 写 ci:wait 时，单元测试用手写的带 `\u001b[31m` 的样本全部通过；拿 fix/ci 5663caf 那次失败运行的真实日志一试，ui (1)、host (2) 都只解析出 `##[error]` 那一行，没有用例名和位置。
+- 原因：`gh run view --log-failed` 输出里的 ANSI 转义是两个字符 `^[` 加 `[31m`，不是 ESC 字节；`FAIL` 前面的 `^[[41m^[[1m` 没去掉，`^\s*FAIL` 匹配不上。
+- 做法：解析外部工具输出的代码，至少拿一份真实输出跑一遍再写样本；去 ANSI 时 ESC 字节和字面 `^[` 两种都去（`scripts/lib/test-failures.ts` 的 `stripAnsi`），单元测试里两种样本都放。
+
+## 2026-12-24 test:related 的文件里有 package.json，相关测试变成全部测试，连界面层一起跑了 10 分钟
+
+- 现象：fix/dev-scripts 提交 pnpm check 时把 `package.json`（只加了一行命令）和代码一起交给 `pnpm check`，跑了约 10 分钟、2820 个用例，中途起了 Electron。同一条命令还写成了 `node scripts/check.ts … | head -3 && git commit`，`head` 的退出码盖住了 check 的，失败也会照样提交（已有的"不接管道"那条又犯了一次）。
+- 原因：`vitest related` 遇到 `package.json` 这类配置文件就认为全部测试都受影响；`test:related` 只排除端到端层，界面层也在里面。
+- 做法：只改了 `package.json` 的脚本行、`.md` 文档这类不影响被测代码的文件时，`pnpm check` 只带改动的 `.ts` 文件，在提交说明里写明；确实改了依赖或测试配置的，就让它跑全部，放后台等。靠 check 决定是否提交时，先把输出重定向到文件、取 `$?`，不接管道。
