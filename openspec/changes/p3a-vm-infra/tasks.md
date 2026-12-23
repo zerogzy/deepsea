@@ -243,7 +243,7 @@
 
 ## 9. 端到端测试的辅助（不写场景测试：这一组是测试工具，供第 10 组用）
 
-- [ ] 9.1 实现 `manager/test/hyperv/vm-gateway.ts`（决策 10）：
+- [x] 9.1 实现 `manager/test/hyperv/vm-gateway.ts`（决策 10）：
   - 启动 main 上网关的配置文件模式，监听 `0.0.0.0:0`，证书 SAN 有 `moor-manager`；
   - 每台测试 VM 一个 `moor_at_` 格式的假 token；
   - 用 `@moor/client-core` 调 `exec`；
@@ -255,13 +255,13 @@
   - 用 test-kit 的模拟中转端连这个网关，能上线、能回 exec。
 
   验证：`pnpm test:related manager/test/hyperv/` 通过。
-- [ ] 9.2 实现 `manager/test/hyperv/resources.ts`：命名、残留清理、收尾、锁。补单元测试，测"选出要删哪些资源"的纯函数：
+- [x] 9.2 实现 `manager/test/hyperv/resources.ts`：命名、残留清理、收尾、锁。补单元测试，测"选出要删哪些资源"的纯函数：
   - 运行编号的进程还活着的跳过；
   - 不带 `moor-test-` 前缀的不选；
   - `moor-test-shared-sw` 不选（停下的分支用到它）。
 
   验证：`pnpm test:related manager/test/hyperv/resources.ts` 通过。
-- [ ] 9.3 实现 `manager/test/hyperv/preflight.ts`（只读的前提检查，决策 10）：
+- [x] 9.3 实现 `manager/test/hyperv/preflight.ts`（只读的前提检查，决策 10）：
   - 补单元测试：把检查结果转成错误信息的部分；
   - 在 `docs/hyperv.md` 补"端到端测试怎么跑、怎么清残留"。
 

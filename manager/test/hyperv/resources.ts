@@ -1,0 +1,189 @@
+// 端到端测试的资源命名、残留清理、收尾和锁（p3a-vm-infra design.md 决策 10「资源命名和清理」）。
+//
+// - 命名：测试建的 VM、交换机都叫 `moor-test-<运行编号>-<标签>`；VM 根目录是 makeTempDir('hyperv') 建的临时目录。
+// - 残留清理：列出 `moor-test-` 开头的 VM 和交换机，解析出运行编号；这个运行编号还有 pid 文件里进程活着的临时目录就跳过，
+//   否则强制关机、删除。用户建的共用交换机 `moor-test-shared-sw` 永远不选。选哪些的逻辑是纯函数 selectStale。
+//   VM 目录在临时目录里，由 test-kit 的临时目录清理负责。
+// - 收尾：删本次运行的全部 VM 和交换机（共用交换机除外）。镜像缓存不删。
+// - 锁：固定路径 `<canonicalTmpdir()>/moor-test-hyperv-lock`，mkdirSync（不带 recursive）建成功就算拿到，往里写 pid 文件
+//   （格式同 test-kit）。EEXIST 时读 pid：进程还在（或 pid 文件还没写好）就等，有期限；进程不在了就删掉再试。
+//   判断逻辑是纯函数 decideLock。
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { canonicalTmpdir, getRunId, getRunPid, isProcessAlive, PID_FILE } from '../../../packages/test-kit/src/index.ts';
+import { checkRule, RULES } from '../../src/hyperv/validate.ts';
+import type { OpRunner } from '../../src/hyperv/vms.ts';
+
+export const TEST_PREFIX = 'moor-test-';
+/** 用户以管理员身份建的共用交换机（tasks「会停下来找用户的情况」），残留清理和收尾都不删它。 */
+export const SHARED_SWITCH = 'moor-test-shared-sw';
+export const LOCK_DIR_NAME = 'moor-test-hyperv-lock';
+const RUN_ID_IN_NAME = /^moor-test-([a-z0-9]{6,32})-(.+)$/;
+
+/** 本次运行的资源名。不符合 VM 名规则（例如标签太长）时抛错。 */
+export function resourceName(label: string, runId: string = getRunId()): string {
+  const name = `${TEST_PREFIX}${runId}-${label}`;
+  if (!checkRule(RULES.name, name)) throw new Error(`resource name ${JSON.stringify(name)} is not a valid vm name`);
+  return name;
+}
+
+/** 从资源名里解析运行编号；不是 `moor-test-<运行编号>-<标签>` 的返回 undefined。 */
+export function runIdOf(name: string): string | undefined {
+  return RUN_ID_IN_NAME.exec(name)?.[1];
+}
+
+export interface HyperVResource {
+  kind: 'vm' | 'switch';
+  name: string;
+}
+
+/**
+ * 选出要删的残留资源（纯函数）：
+ * - 不带 `moor-test-` 前缀的不选；
+ * - 共用交换机 `moor-test-shared-sw` 不选；
+ * - 名字里解析不出运行编号的不选（不是本项目测试建的，不碰）；
+ * - 运行编号在 liveRunIds 里（还有进程活着）的不选；
+ * - 其余都选。VM 排在交换机前面（先删接在交换机上的 VM）。
+ */
+export function selectStale(resources: readonly HyperVResource[], liveRunIds: ReadonlySet<string>): HyperVResource[] {
+  const picked = resources.filter((r) => {
+    if (!r.name.startsWith(TEST_PREFIX)) return false;
+    if (r.kind === 'switch' && r.name === SHARED_SWITCH) return false;
+    const id = runIdOf(r.name);
+    if (id === undefined) return false;
+    return !liveRunIds.has(id);
+  });
+  return [...picked.filter((r) => r.kind === 'vm'), ...picked.filter((r) => r.kind === 'switch')];
+}
+
+/** 选出本次运行的资源（收尾用，纯函数）：运行编号等于 runId 的，共用交换机除外；VM 在前。 */
+export function selectOwn(resources: readonly HyperVResource[], runId: string): HyperVResource[] {
+  const picked = resources.filter((r) => runIdOf(r.name) === runId && !(r.kind === 'switch' && r.name === SHARED_SWITCH));
+  return [...picked.filter((r) => r.kind === 'vm'), ...picked.filter((r) => r.kind === 'switch')];
+}
+
+function readPid(file: string): number | undefined {
+  let raw: string;
+  try {
+    raw = readFileSync(file, 'utf8').trim();
+  } catch {
+    return undefined;
+  }
+  const pid = Number(raw);
+  return /^[0-9]+$/.test(raw) && Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+}
+
+/** 还有活着的进程的运行编号：扫临时目录下 `moor-test-<运行编号>-…` 的目录，读 pid 文件。 */
+export function liveRunIds(tmp: string = canonicalTmpdir(), isAlive: (pid: number) => boolean = isProcessAlive): Set<string> {
+  const ids = new Set<string>();
+  let names: string[];
+  try {
+    names = readdirSync(tmp);
+  } catch {
+    return ids;
+  }
+  for (const n of names) {
+    const id = runIdOf(n);
+    if (id === undefined || ids.has(id)) continue;
+    const pid = readPid(path.join(tmp, n, PID_FILE));
+    if (pid !== undefined && isAlive(pid)) ids.add(id);
+  }
+  return ids;
+}
+
+async function listResources(run: OpRunner): Promise<HyperVResource[]> {
+  const vms = ((await run('listVms', { prefix: TEST_PREFIX })) ?? []) as { name: string }[];
+  const sws = ((await run('listSwitches', { prefix: TEST_PREFIX })) ?? []) as { name: string }[];
+  return [...vms.map((v) => ({ kind: 'vm' as const, name: v.name })), ...sws.map((s) => ({ kind: 'switch' as const, name: s.name }))];
+}
+
+async function removeAll(run: OpRunner, picked: readonly HyperVResource[], log: (line: string) => void): Promise<void> {
+  for (const r of picked) {
+    log(`removing ${r.kind} ${r.name}`);
+    if (r.kind === 'vm') await run('removeVm', { name: r.name });
+    else await run('removeSwitch', { switchName: r.name });
+  }
+}
+
+/** 残留清理：删掉运行编号已经没有活进程的 `moor-test-` VM 和交换机。返回删了哪些。 */
+export async function cleanupStaleResources(run: OpRunner, log: (line: string) => void = () => {}): Promise<HyperVResource[]> {
+  const picked = selectStale(await listResources(run), liveRunIds());
+  await removeAll(run, picked, log);
+  return picked;
+}
+
+/** 收尾：删本次运行的全部 VM 和交换机（共用交换机除外）。返回删了哪些。 */
+export async function teardownRun(run: OpRunner, runId: string = getRunId(), log: (line: string) => void = () => {}): Promise<HyperVResource[]> {
+  const picked = selectOwn(await listResources(run), runId);
+  await removeAll(run, picked, log);
+  return picked;
+}
+
+/** 锁的状态（纯函数的输入）。 */
+export type LockState = { exists: false } | { exists: true; pid: number | undefined; alive: boolean };
+
+/**
+ * 拿锁时怎么办（纯函数）：
+ * - 锁目录不存在：try（去建）；
+ * - 存在、pid 文件读不出（可能刚建还没写）：wait；
+ * - 存在、进程还在：wait；
+ * - 存在、进程不在了：break（删掉再试）。
+ */
+export function decideLock(state: LockState): 'try' | 'wait' | 'break' {
+  if (!state.exists) return 'try';
+  if (state.pid === undefined || state.alive) return 'wait';
+  return 'break';
+}
+
+export interface LockOptions {
+  /** 默认 canonicalTmpdir()。 */
+  dir?: string;
+  /** 等锁的期限，默认 30 分钟（另一组端到端测试可能正在构建镜像）。 */
+  timeoutMs?: number;
+  pollMs?: number;
+  isAlive?: (pid: number) => boolean;
+  /** 写进 pid 文件的 PID，默认本次运行的主进程。 */
+  pid?: number;
+}
+
+export interface HyperVLock {
+  readonly path: string;
+  release(): void;
+}
+
+/** 拿宿主机级的 Hyper-V 端到端锁。超时抛错，信息里写明锁被哪个 PID 占着。 */
+export async function acquireHyperVLock(options: LockOptions = {}): Promise<HyperVLock> {
+  const lockPath = path.join(options.dir ?? canonicalTmpdir(), LOCK_DIR_NAME);
+  const timeoutMs = options.timeoutMs ?? 30 * 60_000;
+  const pollMs = options.pollMs ?? 2000;
+  const isAlive = options.isAlive ?? isProcessAlive;
+  const pid = options.pid ?? getRunPid();
+  const deadline = Date.now() + timeoutMs;
+  let lastHolder: number | undefined;
+  for (;;) {
+    try {
+      mkdirSync(lockPath);
+      writeFileSync(path.join(lockPath, PID_FILE), String(pid));
+      return {
+        path: lockPath,
+        release: () => {
+          // 只删自己的锁：pid 文件还是自己写的那个
+          if (readPid(path.join(lockPath, PID_FILE)) === pid) rmSync(lockPath, { recursive: true, force: true });
+        },
+      };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    }
+    const holder = readPid(path.join(lockPath, PID_FILE));
+    lastHolder = holder;
+    const action = decideLock({ exists: true, pid: holder, alive: holder !== undefined && isAlive(holder) });
+    if (action === 'break') {
+      rmSync(lockPath, { recursive: true, force: true });
+      continue;
+    }
+    if (Date.now() + pollMs > deadline) {
+      throw new Error(`the Hyper-V e2e lock ${lockPath} is held by pid ${lastHolder ?? 'unknown (no pid file yet)'}; waited ${timeoutMs} ms`);
+    }
+    await new Promise((r) => setTimeout(r, pollMs));
+  }
+}

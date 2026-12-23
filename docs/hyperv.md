@@ -6,7 +6,7 @@ P3a（`openspec/changes/p3a-vm-infra/`）做的 VM 基础设施：黄金镜像�
 
 - **Hyper-V Administrators**：跑构建、网络安装和建 VM 的用户属于本机的 Hyper-V Administrators 组（或者是管理员）。不需要提权就能用 `Get-VM`、`New-VM`、`New-VMSwitch` 这些命令。如果建 Private 交换机仍然报权限错误，见下文「网络安装」里的 `install-network-admin.ps1`。
 - **Default Switch**：Hyper-V 自带的 Default Switch 存在。构建镜像时构建 VM 接它直接上网；路由 VM 的上行网卡也接它。
-- **防火墙允许 node 入站**：VM 里的中转端经路由 VM 连宿主机上的管理端中转端口，宿主机防火墙要放行。测试时要有一条启用的入站允许规则，程序是跑测试的那个 `node.exe`（`process.execPath`）；正式环境由管理员放行中转端口，只对 `vEthernet (Default Switch)` 这张网卡生效。测试只做只读检查，不改防火墙。
+- **防火墙允许 node 入站**：VM 里的中转端经路由 VM 连宿主机上的管理端中转端口，宿主机防火墙要放行。测试时要有一条启用的入站允许规则，程序是跑测试的那个 `node.exe`（`process.execPath` 解开目录联接后的真实路径，见下文「端到端测试」）；正式环境由管理员放行中转端口，只对 `vEthernet (Default Switch)` 这张网卡生效。测试只做只读检查，不改防火墙。
 - **磁盘空间**：约 10 GB。base、agent、router 三个镜像加下载的 Ubuntu ISO 和 Node 包，每台 VM 的差分盘另算（起机后几百 MB，随使用增长）。
 
 ## 构建镜像
@@ -99,4 +99,53 @@ node manager/src/hyperv/cli.ts state --name <名字>
 
 ## 端到端测试
 
-（第 9 组补）
+端到端测试在宿主机上跑真实的 Hyper-V，文件是 `manager/test/scenarios/` 下的 `vm-image/image.e2e.test.ts`、`vm-provisioning/provisioning.e2e.test.ts`、`vm-network-isolation/isolation.e2e.test.ts`。辅助代码在 `manager/test/hyperv/`。
+
+**跑之前**
+
+1. 先检查宿主机前提（只读）：
+
+   ```
+   node manager/test/hyperv/preflight.ts
+   ```
+
+   输出 `preflight ok` 才往下走。不通过时会列出缺什么、要怎么处理。测试不改防火墙。防火墙规则按 `node.exe` 的真实路径匹配：用 nvm 这类工具时，`process.execPath` 是目录联接里的路径（例如 `C:\nvm4w\nodejs\node.exe`），preflight 会先解开联接再查，所以规则要写联接指向的那个 `node.exe`。换了 Node 版本，就要给新版本的 `node.exe` 加规则。
+2. P2 的端到端测试用开发 VM。两边不同时跑：`ssh moor-dev 'flock -n ~/moor-e2e/lock true'` 的退出码为 0 才开始。
+
+**怎么跑**
+
+```
+MOOR_E2E=1 pnpm test:e2e manager/test/scenarios/vm-image manager/test/scenarios/vm-provisioning manager/test/scenarios/vm-network-isolation
+```
+
+- 只跑这三个目录，不跑 P0–P1 的端到端测试，那些会耗订阅额度。
+- 第一次要构建镜像，约 30 到 60 分钟。之后命中 `.dev/vm-images/` 里的缓存，只要几秒。镜像缓存测试不会删。
+
+**锁**
+
+- 同一台宿主机同一时间只跑一组 Hyper-V 端到端测试，几个 worktree 之间也一样。
+- 锁是目录 `<临时目录>\moor-test-hyperv-lock`，里面的 `moor-test.pid` 写着持有锁的进程号。
+- 端到端文件开始时建这个目录：
+  - 目录已存在、进程还在：等，最多 30 分钟，超时就失败，信息写明锁被哪个进程占着；
+  - 进程已经不在：删掉旧锁再拿。
+- 结束时删掉锁目录。
+
+**资源和残留**
+
+- 测试建的 VM、交换机和 VM 目录都叫 `moor-test-<运行编号>-<标签>`，VM 目录放在 `moor-test-` 前缀的临时目录里。
+- 每个端到端文件开始时清理残留：
+  - 列出名字以 `moor-test-` 开头的 VM 和交换机；
+  - 运行编号还有活进程的跳过（临时目录里有 `moor-test.pid` 且进程还在），其余的强制关机后删除；
+  - `moor-test-shared-sw`（用 `install-network-admin.ps1` 建的共用交换机）不删。
+- 结束时删本次运行建的全部 VM 和交换机。
+
+测试中途被强行结束、又不想等下一次运行来清理时，手动清：
+
+```powershell
+Get-VM | Where-Object { $_.Name -like 'moor-test-*' } | Stop-VM -TurnOff -Force
+Get-VM | Where-Object { $_.Name -like 'moor-test-*' } | Remove-VM -Force
+Get-VMSwitch | Where-Object { $_.Name -like 'moor-test-*' -and $_.Name -ne 'moor-test-shared-sw' } | Remove-VMSwitch -Force
+```
+
+- VM 目录在临时目录下，名字以 `moor-test-` 开头，可以直接删掉。
+- 确认没有测试在跑之后，再删 `moor-test-hyperv-lock`。
