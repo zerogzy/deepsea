@@ -107,23 +107,23 @@
 
 ## 4. 每台 VM 的 seed（vm-provisioning「seed 的内容」）
 
-- [ ] 4.1 主代理写 `manager/src/hyperv/seed.ts` 的接口：
+- [x] 4.1 主代理写 `manager/src/hyperv/seed.ts` 的接口：
   - 输入：名字、VLAN 号、中转端口、CA PEM、token；
   - 输出：三个 cloud-init 文件的内容，以及打好的 ISO。
 
   验证：`pnpm typecheck` 通过。
-- [ ] 4.2 派子代理写场景测试 `manager/test/scenarios/vm-provisioning/seed-content.test.ts`："生成的 seed"。
+- [x] 4.2 派子代理写场景测试 `manager/test/scenarios/vm-provisioning/seed-content.test.ts`："生成的 seed"。
   - 用第 3 组的读取器取出文件。user-data 是 `#cloud-config` 开头的 YAML，测试可以按"生成器输出 JSON 形式的 YAML"来解析，由主代理在接口注释里写明。
   - "VM 里的文件"放第 10 组端到端。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 4.3 实现 `seed.ts`（决策 5），补单元测试：
+- [x] 4.3 实现 `seed.ts`（决策 5），补单元测试：
   - instance-id 每次不同；
   - hosts 那条 bootcmd 能幂等执行：在 Git Bash 里对一个临时文件连跑两次，结果只有一行 moor-manager；
   - agent.json 能被 main 上的 `parseAgentConfig` 解析：把三个文件写到临时目录后调用它。
 
   验证：`pnpm test:related manager/src/hyperv/seed.ts manager/test/scenarios/vm-provisioning/` 通过。
-- [ ] 4.4 提交前自查（主代理），同 2.4；另按必查项的"凭据有没有落地"过一遍：token 只在 seed 的 token 文件里。验证：同 2.4。
+- [x] 4.4 提交前自查（主代理），同 2.4；另按必查项的"凭据有没有落地"过一遍：token 只在 seed 的 token 文件里。验证：同 2.4。
 
 ## 5. PowerShell 调用层（vm-provisioning「参数经结构化数据传给 PowerShell」「凭据不进命令行和日志」）
 
