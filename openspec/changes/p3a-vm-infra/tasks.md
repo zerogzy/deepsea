@@ -152,18 +152,18 @@
 
 ## 6. 路由 VM 的配置和网关跟踪（vm-network-isolation「VM 能连管理端的中转端口」"上行网关变化"）
 
-- [ ] 6.1 先读安全审查必查项。主代理写 `manager/src/hyperv/router-config.ts` 的接口：
+- [x] 6.1 先读安全审查必查项。主代理写 `manager/src/hyperv/router-config.ts` 的接口：
   - 输入：中转端口、两张网卡的 MAC；
   - 输出：VLAN 批处理文本、nftables 规则集文本、dnsmasq 配置、netplan、网关跟踪脚本的配置。
 
   验证：`pnpm typecheck` 通过。
-- [ ] 6.2 派子代理写场景测试 `manager/test/scenarios/vm-network-isolation/gateway-track.linux.test.ts`："上行网关变化"。
+- [x] 6.2 派子代理写场景测试 `manager/test/scenarios/vm-network-isolation/gateway-track.linux.test.ts`："上行网关变化"。
   - 跑 `manager/hyperv/guest/router/moor-router-gateway`，PATH 里放假的 `ip`（按测试给的输出回答 `ip -4 route show default dev uplink0`）和假的 `nft`（记录调用，按测试给的内容回答 `list`）；
   - 断言网关变了时只发一条替换规则的 nft 命令，没变时不发；
   - 本能力其余场景放第 10 组端到端。
 
   验证：在开发 VM 上 `pnpm test:vm` 能运行，并且因为还没有实现而失败。
-- [ ] 6.3 实现 `router-config.ts` 和网关跟踪脚本（决策 8）。补单元测试，断言规则集文本：
+- [x] 6.3 实现 `router-config.ts` 和网关跟踪脚本（决策 8）。补单元测试，断言规则集文本：
   - 有防伪造源地址的集合，包含 VLAN 2 和 4094 的 VM 地址；
   - DNAT 只匹配网关地址集合加中转端口；
   - forward 的私有地址集合包含五个网段；
@@ -171,7 +171,7 @@
   - 批处理文件正好 4093 个子接口。
 
   验证：`pnpm test:related manager/src/hyperv/router-config.ts` 通过；`pnpm test:vm` 里 `gateway-track.linux.test.ts` 通过。
-- [ ] 6.4 提交前自查（主代理），同 2.4；另做变异检查：去掉防伪造源地址的那条规则，对应单元测试失败。验证：同 2.4，变异让测试失败，恢复后通过。
+- [x] 6.4 提交前自查（主代理），同 2.4；另做变异检查：去掉防伪造源地址的那条规则，对应单元测试失败。验证：同 2.4，变异让测试失败，恢复后通过。
 
 ## 7. 镜像构建（vm-image「下载的安装介质和运行时先校验哈希」「镜像按构建输入的内容哈希命名和缓存」）
 
