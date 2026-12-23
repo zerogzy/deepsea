@@ -74,12 +74,23 @@ describe('provisioning 脚本和镜像里的文件', () => {
       // 最后一步交给排在 cloud-final.service 之后的临时单元：clean 成功才写 done，否则写 failed，然后关机（审查 B1）
       const tail = script.trimEnd().split('\n').slice(-2);
       expect(tail).toEqual([
-        `finish='if cloud-init clean --logs --machine-id; then echo "MOOR-BUILD done" > /dev/ttyS0; else echo "MOOR-BUILD failed cloud-init clean" > /dev/ttyS0; fi; systemctl poweroff --no-block'`,
+        `finish='if cloud-init clean --logs --machine-id; then /run/moor-build-serial done; else /run/moor-build-serial failed cloud-init clean; fi; systemctl poweroff --no-block'`,
         'systemd-run --no-block --unit=moor-build-finish --property=Type=oneshot --property=After=cloud-final.service /bin/bash -c "$finish"',
       ]);
       // 脚本本身不再直接 clean、写 done
       expect(script.match(/cloud-init clean --logs/g)).toHaveLength(1);
       expect(script).not.toContain('serial "done"');
+      // 串口一律经 /run 下的小脚本按 8 字节一块写（review.md 第 49 条），它在第一次 serial 之前写出来
+      expect(script).toContain('serial() { /run/moor-build-serial "$*" 2>/dev/null || echo "MOOR-BUILD $*" > /dev/ttyS0 || true; }');
+      const helper = script.indexOf("cat > /run/moor-build-serial <<'PY'\n");
+      expect(helper).toBeGreaterThan(0);
+      expect(helper).toBeLessThan(script.indexOf(`serial "provision ${kind} start"`));
+      const body = script.slice(helper, script.indexOf('\nPY\n', helper));
+      expect(body).toContain('range(0, len(data), 8)');
+      expect(body).toContain('termios.tcdrain(fd)');
+      expect(script).toContain('chmod 0755 /run/moor-build-serial\n');
+      // 除了 serial() 的退路，没有直接往 ttyS0 写的地方
+      expect(script.match(/> \/dev\/ttyS0/g)).toHaveLength(1);
       expect(script).toContain('rm -f /etc/netplan/50-cloud-init.yaml');
     });
   }
@@ -87,8 +98,8 @@ describe('provisioning 脚本和镜像里的文件', () => {
   test('agent：manifest 行在 done 之前，claude 以 moor 装到 CLAUDE_PATH', () => {
     const script = read('provision/agent/provision.sh');
     expect(script.indexOf('serial "manifest ')).toBeGreaterThan(0);
-    // 文件头的注释里也有 MOOR-BUILD done，取最后一处（finish 里那条）
-    expect(script.indexOf('serial "manifest ')).toBeLessThan(script.lastIndexOf('echo "MOOR-BUILD done"'));
+    // 取最后一处（finish 里那条）
+    expect(script.indexOf('serial "manifest ')).toBeLessThan(script.lastIndexOf('/run/moor-build-serial done'));
     expect(script).toContain("sudo -u moor -H bash -c 'cd ~ && curl -fsSL https://claude.ai/install.sh | bash'");
     expect(script).toContain(`test -x ${CLAUDE_PATH}`);
     expect(script).toContain('pnpm install --prod --frozen-lockfile --filter "@moor/agent..."');

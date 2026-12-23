@@ -9,12 +9,31 @@ set -euo pipefail
 SEED=/mnt/moor-seed
 GUEST=/tmp/moor-guest
 
-serial() { echo "MOOR-BUILD $*" > /dev/ttyS0 || true; }
+# Hyper-V 的串口转命名管道在连续写长行时会丢字节（review.md 第 49 条）：经 /run/moor-build-serial 每次写 8 字节、
+# tcdrain 等发完再写下一块。/run 是 tmpfs，不进镜像。这个小脚本写不出来时退回直接 echo。
+serial() { /run/moor-build-serial "$*" 2>/dev/null || echo "MOOR-BUILD $*" > /dev/ttyS0 || true; }
 on_error() {
   serial "failed line $1: $2"
   systemctl poweroff --no-block || true
 }
 trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
+
+cat > /run/moor-build-serial <<'PY'
+#!/usr/bin/python3
+import os, sys, termios, time
+data = ("MOOR-BUILD " + " ".join(sys.argv[1:]) + "\n").encode()
+fd = os.open("/dev/ttyS0", os.O_WRONLY | os.O_NOCTTY)
+try:
+    for i in range(0, len(data), 8):
+        chunk = data[i:i + 8]
+        while chunk:
+            chunk = chunk[os.write(fd, chunk):]
+        termios.tcdrain(fd)
+        time.sleep(0.002)
+finally:
+    os.close(fd)
+PY
+chmod 0755 /run/moor-build-serial
 
 serial "provision agent start"
 # shellcheck source=/dev/null
@@ -77,5 +96,5 @@ journalctl --vacuum-time=1s || true
 # 这个脚本在 cloud-final.service 的 runcmd 里跑。这时就 cloud-init clean，cloud-final 结束时还会写状态，
 # 可能把 /var/lib/cloud/instance 建成真目录，正式 VM 起不来。所以 clean、写 done、关机交给一个排在
 # cloud-final.service 之后的临时单元：cloud-final 的启动任务做完它才开始。
-finish='if cloud-init clean --logs --machine-id; then echo "MOOR-BUILD done" > /dev/ttyS0; else echo "MOOR-BUILD failed cloud-init clean" > /dev/ttyS0; fi; systemctl poweroff --no-block'
+finish='if cloud-init clean --logs --machine-id; then /run/moor-build-serial done; else /run/moor-build-serial failed cloud-init clean; fi; systemctl poweroff --no-block'
 systemd-run --no-block --unit=moor-build-finish --property=Type=oneshot --property=After=cloud-final.service /bin/bash -c "$finish"
