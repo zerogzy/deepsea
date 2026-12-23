@@ -73,7 +73,7 @@
   - 拿 JSON 原文作反例：字段名相同但不在 `auth status` 结构里的值不动（lessons「新的文本规则拿 JSON 原文作反例测」）。
 
   验证：`pnpm test:related scripts/redact-recording.ts scripts/redact-recording.test.ts` 通过。
-- [ ] 2.3 需用户（已事先同意）：在开发 VM 上录制 2.1 的七项，脱敏后放进 `packages/test-kit/fixtures/claude-cli/`；在真实录制的基础上改出三段故障录制 `auth-login-link-localhost`、`mcp-list-connectors`、`auth-logout-hang`（决策 18「claude 命令行的回放」），文件里注明依据。更新 `packages/test-kit/recordings/README.md`。验证：
+- [x] 2.3 需用户（已事先同意）：在开发 VM 上录制 2.1 的七项，脱敏后放进 `packages/test-kit/fixtures/claude-cli/manager/`（不和使用端假 claude 读的上一层放在一起，见 review.md）；在真实录制的基础上改出三段故障录制 `auth-login-link-localhost`、`mcp-list-connectors`、`auth-logout-hang`（决策 18「claude 命令行的回放」），文件里注明依据。更新 `packages/test-kit/recordings/README.md`。验证：
   - `pnpm test:related packages/test-kit/test/recordings.test.ts` 通过（查不到邮箱和 token 形式的字符串）；
   - `pnpm scan:secrets` 没有发现；
   - `auth-status.jsonl` 里的 `email` 是 `moor-test@example.invalid`。

@@ -1,0 +1,2 @@
+{"kind":"meta","format":1,"args":["auth","logout"],"command":"claude auth logout","recordedAt":"2026-12-23T16:18:03.829Z","claudeVersion":"2.1.330 (Claude Code)","config":"temp","basis":"在真实录制 auth-logout 上修改（p2-manager design.md 决策 18）：去掉输出和自己退出的那一行，退出记录标成 killed，回放时一直不结束，直到被结束进程。用来测收回时\"退出登录超时\""}
+{"t":381,"kind":"exit","code":null,"signal":"SIGTERM","killed":true}

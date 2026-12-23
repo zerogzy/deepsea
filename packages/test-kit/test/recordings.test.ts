@@ -4,7 +4,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
-import { findSecrets, redactRecording, redactTranscript } from '../src/redact.ts';
+import { findSecrets, redactRecording, redactTranscript, Redactor } from '../src/redact.ts';
 
 const DIR = fileURLToPath(new URL('../recordings/', import.meta.url));
 
@@ -79,7 +79,13 @@ describe.each(files)('%s', (name) => {
 
 const FIXTURES = fileURLToPath(new URL('../fixtures/', import.meta.url));
 const transcripts = readdirSync(path.join(FIXTURES, 'transcripts')).filter((f) => f.endsWith('.jsonl'));
-const cliFiles = readdirSync(path.join(FIXTURES, 'claude-cli')).filter((f) => f.endsWith('.jsonl'));
+// manager/ 下是 p2-manager 的录制（和使用端假 claude 用的分开放，见 src/replay.ts 的 MANAGER_CLI_FIXTURES_DIR）
+const cliFiles = [
+  ...readdirSync(path.join(FIXTURES, 'claude-cli')).filter((f) => f.endsWith('.jsonl')),
+  ...readdirSync(path.join(FIXTURES, 'claude-cli', 'manager'))
+    .filter((f) => f.endsWith('.jsonl'))
+    .map((f) => `manager/${f}`),
+];
 
 test('五个场景都有会话记录，命令行的录制齐全', () => {
   expect(transcripts).toEqual(
@@ -96,8 +102,56 @@ test('五个场景都有会话记录，命令行的录制齐全', () => {
       'mcp-list.jsonl',
       'mcp-remove.jsonl',
       'plugin-list.jsonl',
+      // p2-manager design.md 决策 18
+      'manager/auth-login-incomplete.jsonl',
+      'manager/auth-login-rejected.jsonl',
+      'manager/auth-status-logged-out.jsonl',
+      'manager/auth-logout.jsonl',
+      'manager/auth-status.jsonl',
+      'manager/mcp-list-vm.jsonl',
+      'manager/auth-login-link-localhost.jsonl',
+      'manager/mcp-list-connectors.jsonl',
+      'manager/auth-logout-hang.jsonl',
     ]),
   );
+});
+
+test('额度接口的回应（quota.json）：查不到邮箱和 token 形式的字符串，再脱敏一遍不变，状态 200', () => {
+  const text = readFileSync(path.join(FIXTURES, 'claude-cli', 'manager', 'quota.json'), 'utf8');
+  expect(findSecrets(text)).toEqual([]);
+  expect(`${JSON.stringify(new Redactor().value(JSON.parse(text)))}\n`).toBe(text);
+  const q = JSON.parse(text) as { kind: string; status: number; claudeVersion: string; body: { five_hour?: unknown; seven_day?: unknown } };
+  expect(q.kind).toBe('quota');
+  expect(q.status).toBe(200);
+  expect(q.claudeVersion).toContain(sdkClaudeCodeVersion());
+  expect(q.body.five_hour).toBeDefined();
+  expect(q.body.seven_day).toBeDefined();
+});
+
+test('auth status 的录制里账号字段是固定假值（p2-manager 任务 2.3）', () => {
+  const recs = readFileSync(path.join(FIXTURES, 'claude-cli', 'manager', 'auth-status.jsonl'), 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l) as { dir?: string; line?: string });
+  const status = JSON.parse(recs.filter((r) => r.dir === 'out').map((r) => r.line).join('\n')) as Record<string, unknown>;
+  expect(status.loggedIn).toBe(true);
+  expect(status.email).toBe('moor-test@example.invalid');
+  expect(status.orgId).toBe('00000000-0000-0000-0000-000000000000');
+  expect(status.orgName).toBe('Moor Test Org');
+});
+
+test('在真实录制上改出的故障录制，meta 里写明依据', () => {
+  for (const name of ['auth-login-link-localhost', 'mcp-list-connectors', 'auth-logout-hang']) {
+    const meta = JSON.parse(readFileSync(path.join(FIXTURES, 'claude-cli', 'manager', `${name}.jsonl`), 'utf8').split('\n')[0]!) as { basis?: unknown };
+    expect(String(meta.basis ?? '')).toMatch(/在真实录制 \S+ 上修改/);
+  }
+});
+
+test('使用端假 claude 读的 claude-cli/ 一层里，没有两份参数相同的录制（它按参数取排序后第一个匹配的）', () => {
+  const top = cliFiles.filter((f) => !f.includes('/'));
+  expect(top).toContain('mcp-list.jsonl');
+  const argsOf = top.map((f) => JSON.stringify((JSON.parse(readFileSync(path.join(FIXTURES, 'claude-cli', f), 'utf8').split('\n')[0]!) as { args: unknown }).args));
+  expect(new Set(argsOf).size).toBe(top.length);
 });
 
 describe.each(transcripts)('会话记录 %s', (name) => {

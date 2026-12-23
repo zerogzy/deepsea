@@ -1,0 +1,8 @@
+{"kind":"meta","format":1,"args":["auth","login","--claudeai"],"command":"claude auth login --claudeai","recordedAt":"2026-12-23T16:18:03.829Z","claudeVersion":"2.1.330 (Claude Code)","config":"temp"}
+{"t":152,"dir":"out","line":"Opening browser to sign in…"}
+{"t":154,"dir":"out","line":"If the browser didn't open, visit:"}
+{"t":154,"dir":"out","line":"https://claude.ai/oauth/authorize?moor-test-query"}
+{"t":154,"dir":"in","line":"moor-test-incomplete"}
+{"t":160,"dir":"err","line":"That doesn't look like the full code. Copy all of it, including the # in the middle."}
+{"t":401,"dir":"out","line":"Paste code here if prompted > "}
+{"t":401,"kind":"exit","code":143,"signal":null,"killed":true}

@@ -1,0 +1,8 @@
+{"kind":"meta","format":1,"args":["auth","login","--claudeai"],"command":"claude auth login --claudeai","recordedAt":"2026-12-23T16:18:03.829Z","claudeVersion":"2.1.330 (Claude Code)","config":"temp"}
+{"t":134,"dir":"out","line":"Opening browser to sign in…"}
+{"t":135,"dir":"out","line":"If the browser didn't open, visit:"}
+{"t":135,"dir":"out","line":"https://claude.ai/oauth/authorize?moor-test-query"}
+{"t":135,"dir":"in","line":"moor-test-AbCd#EfGh"}
+{"t":391,"dir":"err","line":"Couldn't log in: That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier sign-in attempt. Sign in again to get a new code."}
+{"t":638,"dir":"out","line":"Paste code here if prompted > "}
+{"t":638,"kind":"exit","code":1,"signal":null}

@@ -112,3 +112,33 @@ claude 每一轮开始时都发一条 `system/init`，不只在进程启动时�
   `context` 和 `btw` 接的是脚本先用 `-p --session-id` 开的一轮对话（不录）。录制前后 VM 上 `~/.claude.json` 的 `mcpServers` 相同（脚本检查）。`models` 的初始化响应里账号邮箱已换成占位符，`commands` 按账号列表规则清空。
 
 `test/recordings.test.ts` 扫描这里的全部 `.jsonl` 和上面两个目录，查不到邮箱和 token 形式的字符串。
+
+## P2 的 claude 命令行录制
+
+p2-manager design.md 决策 18「录制」，任务 2.1–2.3：2026-12-23 在开发 VM 上用 `node scripts/record-claude-cli.ts --out-dir <目录> p2` 录制，经用户事先同意（2026-12-23），claude 2.1.330。用临时配置目录的四项不登录成功；用 VM 登录的三项只读，不耗额度。脚本对 `auth login` 先断言出现了合格的授权链接；录制前后 VM 登录的 `.credentials.json` 里订阅登录（`claudeAiOauth`）不变（脚本检查）。实测 `claude mcp list` 每次都会改写同一个文件里插件 MCP 的 `mcpOAuth` 项，和订阅登录无关，脚本只比 `claudeAiOauth`。
+
+这些录制放在 `../fixtures/claude-cli/manager/`，不和上一层 P1c 的放在一起：使用端测试的假 claude（`client/test/ui-kit/fake-claude.mjs`）读上一层，按参数取排序后第一个匹配的录制，同参数的 `mcp-list-vm`、`mcp-list-connectors` 排在 `mcp-list` 前面，会把它顶掉。`test/recordings.test.ts` 检查上一层没有两份参数相同的录制。
+
+| 文件 | 命令 | 写入 | 配置 | 结束 |
+|---|---|---|---|---|
+| `auth-login-incomplete.jsonl` | `auth login --claudeai` | 看到链接后写 `moor-test-incomplete`（不含 `#`） | temp | stderr 出现 "That doesn't look like the full code…" 后由录制脚本结束进程，退出记录带 `killed: true` |
+| `auth-login-rejected.jsonl` | `auth login --claudeai` | 看到链接后写 `moor-test-AbCd#EfGh` | temp | stderr "Couldn't log in: That code wasn't accepted…"，退出码 1 |
+| `auth-status-logged-out.jsonl` | `auth status --json` | | temp | `loggedIn` 为 `false`，退出码 1 |
+| `auth-logout.jsonl` | `auth logout` | | temp | 没登录时也打印 "Successfully logged out…"，退出码 0 |
+| `auth-status.jsonl` | `auth status --json` | | vm-login | `loggedIn` 为 `true`，退出码 0 |
+| `mcp-list-vm.jsonl` | `mcp list`（环境里去掉 `ENABLE_CLAUDEAI_MCP_SERVERS`） | | vm-login | 列出 `claude.ai Moor Test Docs` 和账号的 `plugin:` 条目，退出码 0 |
+| `quota.json` | 额度接口 `GET https://api.anthropic.com/api/oauth/usage`（请求头照 orca） | | vm-login | 状态 200，存成一行 JSON：`{kind:'quota', status, body, ...}` |
+
+授权链接在 stdout 里，形式是 `https://claude.ai/oauth/authorize?<不透明 ID>`；claude 打印链接后还会打 `Paste code here if prompted > `（不带换行，录到退出时才成一行）。`auth status --json` 是缩进 2 格的多行 JSON。
+
+脱敏（`scripts/redact-recording.ts`，额度用 `--json`）：除了原有的两层规则，`auth status` 的 `email`、`orgId`、`orgName` 换成固定假值 `moor-test@example.invalid`、全零的 UUID、`Moor Test Org`；授权链接的查询部分换成 `moor-test-query`，原有的 `redirect_uri` 保留。原有规则把 `consoleProfileSignInOffered`、`storedClaudeAiLogin` 两个键名当成了 token（换成 `REDACTED_<n>`），这两个键回放时用不到，没有改规则。额度回应里的 `utilization` 按原有规则换成 0。
+
+在真实录制上改出的故障录制（meta 的 `basis` 写明依据）：
+
+| 文件 | 基于 | 改了什么 |
+|---|---|---|
+| `auth-login-link-localhost.jsonl` | `auth-login-rejected` | 链接换成带本机回调 `redirect_uri=http://localhost:54545/callback` 的。真实的 `--claudeai` 不打这种链接 |
+| `mcp-list-connectors.jsonl` | `mcp-list-vm` | 多一条已连上的 `claude.ai Gmail` |
+| `auth-logout-hang.jsonl` | `auth-logout` | 去掉输出和自己退出的那一行，退出记录标成 `killed`：回放时一直不结束，直到被结束进程 |
+
+回放用 `createCliReplay`（`src/replay.ts`）：按启动参数选第一份 `meta.args` 相同的录制，err 行写到 stderr；输入收齐、输出吐完后，自己退出的录制按退出码退出，`killed` 的一直等到被结束；每次启动记下环境变量。`test/recordings-replayable.test.ts` 逐个检查这些录制能回放完。
