@@ -16,3 +16,5 @@
 
 - `pnpm scan:secrets` 报了一条 `generic-api-key`，位置是 P3a 的提交 6b81347 里的 `manager/test/scenarios/vm-provisioning/params.test.ts:118`，不在本分支上（gitleaks 扫了全部引用）。推送前再看一次，仍在就告诉用户。
 - `client/test/scenarios/desktop-client/caps-cli.int.test.ts` 的"删除一个 MCP 服务器"有一次超过 5 秒超时（2026-12-24，23 个测试文件一起跑时）；单独跑这个文件两次、同一批再跑一次都通过。这个测试不读 P2 的录制，先记下，全量测试时再看。
+- `client/test/scenarios/desktop-client/chat-turn.int.test.ts:48`「一轮结束 / 回复结束」有一次报 `expected 2999 to be greater than or equal to 3000`（2026-12-24，第 3 组的单项测试，179 个文件一起跑）；单独跑通过。被测代码按 `setTimeout(3000)` 发 end，测试用 `Date.now()` 量间隔：计时器按单调时钟走，`Date.now()` 取整到毫秒，量出来可能差 1 毫秒。是 P1c 测试本身的问题，和本变更无关，没有改。
+- `manager/test/scenarios/gateway-routing/slow-link.linux.test.ts`（`pnpm test:vm`）在第 3 组跑了 5 次，前 2 次各失败一个用例，失败点不同：一次是慢读途中连接以 1006 断开（26/42 条），一次是前提"停读时收到的帧比暂停时多"不成立；后 3 次连续通过。main（e784be2）同期跑 3 次都通过。本组对这段代码只改了常量（心跳超时的关闭码 4001 → 4004，`ws.close` 的第一个参数），判断是否断开的逻辑没动；第一次失败时 P3a 的 test:vm 可能还在同一台 VM 上跑（它的锁文件是 16:57，我这次在 17:00 左右开始）。先记下，全量测试和 CI 上再看；再出现就按 docs/review-and-testing.md 拿 main 对照。

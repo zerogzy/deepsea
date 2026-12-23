@@ -51,7 +51,7 @@ import https from 'node:https';
 import type { IncomingMessage } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
-import { MAX_FRAME_BYTES } from '@moor/protocol';
+import { MAX_FRAME_BYTES, WS_CLOSE_CODES } from '@moor/protocol';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { RawData } from 'ws';
 import type { ManagerConfig } from './config.ts';
@@ -67,8 +67,8 @@ import { bearerToken, findTokenIndex } from './tokens.ts';
 export const CLOSE_CODES = {
   /** 同一台中转端的新连接接入，旧连接被替换。 */
   replaced: CLOSE_REPLACED,
-  /** 心跳超时。 */
-  heartbeatTimeout: 4001,
+  /** 心跳超时（4004；原来的 4001 留给"账号已停用"，见 p2-manager design.md 决策 5）。 */
+  heartbeatTimeout: WS_CLOSE_CODES.heartbeatTimeout,
   /** 网关关闭。 */
   shutdown: 1001,
   /** 帧超过大小上限。 */

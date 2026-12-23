@@ -28,6 +28,7 @@ import {
   FORWARDED_FRAME_MAX_BYTES,
   MAX_FRAME_BYTES,
   MAX_STREAMS_PER_CONNECTION,
+  WS_CLOSE_CODES,
   decodeFromAgent,
   decodeFromClient,
   encodeFrame,
@@ -67,8 +68,8 @@ export interface Peer {
 
 /** WebSocket 关闭码：帧超过大小上限（RFC 6455 的 1009）。 */
 export const CLOSE_TOO_LARGE = 1009;
-/** 同一台中转端的新连接替换旧连接。 */
-export const CLOSE_REPLACED = 4000;
+/** 同一台中转端的新连接替换旧连接（protocol 的 WS_CLOSE_CODES.replaced，4000）。 */
+export const CLOSE_REPLACED = WS_CLOSE_CODES.replaced;
 
 export interface AgentConn {
   readonly agentId: string;
