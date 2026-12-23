@@ -42,6 +42,8 @@ install -m 0644 "$GUEST/moor-router-gateway.service" /etc/systemd/system/moor-ro
 install -m 0644 "$GUEST/moor-router-gateway.timer" /etc/systemd/system/moor-router-gateway.timer
 install -d -m 0755 /etc/systemd/system/dnsmasq.service.d
 install -m 0644 "$GUEST/dnsmasq-after-moor-router.conf" /etc/systemd/system/dnsmasq.service.d/moor.conf
+install -d -m 0755 /etc/systemd/system/nftables.service.d
+install -m 0644 "$GUEST/nftables-keep-rules.conf" /etc/systemd/system/nftables.service.d/moor.conf
 install -m 0644 "$GUEST/99-moor-router.conf" /etc/sysctl.d/99-moor-router.conf
 systemctl daemon-reload
 systemctl enable nftables.service dnsmasq.service moor-router.service moor-router-gateway.timer

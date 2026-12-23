@@ -98,8 +98,11 @@ describe('buildTar 的产物 GNU tar 能解', () => {
 describe('moor-router-up', () => {
   const UP = path.join(HYPERV_DIR, 'guest', 'router', 'moor-router-up');
 
-  /** 建假命令和配置目录。vl2Exists 控制假 ip 对 `link show vl2` 的回答。 */
-  function setup(opts: { vl2Exists: boolean; files?: string[] }): { dir: string; env: NodeJS.ProcessEnv; log: string } {
+  /**
+   * 建假命令和配置目录。vlans 控制假 ip 看到的子接口：none 一个也没有；all 全在（vl4094 在）；
+   * partial 只建了 vl2、vl3（批处理中途失败）。假 ip 的 `-force -batch -` 把 stdin 逐行记进日志。
+   */
+  function setup(opts: { vlans: 'none' | 'all' | 'partial'; files?: string[]; nftFails?: boolean }): { dir: string; env: NodeJS.ProcessEnv; log: string } {
     const dir = makeTempDir('router-up');
     const bin = path.join(dir, 'bin');
     const conf = path.join(dir, 'conf');
@@ -111,8 +114,20 @@ describe('moor-router-up', () => {
       writeFileSync(p, `#!/bin/bash\nprintf '%s %s\\n' '${name}' "$*" >> '${log}'\n${body}\n`);
       chmodSync(p, 0o755);
     };
-    fake('ip', `if [ "$*" = 'link show vl2' ]; then exit ${opts.vl2Exists ? 0 : 1}; fi\nexit 0`);
-    fake('nft', 'exit 0');
+    const listing =
+      opts.vlans === 'none'
+        ? ''
+        : "printf '7: vl2@trunk0: <BROADCAST,MULTICAST,UP> mtu 1500 qdisc noqueue\\n8: vl3@trunk0: <BROADCAST,MULTICAST,UP> mtu 1500 qdisc noqueue\\n'";
+    fake(
+      'ip',
+      [
+        `if [ "$*" = 'link show vl4094' ]; then exit ${opts.vlans === 'all' ? 0 : 1}; fi`,
+        `if [ "$*" = '-o link show type vlan' ]; then ${listing === '' ? 'true' : listing}; exit 0; fi`,
+        `if [ "$*" = '-force -batch -' ]; then while IFS= read -r l; do printf 'ip-stdin %s\\n' "$l" >> '${log}'; done; exit 0; fi`,
+        'exit 0',
+      ].join('\n'),
+    );
+    fake('nft', opts.nftFails === true ? 'exit 1' : 'exit 0');
     fake('sysctl', 'exit 0');
     fake('gateway', 'exit 0');
     for (const f of opts.files ?? ['vlans.batch', 'nftables.conf', 'relay.env']) writeFileSync(path.join(conf, f), 'x\n');
@@ -123,37 +138,61 @@ describe('moor-router-up', () => {
     };
   }
 
-  test('依次：打开转发、等网卡、加载规则集、建子接口、跑网关跟踪', () => {
-    const { env, log, dir } = setup({ vl2Exists: false });
+  test('依次：等网卡、加载规则集、规则集加载成功后才开转发、建子接口、跑网关跟踪', () => {
+    const { env, log, dir } = setup({ vlans: 'none' });
     const r = spawnSync('bash', [UP], { env, encoding: 'utf8' });
     expect(r.status, r.stderr).toBe(0);
     const conf = path.join(dir, 'conf');
     const calls = readFileSync(log, 'utf8').split('\n').filter((l) => l !== '');
     expect(calls).toEqual([
-      'sysctl -q -w net.ipv4.ip_forward=1',
       'ip link show trunk0',
       'ip link show uplink0',
       'ip link show trunk0',
       'ip link show uplink0',
       'ip link set trunk0 up',
       `nft -f ${conf}/nftables.conf`,
-      'ip link show vl2',
+      'sysctl -q -w net.ipv4.ip_forward=1',
+      'ip link show vl4094',
+      'ip -o link show type vlan',
       `ip -batch ${conf}/vlans.batch`,
       'gateway ',
     ]);
   });
 
-  test('子接口已经在（服务重启）：不再跑 ip -batch', () => {
-    const { env, log } = setup({ vl2Exists: true });
+  test('加载规则集失败：非 0 退出，不开转发，不建子接口', () => {
+    const { env, log } = setup({ vlans: 'none', nftFails: true });
+    const r = spawnSync('bash', [UP], { env, encoding: 'utf8' });
+    expect(r.status).not.toBe(0);
+    const calls = readFileSync(log, 'utf8');
+    expect(calls).toContain('nft -f ');
+    expect(calls).not.toContain('sysctl');
+    expect(calls).not.toContain('ip -batch');
+  });
+
+  test('子接口已经在（服务重启，vl4094 在）：不再删也不再建', () => {
+    const { env, log } = setup({ vlans: 'all' });
     const r = spawnSync('bash', [UP], { env, encoding: 'utf8' });
     expect(r.status, r.stderr).toBe(0);
     const calls = readFileSync(log, 'utf8');
-    expect(calls).not.toContain('ip -batch');
+    expect(calls).not.toContain('-batch');
     expect(calls).toContain('nft -f ');
+    expect(calls).toContain('sysctl -q -w net.ipv4.ip_forward=1');
+  });
+
+  test('子接口只建了一部分（vl4094 不在）：先删掉已有的 vl*，再整批重建', () => {
+    const { env, log, dir } = setup({ vlans: 'partial' });
+    const r = spawnSync('bash', [UP], { env, encoding: 'utf8' });
+    expect(r.status, r.stderr).toBe(0);
+    const calls = readFileSync(log, 'utf8').split('\n').filter((l) => l !== '');
+    const del = calls.indexOf('ip -force -batch -');
+    const add = calls.indexOf(`ip -batch ${path.join(dir, 'conf')}/vlans.batch`);
+    expect(del).toBeGreaterThan(-1);
+    expect(add).toBeGreaterThan(del);
+    expect(calls.filter((l) => l.startsWith('ip-stdin '))).toEqual(['ip-stdin link del vl2', 'ip-stdin link del vl3']);
   });
 
   test('缺 seed 写的文件：退出码 2，不调用 nft 和 ip', () => {
-    const { env, log } = setup({ vl2Exists: false, files: ['vlans.batch', 'relay.env'] });
+    const { env, log } = setup({ vlans: 'none', files: ['vlans.batch', 'relay.env'] });
     const r = spawnSync('bash', [UP], { env, encoding: 'utf8' });
     expect(r.status).toBe(2);
     expect(r.stderr).toContain('nftables.conf');

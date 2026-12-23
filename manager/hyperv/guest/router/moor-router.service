@@ -1,13 +1,17 @@
 # 路由 VM 开机配置（p3a-vm-infra design.md 决策 8）：cloud-init.service 写完 seed 里的文件之后跑 moor-router-up。
+# PartOf：nftables.service 重启时（比如自动升级 nftables 包）它会重新加载镜像自带的"全部丢弃"规则集，
+# 这里跟着重启，再加载 seed 的规则集。停止时先关 IPv4 转发；它排在 nftables 之后启动，关机时先于 nftables 停。
 [Unit]
 Description=Moor router: VLAN subinterfaces and nftables rules
 After=cloud-init.service nftables.service
 Wants=nftables.service
+PartOf=nftables.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/moor-router-up
+ExecStop=/usr/sbin/sysctl -q -w net.ipv4.ip_forward=0
 TimeoutStartSec=10min
 
 [Install]
