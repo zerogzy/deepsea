@@ -343,3 +343,11 @@ A：`manager/src/hyperv/`（不含 image）和 runner、模块、rules.json、in
   | scenarios/vm-provisioning/powershell.int「…逐字节回显，嵌入的命令一条也没执行」 | 3.1 秒 | 集成 2 秒 | 没注释。冷启动 powershell.exe 跑整套 runner 校验，场景测试，记入 |
   | hyperv-unit/image.test「数据一直在来、总时长超过空闲期限」 | 0.8 秒 | 单元 0.1 秒 | 没注释。用真实的本地 HTTP 服务按时间慢慢发数据，测的就是时长，记入 |
   - 另外，本地默认并发下 seed.test 的 hostsCommand（起两次 bash）和 powershell-files.int 的 install-network-admin 两条会 5 秒超时（宿主机 CPU 被别的程序占着 60–87%），`--maxWorkers=2` 全过，CI 上也过了。hostsCommand 单独跑约 2.5 秒，也超单元预算，记入。
+
+### 收尾报告里"待用户决定"的处理（2026-12-24）
+
+思考决策会话按用户 2026-12-24 睡前的授权（"做到完全不需要我人工干预"）代为确认：四项本变更都不改代码，挪到 P3b。理由：都不违反现在的规格；正式的 VM 要到 P3b 接进管理端后才会建，在那之前没有暴露面；P3b 本来就要改这几份规格和镜像。
+- A14：挪到 P3b，收紧 token 的字符范围。
+- B7 和第 41 条：挪到 P3b，用户已定在 P3b 补规则（宿主机的公网地址进丢弃名单），B7 的其他非公网网段一并补。
+- R3-I-4 和第 51 条：挪到 P3b，改镜像时一并加 edns0。
+- R4-S-1：挪到 P3b，写适配层时改成按对象接交换机，createVm 也查 Private。
