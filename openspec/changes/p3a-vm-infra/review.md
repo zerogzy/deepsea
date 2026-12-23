@@ -134,3 +134,83 @@
     - 每次 `TypeKey` 的返回值不为 0 时以 `hyperv` 错误失败，不再静默丢掉（原来连 TypeText 的返回值都没看）；第一阶段的回答循环遇到这个错误整个阶段失败，删构建 VM，保留串口日志；
     - VM 不存在、找不到键盘：和原来一样以 `not_found` 失败。
     design 决策 7 写的"经虚拟键盘输入 yes"不变，只换调用的方法。**记入报告（实测中改动过的做法）。**
+
+## 审查记录
+
+### 第 1 轮（2026-12-24，范围 0c56dc9..cd718d3，4 个审查子代理按模块分）
+
+A：`manager/src/hyperv/`（不含 image）和 runner、模块、rules.json、install-network-admin.ps1。B：`image/`、autoinstall、provision、guest、router-config。C1：单元、集成、Linux 层测试。C2：端到端测试和 `manager/test/hyperv/`。
+
+送审之后、处理意见之前另有三个实测修复：8254dd0（虚拟键盘逐键输入，第 42 条）、1bf0dd0（buildImages 的日志交给阶段执行器），以及首次构建的结果（第 43 条）。它们进第 2 轮的审查范围。
+
+| 编号 | 意见 | 处理 |
+|---|---|---|
+| A1 | createVm、installNetwork 在 runner 超时等失败后只删目录，不删可能已建出的 VM；rmSync 抛错盖掉原错误 | 采纳。见下面"A1 的各种情况" |
+| A2 | 模块里 `Set-VMNetworkAdapterVlan -VMName` 等按名字定位，可能匹配到只差大小写的别的 VM；Assert 区分大小写 | 采纳：建 VM 时一律用 New-VM 返回的对象（`-VM $vm`），同名检查不分大小写，静态检查加"模块里没有 `-VMName`" |
+| A3 | `validateCaPem` 收下"证书 + 私钥 + 证书"，私钥会进 seed | 采纳：只收恰好一个 CERTIFICATE 块，前后只允许空白；补反例测试，错误不回显内容 |
+| A4 | getVmState 把畸形结果当 missing | 采纳：结果必须是带 state 字段的对象、state 是字符串或 null，否则 `hyperv` 错误 |
+| A5 | removeVm、ejectSeed 在 runner 之后用早先算好的路径删除 | 采纳：rmSync 前再 resolveVmDir 一次，两次一致才删 |
+| A6 | 模块的 removeVm 按名字删第一台，不核对路径；Hyper-V 允许重名 | 采纳：TS 的 removeVm、ejectSeed 先 inspectVm，VM 的路径不在 `<vmRoot>\<name>` 下就以 `exists` 失败，什么都不删；模块按名字找到不止一台时以 `exists` 失败。路径的实际形式等端到端实测（第 43 条后补） |
+| A7 | removeNetwork 用 `Remove-VMSwitch -Force`，会把还接着的中转端 VM 断网 | 采纳：模块的 removeSwitch 先查有没有网卡接在这个交换机上，有就以 `exists` 失败；docs/hyperv.md 写明先删 VM |
+| A8 | createVm 时不检查 vmRoot 经不经过联接 | 不采纳：删除时 resolveVmDir 已拒绝越界；createVm 只在调用方给的、已校验存在的目录下新建子目录，不删别处的东西。subst 盘的情形记入报告给 P3b |
+| A9 | diskGiB 等于镜像大小时 Resize-VHD 可能报错 | 采纳：先 Get-VHD，比要的小才 Resize（vm-image 的端到端用 16 GiB，正好等于镜像大小） |
+| A10 | Invoke-MoorBuild 失败后按名字重找再删 | 采纳：删 New-VM 返回的那个对象 |
+| A11 | spawn('powershell.exe') 会先找当前目录 | 采纳：默认用 `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` |
+| A12 | New-VMSwitch 没权限时的异常类别没实测 | 不采纳：本机用户在组里，复现不了；tasks 已规定遇到就停下找用户。记入报告 |
+| A13 | install-network-admin.ps1 的 `Write-Error` 在 Stop 下直接终止，退出码一律 1 | 采纳 |
+| A14 | token 只禁空白，U+0085 等经 YAML 会变 | 不采纳：比规格"不含空白"更严，要用户定；P2 生成的 token 是 base64url，碰不到。**待用户决定** |
+| A15 | runner 查 op 名和参数名不分大小写 | 不采纳：审查者也确认没有能绕过的地方，模块 `switch -CaseSensitive` 兜底 |
+| B1 | provision.sh 在 cloud-init 的 runcmd 里跑 `cloud-init clean`，之后 cloud-final 还会写状态，可能把 `/var/lib/cloud/instance` 建成真目录，正式 VM 起不来 | 采纳：脚本写完 done 后用 `systemd-run --no-block` 起一个排在 cloud-final.service 之后的单元，在里面 clean 和关机；端到端里再查一次 `/var/lib/cloud/instance` 是链接 |
+| B2 | 路由 VM 关机时 nftables.service 先清空规则集，转发还开着，VLAN 之间互通几秒 | 采纳：nftables.service 的 drop-in 清掉 ExecStop、ExecReload；sysctl.d 里转发默认关，moor-router-up 在 `nft -f` 成功后才开；moor-router.service 的 ExecStop 关转发 |
+| B3 | dnsmasq 约 8000 个监听可能超过 fd 软上限 1024 | 采纳：drop-in 加 `LimitNOFILE=16384`；隔离测试的第二台 VM 改用 VLAN 4094，查 DNS 也在它上面查 |
+| B4 | 构建 VM 关机了却没写标记时，要等满阶段期限 | 采纳：管道断开时查一次状态，已是 Off 且没有做完标记就立即失败 |
+| B5 | 下载没有空闲超时 | 采纳：60 秒没收到数据就中止，按现有逻辑删 `.part` |
+| B6 | 盘大小、打包规则不在输入哈希里 | 采纳：加 `generated:build-params`（盘大小和构建器版本号常量） |
+| B7 | forward 只丢五个私有网段，198.18.0.0/15、0.0.0.0/8、组播等没丢 | 不采纳：改隔离规则要用户定。和第 41 条一起**待用户决定** |
+| B8 | pnpm 只固定版本，没有完整性哈希 | 不采纳：符合 design（npm 依赖按 lockfile、claude 不固定哈希）；记入报告 |
+| B9 | 弹出 seed 后 cloud-init 可能退到 DataSourceNone、改写网络配置 | 待端到端确认（"弹出后重启照常连回"），确认有问题再加 `manual_cache_clean: true` |
+| B10 | netplan 按 MAC 匹配 trunk0，vl* 子接口继承 MAC 可能被误匹配 | 待端到端确认（路由 VM 能转发就说明没被误管） |
+| B11 | 自动升级 nftables 时 postinst 重启服务，会换回全部丢弃的规则集，中转断到下次重启 | 采纳：moor-router.service 加 `PartOf=nftables.service`，nftables 重启时跟着重新加载 |
+| B12 | `ip -batch` 中途失败后重跑按 vl2 存在就跳过 | 采纳：改查 vl4094 |
+| B13 | 同一缓存目录并发构建；非 git 检出时 `git ls-files` 失败 | 不采纳：P3b 的调用约束，记入报告 |
+| B14 | `PRIVATE_RANGES` 的注释说也用于防伪造，实际没有 | 采纳：改注释 |
+| C1-1 | "建 VM 时的命令行"只排除 `-Command`，抓不到 `-c`、`-enc` 缩写，也没断言其他参数不在命令行上 | 采纳：命令行逐项和固定列表全等，再断言 name、seedPath 不在上面 |
+| C1-2 | 用真 runner 测脚本侧校验只测了 `a;b` | 采纳：补末尾换行、大写、缺参数、多参数、类型不对、奇数内存、未知 op、`..` 路径 |
+| C1-3 | 静态检查漏了 powershell、pwsh、cmd、New-Module、ExpandString | 采纳：补进名单，bad-eval.ps1 各放一个反例 |
+| C1-4 | gw_addr 只数了条数 | 采纳：逐个 VLAN 核对两个集合的内容 |
+| C1-5 | 没有遍历全部 VLAN 验证子网在 /18 里且不重叠 | 采纳 |
+| C1-6 | 只测了换中转端包会改名 | 采纳：改 autoinstall 的文件三个产物都改名，改 provision/router 的文件只有 router 改名 |
+| C1-7 | cli 的 create-vm 没验证 seed 里的 token 内容 | 采纳 |
+| C1-8 | cli 的 token 不合格只查完整串 | 采纳：按片段查 |
+| C1-9 | "PowerShell 失败"没传 log，证明不了 stderr 不进日志 | 采纳 |
+| C1-10 | powershell.int 超时用例期限 3 秒在 CI 上可能来不及写 pid；sleep-runner 直接写目标文件 | 采纳：期限 10 秒、sleep 60 秒，先写临时文件再改名。这是首次定值，不是为了让失败的测试通过 |
+| C1-11 | answerWindowMs 150 毫秒对负载敏感 | 采纳：窗口 500 毫秒 |
+| C1-12 | powershell-files.int 用了 `describe.runIf` | 采纳：删掉（集成层只在 Windows 上跑） |
+| C1-13 | CI 的 Linux runner 上有没有 PyYAML | 10.3 推送后看 CI |
+| C1-14 | 几条单元测试超过 0.1 秒 | 10.3 看最慢 10 个时一起处理 |
+| C1-15 | 6.4 的变异检查没记进 review.md | 采纳 |
+| C2-T1 | "没有 sshd"：exec 的 PATH 里没有 sbin，装了 sshd 也找不到 | 采纳：保留规格的 `command -v sshd`，加 sbin 进 PATH 的对照（找得到 useradd），再查 `/usr/sbin/sshd` 不存在、openssh-server 没装 |
+| C2-T2 | "冒用另一台 VM 的地址"：没有防伪造规则时回包也会回到甲，乙照样超时，测不出 | 采纳：保留规格的步骤，另加有区分力的判据（见下面"C2-T2 的判据"），并在 10.4 做一次去掉防伪造规则的变异检查 |
+| C2-T3 | beforeAll 超时后收尾和还在跑的准备并发 | 采纳：记下进行中的准备，收尾先设取消标志、等它结束再删资源放锁 |
+| C2-T4 | 两个进程同时打破旧锁；建了锁目录还没写 pid 就崩溃会永远等 | 采纳：打破前先拿 `.break` 次级锁并重读 pid；没有 pid 文件且超过 60 秒的也打破 |
+| C2-T5 | preflight 里 Get-VMSwitch 没权限时直接抛错，提示不出要加组 | 采纳 |
+| C2-T6 | 防火墙检查不看 Block 规则、端口和远端地址限制 | 采纳 |
+| C2-T7 | exec 的最坏耗时超过用例期限 | 采纳：exec 的等连接和调用共用一个截止时刻，总期限等于 timeoutMs |
+| C2-T8 | removeAll 遇错即停；名字不合规则时卡住 | 采纳：逐个尝试、最后一起抛错，跳过不合名字规则的 |
+| C2-T9 | 对照的证明力有限，没写明 | 采纳：文件头注释写明 |
+| C2-T10 | 同一台 VM 上按顺序的用例，前一个失败后后面的结果误导 | 采纳：后面的用例先断言前提 |
+| C2-T11 | defaultSwitchHostAddress 没有调用方 | 采纳：隔离测试用它取宿主机在 Default Switch 上的地址 |
+| C2-T12 | autoUpdates 也可能在 `~/.claude.json` | 采纳：一起查 |
+
+**A1 的各种情况**（createVm；installNetwork 对路由 VM 同样处理）
+- runner 回 `exists`：同名 VM 本来就在，不是这次建的。只删这次建的目录，不调 removeVm。
+- runner 回 `bad_param`：脚本侧校验没过，没调 Hyper-V。只删目录。
+- runner 回 `timeout`、`hyperv`、`permission` 或进程异常退出：VM 可能已经建出来（超时时 PowerShell 被结束，vmms 可能已做完 New-VM 甚至 Start-VM）。先 inspectVm：
+  - 读回 null：没有这台 VM，只删目录；
+  - 读回的 VM 路径就是这次的 `<vmRoot>\<name>`：调 removeVm（强制关机并删除），再删目录；
+  - 路径对不上：不是这次建的，不动它，只删目录；
+  - inspectVm 或 removeVm 自己失败：记一行日志，继续删目录。
+- 删目录失败（文件还被运行中的 VM 锁着）：记一行日志，不抛这个错误。
+- 不论哪种，最后抛出 runner 原来的错误。
+
+**C2-T2 的判据**：规格的步骤照做（乙加上甲的地址，以它为源连 moor-manager 的中转端口，连接失败、网关的 `auth_failed` 不增加）。另加 UDP 的判据：乙以甲的地址为源、源端口 P，向乙自己的网关 53 端口发一次 DNS 查询；甲在 UDP 端口 P 上等。没有防伪造规则时，路由 VM 的 dnsmasq 会把回应经 vl100 发给甲，甲收得到；有规则时查询在 prerouting 就被丢弃，甲收不到。对照：甲以自己的地址、源端口 P 向自己的网关查一次，收得到回应。
