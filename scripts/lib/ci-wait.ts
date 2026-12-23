@@ -15,6 +15,8 @@ export const FIND_INTERVAL_MS = 5_000;
 export const POLL_INTERVAL_MS = 15_000;
 /** 运行开始后最多等多久。最慢的 job 设计上不超过 10 分钟（docs/ci.md），排队再留些余量。 */
 export const RUN_TIMEOUT_MS = 60 * 60_000;
+/** 算作通过的 job 结论。 */
+const PASSING = new Set(['success', 'skipped', 'neutral']);
 /** 每个失败的 job 最多列几个用例。 */
 export const MAX_FAILURES_PER_JOB = 3;
 
@@ -174,9 +176,11 @@ export async function ciWait(argv: readonly string[], deps: CiDeps): Promise<num
     deps.print(`${branch} @ ${sha.slice(0, 7)}：运行 ${id}，等它结束…`);
     const view = await waitRun(deps, id);
     for (const l of formatJobs(view.jobs)) deps.print(l);
-    const failedJobs = view.jobs.filter((j) => j.conclusion !== 'success');
+    // 带 if: 被跳过的 job（skipped）和 neutral 不算失败。
+    const failedJobs = view.jobs.filter((j) => !PASSING.has(j.conclusion ?? ''));
     if (view.conclusion === 'success' && failedJobs.length === 0) {
-      deps.print(`CI 通过：${view.jobs.length} 个 job 全部成功`);
+      const skipped = view.jobs.filter((j) => j.conclusion !== 'success').length;
+      deps.print(`CI 通过：${view.jobs.length} 个 job 全部成功${skipped > 0 ? `（其中 ${skipped} 个是 skipped 或 neutral）` : ''}`);
       return 0;
     }
     deps.print(`CI 没通过（${view.conclusion ?? view.status}）：${view.url}`);

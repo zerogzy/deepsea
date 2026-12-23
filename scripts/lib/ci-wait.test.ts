@@ -152,6 +152,23 @@ describe('ciWait', () => {
     ]);
   });
 
+  test('跳过的（skipped）和 neutral 的 job 不算失败', async () => {
+    const f = fake({
+      lists: [[{ databaseId: 7, headSha: SHA, status: 'completed' }]],
+      views: [
+        {
+          status: 'completed',
+          conclusion: 'success',
+          url: URL,
+          jobs: [job('a', 'success'), job('b', 'skipped', 0), job('c', 'neutral')],
+        },
+      ],
+    });
+    expect(await ciWait([], f.deps)).toBe(0);
+    expect(f.printed[f.printed.length - 1]).toBe('CI 通过：3 个 job 全部成功（其中 2 个是 skipped 或 neutral）');
+    expect(f.calls.some((c) => c.includes('--log-failed'))).toBe(false);
+  });
+
   test('运行被取消（有新推送）也算没通过', async () => {
     const f = fake({
       lists: [[{ databaseId: 7, headSha: SHA, status: 'completed' }]],
