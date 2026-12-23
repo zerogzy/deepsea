@@ -7,7 +7,7 @@ P3a（`openspec/changes/p3a-vm-infra/`）做的 VM 基础设施：黄金镜像�
 - **Hyper-V Administrators**：跑构建、网络安装和建 VM 的用户属于本机的 Hyper-V Administrators 组（或者是管理员）。不需要提权就能用 `Get-VM`、`New-VM`、`New-VMSwitch` 这些命令。如果建 Private 交换机仍然报权限错误，见下文「网络安装」里的 `install-network-admin.ps1`。
 - **Default Switch**：Hyper-V 自带的 Default Switch 存在。构建镜像时构建 VM 接它直接上网；路由 VM 的上行网卡也接它。
 - **防火墙允许 node 入站**：VM 里的中转端经路由 VM 连宿主机上的管理端中转端口，宿主机防火墙要放行。测试时要有一条启用的入站允许规则，程序是跑测试的那个 `node.exe`（`process.execPath` 解开目录联接后的真实路径，见下文「端到端测试」）；正式环境由管理员放行中转端口，只对 `vEthernet (Default Switch)` 这张网卡生效。测试只做只读检查，不改防火墙。
-- **磁盘空间**：约 10 GB。base、agent、router 三个镜像加下载的 Ubuntu ISO 和 Node 包，每台 VM 的差分盘另算（起机后几百 MB，随使用增长）。
+- **磁盘空间**：约 20 GB。base、agent、router 三个镜像各约 5 GB（动态盘的文件大小，2026-12-24 实测 4.6–5.7 GB），下载的 Ubuntu ISO 约 3.8 GB，Node 包几十 MB；构建时 `work/` 里另要约 6 GB 的临时空间。输入变了会生成新文件名的产物，旧的不自动删，确认没有 VM 用它做父盘后可以手动删。每台 VM 的差分盘另算（起机后几百 MB，随使用增长）。
 
 ## 构建镜像
 
