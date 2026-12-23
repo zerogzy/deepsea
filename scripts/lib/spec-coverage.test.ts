@@ -136,6 +136,19 @@ describe('scenarioCovered', () => {
     expect(scenarioCovered(ref, texts('cap / 需求甲 见 场景一'))).toBe(true);
   });
 
+  test('b. 一处文字里写了几条需求时也逐个分段', () => {
+    const two = { capability: 'cap', requirement: '需求甲', scenario: '场景二' };
+    expect(scenarioCovered(two, texts('cap / 需求甲 / 场景一；cap / 需求乙 / 场景二'))).toBe(false);
+    expect(scenarioCovered(two, texts('cap / 需求甲、cap / 需求乙 的 场景二'))).toBe(false);
+    expect(scenarioCovered(two, texts('cap / 需求甲；cap / 需求乙', '场景二'))).toBe(false);
+    // 反过来：需求乙在前、需求甲在后，需求甲那段里的场景照常算，状态延续到下一处
+    expect(scenarioCovered(two, texts('cap / 需求乙 / 场景一；cap / 需求甲 的 场景二'))).toBe(true);
+    expect(scenarioCovered(two, texts('cap / 需求乙；cap / 需求甲', '场景二'))).toBe(true);
+    // 段前面的部分沿用上一处的状态
+    expect(scenarioCovered(two, texts('cap / 需求甲', '场景二；cap / 需求乙'))).toBe(true);
+    expect(scenarioCovered(two, texts('cap / 需求乙', '场景二；cap / 需求甲'))).toBe(false);
+  });
+
   test('c. 写了能力，另一处写了 需求 / 场景', () => {
     expect(scenarioCovered(ref, texts('场景测试：cap 里的场景：需求甲 / 场景一；需求乙 / 场景二'))).toBe(true);
     expect(scenarioCovered(ref, texts('// cap', '需求甲 / 场景一'))).toBe(true);

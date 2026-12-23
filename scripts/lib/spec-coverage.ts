@@ -157,14 +157,15 @@ export function containsToken(t: TestText, needle: string, start: TokenStart = '
   return tokenPositions(t, needle, start).length > 0;
 }
 
-/** t 里有没有写 `能力/`（能力名前面不是能力名里的字符；斜杠后面是什么都行）。 */
-function capabilitySlashAt(t: TestText, c: string): boolean {
+/** t 里写了 `能力/` 的各个位置（能力名前面不是能力名里的字符；斜杠后面是什么都行）。 */
+function capabilitySlashPositions(t: TestText, c: string): number[] {
+  const out: number[] = [];
   const needle = `${c}/`;
   for (let i = t.text.indexOf(needle); i !== -1; i = t.text.indexOf(needle, i + 1)) {
     const prev = t.text[i - 1];
-    if (prev === undefined || t.gaps[i] === true || !CAP_CHAR.test(prev)) return true;
+    if (prev === undefined || t.gaps[i] === true || !CAP_CHAR.test(prev)) out.push(i);
   }
-  return false;
+  return out;
 }
 
 /** t 里有没有单独写了能力名：前后都不是能力名里的字符（cap-x、my-cap 不算写了 cap）。 */
@@ -191,18 +192,22 @@ export function scenarioCovered(ref: ScenarioRef, texts: readonly TestText[]): b
   const s = normalizeName(ref.scenario);
   const cr = `${c}/${r}`;
   if (texts.some((t) => containsToken(t, `${cr}/${s}`, 'capability'))) return true;
+  // 每个 能力/<某个名字> 开始新的一段，一处文字里写了几个也逐个切开；名字是不是这条需求，按分界判断。
+  // 场景名要落在属于这条需求的段里，且不在 能力/需求 这几个字里面。一处文字结束时，段的状态延续到下一处。
   let inRequirement = false;
   for (const t of texts) {
-    let opener: number[] = [];
-    // 写了 能力/<某个名字> 的地方开始新的一段；名字是不是这条需求，按分界判断。
-    if (capabilitySlashAt(t, c)) {
-      opener = tokenPositions(t, cr, 'capability');
-      inRequirement = opener.length > 0;
+    const marks = capabilitySlashPositions(t, c);
+    const ours = new Set(tokenPositions(t, cr, 'capability'));
+    const scenes = tokenPositions(t, s);
+    // 当前段里场景名可以出现的起点：段首，开头写了 能力/需求 时跳过这几个字。
+    let from = 0;
+    for (let k = 0; k <= marks.length; k++) {
+      const segEnd = k < marks.length ? marks[k]! : t.text.length;
+      if (inRequirement && scenes.some((i) => i >= from && i < segEnd)) return true;
+      if (k === marks.length) break;
+      inRequirement = ours.has(segEnd);
+      from = segEnd + cr.length;
     }
-    if (!inRequirement) continue;
-    // 开头那处里，场景名要写在 能力/需求 后面，且不落在它里面。
-    const insideOpener = (i: number): boolean => opener.some((j) => i >= j && i < j + cr.length);
-    if (tokenPositions(t, s).some((i) => opener.length === 0 || (i >= opener[0]! && !insideOpener(i)))) return true;
   }
   return texts.some((t) => capabilityAt(t, c)) && texts.some((t) => containsToken(t, `${r}/${s}`));
 }
