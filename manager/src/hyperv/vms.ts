@@ -445,9 +445,25 @@ export interface RemoveNetworkParams {
   keepSwitch?: boolean;
 }
 
-/** 删除网络安装：删路由 VM（同 removeVm），再删交换机。都不存在算成功。 */
+/**
+ * 删除网络安装：删路由 VM（同 removeVm），再删交换机。都不存在算成功。
+ * 不带 keepSwitch 时先 checkSwitchFree：交换机上还有别的 VM 的网卡（中转端 VM 还在）就以 exists 失败，什么都不动，
+ * 免得删掉路由 VM 之后才发现交换机删不了（审查 R2-F-3，review.md「removeNetwork 的各种情况」）。
+ */
 export async function removeNetwork(params: RemoveNetworkParams, options: HyperVOptions = {}): Promise<void> {
   const switchName = validateName(params.switchName, 'switchName');
-  await removeVm(params.routerName, params.vmRoot, options);
-  if (params.keepSwitch !== true) await runnerOf(options)('removeSwitch', { switchName });
+  const routerName = validateName(params.routerName, 'routerName');
+  const run = runnerOf(options);
+  // vmRoot 不合格时什么都不调（removeVm 里还会再查一次）
+  resolveVmDir(routerName, params.vmRoot);
+  if (params.keepSwitch !== true) await run('checkSwitchFree', { switchName, exceptVm: routerName });
+  await removeVm(routerName, params.vmRoot, options);
+  if (params.keepSwitch === true) return;
+  try {
+    await run('removeSwitch', { switchName });
+  } catch (err) {
+    // 两次调用之间又有 VM 接上了交换机：路由 VM 已经删了，错误里写明
+    if (err instanceof HyperVOpError) throw new HyperVOpError('removeNetwork', err.code, `the router vm was removed, but removing the switch failed: ${err.message}`);
+    throw err;
+  }
 }

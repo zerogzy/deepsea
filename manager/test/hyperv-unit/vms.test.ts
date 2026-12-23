@@ -708,10 +708,56 @@ describe('installNetwork、removeNetwork', () => {
     mkdirSync(path.join(root, 'moor-router'));
     const { run, calls } = fakeRunner();
     await removeNetwork({ switchName: 'moor-sw', routerName: 'moor-router', vmRoot: root }, { runner: run });
-    expect(calls.map((c) => c.op)).toEqual(['listVms', 'removeVm', 'removeSwitch']);
+    expect(calls.map((c) => c.op)).toEqual(['checkSwitchFree', 'listVms', 'removeVm', 'removeSwitch']);
+    expect(calls[0]!.params).toEqual({ switchName: 'moor-sw', exceptVm: 'moor-router' });
     expect(existsSync(path.join(root, 'moor-router'))).toBe(false);
     calls.length = 0;
     await removeNetwork({ switchName: 'moor-test-shared-sw', routerName: 'moor-router', vmRoot: root, keepSwitch: true }, { runner: run });
     expect(calls.map((c) => c.op)).toEqual(['listVms', 'removeVm']);
+  });
+
+  // 审查 R2-F-3，review.md「removeNetwork 的各种情况」
+  test('removeNetwork：交换机上还有别的 VM 的网卡（或查询失败）时什么都不动，路由 VM 和目录都还在', async () => {
+    const errors = [
+      new HyperVOpError('checkSwitchFree', 'exists', 'switch still has network adapters of other vms connected'),
+      new HyperVOpError('checkSwitchFree', 'timeout', 'timed out'),
+      new HyperVOpError('checkSwitchFree', 'hyperv', 'boom'),
+    ];
+    for (const original of errors) {
+      const { root } = netSetup();
+      mkdirSync(path.join(root, 'moor-router'));
+      const { run, calls } = fakeRunner((op) => {
+        if (op === 'checkSwitchFree') throw original;
+        return null;
+      });
+      expect(await removeNetwork({ switchName: 'moor-sw', routerName: 'moor-router', vmRoot: root }, { runner: run }).catch((e: unknown) => e)).toBe(original);
+      expect(calls.map((c) => c.op)).toEqual(['checkSwitchFree']);
+      expect(existsSync(path.join(root, 'moor-router'))).toBe(true);
+    }
+  });
+
+  test('removeNetwork：查过之后删交换机仍失败（中间又接上了 VM）：错误写明路由 VM 已经删了', async () => {
+    const { root } = netSetup();
+    mkdirSync(path.join(root, 'moor-router'));
+    const { run, calls } = fakeRunner((op) => {
+      if (op === 'removeSwitch') throw new HyperVOpError('removeSwitch', 'exists', 'switch still has network adapters connected');
+      return null;
+    });
+    const err = await removeNetwork({ switchName: 'moor-sw', routerName: 'moor-router', vmRoot: root }, { runner: run }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(HyperVOpError);
+    expect((err as HyperVOpError).code).toBe('exists');
+    expect((err as Error).message).toContain('the router vm was removed');
+    expect(calls.map((c) => c.op)).toEqual(['checkSwitchFree', 'listVms', 'removeVm', 'removeSwitch']);
+  });
+
+  test('removeNetwork：参数不合格时不调 runner', async () => {
+    const { base, root } = netSetup();
+    const { run, calls } = fakeRunner();
+    await expect(removeNetwork({ switchName: 'Moor', routerName: 'moor-router', vmRoot: root }, { runner: run })).rejects.toMatchObject({ param: 'switchName' });
+    await expect(removeNetwork({ switchName: 'moor-sw', routerName: 'R', vmRoot: root }, { runner: run })).rejects.toMatchObject({ param: 'routerName' });
+    await expect(removeNetwork({ switchName: 'moor-sw', routerName: 'moor-router', vmRoot: path.join(base, 'nope') }, { runner: run })).rejects.toMatchObject({
+      param: 'vmRoot',
+    });
+    expect(calls).toEqual([]);
   });
 });

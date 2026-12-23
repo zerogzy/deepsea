@@ -110,6 +110,10 @@
     "removeSwitch": {
       "switchName": "name"
     },
+    "checkSwitchFree": {
+      "switchName": "name",
+      "exceptVm": "name"
+    },
     "createRouterVm": {
       "name": "name",
       "switchName": "name",

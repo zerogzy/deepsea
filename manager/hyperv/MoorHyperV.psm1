@@ -289,6 +289,20 @@ function Remove-MoorSwitch([object]$P) {
   return [ordered]@{ removed = $true }
 }
 
+# Checked by removeNetwork before it removes the router VM: if any VM other than exceptVm (compared by Id)
+# still has an adapter on the switch, removing the switch would fail afterwards, with the router already gone.
+# A missing switch passes (nothing to remove); a missing exceptVm excludes nothing.
+function Assert-MoorSwitchFree([object]$P) {
+  $sw = Find-MoorSwitch $P.switchName
+  if ($null -eq $sw) { return $null }
+  $except = Find-MoorVm $P.exceptVm
+  $others = @(Hyper-V\Get-VMNetworkAdapter -All | Where-Object {
+      $_.SwitchId -eq $sw.Id -and ($null -eq $except -or $_.VMId -ne $except.Id)
+    })
+  if ($others.Count -gt 0) { throw (New-MoorError 'exists' 'switch still has network adapters of other vms connected') }
+  return $null
+}
+
 # Types text on the VM's virtual keyboard (Msvm_Keyboard), one TypeKey per character.
 # TypeText is not used: on the Ubuntu 24.04.5 installer it returned 0 but no letters arrived
 # (only TypeKey reached the console). The keyboardText rule allows only a-z, CR and LF:
@@ -347,6 +361,7 @@ function Invoke-MoorHyperVOp {
     'listSwitches' { return , (Get-MoorSwitchList $Params) }
     'createSwitch' { return New-MoorSwitch $Params }
     'removeSwitch' { return Remove-MoorSwitch $Params }
+    'checkSwitchFree' { return Assert-MoorSwitchFree $Params }
     'createRouterVm' { return New-MoorRouterVm $Params }
     'createBuildVm' { return New-MoorBuildVm $Params }
     'typeText' { return Send-MoorKeys $Params }

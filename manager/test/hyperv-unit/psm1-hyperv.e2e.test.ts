@@ -3,7 +3,8 @@
 // - 有一台只差大小写的 VM：建 VM 以 exists 失败，什么都不建；
 // - 建到一半失败（审查 A10）：删掉的是 New-VM 建出的那台；
 // - 同名的交换机有两台（审查 R2-S-4）：按名字的操作和建 VM 以 exists 失败，两台都不动；
-// - 交换机上还接着 VM 的网卡：removeSwitch 以 exists 失败，交换机还在；先删 VM 再删就成功。
+// - 交换机上还接着 VM 的网卡：removeSwitch 以 exists 失败，交换机还在；先删 VM 再删就成功；
+// - checkSwitchFree（审查 R2-F-3）：除了 exceptVm 还有别的 VM 的网卡就以 exists 失败，只剩 exceptVm 的就通过。
 // 重名和大写名字的 VM 只能绕开 runner 直接用 PowerShell 建（runner 的名字规则不收大写，也不会建出重名），
 // 不带磁盘（-NoVHD），不开机。名字都带 `moor-test-<运行编号>-` 前缀；收尾按名字（不分大小写）把它们删掉。
 // 只在 MOOR_E2E=1 时收集；跑之前和其他 Hyper-V 端到端测试一样先拿宿主机级的锁。
@@ -26,6 +27,9 @@ const ON_SW = resourceName('onsw');
 const HALF = resourceName('half');
 const DUP_SW = resourceName('dupsw');
 const ON_DUP_SW = resourceName('ondupsw');
+const FREE_SW = resourceName('freesw');
+const FREE_ROUTER = resourceName('freer');
+const FREE_OTHER = resourceName('freeo');
 /** runner 一次调用的余量（冷启动 PowerShell 加 Hyper-V 操作）。 */
 const OP_MS = 120_000;
 
@@ -190,4 +194,24 @@ describe('MoorHyperV.psm1：交换机上还接着网卡', () => {
     expect(await run('removeSwitch', { switchName: SW })).toEqual({ removed: true });
     expect(await run('getSwitch', { switchName: SW })).toBeNull();
   }, 6 * OP_MS);
+
+  test('checkSwitchFree：还有别的 VM 的网卡就以 exists 失败；只剩 exceptVm 的网卡、或交换机不存在时通过', async () => {
+    await run('createSwitch', { switchName: FREE_SW });
+    ps(`Hyper-V\\New-VM -Name '${FREE_ROUTER}' -NoVHD -Generation 2 -Path '${path.join(root, 'freer')}' -SwitchName '${FREE_SW}' | Out-Null`);
+    ps(`Hyper-V\\New-VM -Name '${FREE_OTHER}' -NoVHD -Generation 2 -Path '${path.join(root, 'freeo')}' -SwitchName '${FREE_SW}' | Out-Null`);
+    for (const exceptVm of [FREE_ROUTER, resourceName('nosuchvm')]) {
+      const err = await rejection(run('checkSwitchFree', { switchName: FREE_SW, exceptVm }));
+      expect(err, exceptVm).toBeInstanceOf(HyperVOpError);
+      expect((err as HyperVOpError).code, exceptVm).toBe('exists');
+    }
+    await run('removeVm', { name: FREE_OTHER });
+    expect(await run('checkSwitchFree', { switchName: FREE_SW, exceptVm: FREE_ROUTER })).toBeNull();
+    // exceptVm 不存在时不排除任何 VM：路由 VM 的网卡也算
+    expect(await rejection(run('checkSwitchFree', { switchName: FREE_SW, exceptVm: resourceName('nosuchvm') }))).toMatchObject({ code: 'exists' });
+    expect(await run('checkSwitchFree', { switchName: resourceName('nosuchsw'), exceptVm: FREE_ROUTER })).toBeNull();
+    // 查询不改任何东西：路由 VM 的网卡还接着
+    expect(ps(`(Hyper-V\\Get-VMNetworkAdapter -VMName '${FREE_ROUTER}').SwitchName`)).toBe(FREE_SW);
+    await run('removeVm', { name: FREE_ROUTER });
+    expect(await run('removeSwitch', { switchName: FREE_SW })).toEqual({ removed: true });
+  }, 10 * OP_MS);
 });

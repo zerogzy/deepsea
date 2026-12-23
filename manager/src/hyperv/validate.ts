@@ -102,6 +102,8 @@ export const OPS = {
   listSwitches: { prefix: 'name' },
   createSwitch: { switchName: 'name' },
   removeSwitch: { switchName: 'name' },
+  /** 交换机上除了 exceptVm 这台 VM 之外还接着网卡就以 exists 失败（removeNetwork 删路由 VM 之前查，审查 R2-F-3）。 */
+  checkSwitchFree: { switchName: 'name', exceptVm: 'name' },
   createRouterVm: {
     name: 'name',
     switchName: 'name',

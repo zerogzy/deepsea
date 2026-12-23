@@ -60,7 +60,7 @@ node manager/src/hyperv/cli.ts remove-network --switch <交换机名> --router <
   - 不存在就建一个 Private 交换机；
   - 已经存在并且是 Private 的，直接用；
   - 存在但不是 Private 的，以 `exists` 失败。
-- 然后用路由镜像建路由 VM：1 个 CPU、1024 MiB，自动启动。trunk 网卡接这个交换机，放行 VLAN 2–4094；上行网卡接 `--uplink`。两张网卡的 MAC 由路由 VM 名算出，每次都一样。中转端口写进路由 VM 自己的 seed，改端口就先 `remove-network` 再 `install-network`，镜像不用重建。
+- 然后用路由镜像建路由 VM：1 个 CPU、1024 MiB，自动启动。trunk 网卡接这个交换机，放行 VLAN 2–4094；上行网卡接 `--uplink`。两张网卡的 MAC 由路由 VM 名算出，每次都一样。中转端口写进路由 VM 自己的 seed，改端口就先 `remove-network --keep-switch` 再 `install-network`，中转端 VM 留在交换机上，镜像不用重建。
 - 宿主机的网卡、IP 设置和 NAT 都不改，Private 交换机没有宿主机网卡。
 - **没有权限建交换机**：错误码是 `permission`，信息里写明要跑哪个脚本。以管理员身份打开 PowerShell，跑一次：
 
@@ -70,7 +70,7 @@ node manager/src/hyperv/cli.ts remove-network --switch <交换机名> --router <
 
   这个脚本只建 Private 交换机（已经有了就不动）。之后以普通用户身份再跑 `install-network`，就会用这个交换机。端到端测试用的交换机名是 `moor-test-shared-sw`，也是脚本的默认值。
 - `remove-network` 删路由 VM 和它的目录，再删交换机。`--keep-switch` 时留下交换机（用户建的共用交换机）。都不存在算成功。
-- 交换机上还接着别的 VM 的网卡时，删交换机以 `exists` 失败，交换机和网卡都不动（不会把中转端 VM 悄悄断网）。所以先 `remove-vm` 删掉这个网络里的中转端 VM，再 `remove-network`。
+- 交换机上还接着别的 VM 的网卡时，删交换机以 `exists` 失败，交换机和网卡都不动（不会把中转端 VM 悄悄断网）。不带 `--keep-switch` 的 `remove-network` 在删路由 VM 之前就先查这一点：除了路由 VM 还有别的 VM 接着，就以 `exists` 失败，路由 VM 也不删。所以要整个拆掉网络，先 `remove-vm` 删掉这个网络里的中转端 VM，再 `remove-network`。
 
 ## 建 VM、删 VM
 
