@@ -229,7 +229,7 @@
 
 - 用 `http.createServer`，只监听 `127.0.0.1`。设置里的 `admin.host` 只读，改成别的值回 400 `bad_setting`。
 - 每个请求先查 Host 头：必须是 `127.0.0.1:<实际端口>` 或 `localhost:<实际端口>`（localhost 不区分大小写），否则回 421。这一条防 DNS 重绑定。
-- `/admin/api/*` 改数据的请求（POST、PUT、DELETE）还要满足两条，否则回 403：
+- `/admin/api/*` 改数据的请求（POST、PUT、PATCH、DELETE）还要满足两条，否则回 403：
   - Origin 是 `http://127.0.0.1:<端口>` 或 `http://localhost:<端口>`，没有 Origin 也拒绝，`error` 为 `bad_origin`；
   - 带 `X-Moor-Admin: 1`，`error` 为 `missing_header`。
 - 出错的响应都是 `{error, message, ...}`：`error` 是给程序判断的英文代码，`message` 是页面直接显示的中文，例如 `sign_in_failed` 的 `message` 是"授权失败"。页面不自己翻译代码，对照表只在服务端一份，集成测试就能断言显示的文字。
@@ -239,7 +239,7 @@
 - 会话：
   - cookie 为 `moor_admin=<moor_as_...>; HttpOnly; SameSite=Strict; Path=/`。后台是 127.0.0.1 上的 HTTP，不加 Secure；
   - 每次带会话的请求刷新 `last_used_at`；超过 30 分钟没用，或签发满 12 小时，就作废；
-  - 没登录回 401。
+  - 没登录回 401。除了登录，`/admin/api/*` 在找路由之前先查会话：没登录时不管路径存不存在、方法对不对都回 401，不透露有哪些接口；登录以后才分 404 和 405。
 - 管理员账号：
   - 所有管理员权限相同；
   - 删自己回 409 `cannot_delete_self`，删最后一个回 409 `last_admin`；
