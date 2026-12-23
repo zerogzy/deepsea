@@ -171,10 +171,21 @@ export async function removeVm(name: string, vmRoot: string, options: HyperVOpti
   const n = validateName(name);
   const dir = resolveVmDir(n, vmRoot);
   await runnerOf(options)('removeVm', { name: n });
-  if (dir !== undefined) {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  // runner 可能跑了几分钟：删之前再定位一次，路径段在这期间被换成联接时，两次结果不同，不删
+  const again = recheckVmDir(n, vmRoot, dir);
+  if (again !== undefined) {
+    rmSync(again, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     options.log?.(`removeVm ${n}: vm directory removed`);
   }
+}
+
+/** 再定位一次 VM 目录，和第一次的结果一致才返回；第一次就不存在时返回 undefined。不一致时以 vmRoot 参数错误拒绝。 */
+function recheckVmDir(name: string, vmRoot: string, first: string | undefined): string | undefined {
+  if (first === undefined) return undefined;
+  const again = resolveVmDir(name, vmRoot);
+  if (again === undefined) return undefined;
+  if (again.toLowerCase() !== first.toLowerCase()) throw new HyperVParamError('vmRoot', 'the vm directory moved while the vm was being removed');
+  return again;
 }
 
 /** 弹出 seed：清空 DVD 驱动器，再删 `<vmRoot>\<name>\seed.iso`。已经弹出过算成功。VM 不关机。 */
@@ -182,7 +193,8 @@ export async function ejectSeed(name: string, vmRoot: string, options: HyperVOpt
   const n = validateName(name);
   const dir = resolveVmDir(n, vmRoot);
   await runnerOf(options)('ejectSeed', { name: n });
-  if (dir !== undefined) rmSync(path.win32.join(dir, SEED_FILE), { force: true, maxRetries: 5, retryDelay: 200 });
+  const again = recheckVmDir(n, vmRoot, dir);
+  if (again !== undefined) rmSync(path.win32.join(again, SEED_FILE), { force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 /** 查状态。找不到返回 'missing'，不报错。 */

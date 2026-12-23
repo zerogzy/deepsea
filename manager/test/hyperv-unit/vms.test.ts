@@ -1,5 +1,5 @@
 // 单元测试：对外 API 的流程（manager/src/hyperv/vms.ts，design.md 决策 3、5、8），用记录调用的假 runner，不启动 PowerShell。
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { makeTempDir } from '../../../packages/test-kit/src/index.ts';
@@ -277,6 +277,43 @@ describe('removeVm 和 ejectSeed 的目录检查', () => {
     const { run } = fakeRunner();
     await removeVm('vm-a', path.join(base, 'root-link'), { runner: run });
     expect(existsSync(dir)).toBe(false);
+  });
+
+  test('runner 跑的时候 VM 目录被换成指向别处的联接：删之前再查一次，拒绝，别处的文件不动', async () => {
+    for (const op of [removeVm, ejectSeed]) {
+      const { base, root, dir } = vmTree();
+      const elsewhere = path.join(base, 'elsewhere');
+      mkdirSync(elsewhere);
+      writeFileSync(path.join(elsewhere, 'seed.iso'), 'keep');
+      writeFileSync(path.join(elsewhere, 'keep.txt'), 'keep');
+      const { run } = fakeRunner(() => {
+        renameSync(dir, path.join(base, 'moved-away'));
+        symlinkSync(elsewhere, dir, 'junction');
+        return null;
+      });
+      await expect(op('vm-a', root, { runner: run })).rejects.toMatchObject({ param: 'vmRoot' });
+      expect(readFileSync(path.join(elsewhere, 'seed.iso'), 'utf8')).toBe('keep');
+      expect(readFileSync(path.join(elsewhere, 'keep.txt'), 'utf8')).toBe('keep');
+    }
+  });
+
+  test('runner 跑的时候 VM 根目录的联接改指向别处：两次定位不一致，拒绝，什么都不删', async () => {
+    for (const op of [removeVm, ejectSeed]) {
+      const { base, dir } = vmTree();
+      const link = path.join(base, 'root-link');
+      symlinkSync(path.join(base, 'root'), link, 'junction');
+      const other = path.join(base, 'other', 'vm-a');
+      mkdirSync(other, { recursive: true });
+      writeFileSync(path.join(other, 'seed.iso'), 'keep');
+      const { run } = fakeRunner(() => {
+        rmdirSync(link);
+        symlinkSync(path.join(base, 'other'), link, 'junction');
+        return null;
+      });
+      await expect(op('vm-a', link, { runner: run })).rejects.toMatchObject({ param: 'vmRoot' });
+      expect(readFileSync(path.join(other, 'seed.iso'), 'utf8')).toBe('keep');
+      expect(existsSync(path.join(dir, 'seed.iso'))).toBe(true);
+    }
   });
 
   test('VM 根目录不存在：以 vmRoot 参数错误失败，不调 runner', async () => {
