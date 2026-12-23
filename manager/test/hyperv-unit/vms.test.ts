@@ -1,9 +1,12 @@
 // 单元测试：对外 API 的流程（manager/src/hyperv/vms.ts，design.md 决策 3、5、8），用记录调用的假 runner，不启动 PowerShell。
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { makeTempDir } from '../../../packages/test-kit/src/index.ts';
 import { HyperVOpError, HyperVParamError } from '../../src/hyperv/errors.ts';
+import type { HyperVErrorCode } from '../../src/hyperv/errors.ts';
 import { routerMacs } from '../../src/hyperv/router-config.ts';
 import type { CreateVmParams, OpName } from '../../src/hyperv/validate.ts';
 import { validateOpParams } from '../../src/hyperv/validate.ts';
@@ -36,13 +39,18 @@ interface Call {
   seedExisted: boolean;
 }
 
-/** 假 runner：记录调用；每次调用都按 OPS 表校验参数（和 runner.ps1 一样），再按 respond 回答。 */
+/**
+ * 假 runner：记录调用；每次调用都按 OPS 表校验参数（和 runner.ps1 一样），再按 respond 回答。
+ * inspectVm 的回答是 null 时按真模块的行为改成 not_found 错误（模块找不到 VM 时抛 not_found，不回 null）。
+ */
 function fakeRunner(respond: (op: OpName, params: Record<string, unknown>) => unknown = () => null): { run: OpRunner; calls: Call[] } {
   const calls: Call[] = [];
   const run: OpRunner = async (op, params) => {
     validateOpParams(op, params);
     calls.push({ op, params, seedExisted: typeof params.seedPath === 'string' && existsSync(params.seedPath) });
-    return respond(op, params);
+    const r = await respond(op, params);
+    if (op === 'inspectVm' && r === null) throw new HyperVOpError('inspectVm', 'not_found', 'vm not found');
+    return r;
   };
   return { run, calls };
 }
@@ -125,6 +133,143 @@ describe('createVm', () => {
     const err = await createVm(params, { ...size, runner: run }).catch((e: unknown) => e);
     expect((err as HyperVOpError).code).toBe('exists');
     expect(readdirSync(root)).toEqual([]);
+  });
+
+  // review.md「A1 的各种情况」
+  describe('runner 失败后的收拾', () => {
+    const fail = (code: HyperVErrorCode) => new HyperVOpError('createVm', code, `createVm failed with ${code}`);
+
+    for (const code of ['exists', 'bad_param'] as const) {
+      test(`runner 回 ${code}：只删目录，不查也不删 VM，抛原来的错误`, async () => {
+        const { root, params } = setup();
+        const original = fail(code);
+        const { run, calls } = fakeRunner((op) => {
+          if (op === 'createVm') throw original;
+          return null;
+        });
+        expect(await createVm(params, { ...size, runner: run }).catch((e: unknown) => e)).toBe(original);
+        expect(calls.map((c) => c.op)).toEqual(['createVm']);
+        expect(readdirSync(root)).toEqual([]);
+      });
+    }
+
+    for (const code of ['timeout', 'hyperv', 'permission'] as const) {
+      test(`runner 回 ${code}、VM 已经建出来、路径就是这次的目录：删掉 VM 和目录，抛原来的错误`, async () => {
+        const { root, params } = setup();
+        const original = fail(code);
+        const { run, calls } = fakeRunner((op) => {
+          if (op === 'createVm') throw original;
+          if (op === 'inspectVm') return { name: 'vm-a', path: `${path.win32.join(root, 'VM-A')}\\` };
+          return null;
+        });
+        expect(await createVm(params, { ...size, runner: run }).catch((e: unknown) => e)).toBe(original);
+        expect(calls.map((c) => [c.op, c.params.name])).toEqual([
+          ['createVm', 'vm-a'],
+          ['inspectVm', 'vm-a'],
+          ['removeVm', 'vm-a'],
+        ]);
+        expect(readdirSync(root)).toEqual([]);
+      });
+    }
+
+    test('runner 超时、没有建出 VM（inspectVm 回 not_found）：只删目录', async () => {
+      const { root, params } = setup();
+      const { run, calls } = fakeRunner((op) => {
+        if (op === 'createVm') throw fail('timeout');
+        return null;
+      });
+      await expect(createVm(params, { ...size, runner: run })).rejects.toMatchObject({ code: 'timeout' });
+      expect(calls.map((c) => c.op)).toEqual(['createVm', 'inspectVm']);
+      expect(readdirSync(root)).toEqual([]);
+    });
+
+    test('runner 超时、同名 VM 在别的目录：不是这次建的，不删它，只删目录', async () => {
+      const { root, params } = setup();
+      const lines: string[] = [];
+      const { run, calls } = fakeRunner((op) => {
+        if (op === 'createVm') throw fail('timeout');
+        if (op === 'inspectVm') return { name: 'vm-a', path: 'D:\\other-vms\\vm-a' };
+        return null;
+      });
+      await expect(createVm(params, { ...size, runner: run, log: (l) => lines.push(l) })).rejects.toMatchObject({ code: 'timeout' });
+      expect(calls.map((c) => c.op)).toEqual(['createVm', 'inspectVm']);
+      expect(readdirSync(root)).toEqual([]);
+      expect(lines.some((l) => l.includes('left alone'))).toBe(true);
+    });
+
+    test('inspectVm 自己失败：记一行日志，照常删目录，抛 runner 原来的错误', async () => {
+      const { root, params } = setup();
+      const original = fail('timeout');
+      const lines: string[] = [];
+      const { run, calls } = fakeRunner((op) => {
+        if (op === 'createVm') throw original;
+        if (op === 'inspectVm') throw new HyperVOpError('inspectVm', 'hyperv', 'inspect broke');
+        return null;
+      });
+      expect(await createVm(params, { ...size, runner: run, log: (l) => lines.push(l) }).catch((e: unknown) => e)).toBe(original);
+      expect(calls.map((c) => c.op)).toEqual(['createVm', 'inspectVm']);
+      expect(readdirSync(root)).toEqual([]);
+      expect(lines.some((l) => l.includes('cannot check or remove the vm') && l.includes('inspect broke'))).toBe(true);
+    });
+
+    test('inspectVm 回的形状不对：不当成"没有 VM"也不当成"是这次的"，不删 VM，记日志', async () => {
+      const { root, params } = setup();
+      const lines: string[] = [];
+      const { run, calls } = fakeRunner((op) => {
+        if (op === 'createVm') throw fail('hyperv');
+        if (op === 'inspectVm') return { name: 'vm-a' };
+        return null;
+      });
+      await expect(createVm(params, { ...size, runner: run, log: (l) => lines.push(l) })).rejects.toMatchObject({ code: 'hyperv' });
+      expect(calls.map((c) => c.op)).toEqual(['createVm', 'inspectVm']);
+      expect(readdirSync(root)).toEqual([]);
+      expect(lines.some((l) => l.includes('unexpected result shape'))).toBe(true);
+    });
+
+    test('removeVm 自己失败：记一行日志，照常删目录，抛 runner 原来的错误', async () => {
+      const { root, params } = setup();
+      const original = fail('timeout');
+      const lines: string[] = [];
+      const { run } = fakeRunner((op) => {
+        if (op === 'createVm') throw original;
+        if (op === 'inspectVm') return { name: 'vm-a', path: path.win32.join(root, 'vm-a') };
+        if (op === 'removeVm') throw new HyperVOpError('removeVm', 'hyperv', 'remove broke');
+        return null;
+      });
+      expect(await createVm(params, { ...size, runner: run, log: (l) => lines.push(l) }).catch((e: unknown) => e)).toBe(original);
+      expect(readdirSync(root)).toEqual([]);
+      expect(lines.some((l) => l.includes('remove broke'))).toBe(true);
+    });
+
+    test('删目录失败（目录被别的进程占着）：只记日志，抛 runner 原来的错误', async () => {
+      const { root, params } = setup();
+      const original = fail('hyperv');
+      const lines: string[] = [];
+      let holder: ChildProcess | undefined;
+      try {
+        const { run } = fakeRunner(async (op) => {
+          if (op === 'createVm') {
+            // 以 VM 目录为当前目录起一个子进程：Windows 上它活着时这个目录删不掉。等它打印 ready 再失败
+            const child = spawn(process.execPath, ['-e', 'console.log("ready"); setTimeout(() => {}, 60000)'], {
+              cwd: path.win32.join(root, 'vm-a'),
+              stdio: ['ignore', 'pipe', 'ignore'],
+            });
+            holder = child;
+            await new Promise<void>((resolve, reject) => {
+              child.stdout!.once('data', () => resolve());
+              child.once('exit', () => reject(new Error('holder exited early')));
+            });
+            throw original;
+          }
+          return null;
+        });
+        expect(await createVm(params, { ...size, runner: run, log: (l) => lines.push(l) }).catch((e: unknown) => e)).toBe(original);
+        expect(lines.some((l) => l.includes('cannot remove the vm directory'))).toBe(true);
+        expect(existsSync(path.win32.join(root, 'vm-a')), '前提：目录确实没删掉').toBe(true);
+      } finally {
+        if (holder?.pid !== undefined) process.kill(holder.pid);
+      }
+    }, 30_000);
   });
 
   test('日志里没有 token', async () => {
@@ -222,7 +367,7 @@ describe('removeVm 和 ejectSeed 的目录检查', () => {
     writeFileSync(image, 'golden');
     const { run, calls } = fakeRunner();
     await removeVm('vm-a', root, { runner: run });
-    expect(calls.map((c) => c.op)).toEqual(['removeVm']);
+    expect(calls.map((c) => c.op)).toEqual(['inspectVm', 'removeVm']);
     expect(existsSync(dir)).toBe(false);
     expect(existsSync(root)).toBe(true);
     expect(readFileSync(image, 'utf8')).toBe('golden');
@@ -230,9 +375,9 @@ describe('removeVm 和 ejectSeed 的目录检查', () => {
 
   test('VM 和目录都不存在：照常调 runner，成功', async () => {
     const { root } = vmTree();
-    const { run, calls } = fakeRunner(() => ({ removed: false }));
+    const { run, calls } = fakeRunner((op) => (op === 'removeVm' ? { removed: false } : null));
     await removeVm('vm-b', root, { runner: run });
-    expect(calls.map((c) => c.op)).toEqual(['removeVm']);
+    expect(calls.map((c) => c.op)).toEqual(['inspectVm', 'removeVm']);
   });
 
   test('目录不在 VM 根目录下：VM 目录是指向别处的目录联接时拒绝，不调 runner，什么都不删', async () => {
@@ -286,9 +431,12 @@ describe('removeVm 和 ejectSeed 的目录检查', () => {
       mkdirSync(elsewhere);
       writeFileSync(path.join(elsewhere, 'seed.iso'), 'keep');
       writeFileSync(path.join(elsewhere, 'keep.txt'), 'keep');
-      const { run } = fakeRunner(() => {
-        renameSync(dir, path.join(base, 'moved-away'));
-        symlinkSync(elsewhere, dir, 'junction');
+      // 在 runner 删 VM、弹 seed 的那一步里换掉（之前的 inspectVm 照常回"找不到"）
+      const { run } = fakeRunner((o) => {
+        if (o === 'removeVm' || o === 'ejectSeed') {
+          renameSync(dir, path.join(base, 'moved-away'));
+          symlinkSync(elsewhere, dir, 'junction');
+        }
         return null;
       });
       await expect(op('vm-a', root, { runner: run })).rejects.toMatchObject({ param: 'vmRoot' });
@@ -305,14 +453,60 @@ describe('removeVm 和 ejectSeed 的目录检查', () => {
       const other = path.join(base, 'other', 'vm-a');
       mkdirSync(other, { recursive: true });
       writeFileSync(path.join(other, 'seed.iso'), 'keep');
-      const { run } = fakeRunner(() => {
-        rmdirSync(link);
-        symlinkSync(path.join(base, 'other'), link, 'junction');
+      const { run } = fakeRunner((o) => {
+        if (o === 'removeVm' || o === 'ejectSeed') {
+          rmdirSync(link);
+          symlinkSync(path.join(base, 'other'), link, 'junction');
+        }
         return null;
       });
       await expect(op('vm-a', link, { runner: run })).rejects.toMatchObject({ param: 'vmRoot' });
       expect(readFileSync(path.join(other, 'seed.iso'), 'utf8')).toBe('keep');
       expect(existsSync(path.join(dir, 'seed.iso'))).toBe(true);
+    }
+  });
+
+  // 审查 A6：Hyper-V 允许重名，按名字找到的 VM 不在 <vmRoot>\<name> 就不是我们的
+  test('同名 VM 在别的目录：removeVm、ejectSeed 以 exists 失败，不调删除和弹出，目录里的东西不动', async () => {
+    for (const op of [removeVm, ejectSeed]) {
+      const { root, dir } = vmTree();
+      const { run, calls } = fakeRunner((o) => (o === 'inspectVm' ? { name: 'vm-a', path: 'D:\\someone-else\\vm-a' } : null));
+      const err = await op('vm-a', root, { runner: run }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(HyperVOpError);
+      expect((err as HyperVOpError).code).toBe('exists');
+      expect(calls.map((c) => c.op)).toEqual(['inspectVm']);
+      expect(readdirSync(dir).sort()).toEqual(['disk.vhdx', 'seed.iso']);
+    }
+  });
+
+  test('VM 就在 <vmRoot>\\<name>（大小写不同、结尾带反斜杠、或是 realpath 后的写法）：照常删除和弹出', async () => {
+    const { base, root, dir } = vmTree();
+    const link = path.join(base, 'root-link');
+    symlinkSync(root, link, 'junction');
+    // [给的 vmRoot, inspectVm 读回的路径]
+    const cases: [string, string][] = [
+      [root, `${path.win32.join(root, 'VM-A')}\\`],
+      [link, path.win32.join(link, 'vm-a')],
+      [link, path.win32.join(realpathSync.native(root), 'vm-a')],
+    ];
+    for (const [vmRoot, vmPath] of cases) {
+      const { run, calls } = fakeRunner((o) => (o === 'inspectVm' ? { name: 'vm-a', path: vmPath } : null));
+      await ejectSeed('vm-a', vmRoot, { runner: run });
+      expect(calls.map((c) => c.op), vmPath).toEqual(['inspectVm', 'ejectSeed']);
+    }
+    const { run, calls } = fakeRunner((o) => (o === 'inspectVm' ? { name: 'vm-a', path: path.win32.join(realpathSync.native(root), 'vm-a') } : null));
+    await removeVm('vm-a', link, { runner: run });
+    expect(calls.map((c) => c.op)).toEqual(['inspectVm', 'removeVm']);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  test('inspectVm 回的形状不对：removeVm、ejectSeed 以 hyperv 失败，什么都不动', async () => {
+    for (const op of [removeVm, ejectSeed]) {
+      const { root, dir } = vmTree();
+      const { run, calls } = fakeRunner((o) => (o === 'inspectVm' ? { name: 'vm-a' } : null));
+      await expect(op('vm-a', root, { runner: run })).rejects.toMatchObject({ code: 'hyperv' });
+      expect(calls.map((c) => c.op)).toEqual(['inspectVm']);
+      expect(readdirSync(dir).sort()).toEqual(['disk.vhdx', 'seed.iso']);
     }
   });
 
@@ -327,11 +521,11 @@ describe('removeVm 和 ejectSeed 的目录检查', () => {
     const { root, dir } = vmTree();
     const { run, calls } = fakeRunner();
     await ejectSeed('vm-a', root, { runner: run });
-    expect(calls.map((c) => c.op)).toEqual(['ejectSeed']);
+    expect(calls.map((c) => c.op)).toEqual(['inspectVm', 'ejectSeed']);
     expect(existsSync(path.join(dir, 'seed.iso'))).toBe(false);
     expect(existsSync(path.join(dir, 'disk.vhdx'))).toBe(true);
     await ejectSeed('vm-a', root, { runner: run });
-    expect(calls.map((c) => c.op)).toEqual(['ejectSeed', 'ejectSeed']);
+    expect(calls.map((c) => c.op)).toEqual(['inspectVm', 'ejectSeed', 'inspectVm', 'ejectSeed']);
   });
 
   test('ejectSeed：runner 失败（VM 不存在）时不删 seed', async () => {
@@ -404,7 +598,8 @@ describe('installNetwork、removeNetwork', () => {
       return null;
     });
     await expect(installNetwork(net(root, image), { runner: run })).rejects.toThrow(/boom/);
-    expect(calls.map((c) => c.op)).toEqual(['getSwitch', 'createSwitch', 'createRouterVm', 'removeSwitch']);
+    // createRouterVm 以 hyperv 失败，路由 VM 可能已经建出来：先 inspectVm（这里回"找不到"）
+    expect(calls.map((c) => c.op)).toEqual(['getSwitch', 'createSwitch', 'createRouterVm', 'inspectVm', 'removeSwitch']);
     expect(readdirSync(root)).toEqual([]);
   });
 
@@ -416,7 +611,7 @@ describe('installNetwork、removeNetwork', () => {
       return null;
     });
     await expect(installNetwork(net(root, image), { runner: run })).rejects.toThrow(/boom/);
-    expect(calls.map((c) => c.op)).toEqual(['getSwitch', 'createRouterVm']);
+    expect(calls.map((c) => c.op)).toEqual(['getSwitch', 'createRouterVm', 'inspectVm']);
   });
 
   test('参数不合格时不调 runner', async () => {
@@ -433,10 +628,10 @@ describe('installNetwork、removeNetwork', () => {
     mkdirSync(path.join(root, 'moor-router'));
     const { run, calls } = fakeRunner();
     await removeNetwork({ switchName: 'moor-sw', routerName: 'moor-router', vmRoot: root }, { runner: run });
-    expect(calls.map((c) => c.op)).toEqual(['removeVm', 'removeSwitch']);
+    expect(calls.map((c) => c.op)).toEqual(['inspectVm', 'removeVm', 'removeSwitch']);
     expect(existsSync(path.join(root, 'moor-router'))).toBe(false);
     calls.length = 0;
     await removeNetwork({ switchName: 'moor-test-shared-sw', routerName: 'moor-router', vmRoot: root, keepSwitch: true }, { runner: run });
-    expect(calls.map((c) => c.op)).toEqual(['removeVm']);
+    expect(calls.map((c) => c.op)).toEqual(['inspectVm', 'removeVm']);
   });
 });

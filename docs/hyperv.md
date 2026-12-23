@@ -89,10 +89,10 @@ node manager/src/hyperv/cli.ts state --name <名字>
   - 系统盘是以黄金镜像为父盘的差分盘，扩到 `--disk-gib`；
   - 网卡是 access 模式的 VLAN，打开 DHCP 防护和路由器防护，关闭 MAC 地址欺骗；
   - 地址由 VLAN 号算出：VM 是 `10.64.0.0` 加 4v 再加 2，网关和 `moor-manager` 是加 1。
-  建 VM 失败时删掉这个目录。成功时输出 VM 目录和地址。
+  建 VM 失败时删掉这个目录。失败是超时或 Hyper-V 出错时，VM 可能已经建出来了：先查同名 VM，它的目录正是这次的 `<VM 根目录>\<名字>` 才把它删掉，在别处的不动。目录删不掉（被 VM 的文件占着）只记日志。报出的总是建 VM 本身的错误。成功时输出 VM 目录和地址。
 - 弹出 seed（`ejectSeed`）：清空 DVD 驱动器，再删 `seed.iso`。VM 不用关机，弹出后重启照常连回。这一步还没有单独的命令，P3b 直接调 API。
 - `remove-vm` 依次强制关机、删 VM、删 `<VM 根目录>\<名字>\` 整个目录，黄金镜像不动。删除前对 VM 根目录和 VM 目录都做 realpath，VM 目录必须正好是 `<VM 根目录>\<名字>`，而且本身不能是符号链接或目录联接，否则以 `bad_param`（参数 `vmRoot`）拒绝，什么都不删。VM 和目录都不存在算成功。
-- Hyper-V 允许重名。按名字找到不止一台 VM 时，删除、弹出 seed、开关机、查状态都以 `exists` 失败，哪台都不动；建 VM 时已有只差大小写的 VM 也算已存在。
+- Hyper-V 允许重名。按名字找到不止一台 VM 时，删除、弹出 seed、开关机、查状态都以 `exists` 失败，哪台都不动；建 VM 时已有只差大小写的 VM 也算已存在。删除和弹出 seed 之前还核对按名字找到的 VM 就在 `<VM 根目录>\<名字>`，在别处就以 `exists` 失败，什么都不动。
 - `state` 把 Hyper-V 的状态归成三种：
   - Running、Starting、Saving、Pausing、Resuming 是 `running`；
   - Off、Stopping、Saved、Paused 是 `stopped`；

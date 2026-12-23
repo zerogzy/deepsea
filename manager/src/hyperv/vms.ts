@@ -39,7 +39,7 @@ export interface CreatedVm {
 
 /**
  * 建 VM 并开机：校验参数 → 建 VM 目录（已存在就以 exists 失败，不动它）→ 写 seed.iso → runner 的 createVm。
- * runner 失败时删掉本次建的 VM 目录，再抛原来的错误。
+ * runner 失败时按 cleanupFailedCreate 收拾（VM 可能已经建出来），再抛原来的错误。
  * 参数不合格抛 HyperVParamError，这时没有调用 runner，也没有写任何文件。
  */
 export async function createVm(params: CreateVmParams, options: HyperVOptions = {}): Promise<CreatedVm> {
@@ -73,10 +73,86 @@ export async function createVm(params: CreateVmParams, options: HyperVOptions = 
     options.log?.(`createVm ${v.name}: created and started`);
     return { name: v.name, vmDir, seedPath, diskPath, addresses: seed.addresses };
   } catch (err) {
-    options.log?.(`createVm ${v.name}: failed, removing the vm directory`);
-    rmSync(vmDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    options.log?.(`createVm ${v.name}: failed, cleaning up`);
+    await cleanupFailedCreate('createVm', v.name, vmDir, err, run, options.log);
     throw err;
   }
+}
+
+/**
+ * 建 VM（中转端或路由）失败后的收拾（p3a-vm-infra review.md「A1 的各种情况」）。自己不抛错，调用方接着抛原来的错误。
+ * - exists（同名 VM 本来就在，不是这次建的）、bad_param（脚本侧校验没过，没碰 Hyper-V）：只删目录；
+ * - 其他错误（timeout、hyperv、permission、进程异常退出；还没调 runner 就失败的也按这样，inspectVm 会回找不到）：
+ *   VM 可能已经建出来了。先 inspectVm：
+ *   找不到就只删目录；VM 的路径正是这次的 vmDir 才 removeVm；路径对不上说明不是这次建的，不动它；
+ *   inspectVm 或 removeVm 自己失败时记一行日志，接着删目录；
+ * - 删目录失败（文件还被运行中的 VM 锁着）只记日志，不盖掉原来的错误。
+ */
+async function cleanupFailedCreate(
+  op: string,
+  name: string,
+  vmDir: string,
+  runnerErr: unknown,
+  run: OpRunner,
+  log: ((line: string) => void) | undefined,
+): Promise<void> {
+  const vmMayExist = !(runnerErr instanceof HyperVOpError && (runnerErr.code === 'exists' || runnerErr.code === 'bad_param'));
+  if (vmMayExist) {
+    try {
+      const vmPath = await inspectedVmPath(run, name);
+      if (vmPath === undefined) {
+        log?.(`${op} ${name}: no vm was created`);
+      } else if (samePath(vmPath, vmDir)) {
+        await run('removeVm', { name });
+        log?.(`${op} ${name}: removed the vm created by this call`);
+      } else {
+        log?.(`${op} ${name}: a vm with this name exists elsewhere, left alone`);
+      }
+    } catch (err) {
+      log?.(`${op} ${name}: cannot check or remove the vm: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  try {
+    rmSync(vmDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (err) {
+    log?.(`${op} ${name}: cannot remove the vm directory: ${(err as NodeJS.ErrnoException).code ?? 'error'}`);
+  }
+}
+
+/**
+ * runner 的 inspectVm 读回的 VM 目录（Get-VM 的 Path）。VM 不存在（not_found）时返回 undefined；
+ * 结果不是带字符串 path 的对象时抛 HyperVOpError（hyperv），不当成不存在。
+ */
+async function inspectedVmPath(run: OpRunner, name: string): Promise<string | undefined> {
+  let info: unknown;
+  try {
+    info = await run('inspectVm', { name });
+  } catch (err) {
+    if (err instanceof HyperVOpError && err.code === 'not_found') return undefined;
+    throw err;
+  }
+  if (typeof info !== 'object' || info === null || typeof (info as { path?: unknown }).path !== 'string') {
+    throw new HyperVOpError('inspectVm', 'hyperv', 'unexpected result shape');
+  }
+  return (info as { path: string }).path;
+}
+
+/** Windows 路径比较：不分大小写，忽略结尾的反斜杠。 */
+function samePath(a: string, b: string): boolean {
+  const norm = (p: string): string => path.win32.normalize(p).replace(/\\+$/, '').toLowerCase();
+  return norm(a) === norm(b);
+}
+
+/**
+ * 删除、弹出 seed 之前核对：按名字找到的 VM 必须就在 `<vmRoot>\<name>`（审查 A6：Hyper-V 允许重名，别处的同名 VM 不是我们的）。
+ * 不存在或就在这里时返回；在别处以 HyperVOpError（exists）失败，调用方什么都不动。
+ * dir 是 resolveVmDir 的结果（realpath 后），和 `<vmRoot>\<name>` 两种写法都认。
+ */
+async function assertVmNotElsewhere(op: string, run: OpRunner, name: string, vmRoot: string, dir: string | undefined): Promise<void> {
+  const p = await inspectedVmPath(run, name);
+  if (p === undefined) return;
+  if (samePath(p, path.win32.join(vmRoot, name)) || (dir !== undefined && samePath(p, dir))) return;
+  throw new HyperVOpError(op, 'exists', 'a vm with this name exists outside <vmRoot>\\<name>');
 }
 
 /** VM 目录里的文件名。 */
@@ -170,7 +246,9 @@ export function resolveVmDir(name: string, vmRoot: string): string | undefined {
 export async function removeVm(name: string, vmRoot: string, options: HyperVOptions = {}): Promise<void> {
   const n = validateName(name);
   const dir = resolveVmDir(n, vmRoot);
-  await runnerOf(options)('removeVm', { name: n });
+  const run = runnerOf(options);
+  await assertVmNotElsewhere('removeVm', run, n, vmRoot, dir);
+  await run('removeVm', { name: n });
   // runner 可能跑了几分钟：删之前再定位一次，路径段在这期间被换成联接时，两次结果不同，不删
   const again = recheckVmDir(n, vmRoot, dir);
   if (again !== undefined) {
@@ -192,7 +270,9 @@ function recheckVmDir(name: string, vmRoot: string, first: string | undefined): 
 export async function ejectSeed(name: string, vmRoot: string, options: HyperVOptions = {}): Promise<void> {
   const n = validateName(name);
   const dir = resolveVmDir(n, vmRoot);
-  await runnerOf(options)('ejectSeed', { name: n });
+  const run = runnerOf(options);
+  await assertVmNotElsewhere('ejectSeed', run, n, vmRoot, dir);
+  await run('ejectSeed', { name: n });
   const again = recheckVmDir(n, vmRoot, dir);
   if (again !== undefined) rmSync(path.win32.join(again, SEED_FILE), { force: true, maxRetries: 5, retryDelay: 200 });
 }
@@ -258,7 +338,7 @@ export interface InstalledNetwork {
  * 1. `getSwitch {switchName}`：结果是 `null`（不存在）或 `{ name, switchType }`（switchType 是 Hyper-V 的类型名，如 "Private"）。
  *    存在但不是 Private：以 HyperVOpError（code 'exists'）失败。
  * 2. 不存在时 `createSwitch {switchName}`。
- * 3. 建 `<vmRoot>\<routerName>\`，写路由 seed，`createRouterVm {...}`；失败时删掉这个目录，
+ * 3. 建 `<vmRoot>\<routerName>\`，写路由 seed，`createRouterVm {...}`；失败时按 cleanupFailedCreate 收拾（可能已建出的路由 VM 和这个目录），
  *    这次新建的交换机也删掉（尽力而为，删不掉只记日志），再抛原来的错误。
  */
 export async function installNetwork(params: InstallNetworkParams, options: HyperVOptions = {}): Promise<InstalledNetwork> {
@@ -309,7 +389,7 @@ export async function installNetwork(params: InstallNetworkParams, options: Hype
       writeFileSync(seedPath, routerSeed(routerName, { relayPort, trunkMac, uplinkMac }).iso, { flag: 'wx' });
       await run('createRouterVm', { name: routerName, switchName, uplinkSwitch, baseImage: routerImage, vmRoot, seedPath, trunkMac, uplinkMac });
     } catch (err) {
-      rmSync(vmDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      await cleanupFailedCreate('installNetwork', routerName, vmDir, err, run, options.log);
       throw err;
     }
   } catch (err) {
