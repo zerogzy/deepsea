@@ -6,9 +6,10 @@
 //   VM 目录在临时目录里，由 test-kit 的临时目录清理负责。
 // - 收尾：删本次运行的全部 VM 和交换机（共用交换机除外）。镜像缓存不删。
 // - 锁：固定路径 `<canonicalTmpdir()>/moor-test-hyperv-lock`，mkdirSync（不带 recursive）建成功就算拿到，往里写 pid 文件
-//   （格式同 test-kit）。EEXIST 时读 pid：进程还在（或 pid 文件还没写好）就等，有期限；进程不在了就删掉再试。
+//   （格式同 test-kit）。EEXIST 时读 pid：进程还在（或 pid 文件还没写好、不到 60 秒）就等，有期限；进程不在了（或一直没有 pid 文件）
+//   就经次级锁 `<锁>.break` 打破旧锁再试。
 //   判断逻辑是纯函数 decideLock。
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { canonicalTmpdir, getRunId, getRunPid, isProcessAlive, PID_FILE } from '../../../packages/test-kit/src/index.ts';
 import { checkRule, RULES } from '../../src/hyperv/validate.ts';
@@ -135,20 +136,60 @@ export async function teardownRun(run: OpRunner, runId: string = getRunId(), log
   return picked;
 }
 
-/** 锁的状态（纯函数的输入）。 */
-export type LockState = { exists: false } | { exists: true; pid: number | undefined; alive: boolean };
+/** 锁的状态（纯函数的输入）。ageMs 是锁目录建了多久（按修改时间）。 */
+export type LockState = { exists: false } | { exists: true; pid: number | undefined; alive: boolean; ageMs: number };
+
+/** 锁目录里一直没有 pid 文件多久算持有者已经崩溃（建目录和写 pid 之间只有一次 writeFileSync）。 */
+export const NO_PID_STALE_MS = 60_000;
 
 /**
  * 拿锁时怎么办（纯函数）：
  * - 锁目录不存在：try（去建）；
- * - 存在、pid 文件读不出（可能刚建还没写）：wait；
  * - 存在、进程还在：wait；
+ * - 存在、pid 文件读不出：建了不到 NO_PID_STALE_MS（可能刚建还没写）就 wait，超过就 break；
  * - 存在、进程不在了：break（删掉再试）。
  */
 export function decideLock(state: LockState): 'try' | 'wait' | 'break' {
   if (!state.exists) return 'try';
-  if (state.pid === undefined || state.alive) return 'wait';
-  return 'break';
+  if (state.pid === undefined) return state.ageMs > NO_PID_STALE_MS ? 'break' : 'wait';
+  return state.alive ? 'wait' : 'break';
+}
+
+function lockState(lockPath: string, isAlive: (pid: number) => boolean): LockState {
+  let mtimeMs: number;
+  try {
+    mtimeMs = statSync(lockPath).mtimeMs;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { exists: false };
+    throw err;
+  }
+  const pid = readPid(path.join(lockPath, PID_FILE));
+  return { exists: true, pid, alive: pid !== undefined && isAlive(pid), ageMs: Date.now() - mtimeMs };
+}
+
+/**
+ * 打破旧锁。两个进程可能同时判定 break：甲删掉旧锁、建好自己的锁之后，乙再按早先的判定删，就删掉了甲刚拿到的锁。
+ * 所以先建次级锁 `<锁>.break`（建不成说明别人正在打破，返回让调用方接着等），拿到后重新读一遍状态，
+ * 仍是 break 才删，最后删掉次级锁。次级锁本身超过 NO_PID_STALE_MS 还在（打破的进程崩溃了）也删掉。
+ */
+function breakStaleLock(lockPath: string, isAlive: (pid: number) => boolean): void {
+  const breakPath = `${lockPath}.break`;
+  try {
+    mkdirSync(breakPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+    try {
+      if (Date.now() - statSync(breakPath).mtimeMs > NO_PID_STALE_MS) rmSync(breakPath, { recursive: true, force: true });
+    } catch {
+      // 别人刚删掉
+    }
+    return;
+  }
+  try {
+    if (decideLock(lockState(lockPath, isAlive)) === 'break') rmSync(lockPath, { recursive: true, force: true });
+  } finally {
+    rmSync(breakPath, { recursive: true, force: true });
+  }
 }
 
 export interface LockOptions {
@@ -190,12 +231,13 @@ export async function acquireHyperVLock(options: LockOptions = {}): Promise<Hype
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
     }
-    const holder = readPid(path.join(lockPath, PID_FILE));
-    lastHolder = holder;
-    const action = decideLock({ exists: true, pid: holder, alive: holder !== undefined && isAlive(holder) });
+    const state = lockState(lockPath, isAlive);
+    if (state.exists) lastHolder = state.pid;
+    const action = decideLock(state);
+    if (action === 'try') continue;
     if (action === 'break') {
-      rmSync(lockPath, { recursive: true, force: true });
-      continue;
+      breakStaleLock(lockPath, isAlive);
+      if (!existsSync(lockPath)) continue;
     }
     if (Date.now() + pollMs > deadline) {
       throw new Error(`the Hyper-V e2e lock ${lockPath} is held by pid ${lastHolder ?? 'unknown (no pid file yet)'}; waited ${timeoutMs} ms`);

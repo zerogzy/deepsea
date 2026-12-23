@@ -1,5 +1,5 @@
 // 单元测试：端到端资源的命名、残留选择、收尾选择和锁（resources.ts，design.md 决策 10）。
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { makeTempDir, PID_FILE } from '../../../packages/test-kit/src/index.ts';
@@ -9,6 +9,7 @@ import {
   acquireHyperVLock,
   decideLock,
   LOCK_DIR_NAME,
+  NO_PID_STALE_MS,
   liveRunIds,
   resourceName,
   runIdOf,
@@ -139,9 +140,66 @@ describe('teardownRun', () => {
 describe('锁', () => {
   test('decideLock', () => {
     expect(decideLock({ exists: false })).toBe('try');
-    expect(decideLock({ exists: true, pid: undefined, alive: false })).toBe('wait');
-    expect(decideLock({ exists: true, pid: 5, alive: true })).toBe('wait');
-    expect(decideLock({ exists: true, pid: 5, alive: false })).toBe('break');
+    expect(decideLock({ exists: true, pid: undefined, alive: false, ageMs: 0 })).toBe('wait');
+    expect(decideLock({ exists: true, pid: undefined, alive: false, ageMs: NO_PID_STALE_MS })).toBe('wait');
+    expect(decideLock({ exists: true, pid: undefined, alive: false, ageMs: NO_PID_STALE_MS + 1 })).toBe('break');
+    expect(decideLock({ exists: true, pid: 5, alive: true, ageMs: 10 * NO_PID_STALE_MS })).toBe('wait');
+    expect(decideLock({ exists: true, pid: 5, alive: false, ageMs: 0 })).toBe('break');
+  });
+
+  test('锁目录里一直没有 pid 文件（持有者建完目录就崩溃）：超过期限后打破，拿到', async () => {
+    const dir = makeTempDir('res-lock');
+    const lockPath = path.join(dir, LOCK_DIR_NAME);
+    mkdirSync(lockPath);
+    const old = new Date(Date.now() - NO_PID_STALE_MS - 5_000);
+    utimesSync(lockPath, old, old);
+    const lock = await acquireHyperVLock({ dir, pid: 9, timeoutMs: 1000, pollMs: 10, isAlive: () => true });
+    expect(readFileSync(path.join(lock.path, PID_FILE), 'utf8')).toBe('9');
+    lock.release();
+  });
+
+  test('另一个进程正在打破旧锁（次级锁在）：不删旧锁，接着等', async () => {
+    const dir = makeTempDir('res-lock');
+    const lockPath = path.join(dir, LOCK_DIR_NAME);
+    mkdirSync(lockPath);
+    writeFileSync(path.join(lockPath, PID_FILE), '777');
+    mkdirSync(`${lockPath}.break`);
+    await expect(acquireHyperVLock({ dir, pid: 1, timeoutMs: 50, pollMs: 10, isAlive: () => false })).rejects.toThrow(/held by pid 777/);
+    expect(readFileSync(path.join(lockPath, PID_FILE), 'utf8')).toBe('777');
+    expect(existsSync(`${lockPath}.break`)).toBe(true);
+  });
+
+  test('打破锁的进程崩溃、次级锁留了很久：删掉次级锁，再打破旧锁，拿到', async () => {
+    const dir = makeTempDir('res-lock');
+    const lockPath = path.join(dir, LOCK_DIR_NAME);
+    mkdirSync(lockPath);
+    writeFileSync(path.join(lockPath, PID_FILE), '777');
+    mkdirSync(`${lockPath}.break`);
+    const old = new Date(Date.now() - NO_PID_STALE_MS - 5_000);
+    utimesSync(`${lockPath}.break`, old, old);
+    const lock = await acquireHyperVLock({ dir, pid: 9, timeoutMs: 1000, pollMs: 10, isAlive: () => false });
+    expect(readFileSync(path.join(lock.path, PID_FILE), 'utf8')).toBe('9');
+    expect(existsSync(`${lockPath}.break`)).toBe(false);
+    lock.release();
+  });
+
+  test('拿到次级锁后重读：旧锁已经换成活着的持有者，就不删', async () => {
+    // 第一次读时持有者 777 已死；打破前重读时，锁已被活着的 888 拿走（模拟另一个进程抢先打破并拿到）
+    const dir = makeTempDir('res-lock');
+    const lockPath = path.join(dir, LOCK_DIR_NAME);
+    mkdirSync(lockPath);
+    writeFileSync(path.join(lockPath, PID_FILE), '777');
+    let swapped = false;
+    const isAlive = (p: number): boolean => {
+      if (p === 777 && !swapped) {
+        swapped = true;
+        writeFileSync(path.join(lockPath, PID_FILE), '888');
+        return false;
+      }
+      return p === 888;
+    };
+    await expect(acquireHyperVLock({ dir, pid: 1, timeoutMs: 50, pollMs: 10, isAlive })).rejects.toThrow(/held by pid 888/);
+    expect(readFileSync(path.join(lockPath, PID_FILE), 'utf8')).toBe('888');
   });
 
   test('拿到锁时建固定目录、写 pid 文件；释放后目录没了', async () => {
