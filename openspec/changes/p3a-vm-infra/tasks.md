@@ -206,7 +206,7 @@
 
 ## 8. Hyper-V 薄层和对外 API（vm-network-isolation「网络安装」的"没有权限建交换机"；vm-provisioning、vm-network-isolation 的其余场景都要真实 Hyper-V，放第 10 组）
 
-- [ ] 8.1 先读安全审查必查项（拼 PowerShell 命令、删除目录）。实现 `manager/hyperv/MoorHyperV.psm1`：
+- [x] 8.1 先读安全审查必查项（拼 PowerShell 命令、删除目录）。实现 `manager/hyperv/MoorHyperV.psm1`：
   - 建 VM、开机、关机、重启、删除、弹出 seed、查状态；
   - 网络安装和网络删除；
   - 构建 VM 用到的虚拟键盘输入和 COM 口；
@@ -217,13 +217,13 @@
   验证：
   - 用 PowerShell 的语法解析器（`[System.Management.Automation.Language.Parser]::ParseFile`）解析三个 .ps1/.psm1 文件，没有错误；
   - 单元测试断言模块里没有 `Invoke-Expression`，也没有对参数做字符串拼接后执行。
-- [ ] 8.2 派子代理写场景测试 `manager/test/scenarios/vm-network-isolation/install-permission.test.ts`：
+- [x] 8.2 派子代理写场景测试 `manager/test/scenarios/vm-network-isolation/install-permission.test.ts`：
   - 场景是"没有权限建交换机"；
   - 用注入的假 runner，让建交换机这一步返回 `permission`；
   - 断言三点：installNetwork 以错误失败；错误信息里有 `install-network-admin.ps1`；假 runner 没有收到任何建路由 VM 的调用。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 8.3 实现 `vms.ts` 的真实流程（决策 3、5、8）：
+- [x] 8.3 实现 `vms.ts` 的真实流程（决策 3、5、8）：
   - createVm：校验 → 生成 seed → 写到 VM 目录 → runner；
   - removeVm：带 realpath 检查；
   - 查状态的归类；
@@ -235,11 +235,11 @@
   - 用假 runner 断言调用顺序：先写 seed 再建 VM；建 VM 失败时删掉刚写的 VM 目录。
 
   验证：`pnpm test:related manager/src/hyperv/ manager/test/scenarios/vm-provisioning/ manager/test/scenarios/vm-network-isolation/install-permission.test.ts` 通过。
-- [ ] 8.4 写一个给管理员和 P3b 用的命令行入口 `manager/src/hyperv/cli.ts`：`build-images`、`install-network`、`create-vm`、`remove-vm`、`state`。token 从 stdin 读，不接受命令行参数。在 `docs/hyperv.md` 补用法。验证：
+- [x] 8.4 写一个给管理员和 P3b 用的命令行入口 `manager/src/hyperv/cli.ts`：`build-images`、`install-network`、`create-vm`、`remove-vm`、`state`。token 从 stdin 读，不接受命令行参数。在 `docs/hyperv.md` 补用法。验证：
   - 单元测试断言 token 不能从命令行参数给；
   - `docs/hyperv.md` 有这几个命令。
-- [ ] 8.5 需用户（已事先同意）：冒烟，只读。对一个不存在的名字 `moor-test-<运行编号>-none` 调 `state`。验证：输出 `missing`，退出码 0。
-- [ ] 8.6 提交前自查（主代理），同 2.4；另做变异检查：去掉 removeVm 的目录检查，"目录不在 VM 根目录下"的单元测试失败。验证：同 2.4，变异让测试失败，恢复后通过。
+- [x] 8.5 需用户（已事先同意）：冒烟，只读。对一个不存在的名字 `moor-test-<运行编号>-none` 调 `state`。验证：输出 `missing`，退出码 0。
+- [x] 8.6 提交前自查（主代理），同 2.4；另做变异检查：去掉 removeVm 的目录检查，"目录不在 VM 根目录下"的单元测试失败。验证：同 2.4，变异让测试失败，恢复后通过。
 
 ## 9. 端到端测试的辅助（不写场景测试：这一组是测试工具，供第 10 组用）
 

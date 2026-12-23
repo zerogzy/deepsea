@@ -3,12 +3,13 @@
 // 每个函数先在 TS 里校验参数、算好要传的值，再经 runner 调一次或几次 runner.ps1 的操作。
 // runner 可以注入：测试换成记录调用的假 runner，不启动任何 PowerShell 进程。
 // token 只写进 seed ISO（TS 自己写文件），不交给 runner。
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { HyperVOpError } from './errors.ts';
+import { HyperVOpError, HyperVParamError } from './errors.ts';
 import { runOp } from './powershell.ts';
+import { routerMacs, routerSeed } from './router-config.ts';
 import { buildSeed } from './seed.ts';
-import { validateCreateVmParams } from './validate.ts';
+import { checkRule, GRACE_SEC_MAX, GRACE_SEC_MIN, RULES, validateCreateVmParams, validateExistingPath, validateName } from './validate.ts';
 import type { CreateVmParams, OpName, ValidateOptions } from './validate.ts';
 import type { VlanAddresses } from './vlan.ts';
 
@@ -103,25 +104,62 @@ export function runnerOf(options: HyperVOptions): OpRunner {
   };
 }
 
+/** 关机的默认期限（秒）：design.md 决策 3。 */
+export const DEFAULT_GRACE_SEC = 60;
+
+function graceOf(options: { graceSec?: number }): number {
+  return expectGrace(options.graceSec ?? DEFAULT_GRACE_SEC);
+}
+
+function expectGrace(value: unknown): number {
+  if (!checkRule(RULES.graceSec, value)) throw new HyperVParamError('graceSec', `integer ${GRACE_SEC_MIN}-${GRACE_SEC_MAX}`);
+  return value as number;
+}
+
 /** 开机。VM 已经在运行算成功。 */
 export async function startVm(name: string, options: HyperVOptions = {}): Promise<void> {
-  void name;
-  void options;
-  throw new Error('not implemented');
+  const n = validateName(name);
+  await runnerOf(options)('startVm', { name: n });
 }
 
 /** 关机：先正常关机，graceSec（默认 60）内没到 Off 就强制关。已经关着算成功。 */
 export async function stopVm(name: string, options: HyperVOptions & { graceSec?: number } = {}): Promise<void> {
-  void name;
-  void options;
-  throw new Error('not implemented');
+  const n = validateName(name);
+  const graceSec = graceOf(options);
+  await runnerOf(options)('stopVm', { name: n, graceSec });
 }
 
 /** 重启：关机（同 stopVm），再开机。 */
 export async function restartVm(name: string, options: HyperVOptions & { graceSec?: number } = {}): Promise<void> {
-  void name;
-  void options;
-  throw new Error('not implemented');
+  const n = validateName(name);
+  const graceSec = graceOf(options);
+  await runnerOf(options)('restartVm', { name: n, graceSec });
+}
+
+/**
+ * 定位 `<vmRoot>\<name>\` 并确认它真在 vmRoot 下（design.md 决策 3「目录」）。
+ * 返回 realpath 后的 VM 目录；目录不存在时返回 undefined。
+ * vmRoot 和 VM 目录都做 realpath：VM 目录的父目录必须等于 vmRoot 的 realpath，最后一段必须等于 name（不分大小写，
+ * Windows 的文件系统不分），否则以 HyperVParamError（参数名 "vmRoot"）拒绝。VM 目录本身是符号链接或目录联接时也拒绝。
+ */
+export function resolveVmDir(name: string, vmRoot: string): string | undefined {
+  const root = validateExistingPath(vmRoot, 'vmRoot', 'dir');
+  const rootReal = realpathSync.native(root);
+  const dir = path.win32.join(root, name);
+  let st;
+  try {
+    st = lstatSync(dir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw err;
+  }
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new HyperVParamError('vmRoot', 'the vm directory is a link or not a directory');
+  const dirReal = realpathSync.native(dir);
+  const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+  if (!same(path.win32.dirname(dirReal), rootReal) || !same(path.win32.basename(dirReal), name)) {
+    throw new HyperVParamError('vmRoot', 'the vm directory does not resolve to <vmRoot>\\<name>');
+  }
+  return dirReal;
 }
 
 /**
@@ -130,35 +168,45 @@ export async function restartVm(name: string, options: HyperVOptions & { graceSe
  * 否则以 HyperVParamError（参数名 "vmRoot"）拒绝，什么都不删、也不调 runner。
  */
 export async function removeVm(name: string, vmRoot: string, options: HyperVOptions = {}): Promise<void> {
-  void name;
-  void vmRoot;
-  void options;
-  throw new Error('not implemented');
+  const n = validateName(name);
+  const dir = resolveVmDir(n, vmRoot);
+  await runnerOf(options)('removeVm', { name: n });
+  if (dir !== undefined) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    options.log?.(`removeVm ${n}: vm directory removed`);
+  }
 }
 
 /** 弹出 seed：清空 DVD 驱动器，再删 `<vmRoot>\<name>\seed.iso`。已经弹出过算成功。VM 不关机。 */
 export async function ejectSeed(name: string, vmRoot: string, options: HyperVOptions = {}): Promise<void> {
-  void name;
-  void vmRoot;
-  void options;
-  throw new Error('not implemented');
+  const n = validateName(name);
+  const dir = resolveVmDir(n, vmRoot);
+  await runnerOf(options)('ejectSeed', { name: n });
+  if (dir !== undefined) rmSync(path.win32.join(dir, SEED_FILE), { force: true, maxRetries: 5, retryDelay: 200 });
 }
 
 /** 查状态。找不到返回 'missing'，不报错。 */
 export async function getVmState(name: string, options: HyperVOptions = {}): Promise<VmState> {
-  void name;
-  void options;
-  throw new Error('not implemented');
+  const n = validateName(name);
+  const result = (await runnerOf(options)('getVmState', { name: n })) as { state?: unknown } | null;
+  const raw = result?.state;
+  if (raw !== null && raw !== undefined && typeof raw !== 'string') throw new HyperVOpError('getVmState', 'hyperv', 'state is not a string');
+  return classifyVmState(raw ?? null, options.log);
 }
+
+const RUNNING_STATES = new Set(['Running', 'Starting', 'Saving', 'Pausing', 'Resuming']);
+const STOPPED_STATES = new Set(['Off', 'Stopping', 'Saved', 'Paused']);
 
 /**
  * Hyper-V 的状态名（Get-VM 的 State，如 "Running"、"Off"）归类（design.md 决策 3）。
  * null 表示找不到。不认识的状态归 'stopped'，并经 log 记一行。
  */
 export function classifyVmState(raw: string | null, log?: (line: string) => void): VmState {
-  void raw;
-  void log;
-  throw new Error('not implemented');
+  if (raw === null) return 'missing';
+  if (RUNNING_STATES.has(raw)) return 'running';
+  if (STOPPED_STATES.has(raw)) return 'stopped';
+  log?.(`unknown hyper-v vm state ${JSON.stringify(raw.slice(0, 40))}, treated as stopped`);
+  return 'stopped';
 }
 
 export interface InstallNetworkParams {
@@ -188,13 +236,84 @@ export interface InstalledNetwork {
 /**
  * 网络安装：确认或新建 Private 交换机，再用路由镜像建路由 VM（自动启动）。
  * 建交换机返回 permission 时抛 HyperVOpError（code 'permission'），信息里写明要以管理员身份运行
- * `manager/hyperv/install-network-admin.ps1`；这时不建路由 VM。
+ * `manager/hyperv/install-network-admin.ps1`；这时不建路由 VM，也不建路由 VM 的目录。
+ *
+ * 经 runner 的调用依次是：
+ * 1. `getSwitch {switchName}`：结果是 `null`（不存在）或 `{ name, switchType }`（switchType 是 Hyper-V 的类型名，如 "Private"）。
+ *    存在但不是 Private：以 HyperVOpError（code 'exists'）失败。
+ * 2. 不存在时 `createSwitch {switchName}`。
+ * 3. 建 `<vmRoot>\<routerName>\`，写路由 seed，`createRouterVm {...}`；失败时删掉这个目录，
+ *    这次新建的交换机也删掉（尽力而为，删不掉只记日志），再抛原来的错误。
  */
 export async function installNetwork(params: InstallNetworkParams, options: HyperVOptions = {}): Promise<InstalledNetwork> {
-  void params;
-  void options;
-  throw new Error('not implemented');
+  const switchName = validateName(params.switchName, 'switchName');
+  const routerName = validateName(params.routerName, 'routerName');
+  const uplinkSwitch = params.uplinkSwitch ?? DEFAULT_UPLINK_SWITCH;
+  if (!checkRule(RULES.switchRef, uplinkSwitch)) throw new HyperVParamError('uplinkSwitch', 'not a valid switch name');
+  const routerImage = validateExistingPath(params.routerImage, 'routerImage', 'file');
+  const vmRoot = validateExistingPath(params.vmRoot, 'vmRoot', 'dir');
+  const relayPort = params.relayPort;
+  if (!Number.isInteger(relayPort) || relayPort < 1 || relayPort > 65535) throw new HyperVParamError('relayPort', 'integer 1-65535');
+  const run = runnerOf(options);
+
+  const existing = (await run('getSwitch', { switchName })) as { switchType?: unknown } | null;
+  let switchCreated = false;
+  if (existing !== null && existing !== undefined) {
+    if (existing.switchType !== 'Private') throw new HyperVOpError('installNetwork', 'exists', 'a switch with this name exists and is not Private');
+    options.log?.(`installNetwork: using the existing private switch ${switchName}`);
+  } else {
+    try {
+      await run('createSwitch', { switchName });
+    } catch (err) {
+      if (err instanceof HyperVOpError && err.code === 'permission') {
+        throw new HyperVOpError(
+          'createSwitch',
+          'permission',
+          `the current user may not create virtual switches; run ${ADMIN_SCRIPT} once from an elevated PowerShell ` +
+            `(-SwitchName ${switchName}), then install the network again`,
+          err.exitCode === undefined ? {} : { exitCode: err.exitCode },
+        );
+      }
+      throw err;
+    }
+    switchCreated = true;
+  }
+
+  const { trunkMac, uplinkMac } = routerMacs(routerName);
+  const vmDir = path.win32.join(vmRoot, routerName);
+  const seedPath = path.win32.join(vmDir, SEED_FILE);
+  try {
+    try {
+      mkdirSync(vmDir);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new HyperVOpError('installNetwork', 'exists', 'router vm directory already exists');
+      throw new HyperVOpError('installNetwork', 'hyperv', 'cannot create router vm directory');
+    }
+    try {
+      writeFileSync(seedPath, routerSeed(routerName, { relayPort, trunkMac, uplinkMac }).iso, { flag: 'wx' });
+      await run('createRouterVm', { name: routerName, switchName, uplinkSwitch, baseImage: routerImage, vmRoot, seedPath, trunkMac, uplinkMac });
+    } catch (err) {
+      rmSync(vmDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+      throw err;
+    }
+  } catch (err) {
+    if (switchCreated) {
+      try {
+        await run('removeSwitch', { switchName });
+      } catch {
+        options.log?.(`installNetwork: cannot remove the switch ${switchName} created by this install`);
+      }
+    }
+    throw err;
+  }
+  options.log?.(`installNetwork: router ${routerName} created on ${switchName}`);
+  return { switchName, switchCreated, routerName, trunkMac, uplinkMac };
 }
+
+/** 上行交换机的默认值。 */
+export const DEFAULT_UPLINK_SWITCH = 'Default Switch';
+/** 没有权限建交换机时让管理员跑的脚本（相对仓库根目录）。 */
+export const ADMIN_SCRIPT = 'manager/hyperv/install-network-admin.ps1';
 
 export interface RemoveNetworkParams {
   switchName: string;
@@ -206,7 +325,7 @@ export interface RemoveNetworkParams {
 
 /** 删除网络安装：删路由 VM（同 removeVm），再删交换机。都不存在算成功。 */
 export async function removeNetwork(params: RemoveNetworkParams, options: HyperVOptions = {}): Promise<void> {
-  void params;
-  void options;
-  throw new Error('not implemented');
+  const switchName = validateName(params.switchName, 'switchName');
+  await removeVm(params.routerName, params.vmRoot, options);
+  if (params.keepSwitch !== true) await runnerOf(options)('removeSwitch', { switchName });
 }

@@ -33,3 +33,10 @@
 23. **待端到端确认：trunk0 没有地址，systemd-networkd-wait-online 可能等满超时**（第 7 组）。路由 VM 的 cloud-init.service 排在 wait-online 之后。如果 trunk0 让 wait-online 等满 2 分钟，开机会慢，按 design 风险一节"开机到可用超过 3 分钟就记进审查记录"处理，办法是在 router-config.ts 的 network-config 里给 trunk0 加 `optional: true`。
 24. **docs/hyperv.md 写的是 `cli.ts build-images`**（第 7 组）。命令行入口是任务 8.4，文档先按那个形式写，第 8 组实现时核对并去掉"在第 8 组补齐"那句。
 25. **第 7 组的变异检查**。去掉 hyperv-stage 收尾的 removeVm：5 个用例失败（"最后删 VM""开机失败：删掉构建 VM"等）；把导出盘直接写到缓存目录的最终文件名：9 个用例失败（包括"阶段跑的时候产物和清单都还不在缓存目录里"和场景测试里的缓存命中）。都已恢复，恢复后通过。
+26. **网络安装的细节**（第 8 组）。`getSwitch` 的结果约定为 `null` 或 `{ name, switchType }`；同名交换机存在但不是 Private 时以 `exists` 失败，不去改它。建路由 VM 失败时删掉路由 VM 目录；如果交换机是这次新建的，也删掉（尽力而为），已有的交换机不动。权限错误换成新的 `HyperVOpError('createSwitch', 'permission', …)`，信息里写脚本路径和 `-SwitchName`。
+27. **removeVm 的目录检查多一条**（第 8 组）。design 写的是 realpath 后比较父目录和最后一段。另外 `<vmRoot>\<name>` 本身是符号链接或目录联接时直接拒绝（`lstat`），比较时不分大小写（NTFS 不分）。VM 根目录本身经过联接、VM 目录确实在它下面的，照常删除。ejectSeed 删 seed.iso 前做同样的检查。
+28. **PowerShell 模块的写法**（第 8 组）。按名字找 VM 和交换机一律 `Get-VM | Where-Object { $_.Name -ceq $Name }`，不把值交给 `-Name`（`-Name` 支持通配符）。cmdlet 都带模块限定（`Hyper-V\Get-VM`），避免和别的模块的同名命令冲突。路由 VM 删掉 New-VM 自带的网卡，加两张命名为 trunk、uplink 的网卡；构建 VM 的自动启动动作是 Nothing。关机用 `Stop-VM -AsJob` 再按 graceSec 轮询，到期 `-TurnOff`。虚拟键盘：回车（CR、LF）用 `TypeKey 13` 发，其余字符用 `TypeText`。
+29. **PowerShell 文件的静态检查用语言解析器做**（第 8 组，`powershell-files.int.test.ts`）。除了 tasks 要的解析无错误、没有 `Invoke-Expression`，还查：没有 `[scriptblock]::Create` 一类方法、`&`/`.` 调用的只有 `Invoke-MoorBuild` 里的 `$Body`（三个调用方都传脚本块字面量）、文件只含 ASCII。用一个故意写坏的样本（fixtures/bad-eval.ps1）确认检查能查出来。
+30. **命令行入口多一个 remove-network**（第 8 组）。tasks 列了五个命令，清理网络要用 removeNetwork，所以加上。写测试时发现 `node:util` parseArgs 的错误信息会原样带出多余的位置参数（可能就是 token），改成只按错误码给固定说明，测试"多余的位置参数被拒绝，不回显"守着。`--token`、`--token=…`、`-token`、大小写变体都在解析前拒绝。
+31. **8.5 冒烟结果**。2026-12-24 在宿主机上跑 `node manager/src/hyperv/cli.ts state --name moor-test-1798045788-none`，输出 `missing`，退出码 0：真实的 powershell.exe、runner.ps1、rules.json、MoorHyperV.psm1 走通了一遍。另外只读地调了 `listSwitches`、`listVms`（前缀 moor-test-）和 `getSwitch`，返回空数组和 null，没有残留。
+32. **第 8 组的变异检查**。把 removeVm 的 `resolveVmDir` 换成直接拼路径：三个用例失败（目录联接、经 `..` 和联接、根目录不存在），恢复后通过。

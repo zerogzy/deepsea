@@ -15,7 +15,7 @@ P3a（`openspec/changes/p3a-vm-infra/`）做的 VM 基础设施：黄金镜像�
 node manager/src/hyperv/cli.ts build-images --cache <缓存目录>
 ```
 
-测试用的缓存目录是 `.dev/vm-images/`。命令以普通用户身份运行即可，要求在 Hyper-V Administrators 组里。成功时输出各产物的路径；失败时以非 0 退出，错误信息里有串口日志的位置。命令行入口在第 8 组补齐；代码里直接调 `manager/src/hyperv/image/build.ts` 的 `buildImages({ cacheDir })`。
+测试用的缓存目录是 `.dev/vm-images/`。命令以普通用户身份运行即可，要求在 Hyper-V Administrators 组里。成功时输出一行 JSON，是各产物的路径；失败时以非 0 退出，错误信息里有串口日志的位置。`--kinds agent` 或 `--kinds router` 只要其中一种（base 总是按需构建）。代码里调 `manager/src/hyperv/image/build.ts` 的 `buildImages({ cacheDir })`。
 
 **产出**（都在缓存目录下）
 
@@ -39,13 +39,63 @@ node manager/src/hyperv/cli.ts build-images --cache <缓存目录>
 
 **清理**：缓存里旧哈希的产物不会自动删。确认没有 VM 还在用它作父盘后（`Get-VM | Get-VMHardDiskDrive | Get-VHD` 看 `ParentPath`），先去掉只读属性再删：`attrib -r <文件>`，然后删除产物和它的清单。
 
+## 命令行入口
+
+`node manager/src/hyperv/cli.ts <命令> [选项]`，给管理员和 P3b 用，命令和 `manager/src/hyperv/vms.ts` 的 API 一一对应。
+
+- 成功退出 0。`state` 只输出 `running`、`stopped`、`missing` 之一，其余命令输出一行 JSON。
+- 用法错误退出 2。
+- 操作失败退出 1，stderr 一行 `error: <信息>`。信息里有操作名和错误码（`bad_param`、`exists`、`not_found`、`permission`、`hyperv`、`timeout`），不含参数的值。
+
+每个操作经 `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File manager/hyperv/runner.ps1` 执行，参数以 JSON 经 stdin 传入。runner 按 `manager/hyperv/rules.json` 再校验一次，才加载 `MoorHyperV.psm1`。`rules.json` 由 `node manager/src/hyperv/write-rules.ts` 从 `validate.ts` 生成，改了规则要重新生成，有单元测试核对两边一致。
+
 ## 网络安装
 
-（第 8 组补）
+```
+node manager/src/hyperv/cli.ts install-network --switch <交换机名> --router <路由 VM 名> --router-image <router-哈希.vhdx> --vm-root <VM 根目录> --relay-port <中转端口> [--uplink "Default Switch"]
+node manager/src/hyperv/cli.ts remove-network --switch <交换机名> --router <路由 VM 名> --vm-root <VM 根目录> [--keep-switch]
+```
+
+- `install-network` 先看交换机：
+  - 不存在就建一个 Private 交换机；
+  - 已经存在并且是 Private 的，直接用；
+  - 存在但不是 Private 的，以 `exists` 失败。
+- 然后用路由镜像建路由 VM：1 个 CPU、1024 MiB，自动启动。trunk 网卡接这个交换机，放行 VLAN 2–4094；上行网卡接 `--uplink`。两张网卡的 MAC 由路由 VM 名算出，每次都一样。中转端口写进路由 VM 自己的 seed，改端口就先 `remove-network` 再 `install-network`，镜像不用重建。
+- 宿主机的网卡、IP 设置和 NAT 都不改，Private 交换机没有宿主机网卡。
+- **没有权限建交换机**：错误码是 `permission`，信息里写明要跑哪个脚本。以管理员身份打开 PowerShell，跑一次：
+
+  ```
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File manager\hyperv\install-network-admin.ps1 -SwitchName <交换机名>
+  ```
+
+  这个脚本只建 Private 交换机（已经有了就不动）。之后以普通用户身份再跑 `install-network`，就会用这个交换机。端到端测试用的交换机名是 `moor-test-shared-sw`，也是脚本的默认值。
+- `remove-network` 删路由 VM 和它的目录，再删交换机。`--keep-switch` 时留下交换机（用户建的共用交换机）。都不存在算成功。
 
 ## 建 VM、删 VM
 
-（第 8 组补）
+```
+node manager/src/hyperv/cli.ts create-vm --name <名字> --cpus <n> --memory-mib <n> --disk-gib <n> --vlan <2-4094> \
+  --manager-url wss://moor-manager:<端口>/agent --ca <CA 证书 PEM 文件> --switch <交换机名> --base-image <agent-哈希.vhdx> --vm-root <VM 根目录> < token 文件
+node manager/src/hyperv/cli.ts remove-vm --name <名字> --vm-root <VM 根目录>
+node manager/src/hyperv/cli.ts state --name <名字>
+```
+
+- **token 只从 stdin 读**（去掉结尾的换行），命令行上出现 `--token` 一律拒绝：命令行别的进程看得见。token 只写进 VM 目录里的 seed ISO，不交给 PowerShell，不进日志和错误信息。
+- `create-vm` 先校验全部参数，不合格就以 `bad_param` 失败，指出是哪个参数，这时什么都还没做。名字 1–63 位，只能是小写字母、数字和 `-`，不以 `-` 开头。内存是 1024 以上的偶数 MiB；磁盘不能小于黄金镜像的虚拟大小。
+- 建 VM 时先建 `<VM 根目录>\<名字>\`（已存在就以 `exists` 失败），再写 `seed.iso`，然后建第二代 VM 并开机：
+  - 安全启动，模板 MicrosoftUEFICertificateAuthority；
+  - 静态内存，关闭检查点，宿主机开机时自动启动；
+  - 系统盘是以黄金镜像为父盘的差分盘，扩到 `--disk-gib`；
+  - 网卡是 access 模式的 VLAN，打开 DHCP 防护和路由器防护，关闭 MAC 地址欺骗；
+  - 地址由 VLAN 号算出：VM 是 `10.64.0.0` 加 4v 再加 2，网关和 `moor-manager` 是加 1。
+  建 VM 失败时删掉这个目录。成功时输出 VM 目录和地址。
+- 弹出 seed（`ejectSeed`）：清空 DVD 驱动器，再删 `seed.iso`。VM 不用关机，弹出后重启照常连回。这一步还没有单独的命令，P3b 直接调 API。
+- `remove-vm` 依次强制关机、删 VM、删 `<VM 根目录>\<名字>\` 整个目录，黄金镜像不动。删除前对 VM 根目录和 VM 目录都做 realpath，VM 目录必须正好是 `<VM 根目录>\<名字>`，而且本身不能是符号链接或目录联接，否则以 `bad_param`（参数 `vmRoot`）拒绝，什么都不删。VM 和目录都不存在算成功。
+- `state` 把 Hyper-V 的状态归成三种：
+  - Running、Starting、Saving、Pausing、Resuming 是 `running`；
+  - Off、Stopping、Saved、Paused 是 `stopped`；
+  - 不认识的状态也算 `stopped`；
+  - 找不到 VM 是 `missing`。
 
 ## 端到端测试
 

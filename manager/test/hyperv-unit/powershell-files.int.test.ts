@@ -1,0 +1,75 @@
+// 集成层：manager/hyperv 下 PowerShell 文件的静态检查（tasks 8.1，design.md 决策 2）。
+// 用 PowerShell 自己的语言解析器（fixtures/inspect-ps.ps1）解析每个文件：没有语法错误；没有把字符串当代码执行的
+// 命令（Invoke-Expression 等）和方法（[scriptblock]::Create 等）；`&`、`.` 调用的只有 Invoke-MoorBuild 里的 `$Body`，
+// 而它的每个调用方都传脚本块字面量。另查文件只含 ASCII（Windows PowerShell 5.1 按 ANSI 代码页读无 BOM 的文件）。
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, test } from 'vitest';
+
+const HYPERV = fileURLToPath(new URL('../../hyperv/', import.meta.url));
+const INSPECT = fileURLToPath(new URL('./fixtures/inspect-ps.ps1', import.meta.url));
+const FILES = ['runner.ps1', 'MoorHyperV.psm1', 'install-network-admin.ps1'];
+
+interface Inspection {
+  errors: string[];
+  dynamic: string[];
+  evaluators: string[];
+  members: string[];
+  buildCallsWithLiteralBlock: boolean[];
+}
+
+function inspect(file: string): Inspection {
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', INSPECT, '-Path', file], {
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+  expect(r.status, r.stderr).toBe(0);
+  const last = r.stdout.trim().split(/\r?\n/).at(-1)!;
+  const v = JSON.parse(last) as Record<string, unknown>;
+  // ConvertTo-Json 把单元素数组和空数组写成别的样子，这里统一成数组
+  const arr = <T>(x: unknown): T[] => (x === null || x === undefined ? [] : Array.isArray(x) ? (x as T[]) : [x as T]);
+  return {
+    errors: arr(v.errors),
+    dynamic: arr(v.dynamic),
+    evaluators: arr(v.evaluators),
+    members: arr(v.members),
+    buildCallsWithLiteralBlock: arr(v.buildCallsWithLiteralBlock),
+  };
+}
+
+describe.runIf(process.platform === 'win32')('manager/hyperv 的 PowerShell 文件', () => {
+  for (const name of FILES) {
+    test(`${name}：解析没有错误，不把字符串当代码执行，只含 ASCII`, () => {
+      const file = path.join(HYPERV, name);
+      const text = readFileSync(file);
+      expect(text.every((b) => b < 0x80), '只含 ASCII').toBe(true);
+      const r = inspect(file);
+      expect(r.errors).toEqual([]);
+      expect(r.evaluators).toEqual([]);
+      expect(r.members).toEqual([]);
+      if (name === 'MoorHyperV.psm1') {
+        expect(r.dynamic).toEqual(['$Body']);
+        expect(r.buildCallsWithLiteralBlock.length).toBe(3);
+        expect(r.buildCallsWithLiteralBlock.every((x) => x)).toBe(true);
+      } else {
+        expect(r.dynamic).toEqual([]);
+      }
+    }, 60_000);
+  }
+
+  test('检查本身有效：故意放一个 Invoke-Expression 和拼接执行，能查出来', () => {
+    const r = inspect(path.join(fileURLToPath(new URL('./fixtures/', import.meta.url)), 'bad-eval.ps1'));
+    expect(r.evaluators).toEqual(['Invoke-Expression']);
+    expect(r.dynamic).toEqual(['("Get-" + $Name)']);
+    expect(r.members).toEqual(['[scriptblock]::Create($Text)']);
+  }, 60_000);
+
+  test('模块导出的只有 Invoke-MoorHyperVOp，每个 OPS 里的操作都有分支', async () => {
+    const text = readFileSync(path.join(HYPERV, 'MoorHyperV.psm1'), 'utf8');
+    expect(text).toMatch(/^Export-ModuleMember -Function Invoke-MoorHyperVOp$/m);
+    const { OPS } = await import('../../src/hyperv/validate.ts');
+    for (const op of Object.keys(OPS)) expect(text, op).toContain(`    '${op}' { return `);
+  });
+});
