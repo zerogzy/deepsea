@@ -1,0 +1,109 @@
+#!/bin/bash
+# agent 镜像的 provisioning（p3a-vm-infra design.md 决策 7「agent 镜像的 provisioning」、决策 9）。
+# 在构建 VM 里以 root 跑，seed 挂在 /mnt/moor-seed。进度和结果只经串口（/dev/ttyS0）带 `MOOR-BUILD ` 前缀的行回报：
+#   MOOR-BUILD manifest {"claudeVersion":...,"nodeVersion":...}
+#   MOOR-BUILD done            做完了，随后关机
+#   MOOR-BUILD failed <原因>   出错了，随后关机
+set -euo pipefail
+
+SEED=/mnt/moor-seed
+GUEST=/tmp/moor-guest
+
+# Hyper-V 的串口转命名管道在连续写长行时会丢字节（review.md 第 49 条）：经 /run/moor-build-serial 每次写 8 字节、
+# tcdrain 等发完再写下一块。/run 是 tmpfs，不进镜像；它挂载带 noexec，所以用 python3 运行。小脚本失败时退回直接 echo。
+# 每条标记前先写一个换行（R3-I-1）：上一行的行尾丢了、或小脚本写到一半失败由退路重写时，标记仍从新行开始。
+# tcdrain 没有期限，套 timeout 20，发不出去时也走退路（R3-I-2）。
+serial() { timeout 20 python3 /run/moor-build-serial "$*" || printf "\nMOOR-BUILD %s\n" "$*" > /dev/ttyS0 || true; }
+on_error() {
+  serial "failed line $1: $2"
+  systemctl poweroff --no-block || true
+}
+trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
+
+cat > /run/moor-build-serial <<'PY'
+import os, sys, termios, time
+data = ("\nMOOR-BUILD " + " ".join(sys.argv[1:]) + "\n").encode()
+fd = os.open("/dev/ttyS0", os.O_WRONLY | os.O_NOCTTY)
+try:
+    for i in range(0, len(data), 8):
+        chunk = data[i:i + 8]
+        while chunk:
+            chunk = chunk[os.write(fd, chunk):]
+        termios.tcdrain(fd)
+        time.sleep(0.002)
+finally:
+    os.close(fd)
+PY
+
+serial "provision agent start"
+# shellcheck source=/dev/null
+. "$SEED/build.env" # NODE_TARBALL、NODE_VERSION、PNPM_VERSION
+export DEBIAN_FRONTEND=noninteractive
+
+mkdir -p "$GUEST"
+tar -xf "$SEED/guest.tar" -C "$GUEST" --no-same-owner
+
+# Node：解到 /usr/local（bin、include、lib、share）
+tar -xJf "$SEED/$NODE_TARBALL" -C /usr/local --strip-components=1 --no-same-owner \
+  --exclude='*/CHANGELOG.md' --exclude='*/LICENSE' --exclude='*/README.md'
+test "$(/usr/local/bin/node --version)" = "$NODE_VERSION"
+serial "node $NODE_VERSION installed"
+
+/usr/local/bin/npm install -g "pnpm@$PNPM_VERSION"
+
+# 中转端：属主 root，只装 Linux 版的生产依赖
+install -d -o root -g root -m 0755 /opt/moor /opt/moor/agent
+tar -xf "$SEED/agent.tar" -C /opt/moor/agent --no-same-owner
+(cd /opt/moor/agent && CI=true /usr/local/bin/pnpm install --prod --frozen-lockfile --filter "@moor/agent...")
+chown -R root:root /opt/moor
+chmod -R go-w /opt/moor
+serial "agent installed"
+
+# claude：以 moor 跑官方原生安装脚本，装到 /home/moor/.local/bin/claude
+sudo -u moor -H bash -c 'cd ~ && curl -fsSL https://claude.ai/install.sh | bash'
+test -x /home/moor/.local/bin/claude
+serial "claude installed"
+
+# 服务和登录 shell 的 PATH
+install -m 0644 "$GUEST/moor-agent.service" /etc/systemd/system/moor-agent.service
+install -m 0644 "$GUEST/moor-claude-update.service" /etc/systemd/system/moor-claude-update.service
+install -m 0644 "$GUEST/moor-claude-update.timer" /etc/systemd/system/moor-claude-update.timer
+install -m 0644 "$GUEST/moor.sh" /etc/profile.d/moor.sh
+install -d -o root -g root -m 0755 /etc/moor
+systemctl daemon-reload
+systemctl enable moor-agent.service moor-claude-update.timer
+
+# DNS 不经 resolved 的 stub，glibc 直接问网关（review.md 第 51 条）。nsswitch 里有 resolve 的话 glibc 仍会经 resolved，构建失败
+install -d -m 0755 /etc/systemd/resolved.conf.d
+install -m 0644 "$GUEST/resolved-no-stub.conf" /etc/systemd/resolved.conf.d/moor.conf
+ln -sfn ../run/systemd/resolve/resolv.conf /etc/resolv.conf
+if grep -Eq '^hosts:.*\bresolve\b' /etc/nsswitch.conf; then
+  on_error "$LINENO" "nsswitch hosts uses resolve"
+  exit 1
+fi
+
+# 不能有 sshd
+if command -v sshd >/dev/null 2>&1 || [[ -e /usr/sbin/sshd ]]; then
+  on_error "$LINENO" "sshd is installed"
+  exit 1
+fi
+
+# 清单
+claude_version="$(sudo -u moor -H bash -lc 'claude --version' | head -n 1)"
+node_version="$(bash -lc 'node --version')"
+serial "manifest $(python3 -c 'import json, sys; print(json.dumps({"claudeVersion": sys.argv[1], "nodeVersion": sys.argv[2]}, separators=(",", ":")))' "$claude_version" "$node_version")"
+
+# 清理：下次开机按新的 seed 当作新实例
+rm -rf "$GUEST" /root/.cache /root/.npm /root/.local/share/pnpm /home/moor/.cache/claude-cli-nodejs
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+rm -f /etc/netplan/50-cloud-init.yaml
+rm -f /root/.bash_history /home/moor/.bash_history
+journalctl --rotate || true
+journalctl --vacuum-time=1s || true
+
+# 这个脚本在 cloud-final.service 的 runcmd 里跑。这时就 cloud-init clean，cloud-final 结束时还会写状态，
+# 可能把 /var/lib/cloud/instance 建成真目录，正式 VM 起不来。所以 clean、写 done、关机交给一个排在
+# cloud-final.service 之后的临时单元：cloud-final 的启动任务做完它才开始。
+finish='s() { timeout 20 python3 /run/moor-build-serial "$*" || printf "\nMOOR-BUILD %s\n" "$*" > /dev/ttyS0; }; if cloud-init clean --logs --machine-id; then s done; else s failed cloud-init clean; fi; systemctl poweroff --no-block'
+systemd-run --no-block --unit=moor-build-finish --property=Type=oneshot --property=After=cloud-final.service /bin/bash -c "$finish"

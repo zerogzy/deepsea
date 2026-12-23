@@ -1,0 +1,9 @@
+#cloud-config
+# 黄金镜像第二阶段（路由镜像）的 cloud-init 配置（p3a-vm-infra design.md 决策 7「第二阶段：provisioning」）。
+# seed ISO（卷标 CIDATA）里还有 provision.sh、guest.tar 和 dnsmasq.conf；runcmd 挂上 seed 跑 provision.sh。
+# provision.sh 出错时写 `MOOR-BUILD failed ...` 并关机；做完时起一个排在 cloud-final.service 之后的临时单元，
+# 由它 `cloud-init clean`、往串口写 `MOOR-BUILD done`（clean 失败写 failed）并关机。
+preserve_hostname: false
+hostname: moor-build
+runcmd:
+  - [bash, -c, "mkdir -p /mnt/moor-seed && mount -o ro /dev/disk/by-label/CIDATA /mnt/moor-seed && exec bash /mnt/moor-seed/provision.sh || { echo 'MOOR-BUILD failed cannot mount seed' > /dev/ttyS0; systemctl poweroff --no-block; }"]

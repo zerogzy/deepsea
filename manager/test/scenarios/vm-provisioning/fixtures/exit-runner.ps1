@@ -1,0 +1,11 @@
+# Test runner: reads stdin, copies it to stderr (stderr must never reach the error message),
+# prints a non-JSON line and exits with code 3.
+# ASCII only on purpose: Windows PowerShell 5.1 reads BOM-less scripts in the system code page.
+param([string]$ModulePath)
+$utf8 = New-Object System.Text.UTF8Encoding($false)
+[Console]::InputEncoding = $utf8
+[Console]::OutputEncoding = $utf8
+$raw = [Console]::In.ReadToEnd()
+[Console]::Error.WriteLine($raw)
+[Console]::Out.WriteLine('simulated crash, no result line')
+exit 3
