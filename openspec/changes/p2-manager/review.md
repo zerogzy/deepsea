@@ -37,11 +37,19 @@
 33. **过期的记住登录凭据在启动时清理一次，之后每 24 小时一次**（任务 6.4）：决策 6 只写了"每天"。
 34. **`SubAccountService` 可以注入算哈希的函数**（任务 6.4）：tasks.md 要求"用户名不存在时也算 scrypt"用注入计数的哈希函数测，加了可省略的 `passwords` 依赖。
 35. **ScryptGate 先让出位置再交回结果**（提交 042ca49，修第 5 组的 157ff48）：子账号服务的单元测试发现，位置在 `.finally` 里才让出，调用方拿到结果后马上再排队会被误判为 busy。
-
+36. **VM 操作队列空闲时同步开始**（任务 7.2）：新建时 `provider.create` 在 201 返回之前就已被调用，测试管理端的 `createVm` 返回时就能拿到假接口截下的凭据，不用轮询。分配和重启也排进队列（分配排在还在进行的 create 后面）。
+37. **VM 名字按码点数 1 到 64**（任务 7.2）：和密码的"字符"按码点数一致。
+38. **重启失败回 502 `restart_failed`**（任务 7.2）：design.md 只写了 409 的情况，没写接口报错时回什么；照销毁失败的 502 `destroy_failed`。
+39. **新建的检查顺序：参数 → 名字重复 → 建 VM 的接口不可用**（任务 7.2）：design.md 没写先后。参数不对、名字重复时先告诉管理员；`no_provider` 放在不建记录之前即可。
+40. **分配时 `subAccountId` 不是正整数回 400 `bad_request`**，在 VM 的状态检查之前（任务 7.2）。
+41. **VM 的 JSON 不含 `providerData` 和接入凭据的哈希**（任务 7.2）：后台用不到，少暴露一点。`online` 在第 8 组接到网关前一律为 `false`。
+42. **测试管理端默认注入假的建 VM 接口**（任务 7.2）：design.md 决策 18 写"可以注入假的建 VM 接口"；要测 `no_provider` 时显式传 `UnavailableProvider`。
+43. **`markReady` 只改数据库的 `state`**：VM 的状态不在内存里缓存，内存里只有分配关系。
 ## 范围外发现的问题（告诉用户）
 
 - `pnpm scan:secrets` 报了一条 `generic-api-key`，位置是 P3a 的提交 6b81347 里的 `manager/test/scenarios/vm-provisioning/params.test.ts:118`，不在本分支上（gitleaks 扫了全部引用）。推送前再看一次，仍在就告诉用户。
 - `client/test/scenarios/desktop-client/caps-cli.int.test.ts` 的"删除一个 MCP 服务器"有一次超过 5 秒超时（2026-12-24，23 个测试文件一起跑时）；单独跑这个文件两次、同一批再跑一次都通过。这个测试不读 P2 的录制，先记下，全量测试时再看。
 - `client/test/scenarios/desktop-client/chat-turn.int.test.ts:48`「一轮结束 / 回复结束」有一次报 `expected 2999 to be greater than or equal to 3000`（2026-12-24，第 3 组的单项测试，179 个文件一起跑）；单独跑通过。被测代码按 `setTimeout(3000)` 发 end，测试用 `Date.now()` 量间隔：计时器按单调时钟走，`Date.now()` 取整到毫秒，量出来可能差 1 毫秒。是 P1c 测试本身的问题，和本变更无关，没有改。
 - `manager/test/scenarios/gateway-routing/slow-link.linux.test.ts`（`pnpm test:vm`）在第 3 组跑了 5 次，前 2 次各失败一个用例，失败点不同：一次是慢读途中连接以 1006 断开（26/42 条），一次是前提"停读时收到的帧比暂停时多"不成立；后 3 次连续通过。main（e784be2）同期跑 3 次都通过。本组对这段代码只改了常量（心跳超时的关闭码 4001 → 4004，`ws.close` 的第一个参数），判断是否断开的逻辑没动；第一次失败时 P3a 的 test:vm 可能还在同一台 VM 上跑（它的锁文件是 16:57，我这次在 17:00 左右开始）。先记下，全量测试和 CI 上再看；再出现就按 docs/review-and-testing.md 拿 main 对照。
+- 第 7 组的单项测试（2026-12-24，180 个文件一起跑）里 4 个起子进程的测试超过 5 秒超时：`client/test/ui-kit/backend.int.test.ts`、`client/test/ui-kit/sandbox.int.test.ts`、`packages/test-kit/test/sandbox.int.test.ts`、`client/test/scenarios/desktop-client/exec-cli.int.test.ts`，另有一次下面那条 `chat-thinking.ui` 的 `boundingBox` 为 null。5 个文件单独跑全部通过。它们进范围只是因为 test-kit 的 index 导出的 `manager.ts` 改了，本组没有改沙箱和使用端的代码。和前面 `caps-cli.int` 的超时一样，全量测试时按 lessons 的"到处超时"条目先排查负载。
 - `client/test/scenarios/desktop-client/chat-thinking.ui.test.ts:34`「显示思考摘要 / 思考摘要」有一次报 `expected null not to be null`（思考块的 `boundingBox()` 为 null，2026-12-24，第 4 组的单项测试，161 个文件一起跑）；单独跑通过。它进了这次的范围只是因为 test-kit 的 index 导出了新的 `manager.ts`，本组没有改使用端的代码。先记下，全量测试时再看。

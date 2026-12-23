@@ -259,9 +259,19 @@
 
 ## 7. VM：新建、接入凭据和分配（vm-lifecycle「新建 VM」「每台 VM 的接入凭据」的"凭据不落盘"「分配」「重启 VM」「VM 的状态」的"不能分配还没就绪的 VM"；sub-accounts「连接票据」的"换到票据"）
 
-- [ ] 7.1 先读「审查循环」的安全审查必查项。这一组涉及：VM 接入凭据的生成和落地、分配关系。把要测的项写在本任务下面。验证：清单至少包括"接入凭据原文不在数据目录和日志里""一个子账号只有一台未销毁的 VM""已分配的不能改给别人"。
-- [ ] 7.2 主代理写接口定义：`manager/src/vm/provider.ts`（照 design.md 决策 8 的代码块）、`UnavailableProvider`、`lifecycle.ts` 的函数签名、后台 VM 的 API 类型。验证：`pnpm typecheck` 通过。
-- [ ] 7.3 派子代理写场景测试，放在 `manager/test/scenarios/vm-lifecycle/`，用 `startTestManager`、假接口和假时钟：
+- [x] 7.1 先读「审查循环」的安全审查必查项。这一组涉及：VM 接入凭据的生成和落地、分配关系。把要测的项写在本任务下面。验证：清单至少包括"接入凭据原文不在数据目录和日志里""一个子账号只有一台未销毁的 VM""已分配的不能改给别人"。
+
+  要测的项（按必查项「凭据有没有落地」「每条指令有没有校验分配关系」）：
+  - 接入凭据 `moor_at_` 加 43 个字符，原文只交给 `provider.create`：数据目录下任何文件（含 WAL）、日志、后台 API 的响应里都找不到；库里只有 SHA-256；
+  - `create` 失败时日志只记错误的类别，不记错误信息（信息里可能带凭据或路径）；
+  - 一个子账号只有一台未销毁的 VM：已有的再分配 409 `already_has_vm`；两个分配请求同时到达（同一个子账号、两台 VM）只有一个成功；数据库的部分唯一索引兜底；
+  - 已分配的不能改给别人（409 `already_assigned`），分配给自己的那台再分配一次也是 409；
+  - 分配的六种拒绝按决策 8 的顺序，拒绝时什么都不改；
+  - 停用的子账号、不存在的子账号不能分配；
+  - 后台 VM 的 API 要登录（第 5 组的 401 已覆盖），响应里没有 `providerData` 和凭据哈希；
+  - 换票据时 `vm` 只给分给这个子账号的那台的名字。
+- [x] 7.2 主代理写接口定义：`manager/src/vm/provider.ts`（照 design.md 决策 8 的代码块）、`UnavailableProvider`、`lifecycle.ts` 的函数签名、后台 VM 的 API 类型。验证：`pnpm typecheck` 通过。
+- [x] 7.3 派子代理写场景测试，放在 `manager/test/scenarios/vm-lifecycle/`，用 `startTestManager`、假接口和假时钟：
   - `create.int.test.ts`：「新建 VM」的"新建成功""参数不合规""名字重复"。"建 VM 失败"的断言里有开始授权，放第 11 组；
   - `agent-token.int.test.ts`：「每台 VM 的接入凭据」的"凭据不落盘"。"用销毁了的 VM 的凭据连接"放第 9 组；
   - `assign.int.test.ts`：「分配」的"分配成功""子账号已经有一台""不能改给别人""停用的子账号"，以及「VM 的状态」的"不能分配还没就绪的 VM"。"旧的销毁后再分一台"放第 9 组；"状态一路前进""已销毁的 VM 不能再操作"放第 11 组；
@@ -270,7 +280,7 @@
   - 需要 `ready` 的 VM 时，用 `startTestManager` 的 `markReady`。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 7.4 实现新建、分配、重启和每台 VM 的操作队列（决策 8），补单元测试：
+- [x] 7.4 实现新建、分配、重启和每台 VM 的操作队列（决策 8），补单元测试：
   - 分配的六种拒绝各一个，检查的先后顺序和决策 8 一致；
   - 两个分配请求同时到达，只有一个成功（用 `hold` 住的 create 制造并发）；
   - `create` 失败时日志只有错误类别；
@@ -279,7 +289,12 @@
   验证：
   - `pnpm test:related manager/src/vm/ manager/test/scenarios/vm-lifecycle/ manager/test/scenarios/sub-accounts/ticket-api.int.test.ts` 通过；
   - 本组的场景测试全部通过。
-- [ ] 7.5 提交前自查：对照本组的规格逐条看；按 7.1 的清单逐条过一遍。验证：查出的问题已改掉，或写明留到哪一组。
+- [x] 7.5 提交前自查：对照本组的规格逐条看；按 7.1 的清单逐条过一遍。验证：查出的问题已改掉，或写明留到哪一组。
+
+  自查结果：
+  - 7.1 的清单逐条都有测试：场景测试在 `manager/test/scenarios/vm-lifecycle/`（create、agent-token、assign、restart，31 个用例）和 `sub-accounts/ticket-api.int.test.ts` 的"换到票据"；分配的六种拒绝和顺序、并发分配、create 失败的日志、`no_provider` 在 `manager/test/vm-lifecycle.test.ts`。
+  - 查出并改掉：单元测试"拒绝时什么都不改"一开始没等后台的 create 存完 `providerData` 就取快照，加了 `idle()` 再比。
+  - 留到后面的组：`online`、`lastSeenAt`、中转端连上后转 `awaiting_auth` 和弹出 seed（第 8 组）；收回、删除、"旧的销毁后再分一台""用销毁了的 VM 的凭据连接"（第 9 组）；创建超时、"建 VM 失败"里开始授权的部分、"状态一路前进""已销毁的 VM 不能再操作"（第 11 组）。
 
 ## 8. 网关：票据、分配关系和按身份限速（gateway-routing 全部，"管理端自己的请求和订阅不投递给使用端"除外；sub-accounts 要握手和断开的场景；vm-lifecycle「中转端第一次连上」「在线状态」；wire-protocol"使用端连接的 cid"）
 

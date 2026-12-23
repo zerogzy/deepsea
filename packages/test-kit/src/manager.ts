@@ -15,6 +15,8 @@ import type { ManagerApp } from '../../../manager/src/app.ts';
 import type { Clock } from '../../../manager/src/clock.ts';
 import { initDataDir } from '../../../manager/src/data-dir.ts';
 import { createLogger } from '../../../manager/src/log.ts';
+import { createFakeProvider } from './fake-provider.ts';
+import type { FakeProvider } from './fake-provider.ts';
 import { makeTempDir } from './temp.ts';
 import type { Settings } from '../../../manager/src/settings.ts';
 import type { Store } from '../../../manager/src/store/index.ts';
@@ -24,7 +26,7 @@ export const TEST_ADMIN_USERNAME = 'admin';
 export const TEST_ADMIN_PASSWORD = 'moor-test-admin-pass';
 
 export interface TestManagerOptions {
-  /** 建 VM 的接口，默认不传（startManager 用 UnavailableProvider）。 */
+  /** 建 VM 的接口，默认 createFakeProvider()；要测"没有建 VM 的能力"时传 UnavailableProvider。 */
   provider?: VmProvider;
   clock?: Clock;
   /** 覆盖设置的初始值（三个入口的 host 和 port 默认是 127.0.0.1 和 0）。 */
@@ -72,6 +74,17 @@ export interface TestManager {
   adminSession(creds?: { username: string; password: string }): Promise<AdminClient>;
   /** 经后台 API 建一个子账号，返回它的 ID；不是 201 时抛错。 */
   createSubAccount(username: string, password: string): Promise<number>;
+  /** 传给管理端的建 VM 接口：默认的假接口，或 opts.provider。 */
+  readonly provider: VmProvider;
+  /**
+   * 经后台 API 建一台 VM（默认 2 个 CPU、4096 MiB、64 GiB），返回 vmId 和假接口截下的接入凭据。
+   * 只能和默认的假接口一起用；不是 201 时抛错。
+   */
+  createVm(name: string, spec?: { cpuCount?: number; memoryMiB?: number; diskGiB?: number }): Promise<{ vmId: string; agentToken: string }>;
+  /** 测试专用：直接改数据库把 VM 置为 ready，跳过真实授权。只在进程内的句柄上有，没有 HTTP 入口。 */
+  markReady(vmId: string): void;
+  /** 经后台 API 分配，返回响应（不检查状态码）。 */
+  assign(vmId: string, subAccountId: number): Promise<AdminHttpResponse>;
   /** 数据目录（moor-test-* 临时目录）。 */
   readonly dir: string;
   /** 数据目录里 CA 证书的 PEM，连两个 HTTPS 入口时作为 ca 传入。 */
@@ -148,6 +161,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
   // makeTempDir 会在目录里写 pid 文件，数据目录用下面一层
   const dir = path.join(root, 'data');
   const admin = opts.admin ?? { username: TEST_ADMIN_USERNAME, password: TEST_ADMIN_PASSWORD };
+  const provider: VmProvider = opts.provider ?? createFakeProvider();
   const settings: Partial<Settings> = {
     'agentEntry.host': '127.0.0.1',
     'agentEntry.port': 0,
@@ -177,7 +191,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
     startManager({
       dataDir: dir,
       logger,
-      ...(opts.provider !== undefined ? { provider: opts.provider } : {}),
+      provider,
       ...(opts.clock !== undefined ? { clock: opts.clock } : {}),
     });
 
@@ -192,6 +206,26 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       const res = await s.post('/admin/api/sub-accounts', { username, password });
       if (res.status !== 201) throw new Error(`create sub account failed: ${res.status} ${String(res.body?.error)}`);
       return res.body.id as number;
+    },
+    provider,
+    async createVm(name, spec = {}) {
+      const fake = provider as Partial<FakeProvider>;
+      if (fake.agentToken === undefined) throw new Error('createVm needs the default fake provider');
+      const s = await tm.adminSession();
+      const res = await s.post('/admin/api/vms', { name, cpuCount: 2, memoryMiB: 4096, diskGiB: 64, ...spec });
+      if (res.status !== 201) throw new Error(`create vm failed: ${res.status} ${String(res.body?.error)}`);
+      const vmId = res.body.id as string;
+      // 队列空闲时 create 同步开始，201 回来时假接口已经截下了凭据
+      const agentToken = fake.agentToken(vmId);
+      if (agentToken === undefined) throw new Error('fake provider did not see create');
+      return { vmId, agentToken };
+    },
+    markReady(vmId) {
+      app.store.vms.update(vmId, { state: 'ready' });
+    },
+    async assign(vmId, subAccountId) {
+      const s = await tm.adminSession();
+      return s.post(`/admin/api/vms/${vmId}/assign`, { subAccountId });
     },
     get clientApiBase() {
       return `https://localhost:${app.clientEntry.port}/client/api/`;

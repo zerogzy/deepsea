@@ -20,6 +20,7 @@ import { LoginThrottle, ScryptGate } from './accounts/throttle.ts';
 import { TicketTable } from './accounts/tickets.ts';
 import { adminAccountRoutes } from './admin/api-admins.ts';
 import { subAccountRoutes } from './admin/api-sub-accounts.ts';
+import { vmRoutes } from './admin/api-vms.ts';
 import { settingsRoutes } from './admin/api-settings.ts';
 import { createAdminServer } from './admin/server.ts';
 import { AdminSessions } from './admin/session.ts';
@@ -31,6 +32,8 @@ import type { Logger } from './log.ts';
 import { resolveSettings } from './settings.ts';
 import { openStore, StoreVersionError } from './store/index.ts';
 import type { Store } from './store/index.ts';
+import { VmLifecycle } from './vm/lifecycle.ts';
+import { UnavailableProvider } from './vm/provider.ts';
 import type { VmProvider } from './vm/provider.ts';
 
 export interface StartManagerOptions {
@@ -137,6 +140,8 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate }));
     adminApi.register(subAccountRoutes({ accounts, logger: log }));
     adminApi.register(settingsRoutes({ store, running: settings, caPem: certs.ca }));
+    const vms = new VmLifecycle({ store, clock, logger: log, provider: options.provider ?? new UnavailableProvider() });
+    adminApi.register(vmRoutes({ vms, get: (id) => store.vms.get(id), list: () => store.vms.list(), logger: log }));
 
     const tls = { minVersion: 'TLSv1.2' as const };
     const agentServer = https.createServer({ ...tls, cert: certs.agentEntry.cert, key: certs.agentEntry.key }, (_req, res) => notFound(res));

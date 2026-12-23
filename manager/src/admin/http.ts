@@ -67,6 +67,18 @@ export const ERROR_MESSAGES: Record<string, string> = {
   cannot_delete_self: '不能删除自己',
   last_admin: '不能删除最后一个管理员',
   bad_setting: '设置的值不合规',
+  bad_spec: 'VM 的参数不合规：名字 1 到 64 个字符，CPU 至少 1 个，内存至少 1024 MiB，磁盘至少 16 GiB',
+  name_taken: '已有同名的 VM',
+  no_provider: '这台管理端没有建 VM 的能力',
+  destroyed: '这台 VM 已销毁',
+  create_failed: '这台 VM 建失败了，只能删除',
+  destroying: '这台 VM 正在销毁',
+  already_assigned: '这台 VM 已分配，不能改给别人',
+  not_ready: '这台 VM 还没就绪',
+  no_such_sub_account: '没有这个子账号',
+  sub_account_disabled: '这个子账号已停用',
+  already_has_vm: '这个子账号已经有一台 VM',
+  restart_failed: '重启失败',
   internal: '服务器内部错误',
 };
 
