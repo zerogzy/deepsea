@@ -181,6 +181,7 @@ docs/hyperv.md         用法
 - Node 24.24.0 的 `node-v24.24.0-linux-x64.tar.xz`：SHA-256 来自 nodejs.org 的 SHASUMS256.txt，写死；
 - `manager/hyperv/autoinstall`、`provision`、`guest` 下的全部文件；
 - 中转端包。中转端包的内容是 `git ls-files` 列出的这些文件：`agent/`、`packages/protocol/`、根目录的 `package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`，并且只取 `src` 和 `package.json`，不带测试，排除 `*.test.ts`。打成 tar，文件按名字排序、时间戳固定，同样的内容得到同样的哈希。
+- 构建参数 `generated:build-params`：构建盘大小（`BUILD_DISK_GIB`）和构建器版本号（`IMAGE_BUILDER_VERSION`）。构建步骤里不在上面这些文件中的部分（阶段执行器、导出参数、打包规则）改了，就把版本号加一，三个产物都换文件名。
 
 输入哈希的算法：对每项输入的（名字、SHA-256）按名字排序后再做一次 SHA-256，取前 16 位。
 
