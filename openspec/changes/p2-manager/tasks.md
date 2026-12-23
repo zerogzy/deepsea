@@ -82,7 +82,7 @@
   - `env` 里能读到启动时传入的 `BROWSER`。
 
   验证：`pnpm test:related packages/test-kit/src/replay.ts packages/test-kit/test/replay.test.ts packages/test-kit/test/recordings-replayable.test.ts` 通过。
-- [ ] 2.5 test-kit 加 `fake-clock.ts`、`fake-provider.ts`（决策 18）。补单元测试：
+- [x] 2.5 test-kit 加 `fake-clock.ts`、`fake-provider.ts`（决策 18）。补单元测试：
   - 假时钟：`advance` 按到期顺序执行，同一时刻按登记顺序；`clearTimeout` 后不执行；
   - 假接口：记下调用和截下的 `agentToken`；`failNext` 只让下一次失败；`hold` 住的调用由测试放行后才完成。
 
