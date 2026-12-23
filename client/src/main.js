@@ -428,8 +428,8 @@ function explainResultError(text) {
   return text;
 }
 
-// 停止：session.interrupt 带 stopTasks，返回后桥接发 stopped。连接断了没有回音时，界面那边到点会强行收尾。
-// 中转端回了错误（停止没成）就告诉界面，界面不当成已停止（p1c 审查意见 R7）
+// 停止：session.interrupt 带 stopTasks，返回后桥接发 stopped。停止请求成功后，界面那边到点还没收尾才强行收尾；
+// 请求失败（中转端回错误、没连上、超时）就告诉界面，界面提示停止没有完成、不当成已停止（p1c 审查意见 R7、第 2 轮 F2）
 async function stopClaude(sessionId) {
   const st = starting.get(sessionId);
   if (st) st.cancelled = true;
