@@ -23,6 +23,8 @@
 // 故障注入（属于"在真实录制基础上修改"，脚本文件头必须注明依据，见 recordings/faults/README.md）：
 //   { kind: 'exit', beforeLine, code, signal? }  吐出录制文件第 beforeLine 行之前，以 code / signal 退出
 //   { kind: 'delay', beforeLine, ms }            吐出第 beforeLine 行之前等 ms 毫秒
+//   { kind: 'hold', beforeLine, until }          吐出第 beforeLine 行之前等 until（Promise）完成：测试自己决定什么时候放行，
+//                                                不靠时间赛跑；只能在代码里构造，故障脚本文件里写不了
 //   { kind: 'replace', line, with: 'too_large' } 把第 line 行的消息加一个大字段，编码后超过帧上限
 //   { kind: 'replace', line, with: 'too_deep' }  把第 line 行的消息加一个嵌套超过协议深度的字段
 //   { kind: 'replace', line, with: 'control_error', error, error_code? }
@@ -55,6 +57,7 @@ export interface RecordLine {
 export type ReplayFault =
   | { kind: 'exit'; beforeLine: number; code: number | null; signal?: NodeJS.Signals }
   | { kind: 'delay'; beforeLine: number; ms: number }
+  | { kind: 'hold'; beforeLine: number; until: Promise<void> }
   | { kind: 'replace'; line: number; with: 'too_large' | 'too_deep' }
   | { kind: 'replace'; line: number; with: 'control_error'; error: string; error_code?: string }
   | { kind: 'replace'; line: number; with: 'rate_limit_rejected'; resetsAt: number };
@@ -352,6 +355,7 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
         this.lastT = line.t;
         for (const f of this.faultsAt(line.fileLine)) {
           if (f.kind === 'delay') await new Promise((r) => setTimeout(r, f.ms));
+          if (f.kind === 'hold') await f.until;
           if (f.kind === 'exit') {
             this.exit(f.code, f.signal ?? null);
             return;
