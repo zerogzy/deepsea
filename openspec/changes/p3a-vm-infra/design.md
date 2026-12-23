@@ -320,7 +320,15 @@ docs/hyperv.md         用法
   - 否则强制关机、删除；
   - 选哪些资源要删，逻辑写成纯函数，有单元测试。
 - **收尾**：结束时删本次运行的全部 VM 和交换机。镜像缓存在 `.dev/vm-images/`，不删。
-- **锁**：端到端文件开始时用 `makeTempDir('hypervlock')` 建一个固定标签的锁目录（存在就等），保证同一宿主机同一时间只有一组 Hyper-V 端到端测试在跑。锁目录有 pid 文件，进程不在了会被 test-kit 的残留清理删掉。
+- **锁**：
+  - 保证同一宿主机同一时间只有一组 Hyper-V 端到端测试在跑，几个 worktree 之间也一样。
+  - 不能用 `makeTempDir`：它用 mkdtemp，每次得到的目录名都不同，起不到锁的作用。
+  - 做法：端到端文件开始时，用 `mkdirSync`（不带 recursive）建固定路径 `<canonicalTmpdir()>/moor-test-hyperv-lock`。
+    - 建成功就算拿到锁，往里写 pid 文件，格式和 test-kit 的一样。
+    - 返回 EEXIST 时读里面的 pid：进程还在就等（有期限，超时就失败，写明锁被谁占着）；进程不在了就删掉这个目录再试。
+  - 结束时删掉锁目录。
+  - 选锁的逻辑写成纯函数，有单元测试。
+  - P2 的端到端测试跑之前查这个目录在不在，在就等。
 - **和 P2 的端到端测试不同时跑**：P2 的测试用开发 VM，锁在开发 VM 的 `~/moor-e2e/lock`。tasks 里要求跑之前先 `ssh moor-dev 'flock -n ~/moor-e2e/lock true'`，退出码 0 才开始。
 
 **宿主机前提检查**（`manager/test/hyperv/preflight.ts`，只读）
