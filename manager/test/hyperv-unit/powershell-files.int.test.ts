@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test } from 'vitest';
+import { defaultPowerShellPath } from '../../src/hyperv/powershell.ts';
 
 const HYPERV = fileURLToPath(new URL('../../hyperv/', import.meta.url));
 const INSPECT = fileURLToPath(new URL('./fixtures/inspect-ps.ps1', import.meta.url));
@@ -22,7 +23,7 @@ interface Inspection {
 }
 
 function inspect(file: string): Inspection {
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', INSPECT, '-Path', file], {
+  const r = spawnSync(defaultPowerShellPath(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', INSPECT, '-Path', file], {
     encoding: 'utf8',
     timeout: 60_000,
   });
@@ -45,7 +46,7 @@ describe('install-network-admin.ps1 的退出码', () => {
   // 名字不合格时在查管理员身份和碰 Hyper-V 之前就退出：这条在非管理员、没有 Hyper-V 的机器上也一样
   test('交换机名不合格：退出码 2，stderr 写明原因', () => {
     const r = spawnSync(
-      'powershell.exe',
+      defaultPowerShellPath(),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(HYPERV, 'install-network-admin.ps1'), '-SwitchName', 'Bad_Name'],
       { encoding: 'utf8', timeout: 60_000 },
     );
