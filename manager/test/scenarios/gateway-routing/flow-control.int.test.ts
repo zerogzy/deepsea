@@ -509,7 +509,7 @@ describe('gateway-routing / 发送积压在减少的连接不按心跳判超时 
     return { A, c1, cid, framesAtPause, lastClientData, backlog };
   }
 
-  test('积压不动时照常超时：使用端完全停止读取、也不发数据，积压从没减少过，心跳超时后管理端断开它', async () => {
+  test('积压不动时照常超时：使用端完全停止读取、也不发数据，管理端按规格的时间断开它', async () => {
     const { A, c1, cid, framesAtPause, lastClientData, backlog } = await prepare();
 
     // 从这里起 c1 不读也不发
@@ -539,7 +539,13 @@ describe('gateway-routing / 发送积压在减少的连接不按心跳判超时 
       // 减少过：最迟在最后一次减少之后 4 倍心跳超时断开（采样和管理端的检查各可能差一个检查间隔）。
       // 这里的采样是 20 ms 一次，比管理端的检查细，管理端记下的最后一次减少不会比采样看到的晚多少。
       const lastDecrease = decreases[decreases.length - 1]!;
-      expect(goneAt - lastDecrease).toBeLessThanOrEqual(STALLED_BACKLOG_TIMEOUT_FACTOR * heartbeat.timeoutMs + CHECK_LAG_MS + TIMER_SLACK_MS);
+      // 规格：心跳超时到了、且最近 4 倍心跳超时内积压减少过才不断开，所以上界是两者中较晚的那个；
+      // 减少发生在 c1 最后发数据之前（准备阶段）时，上界仍是心跳超时加检查间隔。
+      const bound = Math.max(
+        lastClientData + heartbeat.timeoutMs + CHECK_LAG_MS + TIMER_SLACK_MS,
+        lastDecrease + STALLED_BACKLOG_TIMEOUT_FACTOR * heartbeat.timeoutMs + CHECK_LAG_MS + TIMER_SLACK_MS,
+      );
+      expect(goneAt).toBeLessThanOrEqual(bound);
     }
 
     // c1 恢复读取后看到连接已断开
