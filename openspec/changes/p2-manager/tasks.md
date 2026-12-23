@@ -51,7 +51,7 @@
 
 ## 1. 设计文档（不写场景测试：这一组只改文档）
 
-- [ ] 1.1 按 design.md 决策 19 修改 `docs/architecture.md` 的 3.1、3.3、4.1–4.4（Hyper-V 编排和 frpc 两条不动）、第 7 节 P2 那行、8.1、8.2、8.3 第 1 条、8.4、8.5，单独提交。验证：
+- [x] 1.1 按 design.md 决策 19 修改 `docs/architecture.md` 的 3.1、3.3、4.1–4.4（Hyper-V 编排和 frpc 两条不动）、第 7 节 P2 那行、8.1、8.2、8.3 第 1 条、8.4、8.5，单独提交。验证：
   - 这次提交只改了 `docs/architecture.md`，第 1 节和第 6 节的 diff 为空；
   - 4.1 里没有"一个子账号可以分到多台 VM"，写明了"待授权"由管理员点"开始授权"发起和理由；
   - 3.3 里有 `agent.signIn.start`、`mgr`、4001、`SIGN_IN_FAILED`；
@@ -59,7 +59,7 @@
 
 ## 2. 录制和测试工具（不写场景测试：这一组是测试数据和工具，供第 3–18 组用）
 
-- [ ] 2.1 扩展 `scripts/record-claude-cli.ts`，加决策 18「录制」的七项：`auth-login-incomplete`、`auth-login-rejected`、`auth-status-logged-out`、`auth-logout`（临时配置目录），`auth-status`、`mcp-list-vm`、`quota`（开发 VM 的登录）。
+- [x] 2.1 扩展 `scripts/record-claude-cli.ts`，加决策 18「录制」的七项：`auth-login-incomplete`、`auth-login-rejected`、`auth-status-logged-out`、`auth-logout`（临时配置目录），`auth-status`、`mcp-list-vm`、`quota`（开发 VM 的登录）。
   - `auth-login-*` 先断言 stdout 里出现了合格的授权链接，没出现就判无效、非 0 退出（lessons「实测 claude 的探测脚本先断言进入了要测的状态」）；
   - `quota` 的 access token 只在内存里，不写进录制、不打印；
   - 录制前后各取一次开发 VM `~/.claude/.credentials.json` 的哈希，不同就以 1 退出。
