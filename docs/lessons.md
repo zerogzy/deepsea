@@ -334,3 +334,9 @@
 - 现象：p3a 第 2 轮返工后的三文件端到端，隔离端到端 4 条（外网 curl、getent、连 api.anthropic.com、起 http.server）和 vm-image 的 claude update 因解析失败而失败；前几次同样的路由镜像都通过。单台 VM 的诊断里 DNS 又是通的，一度归给"上游时好时坏"。
 - 原因：开机时上游（宿主机 ICS）慢，VM 里的 systemd-resolved 连着几次 UDP 超时，把网关先降级成不带 EDNS0 的 UDP，再降级成 TCP；而路由 VM 的 dnsmasq 把 TCP 查询照样用 TCP 转给上游，ICS 只听 UDP 53，TCP 查询永远拿不到回答，这台 VM 从此解析不了，直到 resolved 的宽限期过去。只有开机时碰上上游慢的那台才中招，所以时好时坏。
 - 做法：解析失败时在 VM 里分层查，一次看全：直接向网关发 UDP、TCP 查询（python 拼报文），向本机 127.0.0.53 查，`sudo resolvectl show-server-state` 看 feature level，`journalctl -u systemd-resolved` 找 `Using degraded feature set`。DNS 链上有只听 UDP 的一环（Windows ICS）时不用 resolved 的 stub：agent 镜像设 `DNSStubListener=no`，`/etc/resolv.conf` 指向 `/run/systemd/resolve/resolv.conf`，并确认 nsswitch 没有 `resolve`。端到端诊断用例里 console.log 看不到，结果写文件。
+
+## 2026-12-24 自己查名字区分大小写，Hyper-V 解析名字不区分，检查形同虚设
+
+- 现象：p3a 第 3 轮审查指出（R3-H-1、R3-S-1），实测确认：模块建 VM 前用 `-ceq` 确认交换机名唯一，再把名字交给 `New-VM -SwitchName`；宿主机上只有一台只差大小写的交换机时，检查找不到、放行，New-VM 却把网卡接到了那台（可能是 External 交换机），绕开路由 VM 的隔离。第 2 轮加重名检查时还实测过"Hyper-V 允许重名"，却没测它按名字解析时分不分大小写。
+- 原因：检查和使用是两次独立的按名字查找，比较规则不一样（我们区分大小写，Hyper-V 不区分），检查通过不代表使用时拿到的是同一个对象。VM 名那边已经用 `-ieq`，交换机这边照着"名字规则只收小写"想当然。
+- 做法：先检查、再把名字交给外部工具的，检查的比较规则要和工具解析名字的规则一致，拿不准就按更宽的（不分大小写）算冲突，并实测一次工具对只差大小写的名字怎么解析。能按对象或 Id 操作的就不再交名字；只能交名字的，检查要同时确认"正好一个、写法完全相同"，找不到时自己报错，不交给工具去"找个最像的"。
