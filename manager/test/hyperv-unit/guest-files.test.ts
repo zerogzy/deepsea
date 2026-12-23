@@ -122,6 +122,41 @@ describe('provisioning 脚本和镜像里的文件', () => {
     expect(read('guest/agent/moor.sh')).toContain(path.posix.dirname(CLAUDE_PATH));
   });
 
+  // 审查 B2、B3、B11（R2-I-3）：路由 VM 没有 exec 入口，关机那几秒和 nftables 重启后的行为端到端看不到，只能在这里守着
+  test('路由：drop-in、单元和 sysctl 装到对的位置，转发开关和服务依赖都在', () => {
+    const script = read('provision/router/provision.sh');
+    const installs: [string, string][] = [
+      ['nftables-keep-rules.conf', '/etc/systemd/system/nftables.service.d/moor.conf'],
+      ['dnsmasq-after-moor-router.conf', '/etc/systemd/system/dnsmasq.service.d/moor.conf'],
+      ['moor-router.service', '/etc/systemd/system/moor-router.service'],
+      ['99-moor-router.conf', '/etc/sysctl.d/99-moor-router.conf'],
+    ];
+    for (const [src, dest] of installs) expect(script, src).toContain(`install -m 0644 "$GUEST/${src}" ${dest}\n`);
+    const lines = (rel: string): string[] => read(rel).split('\n');
+
+    // nftables.service 停止、重载时不清空规则集（B2）
+    const keep = lines('guest/router/nftables-keep-rules.conf');
+    expect(keep).toContain('[Service]');
+    expect(keep).toContain('ExecStop=');
+    expect(keep).toContain('ExecReload=');
+
+    // nftables 重启时跟着重新加载 seed 的规则集（B11）；停止时关转发（B2）
+    const unit = lines('guest/router/moor-router.service');
+    expect(unit).toContain('PartOf=nftables.service');
+    expect(unit).toContain('After=cloud-init.service nftables.service');
+    expect(unit).toContain('ExecStart=/usr/local/sbin/moor-router-up');
+    expect(unit).toContain('ExecStop=/usr/sbin/sysctl -q -w net.ipv4.ip_forward=0');
+
+    // dnsmasq 在约 4093 个子接口上监听，要放开 fd 上限（B3）
+    const dns = lines('guest/router/dnsmasq-after-moor-router.conf');
+    expect(dns).toContain('After=moor-router.service');
+    expect(dns).toContain('LimitNOFILE=16384');
+
+    const sysctl = lines('guest/router/99-moor-router.conf');
+    expect(sysctl).toContain('net.ipv6.conf.all.forwarding = 0');
+    expect(sysctl).toContain('net.ipv6.conf.all.disable_ipv6 = 1');
+  });
+
   test('路由镜像自带的 nftables.conf 默认丢弃 input 和 forward', () => {
     const conf = read('guest/router/nftables.conf');
     expect(conf).toContain('flush ruleset');
