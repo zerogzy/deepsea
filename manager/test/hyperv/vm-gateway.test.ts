@@ -63,6 +63,11 @@ describe('连真的中转端', () => {
     expect(r.stdout.trim()).toBe('moor-3');
     const r2 = await gw.exec(vm, 'cat', { stdin: 'from-stdin' });
     expect(r2.stdout).toBe('from-stdin');
+    // timeoutMs 是总期限：命令比它长时由中转端按剩下的时间结束，整次调用不超过总期限
+    const t2 = Date.now();
+    const r3 = await gw.exec(vm, 'sleep 30', { timeoutMs: 5_000 });
+    expect(r3.timedOut).toBe(true);
+    expect(Date.now() - t2).toBeLessThan(5_000);
 
     const t1 = Date.now();
     await agent.close();

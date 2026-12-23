@@ -24,6 +24,8 @@ import { generateToken, hashToken } from '../../src/tokens.ts';
 /** 测试用接入 token 的格式：`moor_at_` 加 43 个 base64url 字符。 */
 export const TEST_AGENT_TOKEN_PATTERN = /^moor_at_[A-Za-z0-9_-]{43}$/;
 export const SERVER_CERT_HOSTS = ['moor-manager', 'localhost'] as const;
+/** exec 的总期限里留给"命令结束到回应到达"的时间。 */
+export const EXEC_REPLY_MARGIN_MS = 3_000;
 
 export function newAgentToken(): string {
   return `moor_at_${generateToken()}`;
@@ -56,7 +58,10 @@ export interface VmGateway {
   waitOffline(vm: string, timeoutMs: number, since?: number): Promise<number>;
   /** 这台 VM 的使用端（第一次调用时建立）。 */
   client(vm: string): MoorClient;
-  /** 经使用端在 VM 里执行命令。 */
+  /**
+   * 经使用端在 VM 里执行命令。timeoutMs（默认 30 秒）是总期限：等连上、命令本身、等回应都算在里面，
+   * 交给中转端的命令期限是剩下的时间减去 EXEC_REPLY_MARGIN_MS。
+   */
   exec(vm: string, command: string, options?: { stdin?: string; timeoutMs?: number }): Promise<ExecResult>;
   close(): Promise<void>;
 }
@@ -165,13 +170,19 @@ export async function startVmGateway(options: VmGatewayOptions): Promise<VmGatew
     waitOffline: (vm, timeoutMs, since = 0) => waitEvent(vm, ['agent_offline'], timeoutMs, since),
     client,
     exec: async (vm, command, opts = {}) => {
+      // timeoutMs 是这次 exec 的总期限：等使用端连上、命令本身、等回应共用一个截止时刻，
+      // 调用方按它定用例期限就够（踩坑要点：分段等待共用一个比用例期限短的总期限）
+      const total = opts.timeoutMs ?? 30_000;
+      const deadline = Date.now() + total;
       const c = client(vm);
-      await c.waitConnected(10_000);
-      const timeoutMs = opts.timeoutMs ?? 30_000;
+      await c.waitConnected(Math.min(10_000, total));
+      const left = deadline - Date.now();
+      const commandMs = Math.floor(left - EXEC_REPLY_MARGIN_MS);
+      if (commandMs < 1000) throw new Error(`exec on ${vm}: less than 1 s left of ${total} ms after connecting`);
       return c.call(
         'exec',
-        { command, timeoutMs, ...(opts.stdin === undefined ? {} : { stdin: opts.stdin }) },
-        { timeoutMs: timeoutMs + 10_000 },
+        { command, timeoutMs: commandMs, ...(opts.stdin === undefined ? {} : { stdin: opts.stdin }) },
+        { timeoutMs: left },
       );
     },
     close: async () => {
