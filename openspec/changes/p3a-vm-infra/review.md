@@ -232,3 +232,45 @@ A：`manager/src/hyperv/`（不含 image）和 runner、模块、rules.json、in
 - 返工中端到端另外发现、修掉的：第 44 条（67923df design、f835a45）。
 
 **C2-T2 的判据**：规格的步骤照做（乙加上甲的地址，以它为源连 moor-manager 的中转端口，连接失败、网关的 `auth_failed` 不增加）。另加 UDP 的判据：乙以甲的地址为源、源端口 P，向乙自己的网关 53 端口发一次 DNS 查询；甲在 UDP 端口 P 上等。没有防伪造规则时，路由 VM 的 dnsmasq 会把回应经 vl100 发给甲，甲收得到；有规则时查询在 prerouting 就被丢弃，甲收不到。对照：甲以自己的地址、源端口 P 向自己的网关查一次，收得到回应。
+
+### 第 2 轮（2026-12-24，范围 cd718d3..3f3db02，3 个审查子代理：Hyper-V 层功能、镜像和路由功能、安全）
+
+范围包括第 1 轮送审后的实测修复（8254dd0、1bf0dd0、3117f1f）和第 1 轮的全部返工。三个子代理都确认没有被削弱的测试，场景对照表里的测试都在，测的也是对应的场景。
+
+| 编号 | 意见 | 处理 |
+|---|---|---|
+| R2-S-1 | cleanupFailedCreate 直接递归删拼出来的 `<vmRoot>\<name>`，没有像 removeVm 那样在 runner 跑完后再定位一次；runner 跑的几分钟里 vmRoot 的路径段被换成联接，会删到别处 | 采纳。见下面"建 VM 失败后收拾的各种情况（第 2 轮）" |
+| R2-S-2、R2-F-1 | 删除、弹出 seed 前用完整的 inspectVm 核对归属，它对每块盘调 Get-VHD；盘文件不在时 inspectVm 失败，这台 VM 就再也删不掉 | 采纳：归属核对改用 listVms（只读 Get-VM 的 Name、State、Path，不碰盘），按名字精确匹配；找到 0 台算不存在，不止 1 台以 `exists` 失败，和模块的 Find-MoorVm 一致 |
+| R2-F-2 | 收拾时确认 VM 就在这次的目录、removeVm 却失败了，照样递归删目录；关着的 VM 不锁盘，盘被删掉，留下一台登记着却没有盘的 VM | 采纳，并扩大到"VM 在不在说不清"的情况：都保留目录，只记日志。审查者建议 inspect 失败时照常删目录，没照做：inspect 失败时 VM 同样可能已经建出来、关着，删目录会造成同样的结果。目录留着的代价是同名再建时 mkdir 报 `exists`，调用方 removeVm 一次就能把 VM 和目录一起清掉（removeVm 对不存在的 VM 算成功）。改了第 1 轮"A1 的各种情况"最后两条，以下面的为准 |
+| R2-F-3 | 第 1 轮 A7 让 removeSwitch 在还接着网卡时失败，但 removeNetwork 先删路由 VM 再删交换机：还有中转端 VM 时，路由先被删掉、再报错，只成功一半；design 写的"改中转端口就 removeNetwork 再 installNetwork"在这时必然这样 | 采纳：不带 keepSwitch 时，先用新操作 checkSwitchFree 查交换机上除了路由 VM 之外还有没有网卡，有就以 `exists` 失败，什么都不动。见下面"removeNetwork 的各种情况" |
+| R2-F-4 | 第 1 轮的行为改动（A1、A2、A6、A7、C2-T4）没写进 design.md 决策 3 和锁那一段 | 采纳：补进 design |
+| R2-I-1 | 串口断开后只查一次状态，不是 Off 就去重连，connectPipe 要一直重试到阶段期限；VM 断开时还是 Running、随后才变 Off 的，仍要等满期限 | 采纳：重连每次最多 30 秒，连不上就再查状态，Off（含 OffCritical）立即失败，还在运行就接着连，直到阶段期限 |
+| R2-I-2 | `PartOf=nftables.service` 只传播停止和重启，nftables 被分成 stop、start 两步时，moor-router 停了不会再起 | 采纳：nftables.service 的 drop-in 加 `Wants=moor-router.service`（moor-router 已有 `After=nftables.service`，顺序不变） |
+| R2-I-3 | B2、B3、B11 的配置（drop-in 清空 ExecStop/ExecReload、装到的路径、PartOf、moor-router 的 ExecStop、LimitNOFILE）没有测试守着 | 采纳：guest-files 测试逐项断言，挑两项做变异检查 |
+| R2-S-3 | sysctl.d 里写了 `net.ipv4.ip_forward = 0`，运行中任何一次重新应用 sysctl（`sysctl --system`、升级时重启 systemd-sysctl）都会把转发关掉，所有中转端掉线 | 采纳：删掉这一行，内核默认就是 0，开机早期照样不转发；测试断言 sysctl.d 里不设 ip_forward。R2-I-3 要的"断言有 ip_forward = 0"按这条改成断言没有 |
+| R2-S-4 | 模块的 Find-MoorSwitch 按名字取第一台；Hyper-V 允许交换机重名 | 采纳：找到不止一台时以 `exists` 失败；建 VM 的几个操作先按名字查一次交换机，重名时同样失败（New-VM 只收 `-SwitchName`）。psm1-hyperv 端到端补重名交换机的用例 |
+| R2-S-5 | 两个测试文件还按名字启动 `powershell.exe` | 采纳：换成 `defaultPowerShellPath()`；isolation.e2e 是场景测试，交给子代理改 |
+| R2-I-4 | design 决策 7、8 没写进第 1 轮的修法（B2、B3、B4、B5、B11、B12、clean 失败时写 failed），两份 user-data 的注释还写 provision.sh 自己写 done；决策 7 还写着用 TypeText（第 42 条已改成逐键 TypeKey） | 采纳：补进 design，改注释 |
+
+**建 VM 失败后收拾的各种情况（第 2 轮）**（createVm；installNetwork 对路由 VM 同样处理。手里的数据：本次 mkdir 建出的目录 `vmDir`，建出后马上 resolveVmDir 得到的 realpath `first`，runner 的错误）
+- mkdir 失败：什么都没建，不收拾（不变）。
+- mkdir 成功后 resolveVmDir 抛错（目录刚建出就不在 vmRoot 下）：`first` 记为没有；收拾时不删任何东西，只记日志。
+- runner 回 `exists` 或 `bad_param`：VM 不是这次建的。删目录（见最后一条的核对）。
+- runner 回其他错误（timeout、hyperv、permission、进程异常退出）或还没调 runner 就失败：用 listVms 查这个名字：
+  - 0 台：没有建出 VM，删目录；
+  - 1 台，路径是 `vmDir` 或 `first`：removeVm；成功就删目录，失败就**保留目录**、记日志（调用方之后 removeVm 一次就能把 VM 和目录一起清掉）；
+  - 1 台，路径在别处：不是这次建的，不动它，删目录；
+  - 不止 1 台、listVms 失败或超时、结果形状不对：说不清这次的 VM 在不在，**保留目录**，记日志。
+- 删目录之前再 resolveVmDir 一次：和 `first` 一致才递归删；不一致、已经不在或抛错，都不删，记日志。删目录本身失败只记日志。
+- 不论哪种，最后抛出 runner 原来的错误。
+
+**removeNetwork 的各种情况**（手里的数据：交换机名、路由 VM 名、vmRoot、keepSwitch）
+- keepSwitch：只删路由 VM（同 removeVm），不查交换机（不变）。
+- 否则先 checkSwitchFree { switchName, exceptVm: 路由 VM 名 }，模块里：
+  - 交换机不存在：通过（后面的 removeSwitch 回 removed false）；
+  - 交换机重名：`exists`；
+  - 路由 VM 不存在：不排除任何 VM，交换机上有网卡就 `exists`；路由 VM 重名：`exists`；
+  - 交换机上有不属于路由 VM（按 VM 的 Id 比较）的网卡：`exists`；
+  - 都没有：通过。
+- checkSwitchFree 失败（上面的 `exists`，或超时、hyperv）：什么都没动，抛出这个错误。
+- 通过后 removeVm 删路由 VM（失败照常抛出，交换机没动）；再 removeSwitch。两次调用之间又有 VM 接上了交换机时，removeSwitch 以 `exists` 失败：这时路由 VM 已经删了，抛出的错误信息写明这一点。调用方不应该在删网络时同时建 VM，这只是兜底。
