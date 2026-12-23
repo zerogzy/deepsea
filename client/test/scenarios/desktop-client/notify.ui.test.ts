@@ -28,6 +28,7 @@ import {
   byAttr,
   expectReplayClean,
   expectToast,
+  holdGate,
   ids,
   isResult,
   lineOf,
@@ -48,13 +49,6 @@ import type { MoorClient } from '../../../../packages/client-core/src/index.ts';
 
 /** 应用内提示的规格原文。 */
 const WAITING_TEXT = '有一个请求在等你回答';
-
-/** hold 故障的放行开关：until 交给回放，release 由测试调用（重复调用无妨）。 */
-function holdGate(): { until: Promise<void>; release: () => void } {
-  let release!: () => void;
-  const until = new Promise<void>((r) => (release = r));
-  return { until, release };
-}
 
 interface NotifyCtx {
   moor: MoorApp;
