@@ -7,8 +7,17 @@ import { ciWait, type CommandResult } from './lib/ci-wait.ts';
 import { devLogPath } from './lib/dev-log.ts';
 import { REPO_ROOT } from './lib/run-vitest.ts';
 
+/** 单次 gh、git 调用的上限：网络卡住或 gh 等交互输入时不至于一直挂着；超时走 r.error，按 gh 出错以 2 退出。 */
+const CALL_TIMEOUT_MS = 120_000;
+
 function run(cmd: string, args: string[]): CommandResult {
-  const r = spawnSync(cmd, args, { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+  const r = spawnSync(cmd, args, {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    maxBuffer: 512 * 1024 * 1024,
+    timeout: CALL_TIMEOUT_MS,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   if (r.error) return { status: null, stdout: '', stderr: r.error.message };
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
