@@ -39,7 +39,8 @@ function inspect(file: string): Inspection {
   };
 }
 
-describe.runIf(process.platform === 'win32')('manager/hyperv 的 PowerShell 文件', () => {
+// 集成层只在 Windows 上跑，不按平台跳过：不在 Windows 上跑到这里就该失败
+describe('manager/hyperv 的 PowerShell 文件', () => {
   for (const name of FILES) {
     test(`${name}：解析没有错误，不把字符串当代码执行，只含 ASCII`, () => {
       const file = path.join(HYPERV, name);
