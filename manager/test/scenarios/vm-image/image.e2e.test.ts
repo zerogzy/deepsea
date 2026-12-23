@@ -43,7 +43,10 @@ const CLAUDE_UPDATE_MS = 5 * 60_000;
 /** 测试网关的 exec 从总期限里扣掉的部分：等使用端连上（最多 10 秒）和等回应的余量（EXEC_REPLY_MARGIN_MS）。 */
 const EXEC_OVERHEAD_MS = 10_000 + EXEC_REPLY_MARGIN_MS;
 
-/** 打印 ~/.claude.json 里 autoUpdates 的 JSON 值（没有这一项时打印 null），文件不在时打印 MOOR-TEST-ABSENT。不打印别的内容。 */
+/**
+ * 打印 ~/.claude.json 里 installMethod、autoUpdates、autoUpdatesProtectedForNative 三项组成的 JSON 对象（没有的项是 null），
+ * 文件不在时打印 MOOR-TEST-ABSENT。文件里可能有账号信息，不打印别的内容。
+ */
 const CLAUDE_JSON_AUTO_UPDATES_PY = `
 import json, os
 p = os.path.expanduser('~/.claude.json')
@@ -51,7 +54,8 @@ if not os.path.exists(p):
     print('MOOR-TEST-ABSENT')
 else:
     with open(p) as f:
-        print(json.dumps(json.load(f).get('autoUpdates')))
+        c = json.load(f)
+    print(json.dumps({k: c.get(k) for k in ('installMethod', 'autoUpdates', 'autoUpdatesProtectedForNative')}))
 `;
 
 const state: HyperVE2eState = newHyperVE2eState();
@@ -171,9 +175,15 @@ describe('vm-image：moor 用户和登录方式', () => {
     // 文件不在，包也没装
     const file = await vmExec(env, VM, 'test ! -e /usr/sbin/sshd');
     expectExit0(file, 'test ! -e /usr/sbin/sshd');
-    const pkg = await vmExec(env, VM, 'dpkg-query -W openssh-server');
-    expect(pkg.exitCode, `dpkg-query found openssh-server: ${pkg.stdout}`).not.toBe(0);
-    expect(pkg.exitCode).not.toBeNull();
+    // 包没装按 dpkg 记的状态判断，不看 dpkg-query -W 的退出码：包在可用列表里但没装时，-W 照样退出 0（实测输出
+    // `openssh-server\t`，版本为空）。两种都算没装：dpkg 知道这个包、状态是 not-installed 或 config-files（删了程序、
+    // 留着配置）；dpkg 根本不知道这个包，退出 1、没有输出。查询本身没跑成（超时、exitCode 为 null、别的退出码）不算。
+    const pkg = await vmExec(env, VM, "dpkg-query -W -f='${db:Status-Status}' openssh-server");
+    const pkgDetail = `dpkg-query exited ${String(pkg.exitCode)}\nstdout: ${pkg.stdout}\nstderr: ${pkg.stderr}`;
+    expect(pkg.exitCode, pkgDetail).not.toBeNull();
+    expect([0, 1], pkgDetail).toContain(pkg.exitCode);
+    if (pkg.exitCode === 0) expect(['not-installed', 'config-files'], pkgDetail).toContain(pkg.stdout.trim());
+    else expect(pkg.stdout.trim(), pkgDetail).toBe('');
   }, 5 * EXEC_MS + 10_000);
 
   test('密码锁定、免密 sudo', async () => {
@@ -204,11 +214,20 @@ describe('vm-image：claude 自动更新', () => {
       const settings = JSON.parse(text) as Record<string, unknown>;
       expect(settings.autoUpdates).not.toBe(false);
     }
-    // autoUpdates 也可能在 ~/.claude.json（全局配置）。它里面可能有账号信息，只在 VM 里取出 autoUpdates 这一项
+    // autoUpdates 也可能在 ~/.claude.json（全局配置）。它里面可能有账号信息，只在 VM 里取出相关的三项。
+    // 原生安装自己会写 autoUpdates: false：实测（开发 VM 上用临时 HOME 跑官方 install.sh，claude 2.1.357）安装脚本写下
+    // "installMethod": "native", "autoUpdates": false, "autoUpdatesProtectedForNative": true，这时（没有 DISABLE_AUTOUPDATER）
+    // `claude doctor` 报 `Auto-updates: enabled`。所以 autoUpdates 是 false 时，只有原生安装且 autoUpdatesProtectedForNative
+    // 是 true 才算开着自动更新。
     const g = await vmExec(env, VM, 'python3 -', { stdin: CLAUDE_JSON_AUTO_UPDATES_PY });
-    expectExit0(g, 'read autoUpdates from ~/.claude.json');
+    expectExit0(g, 'read auto-update keys from ~/.claude.json');
     const out = g.stdout.trim();
-    if (out !== 'MOOR-TEST-ABSENT') expect(out, '~/.claude.json autoUpdates').not.toBe('false');
+    if (out !== 'MOOR-TEST-ABSENT') {
+      const keys = JSON.parse(out) as { installMethod: unknown; autoUpdates: unknown; autoUpdatesProtectedForNative: unknown };
+      const enabled =
+        keys.autoUpdates !== false || (keys.installMethod === 'native' && keys.autoUpdatesProtectedForNative === true);
+      expect(enabled, `~/.claude.json auto-update keys: ${out}`).toBe(true);
+    }
   }, 3 * EXEC_MS + 10_000);
 
   test('claude update 不用交互', async () => {
