@@ -308,7 +308,8 @@ const MODEL_RE = /^[a-z0-9.\-\[\]]+$/i;
 const EFFORT_RE = /^[a-z]{2,10}$/;
 const MOOR_SID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 // 进行中的一轮：认领本轮产出的文件要用开始时 VM 上的时间、工作目录、工具调用和返回里出现过的文件名。
-// 这个窗口发起的一轮在 runClaude 里记；claude 自己开的一轮、重开应用接回的一轮在桥接发 turn 时记（p1c 审查意见 M7）
+// 这个窗口发起的一轮在 runClaude 里记；claude 自己开的一轮、重开应用接回的一轮在桥接发 turn 时记（p1c 审查意见 M7）。
+// 接回的一轮开始时间取的是接回那一刻：应用关着期间这一轮改过的文件不在列表里（审查第 2 轮 F3，已知限制，待用户决定）
 const turns = new Map(); // sessionId -> { wd, startedAt: Promise<秒|null>, startedLocal, names }
 function newTurn(conn, wd) {
   return {
