@@ -451,12 +451,13 @@ describe('hypervStageRunner', () => {
   test('第一阶段：等过开头的延迟后定时输入 yes；回答窗口内没看到标记就以 timeout 失败并删 VM', async () => {
     const dir = makeTempDir('image-stage');
     const { calls, runner } = fakeOps();
-    const run = hypervStageRunner({ runner, pollMs: 5, answerDelayMs: 20, answerIntervalMs: 20, answerWindowMs: 150, openSerial: async () => new PassThrough() });
+    const run = hypervStageRunner({ runner, pollMs: 5, answerDelayMs: 20, answerIntervalMs: 20, answerWindowMs: 500, openSerial: async () => new PassThrough() });
     const t0 = Date.now();
     const err = await run(stageSpec(dir, { kind: 'base', answerAutoinstall: true, doneMarker: STAGE1_DONE, parentDisk: '' })).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HyperVOpError);
     expect((err as HyperVOpError).code).toBe('timeout');
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(140);
+    // 计时器可能比设定早触发 1 毫秒左右，留 10 毫秒
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(490);
     const typed = calls.filter((c) => c.op === 'typeText');
     expect(typed.length).toBeGreaterThanOrEqual(2);
     expect(typed[0]!.params).toEqual({ name: 'moor-test-1-build-agent', text: 'yes\r' });
