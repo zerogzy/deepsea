@@ -18,9 +18,12 @@ function New-MoorError([string]$Code, [string]$Message) {
   return $e
 }
 
+# Hyper-V allows several VMs with the same name. Acting on "the first one" could hit a VM that is not ours,
+# so more than one match is an error (exists) and nothing is touched.
 function Find-MoorVm([string]$Name) {
   $found = @(Hyper-V\Get-VM | Where-Object { $_.Name -ceq $Name })
   if ($found.Count -eq 0) { return $null }
+  if ($found.Count -gt 1) { throw (New-MoorError 'exists' 'more than one vm has this name') }
   return $found[0]
 }
 
@@ -36,8 +39,10 @@ function Find-MoorSwitch([string]$Name) {
   return $found[0]
 }
 
+# Case-insensitive: a VM whose name differs only in case also counts, so we never end up with two
+# names that people (and Hyper-V Manager) cannot tell apart.
 function Assert-MoorVmAbsent([string]$Name) {
-  if ($null -ne (Find-MoorVm $Name)) { throw (New-MoorError 'exists' 'vm already exists') }
+  if (@(Hyper-V\Get-VM | Where-Object { $_.Name -ieq $Name }).Count -gt 0) { throw (New-MoorError 'exists' 'vm already exists') }
 }
 
 # Common settings: static memory, no checkpoints, secure boot with the template that trusts the Ubuntu shim.
@@ -47,15 +52,16 @@ function Set-MoorVmBasics([object]$Vm, [int]$Cpus, [long]$MemoryBytes, [string]$
   Hyper-V\Set-VMFirmware -VM $Vm -EnableSecureBoot On -SecureBootTemplate $script:SecureBootTemplate -Confirm:$false
 }
 
-# Runs $Body; when it throws, removes the half-built VM (if any) and rethrows.
-function Invoke-MoorBuild([string]$Name, [scriptblock]$Body) {
+# Runs $Body; when it throws, removes the half-built VM and rethrows. $Built.vm is the object New-VM returned
+# (the body sets it right after New-VM): only that VM is removed, never one found again by name.
+function Invoke-MoorBuild([hashtable]$Built, [scriptblock]$Body) {
   try {
     & $Body
   } catch {
-    $vm = Find-MoorVm $Name
+    $vm = $Built.vm
     if ($null -ne $vm) {
       try {
-        if ($vm.State -ne 'Off') { Hyper-V\Stop-VM -VM $vm -TurnOff -Force -Confirm:$false }
+        if ((Hyper-V\Get-VM -Id $vm.Id).State -ne 'Off') { Hyper-V\Stop-VM -VM $vm -TurnOff -Force -Confirm:$false }
         Hyper-V\Remove-VM -VM $vm -Force -Confirm:$false
       } catch { }
     }
@@ -63,19 +69,23 @@ function Invoke-MoorBuild([string]$Name, [scriptblock]$Body) {
   }
 }
 
+# Every step after New-VM works on the returned object ($vm), never on the name: another VM with the same
+# name (Hyper-V allows it) must not be changed.
 function New-MoorVm([object]$P) {
   Assert-MoorVmAbsent $P.name
   $vmDir = Join-Path $P.vmRoot $P.name
   $disk = Join-Path $vmDir 'disk.vhdx'
-  Invoke-MoorBuild $P.name {
+  $built = @{ vm = $null }
+  Invoke-MoorBuild $built {
     Hyper-V\New-VHD -Path $disk -ParentPath $P.baseImage -Differencing | Out-Null
     Hyper-V\Resize-VHD -Path $disk -SizeBytes ([long]$P.diskGiB * 1GB)
     $vm = Hyper-V\New-VM -Name $P.name -Generation 2 -Path $P.vmRoot -VHDPath $disk `
       -MemoryStartupBytes ([long]$P.memoryMiB * 1MB) -SwitchName $P.switchName
+    $built.vm = $vm
     Set-MoorVmBasics $vm $P.cpus ([long]$P.memoryMiB * 1MB) 'Start'
-    Hyper-V\Set-VMNetworkAdapterVlan -VMName $P.name -Access -VlanId $P.vlan
-    Hyper-V\Set-VMNetworkAdapter -VMName $P.name -DhcpGuard On -RouterGuard On -MacAddressSpoofing Off
-    Hyper-V\Add-VMDvdDrive -VMName $P.name -Path $P.seedPath
+    Hyper-V\Set-VMNetworkAdapterVlan -VM $vm -Access -VlanId $P.vlan
+    Hyper-V\Set-VMNetworkAdapter -VM $vm -DhcpGuard On -RouterGuard On -MacAddressSpoofing Off
+    Hyper-V\Add-VMDvdDrive -VM $vm -Path $P.seedPath
     Hyper-V\Set-VMFirmware -VM $vm -FirstBootDevice (Hyper-V\Get-VMHardDiskDrive -VM $vm)
     Hyper-V\Start-VM -VM $vm
   }
@@ -86,16 +96,18 @@ function New-MoorRouterVm([object]$P) {
   Assert-MoorVmAbsent $P.name
   $vmDir = Join-Path $P.vmRoot $P.name
   $disk = Join-Path $vmDir 'disk.vhdx'
-  Invoke-MoorBuild $P.name {
+  $built = @{ vm = $null }
+  Invoke-MoorBuild $built {
     Hyper-V\New-VHD -Path $disk -ParentPath $P.baseImage -Differencing | Out-Null
     $vm = Hyper-V\New-VM -Name $P.name -Generation 2 -Path $P.vmRoot -VHDPath $disk -MemoryStartupBytes 1GB
+    $built.vm = $vm
     Set-MoorVmBasics $vm 1 1GB 'Start'
     # New-VM adds one unconnected adapter; replace it with two named adapters with fixed MACs.
     Hyper-V\Get-VMNetworkAdapter -VM $vm | Hyper-V\Remove-VMNetworkAdapter -Confirm:$false
-    Hyper-V\Add-VMNetworkAdapter -VM $vm -Name 'trunk' -SwitchName $P.switchName -StaticMacAddress $P.trunkMac
+    $trunk = Hyper-V\Add-VMNetworkAdapter -VM $vm -Name 'trunk' -SwitchName $P.switchName -StaticMacAddress $P.trunkMac -Passthru
     Hyper-V\Add-VMNetworkAdapter -VM $vm -Name 'uplink' -SwitchName $P.uplinkSwitch -StaticMacAddress $P.uplinkMac
-    Hyper-V\Set-VMNetworkAdapterVlan -VMName $P.name -VMNetworkAdapterName 'trunk' -Trunk -AllowedVlanIdList '2-4094' -NativeVlanId 1
-    Hyper-V\Add-VMDvdDrive -VMName $P.name -Path $P.seedPath
+    Hyper-V\Set-VMNetworkAdapterVlan -VMNetworkAdapter $trunk -Trunk -AllowedVlanIdList '2-4094' -NativeVlanId 1
+    Hyper-V\Add-VMDvdDrive -VM $vm -Path $P.seedPath
     Hyper-V\Set-VMFirmware -VM $vm -FirstBootDevice (Hyper-V\Get-VMHardDiskDrive -VM $vm)
     Hyper-V\Start-VM -VM $vm
   }
@@ -104,7 +116,8 @@ function New-MoorRouterVm([object]$P) {
 
 function New-MoorBuildVm([object]$P) {
   Assert-MoorVmAbsent $P.name
-  Invoke-MoorBuild $P.name {
+  $built = @{ vm = $null }
+  Invoke-MoorBuild $built {
     if ($P.parentDisk -eq '') {
       Hyper-V\New-VHD -Path $P.diskPath -SizeBytes ([long]$P.diskGiB * 1GB) -Dynamic | Out-Null
     } else {
@@ -112,10 +125,11 @@ function New-MoorBuildVm([object]$P) {
     }
     $vm = Hyper-V\New-VM -Name $P.name -Generation 2 -Path $P.vmRoot -VHDPath $P.diskPath `
       -MemoryStartupBytes ([long]$P.memoryMiB * 1MB) -SwitchName $P.switchName
+    $built.vm = $vm
     Set-MoorVmBasics $vm $P.cpus ([long]$P.memoryMiB * 1MB) 'Nothing'
     $first = $null
     foreach ($dvd in @($P.dvdPaths)) {
-      $drive = Hyper-V\Add-VMDvdDrive -VMName $P.name -Path $dvd -Passthru
+      $drive = Hyper-V\Add-VMDvdDrive -VM $vm -Path $dvd -Passthru
       if ($null -eq $first) { $first = $drive }
     }
     Hyper-V\Set-VMComPort -VM $vm -Number 1 -Path ('\\.\pipe\' + $P.pipeName)
@@ -256,6 +270,10 @@ function New-MoorSwitch([object]$P) {
 function Remove-MoorSwitch([object]$P) {
   $sw = Find-MoorSwitch $P.switchName
   if ($null -eq $sw) { return [ordered]@{ removed = $false } }
+  # -Force would silently disconnect any VM still attached (a relay VM would lose its network): refuse instead,
+  # the caller removes the VMs first.
+  $attached = @(Hyper-V\Get-VMNetworkAdapter -All | Where-Object { $_.SwitchId -eq $sw.Id })
+  if ($attached.Count -gt 0) { throw (New-MoorError 'exists' 'switch still has network adapters connected') }
   Hyper-V\Remove-VMSwitch -VMSwitch $sw -Force -Confirm:$false
   return [ordered]@{ removed = $true }
 }

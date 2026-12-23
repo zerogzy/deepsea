@@ -70,6 +70,7 @@ node manager/src/hyperv/cli.ts remove-network --switch <交换机名> --router <
 
   这个脚本只建 Private 交换机（已经有了就不动）。之后以普通用户身份再跑 `install-network`，就会用这个交换机。端到端测试用的交换机名是 `moor-test-shared-sw`，也是脚本的默认值。
 - `remove-network` 删路由 VM 和它的目录，再删交换机。`--keep-switch` 时留下交换机（用户建的共用交换机）。都不存在算成功。
+- 交换机上还接着别的 VM 的网卡时，删交换机以 `exists` 失败，交换机和网卡都不动（不会把中转端 VM 悄悄断网）。所以先 `remove-vm` 删掉这个网络里的中转端 VM，再 `remove-network`。
 
 ## 建 VM、删 VM
 
@@ -91,6 +92,7 @@ node manager/src/hyperv/cli.ts state --name <名字>
   建 VM 失败时删掉这个目录。成功时输出 VM 目录和地址。
 - 弹出 seed（`ejectSeed`）：清空 DVD 驱动器，再删 `seed.iso`。VM 不用关机，弹出后重启照常连回。这一步还没有单独的命令，P3b 直接调 API。
 - `remove-vm` 依次强制关机、删 VM、删 `<VM 根目录>\<名字>\` 整个目录，黄金镜像不动。删除前对 VM 根目录和 VM 目录都做 realpath，VM 目录必须正好是 `<VM 根目录>\<名字>`，而且本身不能是符号链接或目录联接，否则以 `bad_param`（参数 `vmRoot`）拒绝，什么都不删。VM 和目录都不存在算成功。
+- Hyper-V 允许重名。按名字找到不止一台 VM 时，删除、弹出 seed、开关机、查状态都以 `exists` 失败，哪台都不动；建 VM 时已有只差大小写的 VM 也算已存在。
 - `state` 把 Hyper-V 的状态归成三种：
   - Running、Starting、Saving、Pausing、Resuming 是 `running`；
   - Off、Stopping、Saved、Paused 是 `stopped`；
