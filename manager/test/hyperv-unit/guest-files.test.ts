@@ -71,9 +71,15 @@ describe('provisioning 脚本和镜像里的文件', () => {
       // guest 目录里的文件也都被装上了
       for (const g of guest) expect(used, g).toContain(g);
       expect(script).toContain('serial "failed line $1: $2"');
+      // 最后一步交给排在 cloud-final.service 之后的临时单元：clean 成功才写 done，否则写 failed，然后关机（审查 B1）
       const tail = script.trimEnd().split('\n').slice(-2);
-      expect(tail).toEqual(['serial "done"', 'systemctl poweroff --no-block']);
-      expect(script).toContain('cloud-init clean --logs --machine-id');
+      expect(tail).toEqual([
+        `finish='if cloud-init clean --logs --machine-id; then echo "MOOR-BUILD done" > /dev/ttyS0; else echo "MOOR-BUILD failed cloud-init clean" > /dev/ttyS0; fi; systemctl poweroff --no-block'`,
+        'systemd-run --no-block --unit=moor-build-finish --property=Type=oneshot --property=After=cloud-final.service /bin/bash -c "$finish"',
+      ]);
+      // 脚本本身不再直接 clean、写 done
+      expect(script.match(/cloud-init clean --logs/g)).toHaveLength(1);
+      expect(script).not.toContain('serial "done"');
       expect(script).toContain('rm -f /etc/netplan/50-cloud-init.yaml');
     });
   }
@@ -81,7 +87,8 @@ describe('provisioning 脚本和镜像里的文件', () => {
   test('agent：manifest 行在 done 之前，claude 以 moor 装到 CLAUDE_PATH', () => {
     const script = read('provision/agent/provision.sh');
     expect(script.indexOf('serial "manifest ')).toBeGreaterThan(0);
-    expect(script.indexOf('serial "manifest ')).toBeLessThan(script.indexOf('serial "done"'));
+    // 文件头的注释里也有 MOOR-BUILD done，取最后一处（finish 里那条）
+    expect(script.indexOf('serial "manifest ')).toBeLessThan(script.lastIndexOf('echo "MOOR-BUILD done"'));
     expect(script).toContain("sudo -u moor -H bash -c 'cd ~ && curl -fsSL https://claude.ai/install.sh | bash'");
     expect(script).toContain(`test -x ${CLAUDE_PATH}`);
     expect(script).toContain('pnpm install --prod --frozen-lockfile --filter "@moor/agent..."');

@@ -73,7 +73,9 @@ rm -f /etc/netplan/50-cloud-init.yaml
 rm -f /root/.bash_history /home/moor/.bash_history
 journalctl --rotate || true
 journalctl --vacuum-time=1s || true
-cloud-init clean --logs --machine-id
 
-serial "done"
-systemctl poweroff --no-block
+# 这个脚本在 cloud-final.service 的 runcmd 里跑。这时就 cloud-init clean，cloud-final 结束时还会写状态，
+# 可能把 /var/lib/cloud/instance 建成真目录，正式 VM 起不来。所以 clean、写 done、关机交给一个排在
+# cloud-final.service 之后的临时单元：cloud-final 的启动任务做完它才开始。
+finish='if cloud-init clean --logs --machine-id; then echo "MOOR-BUILD done" > /dev/ttyS0; else echo "MOOR-BUILD failed cloud-init clean" > /dev/ttyS0; fi; systemctl poweroff --no-block'
+systemd-run --no-block --unit=moor-build-finish --property=Type=oneshot --property=After=cloud-final.service /bin/bash -c "$finish"
