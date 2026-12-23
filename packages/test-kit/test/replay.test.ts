@@ -240,6 +240,9 @@ describe('故障注入', () => {
     const base = single();
     const inLine = base.lines.find((l) => l.dir === 'in')!.fileLine;
     expect(() => withFaults(base, [{ kind: 'delay', beforeLine: inLine, ms: 1 }])).toThrow();
+    // 从故障脚本文件（JSON）来的 hold 没有 until，不能悄悄当成不停
+    const outAt = outLine(base, (o) => o.type === 'result');
+    expect(() => withFaults(base, [JSON.parse(`{"kind":"hold","beforeLine":${outAt}}`)])).toThrow(/until/);
     expect(() => loadFaultScript('../x')).toThrow();
   });
 });

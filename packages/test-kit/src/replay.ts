@@ -24,7 +24,8 @@
 //   { kind: 'exit', beforeLine, code, signal? }  吐出录制文件第 beforeLine 行之前，以 code / signal 退出
 //   { kind: 'delay', beforeLine, ms }            吐出第 beforeLine 行之前等 ms 毫秒
 //   { kind: 'hold', beforeLine, until }          吐出第 beforeLine 行之前等 until（Promise）完成：测试自己决定什么时候放行，
-//                                                不靠时间赛跑；只能在代码里构造，故障脚本文件里写不了
+//                                                不靠时间赛跑；只能在代码里构造，故障脚本文件里写不了（没有 until 的拒绝加载）。
+//                                                until 完成后，同一份脚本之后的启动不再停；until 不要 reject（没人接）
 //   { kind: 'replace', line, with: 'too_large' } 把第 line 行的消息加一个大字段，编码后超过帧上限
 //   { kind: 'replace', line, with: 'too_deep' }  把第 line 行的消息加一个嵌套超过协议深度的字段
 //   { kind: 'replace', line, with: 'control_error', error, error_code? }
@@ -124,6 +125,7 @@ export function withFaults(script: ReplayScript, faults: ReplayFault[], name = s
   for (const f of faults) {
     const at = f.kind === 'replace' ? f.line : f.beforeLine;
     if (!outLines.has(at)) throw new Error(`${name}: fault refers to line ${at}, which is not an out line`);
+    if (f.kind === 'hold' && typeof (f.until as unknown as { then?: unknown } | undefined)?.then !== 'function') throw new Error(`${name}: hold fault needs an until promise`);
     if (f.kind === 'replace' && f.with === 'control_error') {
       const obj = parse(script.lines.find((l) => l.fileLine === at)!.line);
       if (obj?.type !== 'control_response') throw new Error(`${name}: control_error fault refers to line ${at}, which is not a control_response`);
