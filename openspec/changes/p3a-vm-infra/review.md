@@ -328,3 +328,17 @@ A：`manager/src/hyperv/`（不含 image）和 runner、模块、rules.json、in
 | R4-F-2 | uplinkSwitch、构建 VM 的 switchName 走 switchRef 规则、可以带大写；`--uplink "default switch"` 原来能装上，现在以 `exists` 失败，文档没写 | 采纳：docs/hyperv.md 和上面"交换机名的各种情况"补上，25818c3；行为符合设计，不改代码 |
 | R4-F-3、R4-S-2 | 大写名字的测试交换机（和原有的大写 VM 一样）列不进残留清理，进程中途被杀会残留 | 采纳只加注释的做法：b1730a3。改残留清理要加逻辑，不做 |
 | R4-S-1 | 检查交换机和 New-VM 按名字接上之间有竞态：其间有人把交换机改名成正好一台同名的 External 交换机，VM 会接上去；另外 createVm 从第一版起就不查交换机是不是 Private（只有 installNetwork 查） | 不采纳：要在宿主机上有 Hyper-V 管理员权限才做得到，超出威胁模型；改成按对象接（New-VM 不带交换机，再 Connect-VMNetworkAdapter -VMSwitch）要改建 VM 的流程。**记入报告，待用户决定是否改成按对象接、createVm 是否也查 Private** |
+
+### 10.3 推送后的检查（2026-12-24，b21200e，CI 运行 51457497251，8 个 job 全部成功）
+
+- **C1-13**：linux job 里 guest-scripts.linux.test 14 条通过，其中用 PyYAML 解析 user-data 的那条也过了，runner 上有 PyYAML。
+- **B10**：隔离端到端（三次，最后一次 45 条全过）里路由 VM 正常转发，netplan 没有误管 vl* 子接口，不用改。
+- **C1-14 / 最慢的用例**：全量最慢的 10 个都是别的变更的用例（agent、gateway-routing、cli 等，6–10.5 秒），不在本次范围。本变更超出预算的：
+  | 用例 | CI 耗时 | 预算 | 原因 |
+  |---|---|---|---|
+  | hyperv-unit/powershell.int「超时后结束 PowerShell 进程，以 timeout 失败」 | 10.0 秒 | 集成 2 秒 | 有注释：要等满 runOp 的 10 秒期限 |
+  | hyperv-unit/vms.test「删目录失败（目录被别的进程占着）」 | 4.3 秒 | 单元 0.1 秒 | 没注释。起一个子进程占住目录，rmSync 的 maxRetries 5、retryDelay 200 按次数递增退避约 3 秒。应下沉到集成层或注释，记入 |
+  | hyperv/vm-gateway.test「上线、exec、下线」 | 3.3 秒 | 单元 0.1 秒 | 没注释。测试工具自己的测试，起真的中转端和 WSS，实际是集成测试，记入 |
+  | scenarios/vm-provisioning/powershell.int「…逐字节回显，嵌入的命令一条也没执行」 | 3.1 秒 | 集成 2 秒 | 没注释。冷启动 powershell.exe 跑整套 runner 校验，场景测试，记入 |
+  | hyperv-unit/image.test「数据一直在来、总时长超过空闲期限」 | 0.8 秒 | 单元 0.1 秒 | 没注释。用真实的本地 HTTP 服务按时间慢慢发数据，测的就是时长，记入 |
+  - 另外，本地默认并发下 seed.test 的 hostsCommand（起两次 bash）和 powershell-files.int 的 install-network-admin 两条会 5 秒超时（宿主机 CPU 被别的程序占着 60–87%），`--maxWorkers=2` 全过，CI 上也过了。hostsCommand 单独跑约 2.5 秒，也超单元预算，记入。
