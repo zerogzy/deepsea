@@ -28,6 +28,7 @@
 - 用 Playwright 启动 Electron：`-r` 预加载里把 `showErrorBox` 换成退出、先写下 PID，`launch` 失败时按 PID 结束；打包产物不依赖 `node_modules`。
 - 全量测试到处超时、每次不同：先看只起一个子进程的单元测试是否也超时，再用 `--maxWorkers` 小并发对照；调 `maxWorkers` 用 `Math.min(上限, CPU 数 - 1)`，写死的数字在小机器上反而变大。
 - 要回放停住、等测试做完准备再继续，用 hold 故障由测试放行，不用 delay 故障赛跑；Playwright 输入后页面 `document.hasFocus()` 会变 true，不能在后台窗口里发消息。
+- `expect.poll` 默认只等 1 秒：能在同一进程里按顺序做完的就做完再断言，要轮询就写明本层的期限常量；分段等待共用一个比用例期限短的总期限，收尾才来得及结束进程。
 
 ## 校验和脱敏
 
