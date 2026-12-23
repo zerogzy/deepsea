@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 import { isProcessAlive, makeTempDir } from '../../../packages/test-kit/src/index.ts';
 import { HyperVOpError } from '../../src/hyperv/errors.ts';
-import { runOp } from '../../src/hyperv/powershell.ts';
+import { defaultPowerShellPath, runOp } from '../../src/hyperv/powershell.ts';
 
 const SLEEP_RUNNER = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'sleep-runner.ps1');
 
@@ -28,6 +28,13 @@ test('超时后结束 PowerShell 进程，以 timeout 失败', { timeout: 15_000
   expect(existsSync(pidFile)).toBe(true);
   const pid = Number(readFileSync(pidFile, 'utf8'));
   await waitFor(() => !isProcessAlive(pid), 5000);
+});
+
+test('默认的 PowerShell 是 SystemRoot 下的绝对路径，文件存在', () => {
+  const p = defaultPowerShellPath();
+  expect(path.win32.isAbsolute(p)).toBe(true);
+  expect(p.toLowerCase()).toBe(path.win32.join(process.env['SystemRoot']!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe').toLowerCase());
+  expect(existsSync(p)).toBe(true);
 });
 
 test('PowerShell 可执行文件不存在时以错误失败', async () => {

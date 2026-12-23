@@ -17,6 +17,15 @@ import type { HyperVErrorCode } from './errors.ts';
 /** manager/hyperv/runner.ps1 的绝对路径。 */
 export const DEFAULT_RUNNER_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../hyperv/runner.ps1');
 
+/**
+ * Windows PowerShell 5.1 的绝对路径：`%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`。
+ * 不写裸的 `powershell.exe`：Windows 上按名字找可执行文件会先找当前目录，当前目录里放一个同名程序就会被执行。
+ */
+export function defaultPowerShellPath(): string {
+  const systemRoot = process.env['SystemRoot'] ?? 'C:\\Windows';
+  return path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+}
+
 export interface RunOpOptions {
   /** 到期就结束进程，以 timeout 失败。 */
   timeoutMs: number;
@@ -24,7 +33,7 @@ export interface RunOpOptions {
   runnerPath?: string;
   /** 交给 runner.ps1 的 -ModulePath，换掉 MoorHyperV.psm1（测试用只记录调用的模块）。 */
   modulePath?: string;
-  /** PowerShell 可执行文件，默认 `powershell.exe`（Windows PowerShell 5.1）。 */
+  /** PowerShell 可执行文件，默认 defaultPowerShellPath()（Windows PowerShell 5.1）。 */
   powershell?: string;
   /** 日志，一次一行。只会写操作名、耗时、退出码，不写参数。 */
   log?: (line: string) => void;
@@ -42,7 +51,7 @@ export async function runOp(op: string, params: Record<string, unknown>, options
   const args = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', runnerPath];
   if (options.modulePath !== undefined) args.push('-ModulePath', options.modulePath);
   const started = Date.now();
-  const child = spawn(options.powershell ?? 'powershell.exe', args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+  const child = spawn(options.powershell ?? defaultPowerShellPath(), args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 
   const out: Buffer[] = [];
   let outBytes = 0;

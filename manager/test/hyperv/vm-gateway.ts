@@ -16,6 +16,7 @@ import type { ExecResult } from '../../../packages/protocol/src/index.ts';
 import { makeTempDir } from '../../../packages/test-kit/src/index.ts';
 import { parseConfig } from '../../src/config.ts';
 import { startGateway } from '../../src/gateway.ts';
+import { defaultPowerShellPath } from '../../src/hyperv/powershell.ts';
 import type { Gateway } from '../../src/gateway.ts';
 import { createLogger } from '../../src/log.ts';
 import { generateCa, issueServerCert } from '../../src/tls.ts';
@@ -198,7 +199,7 @@ export async function startVmGateway(options: VmGatewayOptions): Promise<VmGatew
  */
 export function defaultSwitchHostAddress(): string | undefined {
   const r = spawnSync(
-    'powershell.exe',
+    defaultPowerShellPath(),
     [
       '-NoProfile',
       '-NonInteractive',

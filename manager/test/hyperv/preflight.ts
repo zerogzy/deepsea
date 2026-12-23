@@ -7,6 +7,7 @@
 import { spawnSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { defaultPowerShellPath } from '../../src/hyperv/powershell.ts';
 
 const SCRIPT = fileURLToPath(new URL('./preflight.ps1', import.meta.url));
 
@@ -132,7 +133,7 @@ export function parsePreflightOutput(stdout: string): PreflightFacts {
 
 /** 在本机读一次事实（只读）。 */
 export function readPreflightFacts(nodePath: string = realNodePath()): PreflightFacts {
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Program', nodePath], {
+  const r = spawnSync(defaultPowerShellPath(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, '-Program', nodePath], {
     encoding: 'utf8',
     timeout: 120_000,
   });
