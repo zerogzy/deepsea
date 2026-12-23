@@ -89,21 +89,21 @@
 
 ## 3. ISO9660 写入器（vm-provisioning「seed 的格式」）
 
-- [ ] 3.1 主代理写 `manager/src/hyperv/iso9660.ts` 的接口：`buildIso({ volumeId, files: [{ name, data }] }): Buffer`，或者流式写到文件，自己定。验证：`pnpm typecheck` 通过。
-- [ ] 3.2 派子代理写场景测试 `manager/test/scenarios/vm-provisioning/seed-format.test.ts`："读回文件名和内容"和"几 MB 的文件"。
+- [x] 3.1 主代理写 `manager/src/hyperv/iso9660.ts` 的接口：`buildIso({ volumeId, files: [{ name, data }] }): Buffer`，或者流式写到文件，自己定。验证：`pnpm typecheck` 通过。
+- [x] 3.2 派子代理写场景测试 `manager/test/scenarios/vm-provisioning/seed-format.test.ts`："读回文件名和内容"和"几 MB 的文件"。
   - 子代理先按 ECMA-119 和 Joliet 规范，在 `manager/test/scenarios/vm-provisioning/iso-reader.ts` 里独立写一个最小读取器：主卷描述符、Joliet 补充卷描述符、根目录记录、文件数据；
   - 它只看规范和接口，不看实现。
   - "cloud-init 认得它"放第 10 组端到端。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 3.3 实现写入器（决策 4），补单元测试：
+- [x] 3.3 实现写入器（决策 4），补单元测试：
   - 文件名超过 64 个字符、名字重复时报错；
   - 空文件；
   - 文件正好 2048 字节和 2049 字节；
   - 卷空间大小字段等于实际扇区数。
 
   验证：`pnpm test:related manager/src/hyperv/iso9660.ts manager/test/scenarios/vm-provisioning/seed-format.test.ts` 通过。
-- [ ] 3.4 提交前自查（主代理），同 2.4。验证：同 2.4。
+- [x] 3.4 提交前自查（主代理），同 2.4。验证：同 2.4。
 
 ## 4. 每台 VM 的 seed（vm-provisioning「seed 的内容」）
 
