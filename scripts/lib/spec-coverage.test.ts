@@ -54,6 +54,14 @@ describe('extractTestTexts', () => {
     ]);
   });
 
+  test('连续几行行注释之间算空白：换行处是名字的分界', () => {
+    // 第二行 // 后面不带空格，换行是唯一的分界
+    const [t] = extractTestTexts('// 覆盖 cap / 需求甲 的\n//场景一\n');
+    expect(t!.text).toBe('覆盖cap/需求甲的场景一');
+    expect(t!.gaps[t!.text.indexOf('场景一')]).toBe(true);
+    expect(scenarioCovered({ capability: 'cap', requirement: '需求甲', scenario: '场景一' }, [t!])).toBe(true);
+  });
+
   test('.skip、.todo 的名字不算；RE.test(…) 这种方法调用不算测试名', () => {
     const src = [
       "test.todo('cap / 需求 / 待写');",

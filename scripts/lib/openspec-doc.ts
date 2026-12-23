@@ -189,7 +189,8 @@ export interface DecisionRef {
 export function extractDecisionRefs(text: string, changeName: string): DecisionRef[] {
   const out: DecisionRef[] = [];
   const seen = new Set<string>();
-  // 逗号不算连写：「决策 2，3 个场景都要测」里的 3 不是决策号。
+  // 逗号不算连写：「决策 2，3 个场景都要测」里的 3 不是决策号。「决策 2 和 3 个场景」仍会多取 3，
+  // 多取的号在 design.md 里找不到时只会列进"没有对上的名字"。
   for (const m of text.matchAll(/(?:([a-z0-9]+(?:-[a-z0-9]+)+)\s*)?决策\s*(\d+(?:\s*[、和及与]\s*\d+)*)/g)) {
     const prefix = m[1];
     const otherChange = prefix !== undefined && prefix !== changeName ? prefix : null;
