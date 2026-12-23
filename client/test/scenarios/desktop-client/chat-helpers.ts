@@ -144,6 +144,16 @@ export function sharedChat(backend: Omit<UiBackendOptions, 'claude'> = {}): (scr
 
 // ---------- 等待和断言 ----------
 
+/**
+ * 回放 hold 故障的放行开关：until 交给 { kind: 'hold', beforeLine, until }，测试在前提都成立后调用 release。
+ * 用例中途失败时也要放行（body 里 try/finally），回放才不会一直挂着；重复调用 release 无妨。
+ */
+export function holdGate(): { until: Promise<void>; release: () => void } {
+  let release!: () => void;
+  const until = new Promise<void>((r) => (release = r));
+  return { until, release };
+}
+
 export async function visible(locator: Locator, timeoutMs = UI_WAIT_MS): Promise<void> {
   await locator.first().waitFor({ state: 'visible', timeout: timeoutMs });
 }

@@ -8,8 +8,9 @@
 //   要等心跳超时（30 秒）才发现；dropAll 让应用立刻收到断开，blackhole 让它的重连挂住，
 //   于是"连接断开，正在重连"会一直显示到恢复。恢复用 restore() 再 dropAll()：断开期间挂住的重连握手被关掉，
 //   应用按退避立即重连；
-// - 「回复中断线后恢复」用录制 bash，在工具结果那一行之前注入延迟（依据见用例里的注释），
-//   让工具结果、回复文本和 result 都在断开期间吐出，恢复后要靠补发才能显示；
+// - 「回复中断线后恢复」用录制 bash，在工具结果那一行之前停住（hold 故障，依据见用例里的注释），
+//   断开之后才放行，让工具结果、回复文本和 result 都在断开期间吐出，恢复后要靠补发才能显示；
+//   用例中途失败时 finally 里也放行；
 // - 「VM 离线」用 be.agentOffline()；
 // - 「没连上时发消息」先新建对话，再断开，然后发消息；恢复后再点一次发送，等回复显示出来，
 //   断言中转端只收到这一次 session.send（断开时那次没有发出，也没有被留着补发）。
@@ -22,6 +23,7 @@ import {
   expectText,
   expectToast,
   findEmitted,
+  holdGate,
   ids,
   isResult,
   messageText,
@@ -38,45 +40,53 @@ import {
   waitTurnEnd,
 } from './chat-helpers.ts';
 
-// 耗时接近 10 秒预算（本机约 9.7 秒）：自己启动后端和应用、登录，加上注入的 1.5 秒延迟、应用按自己的退避重连，
+// 耗时接近 10 秒预算：自己启动后端和应用、登录，应用按自己的退避重连，
 // 再等这一轮按 3 秒安静期结束（"每样只显示一次"要在这一轮的输出全部到达之后断言）。
 test('断线重连和补发 / 回复中断线后恢复', async () => {
-  // 故障依据：录制 bash 里 tool_use 到 tool_result 之间是真实 claude 执行命令的时间（录制里约 90 毫秒），
-  // 这里只把这段时间拉长到 1.5 秒，内容不变，好让测试在回复进行中（看到工具调用之后）断开连接。
-  const script = recording('bash', (s) => [{ kind: 'delay', beforeLine: s.lines.find((l) => l.dir === 'out' && l.line.includes('"tool_result"'))!.fileLine, ms: 1_500 }]);
+  // 故障依据：录制 bash 里 tool_use 到 tool_result 之间是真实 claude 执行命令的时间（录制里约 90 毫秒）。
+  // 这里在 tool_result 之前停住（hold，只是推迟吐出，内容不变），测试看到工具调用、断开连接之后才放行，
+  // 顺序不靠时间：工具结果、回复文本和 result 一定都在断开期间吐出。
+  const gate = holdGate();
+  const script = recording('bash', (s) => [{ kind: 'hold', beforeLine: s.lines.find((l) => l.dir === 'out' && l.line.includes('"tool_result"'))!.fileLine, until: gate.until }]);
   const [toolUse] = assistantBlocks(script, 'tool_use');
   const texts = assistantBlocks(script, 'text');
   expect(toolUse).toBeDefined();
   expect(texts.length).toBe(1);
   const replyText = String(texts[0]!.text);
   await chatScenario([script], async ({ be, replay, w }) => {
-    await newChat(w);
-    await send(w, userInputText(script));
-    // 回复进行中：工具调用已经显示，工具结果还没吐出
-    await visible(w.getByTestId(ids.messages.toolCall));
-    expect(findEmitted(replay, (o) => o.type === 'user' && JSON.stringify(o).includes('"tool_result"'))).toBeUndefined();
+    try {
+      await newChat(w);
+      await send(w, userInputText(script));
+      // 回复进行中：工具调用已经显示，工具结果还没吐出（前提：hold 生效）
+      await visible(w.getByTestId(ids.messages.toolCall));
+      expect(findEmitted(replay, (o) => o.type === 'user' && JSON.stringify(o).includes('"tool_result"'))).toBeUndefined();
 
-    be.appLink.blackhole();
-    be.appLink.dropAll();
-    await expectConnectionState(w, CONNECTION_STATE_TEXT.reconnecting);
-    // 这一轮剩下的事件都在断开期间吐出
-    await waitEmitted(replay, isResult, ' result');
-    await expectConnectionState(w, CONNECTION_STATE_TEXT.reconnecting);
+      be.appLink.blackhole();
+      be.appLink.dropAll();
+      await expectConnectionState(w, CONNECTION_STATE_TEXT.reconnecting);
+      expect(findEmitted(replay, (o) => o.type === 'user' && JSON.stringify(o).includes('"tool_result"')), '前提：断开前工具结果不应吐出').toBeUndefined();
+      // 断开之后才放行：这一轮剩下的事件都在断开期间吐出
+      gate.release();
+      await waitEmitted(replay, isResult, ' result');
+      await expectConnectionState(w, CONNECTION_STATE_TEXT.reconnecting);
 
-    be.appLink.restore();
-    be.appLink.dropAll();
-    await expectConnectionState(w, CONNECTION_STATE_TEXT.connected);
-    expect(norm((await w.getByTestId(ids.main.connectionStatus).first().textContent()) ?? '')).not.toContain(CONNECTION_STATE_TEXT.reconnecting);
+      be.appLink.restore();
+      be.appLink.dropAll();
+      await expectConnectionState(w, CONNECTION_STATE_TEXT.connected);
+      expect(norm((await w.getByTestId(ids.main.connectionStatus).first().textContent()) ?? '')).not.toContain(CONNECTION_STATE_TEXT.reconnecting);
 
-    // 断开期间的事件补上了，而且每样只显示一次
-    await waitTurnEnd(w);
-    await expectText(w.getByTestId(ids.messages.assistant), (t) => norm(t) === norm(replyText), `回复文本应为录制里的"${replyText}"`);
-    expect(await w.getByTestId(ids.messages.user).count()).toBe(1);
-    expect(await w.getByTestId(ids.messages.toolCall).count()).toBe(1);
-    expect(await w.getByTestId(ids.messages.toolResult).count()).toBe(1);
-    expect(await w.getByTestId(ids.messages.turnCost).count()).toBe(1);
-    const shown = (await w.getByTestId(ids.messages.assistant).allTextContents()).map(norm);
-    expect(shown).toEqual([norm(replyText)]);
+      // 断开期间的事件补上了，而且每样只显示一次
+      await waitTurnEnd(w);
+      await expectText(w.getByTestId(ids.messages.assistant), (t) => norm(t) === norm(replyText), `回复文本应为录制里的"${replyText}"`);
+      expect(await w.getByTestId(ids.messages.user).count()).toBe(1);
+      expect(await w.getByTestId(ids.messages.toolCall).count()).toBe(1);
+      expect(await w.getByTestId(ids.messages.toolResult).count()).toBe(1);
+      expect(await w.getByTestId(ids.messages.turnCost).count()).toBe(1);
+      const shown = (await w.getByTestId(ids.messages.assistant).allTextContents()).map(norm);
+      expect(shown).toEqual([norm(replyText)]);
+    } finally {
+      gate.release();
+    }
   });
 });
 
