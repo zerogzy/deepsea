@@ -4,6 +4,10 @@ reference/
 # 依赖（含各包里的工作区链接）
 node_modules/
 
+# 使用端的构建产物（pnpm --filter @moor/client build、dist）
+client/out/
+client/dist/
+
 # 本地开发配置：token、证书私钥、manager.json
 .dev/
 

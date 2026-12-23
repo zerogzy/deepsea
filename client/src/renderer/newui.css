@@ -1,0 +1,402 @@
+/* 新界面（灰白风格）：只在 <html data-ui="slate"> 时生效，原来的暖色风格（classic）不受影响。结构见 newui.js */
+
+/* ---------- 两种风格都有：侧栏宽度拖动条 ---------- */
+#sidebar { position: relative; }
+.side-grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 30; -webkit-app-region: no-drag; }
+.side-grip::after { content: ""; position: absolute; left: 3px; top: 0; width: 2px; height: 100%; background: transparent; transition: background .12s; }
+.side-grip:hover::after, body.side-dragging .side-grip::after { background: var(--line-strong); }
+body.side-dragging { cursor: col-resize; user-select: none; }
+body.side-dragging * { pointer-events: none; }
+:root[data-ui="classic"] .side-filter, :root[data-ui="classic"] .side-acct { display: none; }
+
+/* ---------- 配色 ---------- */
+:root[data-ui="slate"] {
+  --bg: #ffffff;
+  --side: #eceef0;
+  --side-hover: #e2e4e7;
+  --side-active: #dcdfe3;
+  --panel: #ffffff;
+  --line: #e4e6e9;
+  --line-strong: #d5d8dc;
+  --text: #1b1b1b;
+  --text-2: #5f6368;
+  --text-3: #8d9196;
+  --accent: #2c7be5;
+  --accent-hover: #1f6ad0;
+  --accent-soft: #eef0f3;
+  --btn: #f0f1f3;
+  --btn-hover: #e6e8eb;
+  --user-bubble: #f1f2f4;
+  --code-bg: #f4f5f7;
+  --danger: #c0392b;
+  --danger-soft: #fbe9e7;
+  --ok: #2c7be5;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .05), 0 4px 16px rgba(0, 0, 0, .06);
+  --shadow-lg: 0 10px 44px rgba(0, 0, 0, .2);
+  --font: -apple-system, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --nu-run: #2f6feb;
+  --nu-ask: #d97706;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-ui="slate"]:not([data-theme="light"]) {
+    --bg: #1b1b1c;
+    --side: #2a2b2f;
+    --side-hover: #35363b;
+    --side-active: #3e3f45;
+    --panel: #2a2a2c;
+    --line: #343538;
+    --line-strong: #3d3e42;
+    --text: #ececec;
+    --text-2: #b0b3b8;
+    --text-3: #82868d;
+    --accent: #4a9af5;
+    --accent-hover: #63a9f8;
+    --accent-soft: #323337;
+    --btn: #343539;
+    --btn-hover: #3f4045;
+    --user-bubble: #2a2a2c;
+    --code-bg: #242426;
+    --danger: #e0796a;
+    --danger-soft: #45282a;
+    --ok: #6ea0ff;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .25), 0 4px 16px rgba(0, 0, 0, .25);
+    --shadow-lg: 0 10px 44px rgba(0, 0, 0, .55);
+    --nu-run: #6ea0ff;
+    --nu-ask: #e9a23b;
+  }
+  :root[data-ui="slate"]:not([data-theme="light"]) .send, :root[data-ui="slate"]:not([data-theme="light"]) .btn.primary { color: #1b1b1b; }
+}
+:root[data-ui="slate"] body { -webkit-font-smoothing: antialiased; }
+
+/* ---------- 侧栏：一列入口 ---------- */
+:root[data-ui="slate"] #sidebar { width: 300px; min-width: 0; container-type: inline-size; }
+:root[data-ui="slate"] .brand { display: none; }
+:root[data-ui="slate"] .side-top { padding: 10px 9px 2px; gap: 0; }
+:root[data-ui="slate"] .mac .side-top, :root[data-ui="slate"] body.mac .side-top { padding-top: 44px; }
+:root[data-ui="slate"] .new-chat, :root[data-ui="slate"] .side-top .side-link, :root[data-ui="slate"] .side-top .side-btn, :root[data-ui="slate"] .search {
+  display: flex; align-items: center; gap: 11px; height: 36px; padding: 0 11px; border-radius: 9px; border: 0;
+  background: transparent; color: var(--text); font-size: 14px; font-weight: 400; text-align: left;
+}
+:root[data-ui="slate"] .new-chat:hover, :root[data-ui="slate"] .side-top .side-link:hover, :root[data-ui="slate"] .side-top .side-btn:hover, :root[data-ui="slate"] .search:hover, :root[data-ui="slate"] .search:focus-within,
+:root[data-ui="slate"] .side-top .side-link.on, :root[data-ui="slate"] .side-top .side-btn.on { background: var(--side-hover); color: var(--text); }
+:root[data-ui="slate"] .side-top .svg { width: 18px; height: 18px; color: var(--text); }
+:root[data-ui="slate"] .search input { font-size: 14px; }
+:root[data-ui="slate"] .search input::placeholder { color: var(--text); opacity: 1; }
+:root[data-ui="slate"] .search:focus-within input::placeholder { color: var(--text-3); }
+:root[data-ui="slate"] .side-bottom { border-top: 0; padding: 0 9px; }
+:root[data-ui="slate"] .side-bottom .side-btn { display: none; }
+
+/* 状态筛选：一行四格 */
+.side-filter { display: flex; margin: 8px 14px 2px; padding: 2px; border-radius: 9px; background: var(--side-hover); flex: none; }
+.side-filter button { flex: 1; min-width: 0; height: 26px; border-radius: 7px; color: var(--text-2); font-size: 12.5px; white-space: nowrap; display: flex; align-items: center; justify-content: center; gap: 4px; }
+.side-filter { position: relative; }
+.side-filter button { position: relative; z-index: 1; transition: color .2s ease; }
+.side-filter button.on { color: var(--text); font-weight: 500; }
+/* 选中块：一块会滑动的白底。往右走时右边先到、左边慢半拍；往左走时反过来——中间会被拉长一下再收拢，像水珠挪过去 */
+.side-filter .sf-ind { position: absolute; top: 2px; bottom: 2px; border-radius: 7px; background: var(--panel); box-shadow: 0 1px 2px rgba(0, 0, 0, .12); pointer-events: none;
+  transition: left .42s cubic-bezier(.3, 1.25, .4, 1), right .42s cubic-bezier(.3, 1.25, .4, 1); }
+.side-filter .sf-ind.to-right { transition: right .28s cubic-bezier(.3, .8, .3, 1), left .34s cubic-bezier(.35, .6, .25, 1.12); }
+.side-filter .sf-ind.to-left { transition: left .28s cubic-bezier(.3, .8, .3, 1), right .34s cubic-bezier(.35, .6, .25, 1.12); }
+.side-filter .sf-ind.no-anim { transition: none; }
+@media (prefers-reduced-motion: reduce) { .side-filter .sf-ind { transition: none !important; } }
+.side-filter i { font-style: normal; font-size: 11.5px; color: var(--text-3); font-weight: 400; }
+/* 筛选只在「按时间」的列表上有；按分组排时不显示。不能按「列表里有没有对话」来判断：筛出来是空的时候筛选条会跟着消失，就回不去了 */
+:root[data-ui="slate"] body:not(.list-time) .side-filter { display: none; }
+
+/* ---------- 对话列表 ---------- */
+:root[data-ui="slate"] .tree { padding: 2px 9px 14px; overflow-x: hidden; scrollbar-gutter: stable; }
+:root[data-ui="slate"] .group, :root[data-ui="slate"] .group + .group { margin-top: 0; padding-top: 0; border-top: 0; }
+:root[data-ui="slate"] .group-head { padding: 14px 11px 6px; gap: 6px; color: var(--text-2); font-size: 12.5px; font-weight: 500; border-radius: 9px; }
+:root[data-ui="slate"] .group-head:hover { background: transparent; color: var(--text); }
+:root[data-ui="slate"] .group-head .gname { flex: none; max-width: 70%; }
+:root[data-ui="slate"] .group-head .count { min-width: 0; height: auto; padding: 0; margin: 0; background: none; box-shadow: none; color: var(--text-3); font-weight: 400; font-size: 12.5px; opacity: 1 !important; }
+:root[data-ui="slate"] .group-head .chev { order: 9; transform: rotate(-90deg); display: inline-flex; }
+:root[data-ui="slate"] .group.open .group-head .chev { transform: none; }
+:root[data-ui="slate"] .group-head .chev .svg { width: 12px; height: 12px; }
+:root[data-ui="slate"] .group-head .gico { width: 16px; height: 16px; background: none; color: var(--text-3); }
+:root[data-ui="slate"] .group-head .gico.grp { background: none; color: var(--text-3); }
+:root[data-ui="slate"] .group-head .gact { margin-left: auto; position: static; transform: none; background: none; }
+:root[data-ui="slate"] .group-head .gbadge { margin-left: 2px; }
+:root[data-ui="slate"] .group-head .gbadge:not(.error):not(.ask) { background: var(--text); color: var(--bg); }
+:root[data-ui="slate"] .group-head.drop-target { background: var(--side-hover); outline: 1px dashed var(--text-3); }
+:root[data-ui="slate"] .group-body, :root[data-ui="slate"] .group-body .item { margin-left: 0; padding-left: 0; border-left: 0; }
+:root[data-ui="slate"] .item, :root[data-ui="slate"] .group-body .item { height: 36px; padding: 0 6px 0 11px; gap: 8px; border-radius: 9px; font-size: 14px; position: relative; }
+:root[data-ui="slate"] .item.active { font-weight: 400; }
+:root[data-ui="slate"] .item .itag { flex: none; max-width: 84px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line-strong); color: var(--text-2); font-size: 11.5px; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-ui="slate"] .item .itime { flex: none; color: var(--text-3); font-size: 12px; padding-right: 5px; }
+:root[data-ui="slate"] .item .more { position: absolute; right: 5px; top: 7px; background: var(--side-hover); }
+:root[data-ui="slate"] .item .del { position: absolute; right: 55px; top: 7px; background: var(--side-hover); }
+:root[data-ui="slate"] .item .del:hover { background: var(--line-strong); }
+:root[data-ui="slate"] .item.active .more { background: var(--side-active); opacity: 0; }
+:root[data-ui="slate"] .item.active:hover .more { opacity: 1; }
+:root[data-ui="slate"] .item:hover .itime { visibility: hidden; }
+:root[data-ui="slate"] .item .pend-tag { display: none; }
+:root[data-ui="slate"] .item.unread-done, :root[data-ui="slate"] .item.unread-error { background: transparent; }
+:root[data-ui="slate"] .item.unread-done:hover, :root[data-ui="slate"] .item.unread-error:hover { background: var(--side-hover); }
+:root[data-ui="slate"] .item.unread .iname { font-weight: 500; }
+:root[data-ui="slate"] .item.pending { box-shadow: none; }
+:root[data-ui="slate"] .running-dot { background: var(--nu-run); }
+:root[data-ui="slate"] .unread-dot { background: var(--text); }
+:root[data-ui="slate"] .unread-dot.ask { background: var(--nu-ask); }
+:root[data-ui="slate"] .unread-dot.error { background: var(--danger); }
+:root[data-ui="slate"] .more-row { display: flex; align-items: center; width: 100%; height: 34px; padding: 0 11px; border-radius: 9px; color: var(--text-3); font-size: 13px; text-align: left; }
+:root[data-ui="slate"] .more-row:hover { background: var(--side-hover); color: var(--text-2); }
+:root[data-ui="slate"] .group-empty { padding: 10px 11px; }
+@container (max-width: 270px) { :root[data-ui="slate"] .item .itag { display: none; } }
+
+/* ---------- 侧栏底部：账号菜单 + 手机入口 ---------- */
+.side-acct { flex: none; display: flex; align-items: center; gap: 4px; padding: 7px 9px; border-top: 1px solid var(--line); }
+.side-acct .sa-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; height: 34px; padding: 0 8px; border-radius: 9px; text-align: left; font-size: 14px; color: var(--text); }
+.side-acct .sa-main:hover, .side-acct .sa-phone:hover { background: var(--side-hover); }
+.side-acct .sa-ava { width: 22px; height: 22px; border-radius: 50%; background: #f0a23b; color: #fff; font-size: 11px; font-weight: 600; display: flex; align-items: center; justify-content: center; flex: none; }
+.side-acct .sa-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-acct .sa-main .svg { width: 14px; height: 14px; color: var(--text-3); flex: none; }
+.side-acct .sa-phone { width: 34px; height: 34px; border-radius: 9px; display: flex; align-items: center; justify-content: center; flex: none; color: var(--text); }
+.side-acct .sa-phone .svg { width: 18px; height: 18px; }
+
+/* ---------- 主区 ---------- */
+:root[data-ui="slate"] #topbar { border-bottom: 1px solid var(--line); height: 49px; justify-content: flex-start; }
+:root[data-ui="slate"] #topbar .title { font-weight: 400; font-size: 14.5px; }
+:root[data-ui="slate"] .statusbar { background: var(--bg); }
+:root[data-ui="slate"] .bubble { border-radius: 16px; }
+:root[data-ui="slate"] .empty-mark { display: none; }
+
+/* 输入区：框里只有文字，按钮和模型放在框下面一行 */
+:root[data-ui="slate"] .composer { background: transparent; border: 0; box-shadow: none; padding: 0; border-radius: 0; }
+:root[data-ui="slate"] .composer:focus-within { border: 0; }
+:root[data-ui="slate"] .composer-body { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 16px; box-shadow: 0 1px 3px rgba(0, 0, 0, .05); padding: 11px 15px; }
+:root[data-ui="slate"] .composer:focus-within .composer-body { border-color: var(--text-3); }
+:root[data-ui="slate"] .composer.dragover .composer-body { border-color: var(--text); box-shadow: 0 0 0 3px var(--accent-soft); }
+:root[data-ui="slate"] .composer.btw-mode { background: transparent; border: 0; box-shadow: none; }
+:root[data-ui="slate"] .composer.btw-mode .composer-body { border-color: #4f7fb8; box-shadow: 0 0 0 3px color-mix(in srgb, #4f7fb8 18%, transparent); }
+:root[data-ui="slate"] .composer-bar { margin-top: 8px; padding: 0 4px; }
+:root[data-ui="slate"] .send { border-radius: 50%; width: 32px; height: 32px; }
+:root[data-ui="slate"] .run-strip { display: none; }
+
+/* ---------- 按钮、弹窗、设置 ---------- */
+:root[data-ui="slate"] .btn.primary { background: var(--text); border-color: var(--text); color: var(--bg); }
+:root[data-ui="slate"] .btn.primary:hover { background: var(--accent-hover); }
+:root[data-ui="slate"] .overlay { background: rgba(0, 0, 0, .38); }
+:root[data-ui="slate"] .menu { border-radius: 14px; padding: 6px; }
+:root[data-ui="slate"] .menu button { border-radius: 8px; }
+:root[data-ui="slate"] .st-rt b { font-weight: 400; }
+:root[data-ui="slate"] .st-rt span { font-size: 13.5px; color: var(--text-2); }
+:root[data-ui="slate"] .st-row select { border: 0; background: var(--accent-soft); height: 31px; padding: 0 10px; border-radius: 9px; font-size: 14px; }
+:root[data-ui="slate"] .st-nav { background: var(--bg); border-right: 1px solid var(--line); }
+:root[data-ui="slate"] .st-search { background: var(--accent-soft); border: 0; }
+
+/* 没有底部状态栏 */
+:root[data-ui="slate"] .statusbar { display: none; }
+:root[data-ui="slate"] .ctx-meter { margin-right: 2px; }
+.side-acct .sa-ava { position: relative; }
+.side-acct .sa-conn { position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--side); background: var(--text-3); }
+.side-acct .sa-conn.connected { background: #34c759; }
+.side-acct .sa-conn.connecting { background: #e9a23b; }
+.side-acct .sa-conn.error { background: var(--danger); }
+
+/* 发送按钮在输入框里的右下角 */
+:root[data-ui="slate"] .composer-body { position: relative; padding-right: 54px; }
+.send-anchor { position: relative; height: 0; z-index: 2; }
+:root[data-ui="slate"] .send-anchor > .send-slot { position: absolute; right: 9px; bottom: 9px; margin: 0; }
+
+/* 主题对比卡片（设置 → 主题、更新后的介绍弹窗） */
+.th-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 4px 0 18px; }
+.th-card { display: flex; flex-direction: column; gap: 6px; padding: 10px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--panel); text-align: left; cursor: pointer; }
+.th-card:hover { border-color: var(--line-strong); }
+.th-card.on { border-color: var(--text); }
+.th-card img { width: 100%; aspect-ratio: 16 / 11; object-fit: cover; object-position: left top; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.th-name { font-size: 14.5px; font-weight: 600; color: var(--text); display: flex; align-items: center; gap: 8px; }
+.th-name i { font-style: normal; font-weight: 400; font-size: 12px; padding: 0 7px; border-radius: 999px; background: var(--accent-soft); color: var(--text-2); }
+.th-desc { font-size: 12.5px; line-height: 1.5; color: var(--text-2); }
+.th-lead { margin: 0 0 12px; font-size: 14px; line-height: 1.6; color: var(--text); }
+
+/* 鼠标移到对话上：右边的「标为完成」勾 */
+:root[data-ui="slate"] .item .mark-btn { position: absolute; right: 30px; top: 7px; opacity: 0; background: var(--side-hover); }
+:root[data-ui="slate"] .item.active .mark-btn { background: var(--side-active); }
+:root[data-ui="slate"] .item:hover .mark-btn { opacity: 1; }
+:root[data-ui="slate"] .item .mark-btn:hover, :root[data-ui="slate"] .item .more:hover { background: var(--line-strong); }
+/* 输入框下面那一行放不下时：先收上下文的文字，再收后台任务、计时，最后才把能力、计划、旁问这些按钮收成图标 */
+:root[data-ui="slate"] .composer.c1 #btn-caps > span:not(.ico), :root[data-ui="slate"] .composer.c1 .model-btn.toggle > span:not(.ico) { display: inline; }
+:root[data-ui="slate"] .composer.c1 #btn-caps, :root[data-ui="slate"] .composer.c1 .model-btn.toggle { padding: 0 6px 0 10px; }
+:root[data-ui="slate"] .composer.c1 .ctx-meter .ctx-text { display: none; }
+:root[data-ui="slate"] .composer.c4 #btn-caps > span:not(.ico), :root[data-ui="slate"] .composer.c4 .model-btn.toggle > span:not(.ico) { display: none; }
+:root[data-ui="slate"] .composer.c4 #btn-caps, :root[data-ui="slate"] .composer.c4 .model-btn.toggle { padding: 0 7px; }
+
+/* 收起 / 展开侧栏 */
+.side-toggle { display: none; }
+:root[data-ui="slate"] .side-toggle { display: flex; position: fixed; left: 10px; top: 10px; z-index: 40; width: 30px; height: 28px; border-radius: 7px; align-items: center; justify-content: center; color: var(--text-2); -webkit-app-region: no-drag; }
+:root[data-ui="slate"] body.mac .side-toggle { left: 84px; top: 9px; }
+:root[data-ui="slate"] .side-toggle:hover { background: var(--side-hover); color: var(--text); }
+:root[data-ui="slate"] .side-toggle .svg { width: 18px; height: 18px; }
+:root[data-ui="slate"] .side-toggle i { display: none; position: absolute; right: 3px; top: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--nu-ask); }
+:root[data-ui="slate"] body.side-off.has-todo .side-toggle i { display: block; }
+:root[data-ui="slate"] #sidebar { transition: margin-left .18s ease; }
+:root[data-ui="slate"] body.side-dragging #sidebar { transition: none; }
+:root[data-ui="slate"] .side-top, :root[data-ui="slate"] body.mac .side-top { padding-top: 44px; }
+:root[data-ui="slate"] body.side-off #topbar { padding-left: 52px; }
+:root[data-ui="slate"] body.mac.side-off #topbar { padding-left: 126px; }
+:root[data-ui="slate"] body.side-off .side-grip { display: none; }
+/* 整理分组 */
+.tidy-row { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-bottom: 1px solid var(--line); font-size: 13.5px; cursor: pointer; }
+.tidy-row .tr-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tidy-row .tr-n { color: var(--text-3); font-size: 12.5px; flex: none; }
+.tidy-row .tr-why { flex: none; width: 170px; text-align: right; font-size: 12.5px; color: var(--text-3); }
+.tidy-row .tr-why.on { color: var(--text); }
+
+/* 我的分组 */
+:root[data-ui="slate"] .gf-row { display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 11px; border-radius: 9px; text-align: left; font-size: 14px; color: var(--text); }
+:root[data-ui="slate"] .gf-row:hover, :root[data-ui="slate"] .gf-row.drop-target { background: var(--side-hover); }
+:root[data-ui="slate"] .gf-row.on { background: var(--side-active); }
+:root[data-ui="slate"] .gf-row .svg { width: 16px; height: 16px; color: var(--text-2); flex: none; }
+:root[data-ui="slate"] .gf-row .gf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-ui="slate"] .gf-row .gf-n { color: var(--text-3); font-size: 12px; flex: none; }
+:root[data-ui="slate"] .gf-chip { display: flex; align-items: center; gap: 8px; margin: 8px 2px 0; padding: 6px 10px; border-radius: 9px; background: var(--panel); border: 1px solid var(--line); font-size: 13px; }
+:root[data-ui="slate"] .gf-chip span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-ui="slate"] .gf-chip b { font-weight: 500; }
+:root[data-ui="slate"] .gf-chip button { color: var(--text-3); font-size: 12.5px; flex: none; }
+/* 暗色：输入框是比背景亮一档的实心底，不靠边线 */
+@media (prefers-color-scheme: dark) {
+  :root[data-ui="slate"]:not([data-theme="light"]) .composer-body { border-color: transparent; }
+  :root[data-ui="slate"]:not([data-theme="light"]) .composer:focus-within .composer-body { border-color: var(--line-strong); }
+  :root[data-ui="slate"]:not([data-theme="light"]) .th-card img { opacity: .9; }
+}
+
+/* 强调色是蓝色（开关、滑块、链接、选中、焦点）；发送按钮和主按钮保持黑白 */
+:root[data-ui="slate"] .send { background: var(--text); color: var(--bg); }
+:root[data-ui="slate"] .send:hover { background: var(--text); opacity: .85; }
+:root[data-ui="slate"] .send.stop { background: var(--text); }
+:root[data-ui="slate"] .btn.primary:hover { background: var(--text); opacity: .85; }
+:root[data-ui="slate"] .th-card.on { border-color: var(--accent); }
+:root[data-ui="slate"] .th-name i { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
+:root[data-ui="slate"] .st-nav button.on .svg { color: var(--accent); }
+:root[data-ui="slate"] .group-head .gbadge:not(.error):not(.ask) { background: var(--accent); color: #fff; }
+:root[data-ui="slate"] .unread-dot { background: var(--accent); }
+
+/* 按钮：浅灰实心、不描边；设置页里连主按钮也是这一种，只有弹窗里的确认按钮保持黑白 */
+:root[data-ui="slate"] .btn:not(.primary):not(.danger) { background: var(--btn); border-color: transparent; }
+:root[data-ui="slate"] .btn:not(.primary):not(.danger):hover { background: var(--btn-hover); }
+:root[data-ui="slate"] .st-main .btn.primary { background: var(--btn); border-color: transparent; color: var(--text); opacity: 1; }
+:root[data-ui="slate"] .st-main .btn.primary:hover { background: var(--btn-hover); opacity: 1; }
+:root[data-ui="slate"] .st-row select, :root[data-ui="slate"] .st-main .qk-row select, :root[data-ui="slate"] .st-main .qk-row input { background: var(--btn); border-color: transparent; }
+
+/* ---------- 两个主题都有：外观三选一（跟随系统 / 浅色 / 深色） ---------- */
+.cm-seg { flex: none; display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--side); }
+.cm-seg button { width: 30px; height: 26px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-2); cursor: pointer; }
+.cm-seg button .svg { width: 16px; height: 16px; }
+.cm-seg button:hover { color: var(--text); }
+.cm-seg button.on { background: var(--panel); color: var(--text); box-shadow: 0 0 0 1px var(--line-strong); cursor: default; }
+:root[data-ui="slate"] .cm-seg { background: var(--btn); }
+:root[data-ui="slate"] .cm-seg button.on { background: var(--btn-hover); box-shadow: 0 0 0 1px var(--line-strong); }
+/* 「检查更新」在灰色卡片上：用页面底色，不然和卡片糊在一起 */
+:root[data-ui="slate"] .st-main .st-about .btn.primary { background: var(--bg); }
+:root[data-ui="slate"] .st-main .st-about .btn.primary:hover { background: var(--btn-hover); }
+/* 顶栏「有对话在等你」提醒：和其他按钮一样的灰色实心块，只留前面的橙色小圆点 */
+:root[data-ui="slate"] .pending-chip { background: var(--btn); border-color: transparent; color: var(--text); font-weight: 400; border-radius: 8px; height: 30px; }
+:root[data-ui="slate"] .pending-chip:hover { background: var(--btn-hover); }
+:root[data-ui="slate"] .pending-chip i { background: var(--nu-ask); }
+/* 输入框下面少放东西：上下文占用画在输入框的底边上，「本轮已用」挪到消息区的状态行里 */
+:root[data-ui="slate"] #ctx-meter, :root[data-ui="slate"] #run-timer { display: none; }
+:root[data-ui="slate"] .ls-total:not(:empty) { display: inline; }
+:root[data-ui="slate"] .ls-total::before { content: '·'; margin-right: 6px; }
+/* 底边进度线：不加任何效果，就是输入框底边那条 1 像素的边线有一段换了颜色（和边线一样粗、压在同一个位置上），占用越多这一段越长。
+   试过做成灯带那种渐隐加柔光的，静止的时候不好看，灯带只适合会动的东西。鼠标可点的范围比看到的线高一些 */
+.ctx-line-wrap { display: none; }
+:root[data-ui="slate"] .ctx-line-wrap { display: block; position: relative; height: 0; margin: 0 16px; z-index: 5; --c: var(--accent); }
+:root[data-ui="slate"] .ctx-line-wrap.warn { --c: #d9a440; }
+:root[data-ui="slate"] .ctx-line-wrap.full { --c: var(--danger); }
+:root[data-ui="slate"] .ctx-line { display: block; position: absolute; left: 0; right: 0; top: -8px; height: 12px; cursor: pointer; }
+:root[data-ui="slate"] .ctx-line i { position: absolute; left: 0; right: 0; bottom: 3px; height: 2px; pointer-events: none; }
+:root[data-ui="slate"] .ctx-line b { position: absolute; left: 0; bottom: 0; height: 100%; width: calc(var(--p, 0) * 1%); min-width: 0; border-radius: 2px; background: var(--c); transition: width .5s cubic-bezier(.32, .72, 0, 1), background-color .3s ease, height .15s ease; }
+:root[data-ui="slate"] .ctx-line:hover b { height: 3px; }
+/* 菜单里鼠标停着的那一项：浅色下原来的底色和白底太接近，看不出停在哪一项 */
+:root[data-ui="slate"] .menu button:hover { background: var(--side-active); }
+:root[data-ui="slate"] .menu button.current:hover { background: color-mix(in srgb, var(--accent) 12%, var(--side-active)); }
+
+/* ---------- 「能力」弹层：一行一项，名字前一个状态圆点，右边是开关；启动命令不直接显示 ---------- */
+:root[data-ui="slate"] .caps-pop { width: 360px; padding: 0 6px 6px; border-radius: 14px; }
+:root[data-ui="slate"] .cp-pop-head { position: sticky; top: 0; z-index: 2; margin: 0 -6px; padding: 13px 16px 9px; background: var(--panel); font-size: 14px; font-weight: 600; border-radius: 14px 14px 0 0; }
+:root[data-ui="slate"] .cp-sec { display: flex; align-items: center; gap: 6px; padding: 10px 10px 4px; font-size: 12px; color: var(--text-3); }
+:root[data-ui="slate"] .cp-sec i { font-style: normal; opacity: .8; }
+:root[data-ui="slate"] .cp-row { padding: 0 4px 0 0; border-radius: 9px; }
+:root[data-ui="slate"] .cp-row:hover { background: var(--btn); }
+:root[data-ui="slate"] .cp-main { align-items: center; gap: 10px; padding: 7px 4px 7px 10px; }
+:root[data-ui="slate"] .cp-main .cp-body { gap: 1px; }
+:root[data-ui="slate"] .cp-main .cp-top { gap: 8px; }
+:root[data-ui="slate"] .cp-main .cp-name { font-weight: 400; font-size: 13.5px; }
+:root[data-ui="slate"] .cp-main .cp-desc { -webkit-line-clamp: 1; font-size: 12px; }
+:root[data-ui="slate"] .cp-main .cp-desc.mono { display: none; }
+/* 勾选框画成小开关，放到最右边 */
+:root[data-ui="slate"] .cp-main input { appearance: none; -webkit-appearance: none; order: 9; flex: none; position: relative; width: 30px; height: 18px; margin: 0; border-radius: 9px; background: var(--line-strong); cursor: pointer; transition: background-color .2s ease; }
+:root[data-ui="slate"] .cp-main input::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, .25); transition: transform .22s cubic-bezier(.32, .72, 0, 1); }
+:root[data-ui="slate"] .cp-main input:checked { background: var(--accent); }
+:root[data-ui="slate"] .cp-main input:checked::after { transform: translateX(12px); }
+/* 连接状态：平时只是名字前面一个圆点（绿 = 已连接，灰 = 连接中）；连不上才用红色标签写出来 */
+:root[data-ui="slate"] .cp-main .cp-st { order: -1; flex: none; margin: 0; padding: 0; width: 7px; height: 7px; border-radius: 50%; font-size: 0; background: var(--text-3); opacity: .55; }
+:root[data-ui="slate"] .cp-main .cp-st.ok { background: #2f9d68; opacity: 1; }
+:root[data-ui="slate"] .cp-main .cp-st.bad { order: 5; margin-left: auto; width: auto; height: auto; padding: 1px 7px; border-radius: 6px; font-size: 11px; opacity: 1; background: var(--danger-soft); color: var(--danger); max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-ui="slate"] .cp-row.off .cp-name { color: var(--text-3); }
+:root[data-ui="slate"] .cp-none { padding: 4px 10px 8px; }
+:root[data-ui="slate"] .cp-pop-foot { position: sticky; bottom: -6px; margin: 6px -6px -6px; padding: 10px 16px 12px; background: var(--panel); border-radius: 0 0 14px 14px; }
+/* 没有「⋯」的行（内置 Skill）给右边留出同样的位置，开关才能上下对齐 */
+:root[data-ui="slate"] .cp-row > .cp-main:last-child { padding-right: 34px; }
+:root[data-ui="slate"] .cp-sec i { margin-left: 0; }
+
+/* ---------- 上下文面板：上面一个大数字 + 一条进度，中间是明细，下面两个按钮一样宽 ---------- */
+:root[data-ui="slate"] .ctx-pop { width: 320px; padding: 16px 16px 14px; border-radius: 16px; border-color: var(--line); box-shadow: 0 12px 40px rgba(0, 0, 0, .16), 0 1px 3px rgba(0, 0, 0, .06); animation: cx-in .2s cubic-bezier(.32, .72, 0, 1); }
+@keyframes cx-in { from { opacity: 0; transform: translateY(6px); } }
+:root[data-ui="slate"] .cx-top { --c: var(--accent); }
+:root[data-ui="slate"] .cx-top.warn { --c: #d9a440; }
+:root[data-ui="slate"] .cx-top.full { --c: var(--danger); }
+:root[data-ui="slate"] .cx-title { font-size: 12px; color: var(--text-3); }
+:root[data-ui="slate"] .cx-big { display: flex; align-items: baseline; gap: 10px; margin: 2px 0 10px; }
+:root[data-ui="slate"] .cx-big b { font-size: 30px; line-height: 1.15; font-weight: 600; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
+:root[data-ui="slate"] .cx-big b i { font-style: normal; font-size: 16px; font-weight: 500; margin-left: 2px; color: var(--text-2); }
+:root[data-ui="slate"] .cx-big span { font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+:root[data-ui="slate"] .cx-meter { height: 6px; border-radius: 3px; background: var(--btn); overflow: hidden; margin-bottom: 0; }
+:root[data-ui="slate"] .cx-meter i { display: block; height: 100%; border-radius: 3px; background: var(--c); }
+:root[data-ui="slate"] .cx-body { gap: 7px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); min-height: 28px; }
+:root[data-ui="slate"] .cx-loading { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-3); }
+:root[data-ui="slate"] .cx-row { grid-template-columns: 96px 1fr 44px 36px; font-size: 12px; }
+:root[data-ui="slate"] .cx-bar { height: 4px; background: var(--btn); }
+:root[data-ui="slate"] .cx-bar i { background: var(--text-3); }
+:root[data-ui="slate"] .cx-foot { margin-top: 14px; }
+:root[data-ui="slate"] .cx-foot .btn { flex: 1; height: 34px; border-radius: 9px; }
+:root[data-ui="slate"] .cx-tip { margin-top: 10px; line-height: 1.5; }
+:root[data-ui="slate"] .cx-none { margin-top: 6px; line-height: 1.6; }
+/* 上下文那条线上跟着鼠标走的小提示：半透明灰底，只有一行数字，不挡操作 */
+.ctx-float { position: fixed; z-index: 80; height: 26px; padding: 0 10px; border-radius: 8px; display: flex; align-items: center; font-size: 12.5px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s ease; font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, #3a3b3f 78%, transparent); color: #fff; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.ctx-float.on { opacity: 1; }
+
+
+/* 搜索消息内容的结果：每条是两行（标题 + 命中的那句话）。雾灰主题把普通对话行钉成了 36 像素高，这里要放开，不然第二行会被下一条压住 */
+:root[data-ui="slate"] .item.hit { height: auto; min-height: 36px; display: block; padding: 8px 11px; }
+:root[data-ui="slate"] .item.hit .hit-top { display: flex; align-items: baseline; gap: 8px; }
+:root[data-ui="slate"] .item.hit .iname { flex: 1; min-width: 0; }
+:root[data-ui="slate"] .item.hit .hit-n { flex: none; font-size: 12px; color: var(--text-3); }
+:root[data-ui="slate"] .item.hit .hit-snip { margin-top: 2px; font-size: 12px; line-height: 1.5; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:root[data-ui="slate"] .msg-hits .hits-head { padding: 12px 11px 4px; font-size: 12.5px; color: var(--text-3); }
+:root[data-ui="slate"] .msg-hits .hits-more { padding: 6px 11px 10px; font-size: 12px; color: var(--text-3); }
+
+/* 搜索框：点进去或者里面有字时，是一个明显的白底输入框（阴影 + 蓝色描边）；有字又没在输入时，字后面一根闪动的光标提醒「这里还留着字」 */
+.search-caret, .search-clear { display: none; }
+:root[data-ui="slate"] .search:focus-within, :root[data-ui="slate"] .search.has-text { background: var(--panel); box-shadow: 0 0 0 1.5px var(--accent), 0 2px 8px rgba(0, 0, 0, .08); }
+:root[data-ui="slate"] .search.has-text .svg { color: var(--accent); }
+:root[data-ui="slate"] .search.has-text:not(:focus-within) .search-caret { display: block; position: absolute; top: 50%; width: 1.5px; height: 16px; margin-top: -8px; border-radius: 1px; background: var(--accent); animation: search-blink 1.06s steps(1) infinite; pointer-events: none; }
+@keyframes search-blink { 0%, 55% { opacity: 1; } 56%, 100% { opacity: 0; } }
+:root[data-ui="slate"] .search.has-text .search-clear { display: flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; margin-right: -4px; border-radius: 50%; color: var(--text-3); background: var(--btn); }
+:root[data-ui="slate"] .search.has-text .search-clear:hover { color: var(--text); background: var(--btn-hover); }
+:root[data-ui="slate"] .search .search-clear .svg { width: 12px; height: 12px; color: inherit; }
+@media (prefers-reduced-motion: reduce) { :root[data-ui="slate"] .search-caret { animation: none !important; } }
+
+/* 分段标题和下面的对话靠位置区分：对话整体往里缩一点（标题不动） */
+:root[data-ui="slate"] #tree .group-body .item { margin-left: 10px; width: calc(100% - 10px); }
+:root[data-ui="slate"] #tree .group-body .gf-row { margin-left: 10px; width: calc(100% - 10px); }
+
+/* 「我的分组」标题右边的加号：新建分组 */
+:root[data-ui="slate"] .group-head .gadd { order: 10; margin-left: auto; width: 22px; height: 22px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-3); flex: none; }
+:root[data-ui="slate"] .group-head .gadd:hover { background: var(--side-hover); color: var(--text); }
+:root[data-ui="slate"] .group-head .gadd .svg { width: 14px; height: 14px; }
+/* 主题说明弹窗里「以后怎么换」那一句 */
+.th-how { margin: 4px 0 14px; padding: 10px 12px; border-radius: 10px; background: var(--side); font-size: 13px; line-height: 1.6; color: var(--text-2); }
+.th-how b { color: var(--text); font-weight: 600; }

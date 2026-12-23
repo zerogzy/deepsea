@@ -2,3 +2,14 @@ packages:
   - agent
   - manager
   - packages/*
+  - client
+
+# 安装脚本（p1c design.md 决策 2）：放行 electron 和 esbuild；其余显式不跑。
+# ssh2 的原生加速（含 cpu-features）不编译时退回纯 JS，ssh2 在任务 9.5 删掉；electron-winstaller 是
+# electron-builder 打 Squirrel 安装包用的，只打 zip 用不到。
+allowBuilds:
+  cpu-features: false
+  electron: true
+  electron-winstaller: false
+  esbuild: true
+  ssh2: false

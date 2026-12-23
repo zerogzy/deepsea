@@ -91,3 +91,22 @@ test('restart 后用同一个端口、同样的 token 能重新连上，旧连�
   expect(again.isOpen).toBe(true);
   expect(gw.port).toBe(port);
 });
+
+test('restart 带 revokeClients：删掉的使用端握手回 401，其他使用端和中转端照常', async () => {
+  gw = await startTestGateway({ agents: ['agent-a', 'agent-b'] });
+  const revokedToken = gw.clientToken('client-agent-a');
+  await gw.restart(0, { revokeClients: ['client-agent-a'] });
+  expect(await gw.connect('/client', revokedToken)).toEqual({ ok: false, status: 401 });
+  const other = await gw.connectClient('client-agent-b');
+  expect(other.isOpen).toBe(true);
+  const agent = await gw.connectAgent('agent-a');
+  expect(agent.isOpen).toBe(true);
+  expect(gw.config.clients.map((c) => c.name)).toEqual(['client-agent-b']);
+});
+
+test('restart 的 revokeClients 里有不认识的使用端时报错，网关不重启', async () => {
+  gw = await startTestGateway();
+  await expect(gw.restart(0, { revokeClients: ['no-such-client'] })).rejects.toThrow('unknown client no-such-client');
+  // 出错时网关保持原样，还能连
+  expect((await gw.connectClient('client-agent-a')).isOpen).toBe(true);
+});

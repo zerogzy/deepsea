@@ -6,8 +6,14 @@
 
 - 参考代码只从 `reference/` 读，不读 `C:\Users\12953\Desktop\orca` 或其他工作区。
 - 不对整个 `reference/` 跑 `du` 或不带路径的搜索，先定位到子目录。
+- 不对 Temp、用户目录跑 `du`、`find`；TaskStop 只停外层 shell，停掉后台命令后查一遍它的子进程再跑测试。
 - 改中文或多行文本用 Edit；用 sed 改完要 grep 确认生效。
 - 改代码、测试和文档一律用 Edit 或 Write，不写 python、node、sed 一次性脚本；变异检查也用 Edit 改，先 `git diff` 确认生效再跑测试。
+- 宿主机的 `python3` 是商店占位程序，不执行也不报错；只在开发 VM 上用 `python3`。
+- 确实要脚本批量改文件时不用 `String.replace(a, b)`：替换串里的 `` $` ``、`$&` 会被解释；写成 `.cjs` 文件，用 `indexOf` 加 `slice` 拼接。
+- 子代理在工作区里干活时不 stash、checkout、reset 工作区；验证部分暂存的提交用 `git show :<文件>` 取暂存内容查。
+- 挑块暂存用带上下文的补丁（至少 `-U1`），不用 `-U0`；暂存后 grep 暂存内容核对每处插入的位置。
+- Edit 的原文和替换文本都不以空白结尾，末尾的空格会被吞掉；把后面紧跟的内容一起写进去。
 
 ## 测试脚本和 Node 进程
 
@@ -20,6 +26,10 @@
 - 靠前一个命令成败决定是否提交时不接管道（`| tail` 吞掉失败），或先 `set -o pipefail`；提交前看 `git diff --stat` 的行数。
 - 每个提交前都跑 `npx tsc --noEmit -p .`，只改测试也跑：vitest 不做类型检查。
 - 测试以"文件出现"为信号时，写方先写临时文件再 `renameSync`；`copyFileSync`、`writeFileSync` 直接写目标会被读到半截。
+- 用 Playwright 启动 Electron：`-r` 预加载里把 `showErrorBox` 换成退出、先写下 PID，`launch` 失败时按 PID 结束；打包产物不依赖 `node_modules`。
+- 全量测试到处超时、每次不同：先看只起一个子进程的单元测试是否也超时，再用 `--maxWorkers` 小并发对照；调 `maxWorkers` 用 `Math.min(上限, CPU 数 - 1)`，写死的数字在小机器上反而变大。
+- 要回放停住、等测试做完准备再继续，用 hold 故障由测试放行，不用 delay 故障赛跑；Playwright 输入后页面 `document.hasFocus()` 会变 true，不能在后台窗口里发消息。
+- `expect.poll` 默认只等 1 秒：能在同一进程里按顺序做完的就做完再断言，要轮询就写明本层的期限常量；分段等待共用一个比用例期限短的总期限，收尾才来得及结束进程。
 
 ## 校验和脱敏
 
@@ -49,3 +59,4 @@
 - 实测 claude 的探测脚本先断言进入了要测的状态，没进入就判无效；让一轮保持运行用单独一条消息加 python 等待，claude 会拦下单独的 `sleep`。
 - 改协议形状的那一组，同时排上"改断言了旧形状的测试"，先 grep 出它们。
 - 改协议形状时 grep 要包括 `*.linux.test.ts` 和测试替身手写的回应，当组就跑 `pnpm test:vm`。
+- 改结果或参数形状时 grep 范围也包括 `packages/protocol/test/`；按字段名在全仓库搜，逐行看是 `toEqual`（受影响）还是部分比较。

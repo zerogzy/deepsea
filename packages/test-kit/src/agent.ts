@@ -18,7 +18,8 @@ import type { TestGateway } from './gateway.ts';
 import type { TcpProxy } from './net.ts';
 import { createReplaySpawn } from './replay.ts';
 import type { ReplayProcess, ReplayScript, ReplaySpawnSequence } from './replay.ts';
-import type { FindConversation, ReclaimOptions } from '../../../agent/src/sessions.ts';
+import type { FindConversation, FindMessage, ReclaimOptions } from '../../../agent/src/sessions.ts';
+import { sandboxShell } from './sandbox.ts';
 import { testShell } from './shell.ts';
 
 export interface TestAgentOptions {
@@ -37,6 +38,8 @@ export interface TestAgentOptions {
   reclaim?: Partial<ReclaimOptions>;
   /** 查会话记录的假实现（宿主机上没有真实的会话记录）。 */
   findConversation?: FindConversation;
+  /** 查分叉点消息的假实现（p1c design.md 决策 6）。 */
+  findMessage?: FindMessage;
   heartbeat?: { intervalMs?: number; timeoutMs?: number };
   /** 默认 { initialMs: 50, maxMs: 200, jitter: 0 }，让重连在测试里很快。 */
   backoff?: { initialMs?: number; maxMs?: number; jitter?: number };
@@ -44,6 +47,11 @@ export interface TestAgentOptions {
   homeDir?: string;
   /** 经这个 TCP 代理连接网关（用来模拟断网）。 */
   via?: TcpProxy;
+  /**
+   * 沙箱目录（p1c design.md 决策 14）：给出时 exec 用 sandboxShell(sandbox)，命令的 HOME、USERPROFILE、
+   * CLAUDE_CONFIG_DIR 都在沙箱里，PATH 最前面是 <沙箱>/bin；homeDir 没给时也用它。
+   */
+  sandbox?: string;
 }
 
 export interface LogEntry {
@@ -85,7 +93,8 @@ export async function startTestAgent(gw: TestGateway, options: TestAgentOptions)
     return createReplaySpawn(script, { timeScale: options.timeScale ?? 0, onSpawn: (p) => claudes.push(p) })(spawnOptions);
   };
   const port = options.via?.port ?? gw.port;
-  const sh = testShell();
+  const sh = options.sandbox !== undefined ? (({ shell, shellArgs }) => ({ path: shell, args: shellArgs }))(sandboxShell(options.sandbox)) : testShell();
+  const homeDir = options.homeDir ?? options.sandbox;
   const agent = startAgent({
     managerUrl: `wss://localhost:${port}/agent`,
     ca: gw.ca,
@@ -101,8 +110,9 @@ export async function startTestAgent(gw: TestGateway, options: TestAgentOptions)
     ...(options.controlTimeoutMs === undefined ? {} : { controlTimeoutMs: options.controlTimeoutMs }),
     ...(options.reclaim === undefined ? {} : { reclaim: options.reclaim }),
     ...(options.findConversation === undefined ? {} : { findConversation: options.findConversation }),
+    ...(options.findMessage === undefined ? {} : { findMessage: options.findMessage }),
     ...(options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat }),
-    ...(options.homeDir === undefined ? {} : { homeDir: options.homeDir }),
+    ...(homeDir === undefined ? {} : { homeDir }),
   });
   const waitConnected = async (timeoutMs = 5000): Promise<void> => {
     const deadline = Date.now() + timeoutMs;

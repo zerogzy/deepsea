@@ -1,0 +1,5 @@
+{"kind":"meta","format":1,"args":["mcp","list"],"command":"claude mcp list","recordedAt":"2026-12-22T15:47:21.595Z","claudeVersion":"2.1.330 (Claude Code)","config":"temp"}
+{"t":180,"dir":"out","line":"Checking MCP server health…"}
+{"t":180,"dir":"out","line":""}
+{"t":246,"dir":"out","line":"moor-mcp: node server.js - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed"}
+{"t":571,"kind":"exit","code":0,"signal":null}

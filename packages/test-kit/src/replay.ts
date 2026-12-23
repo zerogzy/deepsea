@@ -23,12 +23,18 @@
 // 故障注入（属于"在真实录制基础上修改"，脚本文件头必须注明依据，见 recordings/faults/README.md）：
 //   { kind: 'exit', beforeLine, code, signal? }  吐出录制文件第 beforeLine 行之前，以 code / signal 退出
 //   { kind: 'delay', beforeLine, ms }            吐出第 beforeLine 行之前等 ms 毫秒
+//   { kind: 'hold', beforeLine, until }          吐出第 beforeLine 行之前等 until（Promise）完成：测试自己决定什么时候放行，
+//                                                不靠时间赛跑；只能在代码里构造，故障脚本文件里写不了（没有 until 的拒绝加载）。
+//                                                until 完成后，同一份脚本之后的启动不再停；until 不要 reject（没人接）
 //   { kind: 'replace', line, with: 'too_large' } 把第 line 行的消息加一个大字段，编码后超过帧上限
 //   { kind: 'replace', line, with: 'too_deep' }  把第 line 行的消息加一个嵌套超过协议深度的字段
 //   { kind: 'replace', line, with: 'control_error', error, error_code? }
 //                                                把第 line 行的 control_response 换成 claude 拒绝的格式
 //                                                {"type":"control_response","response":{"subtype":"error","request_id":..,"error":..}}
 //                                                （格式取自录制 controls-reject，request_id 照常换成 SDK 发来的）
+//   { kind: 'replace', line, with: 'rate_limit_rejected', resetsAt }
+//                                                把第 line 行的 rate_limit_event 的 rate_limit_info.status 改成
+//                                                rejected、resetsAt 改成给定值，其余字段不变（p1c design.md 决策 14）
 // 行号是录制文件里的行号（从 1 数，第 1 行是 meta）。
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
@@ -52,8 +58,10 @@ export interface RecordLine {
 export type ReplayFault =
   | { kind: 'exit'; beforeLine: number; code: number | null; signal?: NodeJS.Signals }
   | { kind: 'delay'; beforeLine: number; ms: number }
+  | { kind: 'hold'; beforeLine: number; until: Promise<void> }
   | { kind: 'replace'; line: number; with: 'too_large' | 'too_deep' }
-  | { kind: 'replace'; line: number; with: 'control_error'; error: string; error_code?: string };
+  | { kind: 'replace'; line: number; with: 'control_error'; error: string; error_code?: string }
+  | { kind: 'replace'; line: number; with: 'rate_limit_rejected'; resetsAt: number };
 
 export interface ReplayScript {
   name: string;
@@ -117,10 +125,16 @@ export function withFaults(script: ReplayScript, faults: ReplayFault[], name = s
   for (const f of faults) {
     const at = f.kind === 'replace' ? f.line : f.beforeLine;
     if (!outLines.has(at)) throw new Error(`${name}: fault refers to line ${at}, which is not an out line`);
+    if (f.kind === 'hold' && typeof (f.until as unknown as { then?: unknown } | undefined)?.then !== 'function') throw new Error(`${name}: hold fault needs an until promise`);
     if (f.kind === 'replace' && f.with === 'control_error') {
       const obj = parse(script.lines.find((l) => l.fileLine === at)!.line);
       if (obj?.type !== 'control_response') throw new Error(`${name}: control_error fault refers to line ${at}, which is not a control_response`);
       if (typeof f.error !== 'string' || f.error === '') throw new Error(`${name}: control_error fault needs an error text`);
+    }
+    if (f.kind === 'replace' && f.with === 'rate_limit_rejected') {
+      const obj = parse(script.lines.find((l) => l.fileLine === at)!.line);
+      if (obj?.type !== 'rate_limit_event') throw new Error(`${name}: rate_limit_rejected fault refers to line ${at}, which is not a rate_limit_event`);
+      if (!Number.isInteger(f.resetsAt)) throw new Error(`${name}: rate_limit_rejected fault needs an integer resetsAt`);
     }
   }
   return { ...script, name, faults: [...script.faults, ...faults] };
@@ -319,6 +333,11 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
       if (replace.error_code !== undefined) response.error_code = replace.error_code;
       return JSON.stringify({ type: 'control_response', response });
     }
+    if (replace !== undefined && replace.kind === 'replace' && replace.with === 'rate_limit_rejected') {
+      const o = parse(text) ?? {};
+      o.rate_limit_info = { ...(o.rate_limit_info ?? {}), status: 'rejected', resetsAt: replace.resetsAt };
+      return JSON.stringify(o);
+    }
     if (replace !== undefined && replace.kind === 'replace') {
       const o = parse(text) ?? {};
       if (replace.with === 'too_large') o.moor_test_padding = 'x'.repeat(MAX_FRAME_BYTES);
@@ -338,6 +357,7 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
         this.lastT = line.t;
         for (const f of this.faultsAt(line.fileLine)) {
           if (f.kind === 'delay') await new Promise((r) => setTimeout(r, f.ms));
+          if (f.kind === 'hold') await f.until;
           if (f.kind === 'exit') {
             this.exit(f.code, f.signal ?? null);
             return;

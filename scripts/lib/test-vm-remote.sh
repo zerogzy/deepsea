@@ -7,7 +7,8 @@
 #
 #   1. 加锁，同一个 MOOR_VM_ROOT 同一时间只跑一次（拿不到锁以 75 退出）；
 #   2. 删掉上次同步的文件（保留 node_modules），解出这次的文件，宿主机删掉的文件在 VM 里也就没了；
-#   3. 依赖清单（package.json、锁文件、工作区配置）变了或没装过依赖，才 pnpm install；
+#   3. 依赖清单（package.json、锁文件、工作区配置）变了或没装过依赖，才 pnpm install；设 ELECTRON_SKIP_BINARY_DOWNLOAD=1，
+#      VM 上不跑界面测试，不下载 Electron（p1c design.md 决策 2）；
 #   4. 跑 Linux 专有测试，退出码原样返回。
 #
 # MOOR_VM_ROOT 指定目录，必须给出：test:vm 用 ~/moor-vm/<slug>（每个 worktree 一个，p1b-followups design.md 决策 4），
@@ -42,7 +43,7 @@ stamp="$(find . -name node_modules -prune -o \( -name package.json -o -name pnpm
 stamp_file="$root/deps-stamp"
 if [ ! -d node_modules ] || [ ! -f "$stamp_file" ] || [ "$(cat "$stamp_file")" != "$stamp" ]; then
   rm -f "$stamp_file"
-  pnpm install --frozen-lockfile 9>&-
+  ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm install --frozen-lockfile 9>&-
   printf '%s\n' "$stamp" > "$stamp_file"
 fi
 

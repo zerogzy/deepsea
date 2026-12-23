@@ -13,13 +13,15 @@ export { killTrackedChildren, killTrackedChildrenSync, spawnTracked, trackChild,
 export type { TrackOptions } from './processes.ts';
 export { createRecordingSpawn, LineSplitter } from './recording.ts';
 export type { ClaudeSpawnOptions, RecordDirection, RecordingSpawnOptions } from './recording.ts';
-export { findSecrets, redactRecording, Redactor } from './redact.ts';
+export { findSecrets, redactRecording, redactTranscript, Redactor } from './redact.ts';
 export { startTestGateway, TestConnection } from './gateway.ts';
-export type { CloseInfo, ConnectOptions, ConnectResult, ReceivedFrame, ReceivedStreamFrame, TestGateway, TestGatewayOptions } from './gateway.ts';
+export type { CloseInfo, ConnectOptions, ConnectResult, ReceivedFrame, ReceivedStreamFrame, RecordedRpc, TestGateway, TestGatewayOptions } from './gateway.ts';
 export { startBadTlsServer, startTcpProxy } from './net.ts';
 export type { BadTlsServer, TcpProxy } from './net.ts';
 export { testShell } from './shell.ts';
 export type { TestShell } from './shell.ts';
+export { PLACEHOLDER_CLAUDE, sandboxShell, toPosixPath } from './sandbox.ts';
+export type { SandboxShell } from './sandbox.ts';
 export { argValue, createReplaySpawn, createReplaySpawnSequence, sessionIdArg, loadFaultScript, loadRecording, parseRecording, RECORDINGS_DIR, ReplayProcess, withFaults } from './replay.ts';
 export type { RecordLine, ReplayFault, ReplayOptions, ReplayScript, ReplaySpawnRecord, ReplaySpawnSequence } from './replay.ts';
 export { startTestAgent } from './agent.ts';

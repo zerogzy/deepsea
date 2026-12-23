@@ -54,6 +54,8 @@ export const METHODS = [
   'fs.rename',
   'fs.remove',
   'fs.realpath',
+  // P1c
+  'session.pendingRequests',
 ] as const;
 
 /** 打开流的方法（规格 stream-channel「用 RPC 打开流」）。参数里的 streamId 是 1 到 MAX_STREAM_ID 的整数。 */
@@ -102,6 +104,15 @@ export const DEFAULT_PERMISSION_MODE: PermissionMode = 'auto';
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type EffortLevel = (typeof EFFORT_LEVELS)[number];
 
+/** session.open 的 appendSystemPrompt 按 UTF-8 最多多少字节（p1c design.md 决策 6、7）。 */
+export const MAX_APPEND_SYSTEM_PROMPT_BYTES = 32768;
+/** session.open 的 disabledSkills、disabledMcpServers 各自最多多少项。 */
+export const MAX_DISABLED_ENTRIES = 256;
+/** 要禁用的 Skill 名和 MCP 服务器名最长多少个字符。 */
+export const MAX_DISABLED_NAME_LENGTH = 128;
+/** 要禁用的 Skill 名：字母、数字和 . _ : -，首字符是字母或数字（另有 MAX_DISABLED_NAME_LENGTH）。 */
+export const SKILL_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+
 /** session.stopTask 的 taskId 最长多少个字符。 */
 export const MAX_TASK_ID_LENGTH = 256;
 
@@ -128,6 +139,15 @@ export interface SessionInfo {
   claudeSessionId: string;
   /** 待回答的审批和提问请求数。 */
   pending: number;
+  // P1c（p1c design.md 决策 7）
+  /** 工作目录（绝对路径）。 */
+  cwd: string;
+  /** 会话当前的模型和 effort；没有设置或已恢复默认时为 null。 */
+  model: string | null;
+  effort: EffortLevel | null;
+  permissionMode: PermissionMode;
+  /** 在跑的后台任务数（ambient 的不算）。 */
+  backgroundTasks: number;
 }
 
 /** 文件条目的类型：按条目本身判断（fs.list 不跟随符号链接，fs.stat 跟随）。 */
@@ -180,6 +200,9 @@ export interface ExecResult {
  * - timeoutMs 是 1 到 EXEC_MAX_TIMEOUT_MS 的整数；
  * - session.open 和 session.list 的 params 可以省略，省略等同于 {}；
  * - session.open 的 resume 是 UUID，permissionMode 取 PERMISSION_MODES，effort 取 EFFORT_LEVELS；
+ *   P1c：appendSystemPrompt 不含 NUL、按 UTF-8 不超过 MAX_APPEND_SYSTEM_PROMPT_BYTES；disabledSkills 每项匹配
+ *   SKILL_NAME_PATTERN，disabledMcpServers 每项非空、不含控制字符且 normalizeMcpServerName 不为 null，两者每项最长
+ *   MAX_DISABLED_NAME_LENGTH、最多 MAX_DISABLED_ENTRIES 项；forkAt 是 UUID，只能和 resume 一起出现；
  * - requestId 和 sid 一样是 ID（MAX_ID_LENGTH、ID_PATTERN）；setModel 的 model 和 open 的一样，不带表示恢复默认；
  *   setEffort 的 effort 取 EFFORT_LEVELS 或 null（恢复默认）；taskId 是非空、不含 NUL、最长 MAX_TASK_ID_LENGTH 的字符串。
  * - P1b：streamId 是 1 到 MAX_STREAM_ID 的整数；文件路径（path、from、to）非空、不含 NUL、按 UTF-8 不超过 FS_PATH_MAX_BYTES 字节；
@@ -189,12 +212,27 @@ export interface ExecResult {
  */
 export interface MethodSpec {
   'session.open': {
-    params: { cwd?: string; model?: string; permissionMode?: PermissionMode; effort?: EffortLevel; resume?: string };
+    params: {
+      cwd?: string;
+      model?: string;
+      permissionMode?: PermissionMode;
+      effort?: EffortLevel;
+      resume?: string;
+      /** 附在默认系统提示后面（p1c 规格 agent-session「附加系统提示」）；空字符串等同于不带。 */
+      appendSystemPrompt?: string;
+      /** 这个会话禁用的 Skill（「按对话禁用 Skill」）。 */
+      disabledSkills?: string[];
+      /** 这个会话禁用的 MCP 服务器，规范化前的名字（「按对话禁用 MCP 服务器」）。 */
+      disabledMcpServers?: string[];
+      /** 分叉点：resume 对话里一条消息的 uuid，只能和 resume 一起出现（「分叉对话」）。 */
+      forkAt?: string;
+    };
     /** attached：resume 的对话已经有一个未结束的会话，返回的是那个会话（规格 agent-session「同一个对话同时只有一个会话」）。 */
     result: { sid: string; claudeSessionId: string; attached: boolean };
   };
   'session.send': { params: { sid: string; message: UserMessage }; result: Record<string, never> };
-  'session.interrupt': { params: { sid: string }; result: Record<string, never> };
+  /** stopTasks：为 true 时中断之后再逐个停掉在跑的后台任务（p1c 规格 agent-session「停止时一并停掉后台任务」），不带为 false。 */
+  'session.interrupt': { params: { sid: string; stopTasks?: boolean }; result: Record<string, never> };
   'session.close': { params: { sid: string }; result: Record<string, never> };
   'session.list': {
     params: Record<string, never>;
@@ -224,6 +262,9 @@ export interface MethodSpec {
   'fs.rename': { params: { from: string; to: string; overwrite?: boolean }; result: Record<string, never> };
   'fs.remove': { params: { path: string; recursive?: boolean }; result: Record<string, never> };
   'fs.realpath': { params: { path: string }; result: { path: string } };
+  // P1c
+  /** 会话当前每个待回答的请求，按出现先后，和事件流里的 control_request 事件相同（p1c 规格 session-approval「列出待回答的请求」）。 */
+  'session.pendingRequests': { params: { sid: string }; result: { requests: ControlRequestEvent[] } };
 }
 
 export type ParamsOf<M extends Method> = MethodSpec[M]['params'];

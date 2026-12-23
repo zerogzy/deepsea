@@ -191,6 +191,25 @@ describe('故障注入', () => {
     await s.it.next();
   });
 
+  test('在某行之前停住，测试放行后才吐出', async () => {
+    const base = single();
+    const at = outLine(base, (o) => o.type === 'result');
+    let release!: () => void;
+    const until = new Promise<void>((r) => (release = r));
+    const s = start(withFaults(base, [{ kind: 'hold', beforeLine: at, until }]));
+    s.queue.push('x');
+    const turn = s.turn();
+    // 前面的行照常吐出，停在 result 之前：等到前一行已吐出，再多让出几轮事件循环
+    await expect.poll(() => s.procs[0]?.outputs.length).toBe(base.lines.filter((l) => l.dir === 'out' && l.fileLine < at).length);
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+    expect(s.procs[0]!.outputs.some((o) => JSON.parse(o).type === 'result')).toBe(false);
+    release();
+    const msgs = await turn;
+    expect(msgs.some((m) => m.type === 'result')).toBe(true);
+    s.queue.end();
+    await s.it.next();
+  });
+
   test('把一条消息换成编码后超过帧上限的', async () => {
     const base = single();
     const at = outLine(base, (o) => o.type === 'assistant');
@@ -221,6 +240,9 @@ describe('故障注入', () => {
     const base = single();
     const inLine = base.lines.find((l) => l.dir === 'in')!.fileLine;
     expect(() => withFaults(base, [{ kind: 'delay', beforeLine: inLine, ms: 1 }])).toThrow();
+    // 从故障脚本文件（JSON）来的 hold 没有 until，不能悄悄当成不停
+    const outAt = outLine(base, (o) => o.type === 'result');
+    expect(() => withFaults(base, [JSON.parse(`{"kind":"hold","beforeLine":${outAt}}`)])).toThrow(/until/);
     expect(() => loadFaultScript('../x')).toThrow();
   });
 });

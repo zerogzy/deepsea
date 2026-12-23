@@ -1,0 +1,5 @@
+{
+  "recording": "single",
+  "basis": "订阅额度用完在真实环境里难以按时机触发，录制也会真的耗光额度（p1c-desktop-client design.md 决策 14）。把 single 录制第 13 行的 rate_limit_event 的 rate_limit_info.status 从 allowed 改成 rejected，resetsAt 改成 1797800000，其余字段不变。字段和取值依据 @anthropic-ai/claude-agent-sdk 0.3.330 sdk.d.ts 里的 SDKRateLimitEvent 和 SDKRateLimitInfo（status 为 'allowed' | 'allowed_warning' | 'rejected'，resetsAt 为秒级时间戳）。之后的回复照录制回放：只用来测试使用端看到 rejected 时的显示，不模拟 claude 额度用完后的报错。",
+  "faults": [{ "kind": "replace", "line": 13, "with": "rate_limit_rejected", "resetsAt": 1797800000 }]
+}

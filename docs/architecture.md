@@ -103,6 +103,8 @@ P1a 增加的 RPC 方法：`session.answer`（回答审批和提问）、`sessio
 
 P1b 增加的 RPC 方法：打开流的 `exec.stream`、`fs.download`、`fs.upload`，普通文件操作 `fs.list`、`fs.stat`、`fs.mkdir`、`fs.rename`、`fs.remove`、`fs.realpath`。增加的 `ctl`：管理端发给中转端的 `client_flow`（某条使用端连接的积压过高，暂停或恢复向它推送会话事件）；中转端发给管理端、再由管理端去掉 cid 转给使用端的 `subscription_lost`（按游标推送时事件被挤出缓冲，订阅被取消）。
 
+P1c 增加的 RPC 方法：`session.pendingRequests`（列出一个会话当前待回答的请求，每项和事件流里的 `control_request` 相同）。`session.open` 增加 `appendSystemPrompt`（附加系统提示）、`disabledSkills`、`disabledMcpServers`（按对话禁用，变成 claude 的 `--disallowedTools`）、`forkAt`（配合 `resume` 分叉）；`session.interrupt` 增加 `stopTasks`（中断当前轮，再逐个停掉在跑的后台任务）；`session.list` 每项增加 `cwd`、`model`、`effort`、`permissionMode`、`backgroundTasks`。中转端每次启动 claude 都用 Claude Code 默认系统提示、思考摘要，并加载 user、project、local 三处设置。一轮以 `result` 结束，`result` 之后 claude 又发出 `system/init` 算 claude 自己开了新的一轮。详见 p1c-desktop-client 的 design.md 决策 6、7。
+
 管理端和中转端之间的请求和会话事件另带使用端的连接 ID `cid`，由管理端分配和改写，使用端发来的帧里的路由字段一律去掉（见 p0-relay-poc 设计决策 6）。
 
 补发：中转端为每个会话在内存里保留最近 N 条事件。使用端订阅时带上 `afterSeq`，中转端先补发再推实时事件。中转端重启后内存里的会话都没了，使用端从会话记录重新加载历史，再用 `resume` 接上。
@@ -216,14 +218,15 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 
 | 部分 | 处理 |
 |---|---|
-| `src/ssh.js` 的 `Remote` 类 | 新写 `src/agent-remote.js`，提供**同样的接口**（`ensure / exec / execStream / list / stat / upload / download / mkdirp / rename / remove / walk / homeDir / resolve / toShell`），底层走 WSS RPC。这样五十多处 exec 调用不用改 |
+| `src/ssh.js` 的 `Remote` 类 | 新写 `src/main/agent-remote.ts`，提供**同样的接口**（`ensure / exec / execStream / list / stat / upload / download / mkdirp / rename / remove / walk / homeDir / resolve / toShell`），底层走 WSS RPC。这样五十多处 exec 调用不用改 |
 | 直接调用 `remote.sftp()` 的少数地方 | 改成调用上面的文件 RPC |
-| `runClaude`（`main.js` 约 365–760 行） | 去掉"每轮起进程、后台安静后关输入"的逻辑，改为订阅中转端的会话事件。stream-json 解析部分保留 |
-| `claude:input / setModel / stop / permAnswer / answer / planAnswer` | 原来写 stdin，改为发会话指令，格式不变 |
-| 新增 | 子账号登录页（必须登录才能用）、分到多台 VM 时的选择页、票据刷新、断线重连和补发 |
-| 删除 | 配置向导 `setup.js`、服务器列表 `servers.js`、VPN（`vpn.js`、`vpn/`）、代理 `proxy.js`、本机模式 `localhost.js`、Claude 登录相关的 `setup:auth*`（改由管理员在后台完成） |
-| v1 先不做 | tmux 模式和终端视图（需要中转端提供 PTY RPC）、手机遥控（`mobile/`、`relay/`） |
-| 品牌 | 改名为 Moor、换图标、改更新源 |
+| `runClaude`（`main.js` 约 365–760 行） | 去掉"每轮起进程、后台安静后关输入"的逻辑，改为订阅中转端的会话事件（`src/main/session-bridge.ts`）。stream-json 解析部分保留；一轮结束按事件合成（`result` 后没有待回答的请求和后台任务、安静 3 秒）。关掉应用不停会话，下次启动自动接回 |
+| `claude:input / setModel / stop / permAnswer / answer / planAnswer` | 原来写 stdin，改为发会话指令，格式不变；停止带 `stopTasks` |
+| 新增 | 登录页（必须登录才能用；P1c 用固定 token，token 用系统加密存储保存）、断线重连和补发。子账号登录、选择 VM 和票据刷新 P2 做 |
+| 删除 | 配置向导 `setup.js`、服务器列表（`servers.js` 改成只有一台 VM）、SSH（`ssh.js`、`hostexec.js`、`netpick.js`）、VPN（`vpn.js`、`vpn-ui.js`）、代理 `proxy.js`、本机模式 `localhost.js`、Claude 登录相关的 `setup:auth*`（改由管理员在后台完成）、快速输入、Webhook（`notify.js`）、预览插件和插件商店、软件更新（`updater.js`、`boot.js`）、额度显示（`usage.js`）、新手引导和更新说明（`tour.js`、`notes.js`）、汇率、防休眠、开机自启、读 OAuth token 的模型版本列表和额度探测。详见 p1c-desktop-client design.md 决策 11 |
+| v1 先不做 | tmux 模式和终端视图（需要中转端提供 PTY RPC）、手机遥控（`mobile/`、`relay/`、`renderer/remote.js`） |
+| 品牌 | 改名为 Moor、换图标，数据目录 `%APPDATA%\Moor`；只出 Windows 便携版 zip，不写注册表；不做自动更新（P4） |
+| 安全加固 | 渲染进程开 sandbox、contextIsolation，不允许新窗口和跳出应用页面；主进程只上传本次运行中经文件选择框、拖放或粘贴得到的本地路径（上传白名单）；外链只开 `http`、`https` |
 
 ## 6. 网络隔离
 
@@ -244,7 +247,7 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 | P0 PoC | 中转端（`query()`、消息队列、WSS 反连、补发、exec RPC）；管理端只做路由（固定 token）；命令行客户端。可以先在本机跑，不需要 VM | 发消息、流式收回复、中途中断、断线重连后补发、执行一条 exec |
 | P1a 会话交互 | 中转端：会话 resume 和空闲回收、审批和提问、控制指令（切模型、effort、权限模式、停后台任务）；命令行客户端补上对应命令 | 用命令行客户端：接上一个旧会话；审批工具调用、回答提问、确认计划；切模型；会话空闲被回收后，再发消息能自动接上 |
 | P1b 文件和流 | 中转端：流通道、`exec.stream`、文件 RPC；管理端：流的转发和网关流控（使用端超过限速时暂停读取，按两个方向的发送积压暂停读取或通知中转端，积压在减少的连接不判心跳超时）；中转端事件推送按积压改为按游标推送；命令行客户端补上对应命令 | 用命令行客户端：上传下载文件、流式看 exec 输出 |
-| P1c 使用端 | 导入 claude-remote，写 `agent-remote.js`，替换 `runClaude`，加登录页（先用固定 token，P2 换成子账号登录），删掉多余模块 | 原有的聊天、上传下载、审批提问、切模型都正常 |
+| P1c 使用端 | 导入 claude-remote，写 `agent-remote.ts`，替换 `runClaude`，加登录页（先用固定 token，P2 换成子账号登录），删掉多余模块，出 Windows 便携版 zip。中转端补上附加系统提示、按对话禁用 Skill 和 MCP、分叉、思考摘要、停止时一并停后台任务、列出待回答的请求，修正轮次判定并改用 Claude Code 默认系统提示 | 原有的聊天、上传下载、审批提问、切模型都正常；关掉应用后重开能接回进行中的对话 |
 | P2 管理端 | 子账号、VM 状态、分配、Claude 授权流程、审计、用量入库和报表 | 管理员建子账号、完成授权、分配 VM，子账号登录即可使用；审计里查得到对话 |
 | P3a VM 基础设施 | 黄金镜像、生成 cloud-init seed、Hyper-V 编排的 PowerShell 模块、路由 VM 和 VLAN 隔离。中转端凭据、管理端地址和 CA 证书作为参数传入，不依赖 P2 的代码 | 用脚本建一台 VM，自动起机，中转端用注入的凭据连回管理端；隔离测试通过 |
 | P3b VM 接入 | 后台建 VM 走 P2 的 VM 状态机；托管 frpc；中转端入口和使用端入口分开监听（见 8.4） | 后台建 VM 后自动起机并进入待授权；frp 只穿透使用端入口 |

@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data: https: file:; media-src 'self' file: blob:; frame-src crpage:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Moor</title>
+  <script src="theme-early.js"></script>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="newui.css" />
+</head>
+<body data-testid="moor-app" class="moor-booting">
+  <!-- 登录页（p1c design.md 决策 3）：没有保存的登录信息时显示，登录成功之前不显示对话界面 -->
+  <div id="login-page" class="login-page hidden" data-testid="login-page">
+    <form id="login-form" class="login-card" autocomplete="off">
+      <h1 class="login-title">登录 Moor</h1>
+      <label class="login-field">网关地址
+        <input id="login-url" data-testid="login-url" placeholder="wss://主机:端口/client" spellcheck="false" />
+      </label>
+      <label class="login-field">客户端 token
+        <input id="login-token" data-testid="login-token" type="password" spellcheck="false" />
+      </label>
+      <div class="login-field">CA 证书（可选）
+        <div class="login-ca">
+          <span id="login-ca-path" data-testid="login-ca-path" class="login-ca-path">未选择：使用系统自带的根证书</span>
+          <button type="button" id="login-ca-pick" data-testid="login-ca-pick">选择文件</button>
+          <button type="button" id="login-ca-clear" data-testid="login-ca-clear" class="hidden">清除</button>
+        </div>
+      </div>
+      <div id="login-error" data-testid="login-error" class="login-error hidden" role="alert"></div>
+      <button type="submit" id="login-submit" data-testid="login-submit" class="login-submit">登录</button>
+    </form>
+  </div>
+  <div id="app">
+    <aside id="sidebar">
+      <div class="side-top">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>Moor</span>
+        </div>
+        <button id="btn-new" class="new-chat" data-testid="new-conversation">
+          <span class="ico" data-ico="plus"></span>新对话
+        </button>
+        <div class="search">
+          <span class="ico" data-ico="search"></span>
+          <input id="search" placeholder="搜索对话" />
+        </div>
+        <button id="btn-history" class="side-link"><span class="ico" data-ico="history"></span>服务器上的会话</button>
+      </div>
+      <div id="tree" class="tree" data-testid="conversation-list"></div>
+      <div class="side-bottom">
+        <div class="conn-row"><span id="conn-status" data-testid="connection-status" class="conn-status"></span><button id="btn-logout" data-testid="logout" class="side-link conn-logout">退出登录</button></div>
+        <button id="btn-new-group" class="side-btn"><span class="ico" data-ico="folderPlus"></span>新建分组</button>
+        <button id="btn-files" class="side-btn"><span class="ico" data-ico="folder"></span>服务器文件</button>
+        <button id="btn-settings-side" class="side-btn" title="设置：常规、主题、Skill · MCP · Claude 插件、通知、用量统计"><span class="ico" data-ico="gear"></span>设置<span id="ver-link" class="side-sub ver-link" title="当前版本"></span></button>
+      </div>
+    </aside>
+
+    <main id="main">
+      <header id="topbar" class="chat-part">
+        <div id="title" class="title"></div>
+        <button id="sid-chip" class="sid-chip" hidden></button>
+        <button id="pending-chip" class="pending-chip hidden"></button>
+        <div class="top-right">
+          <button id="cwd-chip" class="cwd-chip"></button>
+          <button id="btn-filepane" class="model-btn" title="打开这个对话文件夹的文件面板"><span class="ico" data-ico="folder"></span><span>文件</span></button>
+        </div>
+      </header>
+      <section id="scroller" class="chat-part">
+        <div id="messages"></div>
+        <div id="empty" class="empty">
+          <div class="empty-mark" aria-hidden="true"></div>
+          <h1 id="greeting">有什么可以帮你？</h1>
+          <p class="empty-sub">把文件直接拖到下面的输入框，就会传到服务器上让 Claude 查看</p>
+          <div id="new-chat-opts" class="new-chat-opts hidden">
+            <label>工作目录<input id="nc-cwd" data-testid="new-chat-cwd" placeholder="默认工作目录" spellcheck="false" /></label>
+            <label>模型<select id="nc-model" data-testid="new-chat-model"></select></label>
+            <label>思考强度<select id="nc-effort" data-testid="new-chat-effort"></select></label>
+            <label>权限模式<select id="nc-perm" data-testid="new-chat-permission-mode"></select></label>
+            <label class="nc-check"><input id="nc-plan" type="checkbox" data-testid="new-chat-plan-mode" />计划模式</label>
+            <button id="nc-history" class="btn" data-testid="history-open" title="列出这个工作目录在 VM 上的历史对话，选一个接着聊">这个目录的历史对话</button>
+          </div>
+        </div>
+      </section>
+      <footer id="composer-wrap" class="chat-part">
+        <div id="task-strip" class="task-strip hidden" data-testid="task-list"></div>
+        <div id="composer" class="composer">
+          <div id="composer-body" class="composer-body">
+            <div id="quotes" class="composer-quotes"></div>
+            <div id="attachments" class="attachments"></div>
+            <textarea id="input" data-testid="composer-input" rows="1" placeholder="给 Claude 发消息，Enter 发送，Shift+Enter 换行，输入 / 查看命令"></textarea>
+          </div>
+          <div class="composer-bar">
+            <button id="btn-attach" class="icon-btn" data-testid="composer-attach" title="添加文件"><span class="ico" data-ico="clip"></span></button>
+            <button id="btn-model" class="model-btn" data-testid="chat-model" title="切换模型"><span id="model-name"></span><span class="ico" data-ico="chevDown"></span></button>
+            <button id="btn-caps" class="model-btn" data-testid="chat-caps-toggle" title="这个对话可以用的 MCP 和 Skill"><span class="ico" data-ico="plug"></span><span>能力</span></button>
+            <button id="btn-plan" class="model-btn toggle" data-testid="chat-permission-mode" title="计划模式：Claude 先调研、写方案，你批准后才动手（/plan）"><span class="ico" data-ico="list"></span><span>计划</span></button>
+            <button id="btn-btw" class="model-btn toggle" title="旁问：带着对话上下文插问一句，不进入对话、不打断 Claude（/btw）"><span class="ico" data-ico="chat"></span><span>旁问</span></button>
+            <button id="btn-tasks" class="model-btn tasks-btn hidden" title="后台运行的命令和派出的助手"><span class="ico" data-ico="terminal"></span><span class="tk-label">后台任务</span></button>
+            <div class="spacer"></div>
+            <span id="run-timer" class="run-timer hidden" data-testid="composer-running"></span>
+            <span id="ctx-meter" class="ctx-meter no-data"><span class="ring"></span><span class="ctx-text">上下文 —</span></span>
+            <span class="send-slot">
+              <button id="btn-send" class="send" data-testid="composer-send" title="发送"><span class="ico" data-ico="arrowUp"></span></button>
+              <button id="btn-stop" class="send stop hidden" data-testid="composer-stop" title="停止（Esc）"><span class="ico" data-ico="stop"></span></button>
+            </span>
+          </div>
+          <div class="run-strip" aria-hidden="true"><i></i></div>
+        </div>
+      </footer>
+      <section id="view-files" class="view"></section>
+      <section id="view-caps" class="view"></section>
+      <section id="view-history" class="view"></section>
+      <div id="timeline" class="timeline chat-part"></div>
+      <footer id="statusbar" class="statusbar">
+        <span class="sb-right">
+          <span id="conn" class="conn" title=""><span class="dot"></span><span class="conn-text">未连接</span></span>        </span>
+      </footer>
+      <div id="drop" class="drop hidden">
+        <div class="drop-box">
+          <span class="ico big" data-ico="upload"></span>
+          <div>松开鼠标，上传到服务器</div>
+        </div>
+      </div>
+    </main>
+    <!-- 右侧面板：文件和预览。只开一个时没有标签栏，开了多个时像浏览器一样用标签切换 -->
+    <div id="dock" class="dock hidden">
+      <div class="dock-resizer"></div>
+      <div id="dock-tabs" class="dock-tabs hidden"></div>
+      <div class="dock-panels">
+        <aside id="filepane" class="filepane hidden"></aside>
+        <aside id="preview" class="preview hidden"></aside>
+      </div>
+    </div>
+  </div>
+
+  <div id="menu" class="menu hidden"></div>
+  <div id="modal-root"></div>
+  <div id="toast" class="toast hidden" data-testid="toast"></div>
+
+  <script src="vendor/marked.js"></script>
+  <script src="vendor/purify.js"></script>
+  <script src="icons.js"></script>
+  <script src="newui.js"></script>
+  <script src="colresize.js"></script>
+  <script src="verbs.js"></script>
+  <script src="login.js"></script>
+  <script src="app.js"></script>
+  <script src="preview.js"></script>
+  <script src="files.js"></script>
+  <script src="cwd.js"></script>
+  <script src="dock.js"></script>
+  <script src="modelpicker.js"></script>
+  <script src="caps.js"></script>
+  <script src="history-ui.js"></script>
+  <script src="timeline.js"></script>
+  <script src="slash.js"></script>
+  <script src="servers.js"></script>
+  <script src="context.js"></script>
+  <script src="stats.js"></script>
+  <script src="notify-ui.js"></script>
+  <script src="side.js"></script>
+  <script src="tasks.js"></script>
+  <script src="find.js"></script>
+  <script src="msgsearch.js"></script>
+  <script src="quote.js"></script>
+  <script src="diff.js"></script>
+  <script src="ask.js"></script>
+</body>
+</html>

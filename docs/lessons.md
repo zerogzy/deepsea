@@ -197,8 +197,80 @@
 - 原因：假中转端用 `copyFileSync` 把配置拷到测试轮询的路径；`copyFileSync` 先建出目标再写内容，测试 `expect.poll(() => existsSync(copy))` 一见到文件就 `JSON.parse`，负载高时读到空文件。
 - 做法：测试靠"文件出现"作为信号时，写方先写到同目录的临时文件，再 `renameSync` 到目标（同一文件系统里改名是原子的）。不要靠加重试、放宽超时，也不要改成"等文件非空"（内容仍可能写到一半）。
 
+## 2026-12-23 宿主机上用 python3 改代码做变异检查，什么都没改，测试照样通过
+
+- 现象：p1c 任务 3.3 的变异检查 2（把 result 改回按 send 计数），在 Git Bash 里用 `python3 - <<'EOF'` 改 `agent/src/sessions.ts`，命令退出码 0、没有输出，接着跑场景测试 3 个全过，差点记成"变异后测试仍通过、测试守不住"。查了才发现文件根本没变。
+- 原因：宿主机的 `python3` 是 `WindowsApps` 下的商店占位程序，不执行脚本也不报错（真正的 Python 只有 `python`）。替换脚本也没检查目标文本是否存在。
+- 做法：宿主机上改文件的一次性脚本用 `node -e`，每处替换先检查 `includes`，找不到就抛错；变异后先 `grep` 或 `git diff` 确认改动生效，再跑测试。开发 VM 上的 `python3` 是真的，只在 VM 上用。
+
+## 2026-12-23 改 session.list 的形状，列"断言了旧形状的测试"时漏了 protocol 自己的测试
+
+- 现象：p1c 任务 5.2 按 tasks.md 写的范围（cli、client-core、agent、manager 的测试和 `*.linux.test.ts`）grep 出清单，5.4 改完 schema 跑单项测试，又冒出 5 处：`packages/protocol/test/` 里 3 个文件拿缺新字段的"合法项"断言 `parseResult` 通过；`agent/test/scenarios/agent-connection/reconnect.int.test.ts:104` 手写了完整的列表项；`packages/cli/test/scenarios/cli-client/sessions.int.test.ts:88` 直接 `toEqual` 一项，清单里却被判成"只比命令行输出，不受影响"。
+- 原因：范围是照抄计划的，没想到协议包自己的测试也拿结果形状当样例；grep `fakeClaudeSessionId(sid), pending: 0` 这类写法时只看了替身文件；判断"不受影响"时只看了同一文件里的另一处断言。
+- 做法：改一个方法的结果或参数形状时，grep 范围固定包括 `packages/protocol/test/`；按字段名（如 `pending: 0`、`claudeSessionId:`）在全仓库 `--include=*.ts` 搜，不按文件夹挑；每个命中看它是 `toEqual`（受影响）还是 `toMatchObject`、逐字段 `toBe`（不受影响），逐行判断，不按文件判断。
+
+## 2026-12-23 用 String.replace 改代码，替换文本里的 `$` 加反引号被当成"匹配之前的全文"
+
+- 现象：p1c 任务 5.4 用 `node -e` 的 `s.replace(a, b)` 改 `session-helpers.ts`，`b` 里有一段模板字符串 `` `^(${...})$` ``。写出的文件在那一行后面被插进了整个文件开头到匹配处的内容，tsc 报几十个语法错误，只好从 HEAD 恢复重做。
+- 原因：`String.prototype.replace` 的替换串里 `` $` `` 表示"匹配之前的文本"，`$&`、`$'`、`$1` 也各有含义；替换串在 shell 里又转义了一层，看不出来。
+- 做法：一次性改文件的脚本写成单独的 `.cjs` 文件（不内联在 `node -e` 里），替换用 `indexOf` 加 `slice` 拼接，不用 `replace`；或者用 `replace(a, () => b)` 让替换串不被解释。同时检查目标文本恰好出现一次。
+
+## 2026-12-23 Electron 主进程加载出错时弹错误框，Playwright 的 launch 卡到超时，进程留在后台
+
+- 现象：p1c 任务 7.6 第一次用 `_electron.launch` 启动打包到临时目录的应用，用例卡满 60 秒超时；之后 `tasklist` 还能看到这次启动的 `electron.exe`（命令行指向本次的 uiapp 目录），只好按 PID 手动结束。日志里是 `App threw an error during load`、`Cannot find module 'ssh2'`。
+- 原因：主进程加载出错时 Electron 弹出错误框、进程不退出，`launch()` 一直等不到窗口，不返回进程对象，`trackChild` 没机会登记，测试文件结束时的清理也就结束不了它。`ssh2` 是 external，临时应用目录下没有 `node_modules`，而 Electron 主进程不认 `NODE_PATH`。
+- 做法：界面测试用 `-r` 预加载的文件把 `dialog.showErrorBox` 换成"写 stderr 并 `app.exit`"，并在最开始把 `process.pid` 写进文件；`launch()` 抛错时按这个 PID 结束进程。`launch` 和 `firstWindow` 的期限要比用例超时短。打包到别处运行的产物不依赖 `node_modules`：只把可选的原生模块（`*.node`、`cpu-features`）标为 external。
+
 ## 2026-12-23 用一次性脚本改代码，接连出错返工
 
-- 现象：p1c 实施中两次用临时脚本改代码出了问题（详见同日的两条记录，在 p1c 分支上）：3.3 在 Git Bash 里用 `python3 - <<'EOF'` 做变异检查，文件根本没改，测试照样通过，差点得出"测试守不住"的错误结论；5.4 用 `node -e` 的 `s.replace(a, b)` 改 `session-helpers.ts`，替换串里的 `` $` `` 被解释，文件被插进一大段内容，只好从 HEAD 恢复重做。再加上 2026-12-20 sed 改文档悄悄没生效，同类问题已经出了三次，每次都要排查、重做、记录，拖慢了进度。
+- 现象：p1c 实施中两次用临时脚本改代码出了问题（详见同日的两条记录）：3.3 在 Git Bash 里用 `python3 - <<'EOF'` 做变异检查，文件根本没改，测试照样通过，差点得出"测试守不住"的错误结论；5.4 用 `node -e` 的 `s.replace(a, b)` 改 `session-helpers.ts`，替换串里的 `` $` `` 被解释，文件被插进一大段内容，只好从 HEAD 恢复重做。再加上 2026-12-20 sed 改文档悄悄没生效，同类问题已经出了三次，每次都要排查、重做、记录，拖慢了进度。
 - 原因：一次性脚本匹配不上时不报错（sed、没检查 `includes` 的 replace），解释器本身也可能不可靠（宿主机的 `python3` 是商店占位程序），替换串还要经过 shell 和 JS 两层转义，出错了也看不出来。Edit 工具要求原文恰好出现一次，匹配不上会直接报错。
 - 做法：改代码、测试和文档一律用 Edit 或 Write 工具，不写 python、node、sed 的一次性脚本；多处相同的替换用 Edit 的 `replace_all`。变异检查同样用 Edit 改，改完先 `git diff` 确认改动生效，再跑测试，查完用 `git checkout -- <文件>` 恢复。确实要脚本批量处理时（比如几十个文件的机械替换），写成单独的 `.cjs` 文件，每处替换先确认目标恰好出现一次，替换用 `indexOf` 加 `slice` 拼接，跑完看 `git diff --stat`。
+
+## 2026-12-23 子代理还在工作区里跑测试，主代理 git stash 了工作区
+
+- 现象：p1c 第 13 组想单独验证"只暂存了一部分改动"的提交，用 `git stash push --keep-index` 收起没暂存的改动。当时子代理正在同一个工作区里改测试、跑 caps.ui，它有一次构建读到了 `main.js` 里的冲突标记。`git stash pop` 回到"部分已暂存"的索引上，`main.js` 冲突，`app.js` 自动合并后多出一份重复的 `uploadCwd` 定义，只好用 `git checkout stash@{0} -- <文件>` 逐个恢复再核对。
+- 原因：stash 会改动工作区的文件，同一个工作区里的子代理会读到中间状态。pop 时索引里已经有部分改动，零上下文的合并会把同一段插入再做一次。
+- 做法：子代理在工作区里干活时，主代理不 stash、不 checkout、不 reset 工作区的文件。要单独验证一个只暂存了部分改动的提交，不动工作区：用 `git show :<文件>` 取出暂存的内容做 `node --check` 等检查，或者等子代理结束再开临时 worktree。真用了 stash，pop 之后先 `git diff stash@{0} --stat` 确认工作区和 stash 一致，再 drop。
+
+## 2026-12-23 用零上下文的补丁挑一部分改动暂存，插入的行落到了别处
+
+- 现象：p1c 第 13 组把 `main.js` 的改动拆成几个提交，用 `git diff -U0` 生成补丁，删掉不属于本提交的块，再 `git apply --cached --unidiff-zero`。补丁应用成功，提交后才发现：一行注释插进了 `CAPS_DETAIL_SCRIPT` 的 Python 字符串里（VM 上的脚本会语法错误）；`app.js` 的 `uploadCwd` 插进了 `addFiles` 函数体里面。
+- 原因：零上下文的纯插入块没有上下文可以核对位置。前面的块被删掉之后行号对不上，git 按偏移量找位置，放错了也不报错。
+- 做法：挑块暂存用带上下文的补丁（至少 `-U1`），放错地方时 `git apply` 会直接失败。暂存后用 `git show :<文件> | grep -n -B2 -A2 <新加的行>` 逐处核对插入的位置，再提交。
+
+## 2026-12-23 Edit 的替换文本以空格结尾，空格被吞掉，属性和等号粘在一起
+
+- 现象：p1c 第 13 组用 Edit 给 `index.html` 的按钮加 `data-testid`，原文和替换文本都以空格结尾（`class="icon-btn" `），结果写成了 `data-testid="composer-attach"title=...`。`exec-claude.ts` 也同样变成了 `export const FIND_PY ='...'`。语法检查和测试都没发现，是暂存前看 diff 才看出来的。
+- 原因：替换文本末尾的空白被去掉了，原文末尾的空格却照样被替换掉。
+- 做法：Edit 的原文和替换文本都不以空白结尾，把后面紧跟的内容（如 `title=`）一起写进去。改完 grep `"[a-z-]*"[a-z]` 这类粘连，提交前看一遍 `git diff`。
+
+## 2026-12-23 加了一批起进程的集成测试，全量测试按默认并发跑，到处超时
+
+- 现象：p1c 把 `client/` 加进测试目录，宿主机测试多了 38 个文件，很多集成测试每个文件都起管理端、中转端、python 沙箱和 bash。开发中只跑单项测试（几十个文件）都通过；到 16.3 跑 `pnpm test:full`，宿主机这一步失败 30 到 105 个，每次不同，大多是 5 秒超时，连 test-kit 里只起一个 `node -e 0`、`bash -c 'echo hi'` 的单元测试也超时。同一时间 main 上失败 5 个。
+- 原因：vitest 默认用 CPU 数 - 1 个 worker（20 核机器上 19 个），十几个起进程的文件同时跑。采样 CPU 平均 37%、最高 86%，并没有满，推测是并发起进程变慢（是调度、杀毒扫描还是别的没有查明）。单看负载会误判成"机器忙"。限到 6 个以后全部通过，总耗时没有变长。
+- 做法：
+  - 全量测试失败、每次失败的用例都不同时，先看是不是起进程慢：找一个只起一个子进程的单元测试，看它是否也超时。再用 `--maxWorkers=<小数>` 跑一次对照，都通过就是并发问题。这类问题只在全量测试里才暴露，开发中照常只跑单项测试。
+  - 并发上限在 `vitest.config.ts` 的 `maxWorkers`，原因写在注释里。调这个值时注意：写死的数字不会按 CPU 数往下压，2 核的开发 VM 上会比默认值还大。要用 `Math.min(上限, CPU 数 - 1)` 这类写法。
+  - 不要靠放宽超时来解决。
+
+## 2026-12-23 界面测试用固定延迟给"放到后台"留时间，全量测试负载下来不及
+
+- 现象：p1c 的 notify.ui 先在前台发消息，再用 delay 故障让回放在 result 之前停 3 秒，趁这段时间把窗口放到后台（开抢焦点的小窗口、轮询焦点状态）。单独跑都通过；16.3 跑整个界面层（730 秒）时失败："窗口放到后台之前 result 就已经吐出，延迟不够"。
+- 原因：测试那边的几步和回放的计时器在赛跑，负载高时几步加起来超过 3 秒。改成"先放到后台再发消息"也不行：Playwright 往页面里输入以后，页面的 `document.hasFocus()` 就变成 true，即使系统窗口仍不在前台，应用会当成用户正在看而不发通知。
+- 做法：要"回放停在某一行，测试做完准备再继续"时，用 test-kit 回放的 hold 故障（`{ kind: 'hold', beforeLine, until }`），在准备和前提断言做完后由测试放行，finally 里也放行。delay 故障只用在"推迟多久"本身就是被测条件的地方（比如让安静期过去）。不靠加大延迟修赛跑。
+
+## 2026-12-23 expect.poll 没写期限，默认只等 1 秒；分段期限加起来等于用例期限，收尾代码跑不到
+
+- 现象：p1c 16.3 取用例耗时那一轮，notify-fallback.ui 失败「expected 11 to be 12」：在界面里连发 12 次通知，用 `expect.poll` 数主进程里的闪烁次数，负载下没数完就到点了。同一时期 Electron 偶尔卡在建窗口之前（network service 崩溃重启），用例跑满 60 秒超时，留下 `moor-test-…-uiapp` 进程，前后清了 6 个。
+- 原因：`expect.poll` 不写 `timeout` 时默认 1 秒，不是有意定的期限。launchMoor 里 `_electron.launch` 和 `firstWindow` 各给 30 秒，加起来正好是界面层单个用例的 60 秒，vitest 先判用例超时，catch 里按 PID 结束进程的代码没机会执行。
+- 做法：
+  - 等的事情能在同一个进程里按顺序做完时，就在那边做完再断言，不轮询：例如在主进程里 `ipcMain.emit` 后等两轮 `setImmediate`，再直接数。
+  - 确实要轮询的，写明期限，用本层约定的常量（界面层 `UI_WAIT_MS`），不要靠默认值。默认值已经造成失败后再改长，属于放宽超时。
+  - 一个准备步骤分几段等待时，几段共用一个总期限（先算好 `deadline`，每段用剩下的时间），总期限要比用例期限短，留出结束进程的时间。
+
+## 2026-12-23 停掉超时的后台命令后，里面的 du 还在扫 Temp，拖垮了下一轮全量测试
+
+- 现象：p1c 16.3 里在宿主机上跑 `du -sh /c/Users/12953/AppData/Local/Temp`，超过 2 分钟转入后台，用 TaskStop 停掉。接着跑的 `pnpm test:full` 宿主机层从 105 秒变成 345 秒，43 个用例超时。事后看进程才发现 `du.exe` 还在跑。
+- 原因：TaskStop 结束的是外层的 shell，Git Bash 启动的 `du.exe` 没有跟着退出，一直在遍历很大的 Temp 目录，占满磁盘 IO。
+- 做法：不对 Temp、用户目录这类大目录跑 `du`、`find` 这类遍历命令（和不对整个 `reference/` 跑 `du` 同理），要看大小就只看具体的子目录。停掉后台命令后，按名字查一遍它启动的子进程（`Get-Process du,find`），还在就按 PID 结束，再开始跑测试。

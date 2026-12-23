@@ -16,6 +16,7 @@ let fakeBin: string;
 
 const FAKE_PNPM = `#!/bin/sh
 echo "$*" >> "$FAKE_LOG"
+[ "$1" != install ] || echo "ELECTRON_SKIP_BINARY_DOWNLOAD=\${ELECTRON_SKIP_BINARY_DOWNLOAD:-}" >> "$FAKE_LOG.env"
 case "$1" in
   install)
     [ "\${FAKE_INSTALL_EXIT:-0}" = 0 ] || exit "$FAKE_INSTALL_EXIT"
@@ -89,6 +90,13 @@ test('第一次同步：解出文件、装依赖、跑 Linux 专有测试', () =
   expect(r.status, r.stderr).toBe(0);
   expect(readFileSync(path.join(work, 'old/b.ts'), 'utf8')).toBe('b');
   expect(pnpmCalls()).toEqual(['install --frozen-lockfile', 'test:linux']);
+});
+
+test('装依赖时设 ELECTRON_SKIP_BINARY_DOWNLOAD=1：VM 上不下载 Electron（p1c design.md 决策 2）', () => {
+  const r = runRemote(makeTar(v1), 0, { ELECTRON_SKIP_BINARY_DOWNLOAD: '' });
+  expect(r.status, r.stderr).toBe(0);
+  expect(pnpmCalls()).toEqual(['install --frozen-lockfile', 'test:linux']);
+  expect(readFileSync(`${log}.env`, 'utf8')).toBe('ELECTRON_SKIP_BINARY_DOWNLOAD=1\n');
 });
 
 test('MOOR_VM_SYNC_ONLY=1：同步、装依赖，不跑测试，退出码 0', () => {

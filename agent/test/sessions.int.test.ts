@@ -19,7 +19,29 @@ import { RpcFailure } from '../src/connection.ts';
 import { REPLAY_PAUSE_BYTES } from '../src/events.ts';
 import { backlogOnlyFlow } from '../src/flow-control.ts';
 import { MAX_ENDED_SESSIONS, SessionManager } from '../src/sessions.ts';
-import { call, Cleanups, fails, listSessions, ok, openSession, setup, sleep, subscribe, waitUntil } from './scenarios/session-helpers.ts';
+import {
+  call,
+  Cleanups,
+  controlRequestsGiven,
+  disallowedToolsArg,
+  events,
+  expectNoReplayErrors,
+  fails,
+  fakeFindConversation,
+  fakeFindMessage,
+  isDormant,
+  isResult,
+  listSessions,
+  ok,
+  openSession,
+  send,
+  setup,
+  sleep,
+  subscribe,
+  waitForEvent,
+  waitForResults,
+  waitUntil,
+} from './scenarios/session-helpers.ts';
 
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
@@ -875,3 +897,85 @@ for (const how of ['close', 'unattended'] as const) {
     expect(sent.filter((e) => e.msg?.type === 'control_request')).toHaveLength(1);
   });
 }
+
+/** 中转端写给 claude 的用户消息。 */
+const usersGiven = (proc: ReplayProcess): unknown[] => proc.inputMessages.filter((m) => m?.type === 'user');
+
+// p1c design.md 决策 6「轮次判定」：一轮进行中再发的消息由 claude 合进当前这一轮，只有一个 result。
+// result 之后不在轮次中，session.interrupt 直接返回，不把中断请求交给 claude（按 send 计数时还剩一轮，会交给 claude）。
+test('两条消息合成一轮：result 之后调用 session.interrupt 不把中断请求交给 claude', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('midturn')]);
+  const { agent, client } = await setup(cleanups, { claude: seq });
+  const sid = await openSession(client, { permissionMode: 'bypassPermissions' });
+  await subscribe(client, sid, 0);
+  await send(client, sid, 'run sleep 8 in the foreground, then reply waited');
+  await waitUntil(() => seq.spawns.length === 1 && usersGiven(seq.spawns[0]!.proc).length === 1, 3000, 'first message');
+  await send(client, sid, 'also reply extra');
+  await waitForResults(client, sid, 1);
+  // 前提：两条消息都交给了 claude，只有一个 result
+  expect(usersGiven(seq.spawns[0]!.proc)).toHaveLength(2);
+  expect(events(client, sid).filter(isResult)).toHaveLength(1);
+
+  expect(await ok(client, 'session.interrupt', { sid })).toEqual({});
+  await sleep(200);
+  expect(controlRequestsGiven(seq.spawns[0]!.proc, 'interrupt')).toEqual([]);
+  expect(seq.errors).toEqual([]);
+  expectNoReplayErrors(agent);
+});
+
+// p1c design.md 决策 6「分叉」：回收时旧进程退出后，分叉会话还没发过消息，就用 findConversation(新 ID) 现查
+// claude 有没有写下新对话的记录；写下了就改用 resume，免得第二次用同一个 --session-id 分叉。
+test('分叉后已写下记录就改用 resume：还没发消息就休眠，回收时查到新对话的记录，再发消息时以 --resume=<新 ID> 启动', async () => {
+  const from = randomUUID();
+  const at = randomUUID();
+  const seq = createReplaySpawnSequence([loadRecording('fork-2'), loadRecording('fork-2')]);
+  const records = fakeFindConversation([from]);
+  const messages = fakeFindMessage();
+  messages.add(from, at);
+  const { client } = await setup(cleanups, { claude: seq, findConversation: records.find, findMessage: messages.find, reclaim: { idleMs: 300 } });
+  const opened = await ok(client, 'session.open', { resume: from, forkAt: at });
+  const id: string = opened.claudeSessionId;
+  // claude 启动时就写下了新对话的记录（宿主机上由假实现代替）
+  records.known.add(id);
+  await subscribe(client, opened.sid, 0);
+  await waitForEvent(client, opened.sid, isDormant('idle'), { timeoutMs: 3000 });
+  // 前提：休眠前只以分叉方式启动过一次，还没发过消息
+  expect(seq.spawns).toHaveLength(1);
+  expect(seq.spawns[0]!.args).toContain('--fork-session');
+  expect(usersGiven(seq.spawns[0]!.proc)).toEqual([]);
+  // 回收时查过新对话
+  expect(records.calls.some((c) => c.claudeSessionId === id)).toBe(true);
+
+  await send(client, opened.sid, 'hello');
+  await waitUntil(() => seq.spawns.length === 2, 3000, 'second launch');
+  const args = seq.spawns[1]!.args;
+  expect(args).toContain(`--resume=${id}`);
+  expect(args).not.toContain('--fork-session');
+  expect(args.some((a) => a.startsWith('--resume-session-at'))).toBe(false);
+  expect(args.some((a) => a.startsWith('--session-id'))).toBe(false);
+});
+
+test('禁用列表：Skill 在前、MCP 在后，按给的顺序；两个列表都空时不带 --disallowedTools', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('single'), loadRecording('single')]);
+  const { client } = await setup(cleanups, { claude: seq });
+  await ok(client, 'session.open', { disabledMcpServers: ['b.srv', 'a'], disabledSkills: ['z', 'design:ux-copy'] });
+  await ok(client, 'session.open', { disabledSkills: [], disabledMcpServers: [] });
+  await waitUntil(() => seq.spawns.length === 2, 3000, 'two launches');
+  expect(disallowedToolsArg(seq.spawns[0]!.args)).toEqual(['Skill(z)', 'Skill(design:ux-copy)', 'mcp__b_srv', 'mcp__a']);
+  expect(seq.spawns[1]!.args.some((a) => a.startsWith('--disallowedTools'))).toBe(false);
+});
+
+// p1c design.md 决策 6「pendingRequests」：作废的请求不在列表里，已结束的会话返回空数组（不报 NO_SUCH_SESSION）。
+test('session.pendingRequests：会话关闭、请求作废之后返回空数组', async () => {
+  const seq = createReplaySpawnSequence([loadRecording('perm-allow')]);
+  const { client } = await setup(cleanups, { claude: seq });
+  const sid = await openSession(client, { permissionMode: 'default' });
+  await subscribe(client, sid, 0);
+  await send(client, sid, 'make the dir');
+  await waitForEvent(client, sid, (e) => e.msg?.type === 'control_request');
+  // 前提：关闭前列表里有这个请求
+  expect((await ok(client, 'session.pendingRequests', { sid })).requests).toHaveLength(1);
+  expect(await ok(client, 'session.close', { sid })).toEqual({});
+  await waitForEvent(client, sid, (e) => e.msg?.type === 'moor_request_settled' && e.msg?.outcome === 'cancelled');
+  expect(await ok(client, 'session.pendingRequests', { sid })).toEqual({ requests: [] });
+});

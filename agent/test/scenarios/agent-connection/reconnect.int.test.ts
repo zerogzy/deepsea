@@ -6,7 +6,7 @@ import { startTestGateway } from '../../../../packages/test-kit/src/index.ts';
 import { isResponse, sendRpc } from '../../../../manager/test/scenarios/helpers.ts';
 import { backoffDelay } from '@moor/protocol';
 import type { BackoffOptions } from '@moor/protocol';
-import { Cleanups, FAKE_WRONG_TOKEN, FakeSessions, fakeClaudeSessionId, gaps, LogCollector, startAgent, TIMING_SLACK_MS, waitUntil } from './helpers.ts';
+import { Cleanups, FAKE_WRONG_TOKEN, FakeSessions, FAKE_LISTED_SETTINGS, fakeClaudeSessionId, gaps, LogCollector, startAgent, TIMING_SLACK_MS, waitUntil } from './helpers.ts';
 
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
@@ -101,7 +101,7 @@ describe('agent-connection / 断线后按退避自动重连 / 管理端重启', 
     sendRpc(c2, 'l1', 'session.list', {});
     const listed = await c2.next(isResponse('l1'), 3000);
     expect(listed.error).toBeUndefined();
-    expect(listed.result.sessions).toEqual([{ sid, state: 'idle', lastSeq: 0, claudeSessionId: fakeClaudeSessionId(sid), pending: 0 }]);
+    expect(listed.result.sessions).toEqual([{ sid, state: 'idle', lastSeq: 0, claudeSessionId: fakeClaudeSessionId(sid), pending: 0, ...FAKE_LISTED_SETTINGS }]);
   }, 15_000);
 
   test('连上之后退避间隔重置：再次断开后第一次重连等 initialMs', async () => {

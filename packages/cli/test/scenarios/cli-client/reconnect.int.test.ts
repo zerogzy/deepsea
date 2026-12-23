@@ -366,7 +366,7 @@ describe('cli-client / 断线自动重连并补发 / 补发从一条消息的中
 
     // 会话正在回复，最新序号 121；最早保留的是 120（这条消息的 message_start 和前面的增量已不在保留范围里）
     const list = await request(agent, 'session.list');
-    reply(agent, list, { sessions: [{ sid: 's1', state: 'running', lastSeq: 121, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0 }] });
+    reply(agent, list, { sessions: [{ sid: 's1', state: 'running', lastSeq: 121, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0, cwd: '/home/moor-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 }] });
     const sub = await request(agent, 'session.subscribe');
     expect(sub.params).toMatchObject({ sid: 's1' });
     replyError(agent, sub, 'STREAM_GAP', 'events lost', { oldestSeq: 120 });

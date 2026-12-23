@@ -1,0 +1,1163 @@
+const { app, BrowserWindow, ipcMain, dialog, shell, Menu, net, screen, powerMonitor, Notification, nativeTheme, safeStorage } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { spawn } = require('child_process');
+const execClaude = require('./main/exec-claude.ts');
+const { pathToFileURL } = require('url');
+// 日志脱敏（p1c design.md 决策 3）：主进程的 stdout、stderr 和 error.log 都经过这一层，
+// 已知的 token（登录时、自动连接读出保存的 token 时登记）原文换成 [REDACTED]。尽早装上，之后的输出都经过它
+const logRedactor = require('./main/log-redact.ts').createRedactor();
+const logFlushers = [];
+for (const stream of [process.stdout, process.stderr]) {
+  const raw = stream.write.bind(stream);
+  const w = logRedactor.writer((text) => raw(text));
+  logFlushers.push(w);
+  stream.write = (chunk, encoding, cb) => {
+    w.write(typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8'));
+    const done = typeof encoding === 'function' ? encoding : cb;
+    if (typeof done === 'function') process.nextTick(done);
+    return true;
+  };
+}
+process.on('exit', () => { for (const w of logFlushers) { try { w.flush(); } catch (_) {} } });
+// 主进程打包成 out/main.js 运行（p1c design.md 决策 2）：__dirname 是 out/，preload 也在 out/；
+// 图标、渲染层这些静态文件仍在 src/ 下
+const SRC_DIR = path.join(__dirname, '..', 'src');
+// 窗口和托盘用同一张图标（p1c design.md 决策 13）；放在 src/renderer/ 下，打包时随渲染层一起进 asar
+const APP_ICON = path.join(SRC_DIR, 'renderer', 'img', 'moor-icon.png');
+const crypto = require('crypto');
+const pageProtocol = require('./page-protocol');
+const history = require('./history');
+const { haptic, stopHaptic } = require('./haptic');
+const { WriteQueue, cleanTmp } = require('./write-queue');
+
+pageProtocol.registerSchemePrivileges();
+
+// 到 VM 的连接（p1c design.md 决策 4）：只有一台 VM，命令和文件操作经网关转给中转端（agent-remote.ts）。
+// 登录后 ConnectionManager 把客户端交给它（见文件末尾「登录和到网关的连接」）
+const { AgentRemote } = require('./main/agent-remote.ts');
+const { SessionBridge } = require('./main/session-bridge.ts');
+const { TASK_ID_RE, taskFile, readTaskOutput } = require('./main/task-output.ts');
+const remote = new AgentRemote();
+const caps = require('./main/caps.ts');
+const localFiles = require('./main/files.ts');
+// 能上传的本机路径（p1c design.md 决策 12；13.0 的 S2）：只有主进程选择框选中的、粘贴存的临时文件、
+// 真实拖放进来的文件（preload 的 pathForFile 登记）。渲染层直接给的路径不认
+const { UploadAllowlist } = require('./main/upload-allowlist.ts');
+const uploadAllowlist = new UploadAllowlist();
+// 自测入口只在开发环境生效，打包后的正式版不读这些环境变量
+const DEV = !app.isPackaged;
+const SELFTEST = DEV ? process.env.CR_SELFTEST : null;
+// 离屏自测：不在 Dock 上放图标（批量跑测试时满屏跳）
+if (SELFTEST && process.platform === 'darwin' && app.dock) app.dock.hide();
+// 数据目录（决策 13）：MOOR_USERDATA 或 <appData>/Moor，计算在 main/user-data.ts
+app.setPath('userData', require('./main/user-data.ts').userDataDir(process.env, app.getPath('appData')));
+// 主进程里没人接住的异常：Electron 默认弹一个「Uncaught Exception」框。
+// SSH 库在连接已经关掉、压缩器已释放之后，某条通道的数据流才结束、还想再发一个「关闭通道」小包，
+// 会抛「Invalid Zlib instance」之类的错（断开 / 切换服务器的一瞬间，对数据没有影响）——这类收尾小错只记日志不打扰；
+// 其他异常记日志后仍然提示一次，别悄悄吞掉真问题
+const BENIGN_ERR = /Invalid Zlib instance|write after end|Not connected|This socket has been ended/i;
+const errorLog = logRedactor.writer((text) => {
+  try { fs.appendFileSync(path.join(app.getPath('userData'), 'error.log'), text); } catch (_) {}
+});
+logFlushers.push(errorLog);
+function logError(kind, err) {
+  try {
+    errorLog.write(`${new Date().toISOString()} ${kind}: ${(err && err.stack) || err}\n`);
+  } catch (_) {}
+}
+process.on('uncaughtException', (err) => {
+  logError('uncaughtException', err);
+  if (BENIGN_ERR.test(String(err && err.message))) return;
+  // 对话框里的堆栈同样走脱敏层（p1c 审查意见 M8）
+  if (app.isReady()) dialog.showErrorBox('出了点问题', logRedactor.redact(String((err && err.stack) || err)).slice(0, 1500));
+});
+process.on('unhandledRejection', (err) => logError('unhandledRejection', err));
+const starting = new Map(); // 正在开会话、还没发出消息的对话：sessionId -> { cancelled }
+let win;
+// 只允许开一个：后台运行时再点图标，把已有的窗口叫出来，不开第二个（两个同时写同一份对话数据会互相覆盖）
+if (!app.requestSingleInstanceLock()) app.exit(0);
+app.on('second-instance', () => { if (app.isReady()) showMain(); });
+function showMain() {
+  if (!win || win.isDestroyed()) return createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+// 点关闭：默认收到后台接着跑（回复、后台任务都不停）；⌘Q / 托盘里的「退出」才真的退出
+let quitting = false;
+let closeToBg = true;
+app.on('before-quit', () => { quitting = true; });
+let tray = null;
+function ensureTray() {
+  if (process.platform === 'darwin' || tray) return;
+  const { Tray, nativeImage } = require('electron');
+  tray = new Tray(nativeImage.createFromPath(APP_ICON).resize({ width: 16, height: 16 }));
+  tray.setToolTip('Moor');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '打开 Moor', click: () => showMain() },
+    { type: 'separator' },
+    { label: '退出', click: () => { quitting = true; app.quit(); } },
+  ]));
+  tray.on('click', () => showMain());
+}
+ipcMain.on('app:close-to-bg', (_e, on) => {
+  closeToBg = on !== false;
+  if (closeToBg) ensureTray();
+  else if (tray) { tray.destroy(); tray = null; }
+});
+// Windows 的系统通知和任务栏按这个标识认软件（p1c design.md 决策 13）；它只设进程属性，不写注册表
+if (process.platform === 'win32') app.setAppUserModelId('io.moor.client');
+
+const DEFAULT_PROMPT = [
+  '你正在通过一个图形界面的聊天客户端为用户服务，用户很可能不懂编程，也看不到命令行。',
+  '请用通俗的中文回答，少用术语。',
+  '需要交付给用户的文件（文档、表格、PPT、图片等）请保存在当前工作目录里，客户端会在每轮回复末尾自动列出本轮新生成的文件并提供下载按钮，所以不用教用户怎么用命令行取文件。',
+  '临时脚本请放在 tools/ 子目录，不要和交付文件混在一起。',
+].join('\n');
+
+const DEFAULT_SETTINGS = {
+  haptics: true, // macOS：拖动 / 滚动时间轴时触控板震一下
+  host: '',
+  port: 22,
+  user: '',
+  workdir: '~/workspace',
+  model: '',
+  appendPrompt: DEFAULT_PROMPT,
+};
+
+// ---------- 本地存储 ----------
+// data.json 放设置和对话列表；每个对话的消息存在 sessions/<对话 id>.json（老版本消息直接写在 data.json 里，照样能读，存一次就拆开）
+const dataFile = () => path.join(app.getPath('userData'), 'data.json');
+const sessDir = () => path.join(app.getPath('userData'), 'sessions');
+const SESS_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
+
+function loadData() {
+  // 上次被强行关掉时没写完的临时文件
+  cleanTmp(app.getPath('userData'));
+  cleanTmp(sessDir());
+  let data = {};
+  try {
+    data = JSON.parse(fs.readFileSync(dataFile(), 'utf8'));
+  } catch (_) {}
+  data.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  data.groups = data.groups || [];
+  data.sessions = data.sessions || [];
+  for (const s of data.sessions) {
+    if (Array.isArray(s.messages)) continue;
+    try {
+      s.messages = SESS_ID_RE.test(s.id) ? JSON.parse(fs.readFileSync(path.join(sessDir(), s.id + '.json'), 'utf8')) : [];
+    } catch (_) {
+      s.messages = [];
+    }
+  }
+  return data;
+}
+
+// 平时存盘在后台写，不卡主线程；关窗口时同步写完再走（见 write-queue.js）
+const writeQueue = new WriteQueue();
+
+function saveData(payload, sync) {
+  const put = (file, content) => {
+    if (!sync) return writeQueue.schedule(file, content);
+    // 同步存一个文件失败（比如被占用）不影响其余文件
+    try { writeQueue.writeSync(file, content); } catch (err) { console.error('存盘失败', file, err.message); }
+  };
+  fs.mkdirSync(app.getPath('userData'), { recursive: true });
+  if (!payload || !payload.meta) return put(dataFile(), JSON.stringify(payload));
+  // 先写消息再写列表：中途被杀掉，列表里的对话也都找得到消息
+  const dir = sessDir();
+  fs.mkdirSync(dir, { recursive: true });
+  for (const [id, msgs] of Object.entries(payload.msgs || {})) {
+    // 界面那边已经转好 UTF-8 字节（省一次跨进程复制大数组，也省主进程写盘前的编码）；老格式传的是文本或数组，照样能存
+    if (SESS_ID_RE.test(id)) put(path.join(dir, id + '.json'), msgs instanceof Uint8Array || typeof msgs === 'string' ? msgs : JSON.stringify(msgs || []));
+  }
+  put(dataFile(), JSON.stringify(payload.meta));
+  // 删掉的对话，消息文件也删掉
+  if (Array.isArray(payload.ids)) {
+    const keep = new Set(payload.ids);
+    for (const f of fs.readdirSync(dir)) {
+      const m = /^(.+)\.json$/.exec(f);
+      if (m && SESS_ID_RE.test(m[1]) && !keep.has(m[1])) put(path.join(dir, f), null);
+    }
+  }
+}
+
+// ---------- 窗口 ----------
+// 外观：跟随系统 / 浅色 / 深色。单独记在一个小文件里，启动时不用等数据读完就能先定下来
+const colorModeFile = () => path.join(app.getPath('userData'), 'color-mode');
+function applyColorMode(m) { nativeTheme.themeSource = m === 'light' || m === 'dark' ? m : 'system'; }
+function readColorMode() { try { return fs.readFileSync(colorModeFile(), 'utf8').trim(); } catch (_) { return 'system'; } }
+ipcMain.on('app:color-mode', (_e, m) => {
+  applyColorMode(m);
+  try { fs.writeFileSync(colorModeFile(), nativeTheme.themeSource); } catch (_) {}
+});
+// 窗口还没画出页面时的底色：跟着上次用的主题（雾灰是白色），不然会先闪一下默认主题的米黄色
+function windowBg() {
+  const dark = nativeTheme.shouldUseDarkColors;
+  try { return /"uiStyle"\s*:\s*"slate"/.test(fs.readFileSync(dataFile(), 'utf8').slice(0, 20000)) ? (dark ? '#1b1b1c' : '#ffffff') : (dark ? '#262624' : '#faf9f5'); } catch (_) { return dark ? '#262624' : '#faf9f5'; }
+}
+// 外部链接（决策 12）：只把 http、https 交给系统浏览器，file:、javascript: 等一律不打开。
+// 渲染进程传来的地址不可信，判断放在主进程这里
+function openExternalUrl(url) {
+  let u;
+  try { u = new URL(String(url)); } catch (_) { return false; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+  shell.openExternal(u.href);
+  return true;
+}
+function createWindow() {
+  applyColorMode(readColorMode());
+  win = new BrowserWindow({
+    width: 1200,
+    height: 800,
+    minWidth: 760,
+    minHeight: 500,
+    backgroundColor: windowBg(),
+    title: 'Moor',
+    icon: APP_ICON,
+    autoHideMenuBar: true,
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    trafficLightPosition: { x: 16, y: 18 },
+    show: !SELFTEST,
+    webPreferences: {
+      offscreen: !!SELFTEST,
+      preload: path.join(__dirname, 'preload.js'),
+      // 渲染进程隔离（p1c design.md 决策 12）：preload 打包成单文件、只 require('electron')，能在 sandbox 里运行
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      // 窗口在后台时不降低定时器频率：界面的定时器（回复计时、排队发送等）照常跑
+      backgroundThrottling: false,
+    },
+  });
+  if (process.platform !== 'darwin') win.removeMenu();
+  const indexFile = path.join(SRC_DIR, 'renderer', 'index.html');
+  const indexUrl = pathToFileURL(indexFile).href;
+  win.loadFile(indexFile);
+  // 外部链接用系统浏览器打开；不新开窗口（决策 12）
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openExternalUrl(url);
+    return { action: 'deny' };
+  });
+  // 主框架只能停在应用自己的页面（决策 12）：别的 file: 页面也不行
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url.replace(/[?#].*$/, '') === indexUrl) return;
+    e.preventDefault();
+    openExternalUrl(url);
+  });
+  // 预览框里的网页（iframe）拿着键盘焦点时 Esc 到不了主页面：这里兜底转发一份，页面按需去重
+  win.webContents.on('before-input-event', (_e, input) => { if (input.type === 'keyDown' && input.key === 'Escape') send('win:esc'); });
+  // 预览框（插件、网页）里点链接不能跳到外部网站
+  win.webContents.on('will-frame-navigate', (e) => {
+    if (!e.isMainFrame && !/^(crpage|about|blob|data):/.test(e.url)) e.preventDefault();
+  });
+  // 窗口最小化 / 隐藏时告诉页面：停掉动画、流式回复先不重画，省 CPU（连接和推送照常跑）
+  const vis = () => send('win:visible', win.isVisible() && !win.isMinimized());
+  for (const ev of ['minimize', 'restore', 'hide', 'show']) win.on(ev, vis);
+  win.on('close', (e) => {
+    if (quitting || !closeToBg) return;
+    e.preventDefault();
+    win.hide();
+    // Windows 第一次收到后台时说一声去哪找它
+    const tip = path.join(app.getPath('userData'), 'bg-tip-shown');
+    if (process.platform !== 'darwin' && !fs.existsSync(tip) && Notification.isSupported()) {
+      try { fs.writeFileSync(tip, '1'); } catch (_) {}
+      new Notification({ title: 'Moor 还在后台运行', body: '回复和后台任务会继续。点屏幕右下角托盘里的图标打开，右键可以退出。' }).show();
+    }
+  });
+  // 主窗口关了，快速输入的小窗口也一起关掉：不然它（平时只是藏起来）会让软件以为还有窗口开着、不退出，主窗口再也打不开
+  if (SELFTEST) win.webContents.once('did-finish-load', () => require(SELFTEST)(win, app));
+  if (process.env.CR_DEVTOOLS) win.webContents.openDevTools({ mode: 'detach' });
+}
+
+function send(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+remote.on('state', (s) => send('ssh:state', s));
+
+// ---------- 远程 Claude ----------
+function shQuote(s) {
+  return "'" + String(s).replace(/'/g, "'\\''") + "'";
+}
+
+async function workdirAbs(c = remote) {
+  return c.resolve(c.settings.workdir || '~/workspace');
+}
+
+// 对话的工作目录：可能是 /home/x、C:\Users\x 或 /C:/Users/x，统一成 SFTP 写法
+function validCwd(cwd, c = remote) {
+  if (!cwd) return null;
+  const p = c.toSftp(String(cwd));
+  // VM 上是 Linux 的绝对路径；测试里中转端跑在 Windows 宿主机上，也认盘符开头的绝对路径
+  return /^(\/|[A-Za-z]:[\\/])[^\0\n]*$/.test(p) ? p : null;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SKILL_RE = /^[A-Za-z0-9:_.-]{1,80}$/;
+
+// sessionId 是本地会话 id（事件按它分发）；claudeId 是服务器上 Claude Code 的会话 id。
+// fork = { from, at }：从会话 from 的消息 at 处分出新会话（回退 / 分支）。
+// caps = { mcpOff: [名称], skillsOff: [名称] }：这个会话里关掉的 MCP 和 Skill。
+// server：这个对话所在服务器的连接参数（可能不是当前服务器）
+// plan：计划模式（只调研、出方案，你批准后才动手）
+// ---------- 对话：经中转端的会话（session-bridge.ts，p1c design.md 决策 5） ----------
+const MODEL_RE = /^[a-z0-9.\-\[\]]+$/i;
+const EFFORT_RE = /^[a-z]{2,10}$/;
+const MOOR_SID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+// 进行中的一轮：认领本轮产出的文件要用开始时 VM 上的时间、工作目录、工具调用和返回里出现过的文件名。
+// 这个窗口发起的一轮在 runClaude 里记；claude 自己开的一轮、重开应用接回的一轮在桥接发 turn 时记（p1c 审查意见 M7）。
+// 接回的一轮开始时间取的是接回那一刻：应用关着期间这一轮改过的文件不在列表里（审查第 2 轮 F3，已知限制，待用户决定）
+const turns = new Map(); // sessionId -> { wd, startedAt: Promise<秒|null>, startedLocal, names }
+function newTurn(conn, wd) {
+  return {
+    wd,
+    startedAt: conn.exec('date +%s').then((r) => Number(String(r.out).trim()) || null, () => null),
+    startedLocal: Date.now(),
+    names: new Set(),
+  };
+}
+function noteTurn(sessionId, ev) {
+  const t = turns.get(sessionId);
+  if (!t) return;
+  const e = ev.type === 'sub' ? ev.ev : ev;
+  if (!e) return;
+  if (e.type === 'tool') noteNames(t.names, e.input);
+  else if (e.type === 'tool_result') noteNames(t.names, e.preview);
+}
+// 一轮结束后报这一轮改过的文件（在 end 之后发，界面把它挂到最后一条回复上）
+async function reportFiles(sessionId, t) {
+  const startedAt = await t.startedAt;
+  if (!startedAt) return;
+  // 修改时间晚于「现在」的（相机、别的机器拷来的文件时钟不对）不算本轮的；startedAt 是 VM 的时钟，按本机经过的时间推算 VM 的现在
+  const until = startedAt * 1000 + (Date.now() - t.startedLocal) + 10000;
+  const files = (await execClaude.changedFiles(remote, t.wd, startedAt).catch(() => [])).filter((f) => f.mtime <= until);
+  // 同一目录里可能同时有别的对话在产出文件：这一轮的工具调用和返回里没提到过名字的，归到「来源不确定」
+  for (const f of files) {
+    const b = path.posix.basename(f.rel);
+    if (!t.names.has(b) && !t.names.has(b.split(/\s/).pop())) f.unsure = true;
+  }
+  if (files.length) send('claude:event', { sessionId, ev: { type: 'files', files } });
+}
+const bridge = new SessionBridge({
+  explainResultError: (text) => explainResultError(text),
+  emit: (out) => {
+    if (out.ev.type === 'turn' && !turns.has(out.sessionId)) {
+      const wd = bridge.cwdOf(out.sessionId);
+      if (wd) turns.set(out.sessionId, newTurn(remote, wd));
+    }
+    noteTurn(out.sessionId, out.ev);
+    send('claude:event', out);
+    if (out.ev.type === 'end') {
+      const t = turns.get(out.sessionId);
+      turns.delete(out.sessionId);
+      if (t) reportFiles(out.sessionId, t).catch((e) => logError('reportFiles', e));
+    }
+  },
+});
+const connected = () => !!(moorConn && moorConn.client && moorConn.view().state === 'connected');
+function offlineError() {
+  const e = new Error('没连上 VM，消息没有发出去：等连上后再发');
+  e.offline = true;
+  return e;
+}
+// 发一条消息：没有可用的会话先开会话（新对话带所选设置；接上带 resume；分叉带 resume 和 forkAt），再发
+// sessionId 是本地对话 id（事件按它分发）；claudeId 是 VM 上 claude 的对话 ID；moorSid / lastSeq 是本机记下的中转端会话和收到的最后序号
+// caps = { mcpOff: [名称], skillsOff: [名称] }：这个对话里关掉的 MCP 和 Skill
+// appendPrompt：开对话时记下的额外说明（附加说明只对新对话生效）；升级前建的对话没记，用设置里现在的
+async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effort, caps, appendPrompt, cwd, plan, perm, subagentModel, moorSid, lastSeq }) {
+  if (!connected()) throw offlineError();
+  const conn = remote;
+  const wd = validCwd(cwd, conn) || (await workdirAbs(conn));
+  const cid = claudeId || sessionId;
+  if (!isNew && !UUID_RE.test(cid)) throw new Error('会话编号不合法');
+  if (!bridge.sessionOf(sessionId)) await conn.mkdirp(wd);
+  const extras = [typeof appendPrompt === 'string' ? appendPrompt : conn.settings.appendPrompt];
+  // 设置里指定了子代理的模型：每次对话都附一句要求，Claude 派子代理时照着填 model 参数
+  if (/^[a-z0-9.\-\[\]]{2,60}$/i.test(subagentModel || '')) extras.push(`分派子代理（Agent / Task 工具）时，必须把 model 参数设为 "${subagentModel}"，不要省略，也不要换成别的模型；用户在对话里明确指定了别的模型时除外。`);
+  const extra = extras.filter((x) => x && x.trim()).map((x) => x.trim()).join('\n');
+  const t = newTurn(conn, wd);
+  if (!turns.has(sessionId)) turns.set(sessionId, t);
+  try {
+    return await bridge.run({
+      sessionId,
+      prompt: String(prompt),
+      moorSid: MOOR_SID_RE.test(moorSid || '') ? moorSid : null,
+      lastSeq: Number.isSafeInteger(lastSeq) && lastSeq >= 0 ? lastSeq : undefined,
+      resume: isNew ? null : cid,
+      fork: fork && UUID_RE.test(fork.from) && UUID_RE.test(fork.at) ? { from: fork.from, at: fork.at } : null,
+      cwd: wd,
+      model: model && model !== 'default' && MODEL_RE.test(model) ? model : null,
+      effort: EFFORT_RE.test(effort || '') ? effort : null,
+      perm: perm === 'manual' || perm === 'bypass' ? perm : 'auto',
+      plan: !!plan,
+      appendSystemPrompt: extra || undefined,
+      disabledSkills: ((caps && caps.skillsOff) || []).filter((x) => SKILL_RE.test(x)),
+      disabledMcpServers: ((caps && caps.mcpOff) || []).filter((x) => typeof x === 'string' && x),
+    });
+  } catch (e) {
+    if (turns.get(sessionId) === t) turns.delete(sessionId);
+    throw e;
+  }
+}
+
+// 本轮开始后工作目录里新建/修改过的文件（排除上传目录、隐藏目录和依赖缓存）
+// 本轮开始后工作目录里新建/修改过的文件。Linux（GNU find）和 macOS（BSD find）写法不同；
+// 两边都支持 -mmin，先按分钟粗筛，再按精确时间过滤
+// 收集工具调用参数和返回内容里出现过的文件名（只取带扩展名的最后一段），用来认领本轮产出的文件
+const NAME_RE = /[^\s"'`<>|;:,()[\]{}=*?\\/]+\.[A-Za-z0-9]{1,10}/g;
+const NAMES_MAX = 20000;
+const NAME_SCAN_MAX = 256 * 1024; // 大段内容（写入的数据文件、读回来的大输出）只看开头，免得卡主进程
+function noteNames(set, v, depth = 0) {
+  if (set.size >= NAMES_MAX || depth > 8 || v == null) return;
+  if (typeof v === 'string') { for (const m of (v.length > NAME_SCAN_MAX ? v.slice(0, NAME_SCAN_MAX) : v).matchAll(NAME_RE)) { set.add(m[0]); if (set.size >= NAMES_MAX) return; } return; }
+  if (Array.isArray(v)) { for (const x of v) noteNames(set, x, depth + 1); return; }
+  if (typeof v === 'object') for (const x of Object.values(v)) noteNames(set, x, depth + 1);
+}
+
+
+// Claude 一轮以错误结束时给出的原文（英文）→ 用户能看懂的说明
+// Claude 由管理员在后台登录（p1c design.md 决策 11），使用端没有登录 Claude 的入口
+function explainResultError(text) {
+  if (/Not logged in|Please run \/login/i.test(text)) return 'VM 上的 Claude 还没有登录，请联系管理员。';
+  if (/OAuth token (has )?expired|authentication_error|Invalid API key|invalid x-api-key|401/i.test(text)) {
+    return 'VM 上的 Claude 登录已失效，请联系管理员。\n\n' + text.slice(0, 300);
+  }
+  return text;
+}
+
+// 停止：session.interrupt 带 stopTasks，返回后桥接发 stopped。停止请求成功后，界面那边到点还没收尾才强行收尾；
+// 请求失败（中转端回错误、没连上、超时）就告诉界面，界面提示停止没有完成、不当成已停止（p1c 审查意见 R7、第 2 轮 F2）
+async function stopClaude(sessionId) {
+  const st = starting.get(sessionId);
+  if (st) st.cancelled = true;
+  try {
+    await bridge.stop(sessionId);
+    return { ok: true };
+  } catch (e) {
+    logError('stop', e);
+    // 没连上时 client-core 的错误只是 disconnected 之类的类型名：换成说得明白的话（审查第 3 轮 G2）
+    return { ok: false, message: connected() ? e.message : '没连上 VM' };
+  }
+}
+
+// 用户回答了 Claude 的提问。answers：{ 问题原文: 选中的选项（多选用逗号隔开，或自己填的内容） }；skip：不回答
+const answerAsk = ({ sessionId, requestId, answers, skip }) => bridge.answerAsk(sessionId, requestId, answers && typeof answers === 'object' ? answers : null, !!skip);
+// 计划批准 / 打回：批准后切回这个对话的基础权限模式；打回时把意见带给 Claude
+const answerPlan = ({ sessionId, requestId, approve, feedback }) => bridge.answerPlan(sessionId, requestId, !!approve, String(feedback || ''));
+// 允许 / 拒绝 Claude 要做的一步操作；always = 允许并且这个对话里同类操作不再问
+const answerPerm = ({ sessionId, requestId, allow, always }) => bridge.answerPerm(sessionId, requestId, !!allow, !!always);
+
+// ---------- 旁问（/btw） ----------
+// 带着当前对话的上下文问一个旁支问题：从这个会话分叉一份（--fork-session）且不保存（--no-session-persistence），
+// 不能用任何工具，所以不会动文件，也不会出现在原对话里；和正在进行的回复互不影响
+const btws = new Map(); // btwId → 通道
+async function askBtw({ btwId, claudeId, started, question, model, cwd, server }) {
+  if (!/^[\w-]{4,64}$/.test(btwId || '')) throw new Error('编号不合法');
+  const wd = validCwd(cwd, remote) || (await workdirAbs(remote));
+  const h = await execClaude.startBtw(remote, { wd, claudeId: claudeId || null, started: !!started, question: String(question || ''), model: model || null }, (ev) => {
+    if (ev.type === 'closed') btws.delete(btwId);
+    send('btw:event', { btwId, ...ev });
+  });
+  btws.set(btwId, h);
+  return {};
+}
+
+// ---------- 后台任务 ----------
+// 读输出走 exec（脚本见 main/task-output.ts）；停止走 session.stopTask，由中转端结束任务
+const taskExec = (cmd) => remote.exec(cmd);
+async function taskOutput({ sessionId, taskId, claudeId }) {
+  const s = bridge.sessionOf(sessionId);
+  const f = await taskFile(taskExec, (s && s.claudeSessionId) || claudeId, taskId, bridge.taskOutputFile(sessionId, taskId));
+  return readTaskOutput(taskExec, f);
+}
+
+async function stopTask({ sessionId, taskId }) {
+  if (!TASK_ID_RE.test(taskId || '')) throw new Error('任务编号不合法');
+  await bridge.stopTask(sessionId, taskId);
+  return { killed: true };
+}
+
+// ---------- IPC ----------
+ipcMain.handle('data:load', () => {
+  const data = loadData();
+  remote.configure(data.settings);
+  return data;
+});
+ipcMain.handle('data:save', (_e, data) => { saveData(data); });
+// 睡醒 / 解锁：告诉界面马上核对还在跑的对话（睡眠时连接可能已经断了）
+app.whenReady().then(() => {
+  for (const ev of ['resume', 'unlock-screen']) powerMonitor.on(ev, () => send('power:wake'));
+});
+
+ipcMain.on('data:save-sync', (e, data) => {
+  try { saveData(data, true); } catch (err) { console.error('关窗口时存盘失败', err.message); }
+  e.returnValue = true;
+});
+
+ipcMain.handle('settings:apply', (_e, settings) => {
+  remote.configure({ ...DEFAULT_SETTINGS, ...settings });
+  remote.home = null;
+  return true;
+});
+
+ipcMain.handle('ssh:connect', async () => {
+  try {
+    await remote.ensure();
+    const wd = await workdirAbs();
+    await remote.mkdirp(wd);
+    return { ok: true, workdir: wd, home: await remote.homeDir(), os: 'linux' };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+});
+
+// 发一条消息：开会话、订阅、发送任何一步卡住（比如电脑睡眠后连接已经死了但还没被发现），
+// 界面就会一直显示「思考中」。这里给启动限时，超时就放弃并告诉界面
+const START_TIMEOUT = 120000;
+ipcMain.handle('claude:run', async (_e, args) => {
+  const sid = args && args.sessionId;
+  // 正在开会话：告诉界面「忙」，由界面转成排队
+  if (starting.has(sid)) return { ok: false, busy: true, message: '这个对话正在回复中' };
+  const st = { cancelled: false };
+  starting.set(sid, st);
+  let timer;
+  const work = runClaude(args).then((r) => {
+    if (st.cancelled) bridge.stop(sid).catch(() => {}); // 已经放弃了才发出去的：停掉，别留一轮没人管
+    return { ok: true, sid: r.sid, claudeSessionId: r.claudeSessionId };
+  });
+  try {
+    return await Promise.race([
+      work,
+      new Promise((resolve) => { timer = setTimeout(() => { st.cancelled = true; resolve({ ok: false, message: `发送超过 ${START_TIMEOUT / 1000} 秒还没有响应（和 VM 的连接可能已经断了）：重新发送一次` }); }, START_TIMEOUT); }),
+    ]);
+  } catch (e) {
+    return { ok: false, message: e.message, busy: !!e.busy, offline: !!e.offline };
+  } finally {
+    clearTimeout(timer);
+    starting.delete(sid);
+  }
+});
+ipcMain.handle('claude:stop', (_e, sessionId) => stopClaude(sessionId));
+// 主进程这边认为还在一轮中的对话（含正在发送的）：界面用它核对「思考中」的对话是不是真的还在跑
+ipcMain.handle('claude:alive', () => [...new Set([...bridge.alive(), ...starting.keys()])]);
+// 回复中途换模型 / 思考强度 / 权限模式：发给中转端的会话，下一次调用模型起生效。还没开会话的，下次开会话时带上
+ipcMain.handle('claude:setModel', async (_e, { sessionId, model, effort }) => {
+  try {
+    if (!connected()) throw offlineError();
+    if (model && model !== 'default' && !MODEL_RE.test(model)) throw new Error('模型名不合法');
+    await bridge.setModel(sessionId, model && model !== 'default' ? model : null);
+    if (effort !== undefined) await bridge.setEffort(sessionId, EFFORT_RE.test(effort || '') ? effort : null);
+    return { ok: true, model: model || '' };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+});
+ipcMain.handle('claude:setEffort', async (_e, { sessionId, effort }) => {
+  try {
+    if (!connected()) throw offlineError();
+    await bridge.setEffort(sessionId, EFFORT_RE.test(effort || '') ? effort : null);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+});
+ipcMain.handle('claude:setPermissionMode', async (_e, { sessionId, perm, plan }) => {
+  try {
+    if (!connected()) throw offlineError();
+    await bridge.setPermissionMode(sessionId, perm === 'manual' || perm === 'bypass' ? perm : 'auto', !!plan);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+});
+
+// 回复中追加一条消息：发到同一个会话，claude 在下一次调用模型前读到
+ipcMain.handle('claude:input', async (_e, { sessionId, prompt }) => {
+  try {
+    if (!connected()) throw offlineError();
+    await bridge.input(sessionId, String(prompt));
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e.message, offline: !!e.offline };
+  }
+});
+
+ipcMain.handle('files:pick', async (_e, kind) => {
+  const r = await dialog.showOpenDialog(win, { properties: [kind === 'dir' ? 'openDirectory' : 'openFile', 'multiSelections'] });
+  if (r.canceled) return [];
+  // 选中的才登记进上传白名单；返回给渲染层的仍是原样的路径
+  return r.filePaths.filter((p) => uploadAllowlist.allow(p) !== null);
+});
+// preload 的 pathForFile：真实拖放进来的 File 背后的本机路径。用 sendSync，登记完渲染层才接着调上传
+ipcMain.on('files:registerDropped', (e, p) => {
+  e.returnValue = typeof p === 'string' && p !== '' && uploadAllowlist.allow(p) !== null;
+});
+
+const UPLOAD_DIR_MAX_FILES = 5000;
+// 列出本地文件夹里要传的目录和文件：跳过 .DS_Store 和快捷方式，文件太多就拒绝
+function scanFolder(localDir) {
+  const files = [];
+  const dirs = [];
+  const walk = (abs, rel) => {
+    for (const ent of fs.readdirSync(abs, { withFileTypes: true })) {
+      if (ent.name === '.DS_Store' || ent.name === 'Thumbs.db' || ent.isSymbolicLink()) continue;
+      const a = path.join(abs, ent.name);
+      const r = rel ? `${rel}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) { dirs.push(r); walk(a, r); }
+      else if (ent.isFile()) {
+        files.push({ abs: a, rel: r, size: fs.statSync(a).size });
+        if (files.length > UPLOAD_DIR_MAX_FILES) throw new Error(`文件夹里文件太多（超过 ${UPLOAD_DIR_MAX_FILES} 个），请先压缩成 zip 再传`);
+      }
+    }
+  };
+  walk(localDir, '');
+  return { files, dirs };
+}
+// 把本地文件夹整个传到 remoteParent 下（同名自动加序号），保持里面的目录结构；进度按总字节数算
+async function uploadFolder(conn, localDir, remoteParent, onProgress) {
+  const { files, dirs } = scanFolder(localDir);
+  await conn.mkdirp(remoteParent);
+  const name = await conn.uniqueName(remoteParent, path.basename(localDir));
+  const root = path.posix.join(remoteParent, name);
+  await conn.mkdirp(root);
+  for (const d of dirs) await conn.mkdirp(path.posix.join(root, d));
+  const total = files.reduce((s, f) => s + f.size, 0);
+  let base = 0;
+  for (const f of files) {
+    const sub = path.posix.dirname(f.rel);
+    await conn.upload(f.abs, sub === '.' ? root : path.posix.join(root, sub), (done) => onProgress(base + done, total));
+    base += f.size;
+  }
+  onProgress(total, total);
+  return { remotePath: root, size: total, count: files.length };
+}
+
+// 传到对话工作目录下的 uploads/<当天>/（cwd 是对话的工作目录，没给时用工作文件夹）。
+// 本机路径要在上传白名单里，否则不看这个路径（不 stat）直接拒绝
+ipcMain.handle('files:upload', async (_e, { uploadId, localPath, cwd } = {}) => {
+  try {
+    localPath = uploadAllowlist.check(localPath);
+    if (!localPath) return { ok: false, message: '只能上传在选择框里选中、拖进来或粘贴的文件' };
+    const conn = remote;
+    const day = new Date().toISOString().slice(0, 10);
+    const dir = path.posix.join(validCwd(cwd, conn) || (await workdirAbs(conn)), 'uploads', day);
+    const st = fs.statSync(localPath);
+    if (st.isDirectory()) {
+      const r = await uploadFolder(conn, localPath, dir, (done, total) => send('files:progress', { uploadId, done, total }));
+      return { ok: true, remotePath: r.remotePath, promptPath: conn.toShell(r.remotePath), size: r.size, count: r.count, isDir: true };
+    }
+    const size = st.size;
+    const remotePath = await conn.upload(localPath, dir, (done, total) =>
+      send('files:progress', { uploadId, done, total })
+    );
+    // 告诉 Claude 的路径用这台主机自己的写法（Windows 上是 C:/...）
+    return { ok: true, remotePath, promptPath: conn.toShell(remotePath), size };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+});
+
+ipcMain.handle('files:list', async (_e, dir) => {
+  try {
+    const target = path.posix.normalize(await remote.resolve(dir || (await workdirAbs())));
+    return { ok: true, dir: target, root: await workdirAbs(), home: await remote.homeDir(), items: await remote.list(target) };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+});
+
+// 文件的创建时间（「添加时间」排序用）：SFTP 拿不到，在服务器上用 stat 读（Linux 是 %W，macOS 是 %B）；文件系统不记录的返回 0
+// （这里在 wrap 定义之前，自己 try/catch）
+ipcMain.handle('files:birth', async (_e, dir) => { try {
+  const target = path.posix.normalize(await remote.resolve(dir));
+  const r = await remote.exec(`cd ${shQuote(remote.toShell(target))} 2>/dev/null || exit 0; for f in * .[!.]*; do [ -e "$f" ] || continue; t=$(stat -c %W -- "$f" 2>/dev/null || stat -f %B -- "$f" 2>/dev/null); printf '%s\t%s\n' "\${t:-0}" "$f"; done`);
+  const birth = {};
+  for (const line of r.out.split('\n')) {
+    const i = line.indexOf('\t');
+    if (i > 0) { const t = Number(line.slice(0, i)); if (t > 0) birth[line.slice(i + 1)] = t * 1000; }
+  }
+  return { ok: true, birth };
+} catch (e) { return { ok: false, message: e.message }; } });
+ipcMain.handle('files:download', async (_e, remotePath) => {
+  remotePath = await remote.resolve(remotePath);
+  // 名字在本机不能用时先提示，不弹保存框（在框里改名也没用：检查的是 VM 上的名字）
+  try { remote.assertUsableLocalName(remotePath); } catch (e) { return { ok: false, message: e.message }; }
+  const r = await dialog.showSaveDialog(win, {
+    defaultPath: path.join(app.getPath('downloads'), path.posix.basename(remotePath)),
+  });
+  if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+  try {
+    await remote.download(remotePath, r.filePath);
+    shell.showItemInFolder(r.filePath);
+    return { ok: true, localPath: r.filePath };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+});
+
+// ---------- 配置向导 ----------
+const wrap = (fn) => async (_e, ...args) => {
+  try {
+    return { ok: true, ...((await fn(...args)) || {}) };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+};
+ipcMain.handle('claude:answer', wrap(answerAsk));
+ipcMain.handle('claude:planAnswer', wrap(answerPlan));
+ipcMain.handle('claude:permAnswer', wrap(answerPerm));
+ipcMain.handle('claude:btw', wrap(askBtw));
+ipcMain.handle('claude:btwStop', (_e, id) => { const ch = btws.get(id); if (ch) try { ch.close(); } catch (_) {} return true; });
+ipcMain.handle('tasks:output', wrap(taskOutput));
+ipcMain.handle('tasks:stop', wrap(stopTask));
+ipcMain.handle('open:external', (_e, url) => { if (!SELFTEST) openExternalUrl(url); });
+
+// ---------- 上下文明细 / 订阅额度 ----------
+// /context：读取会话但不写入（--no-session-persistence），不会在对话里多一条记录
+ipcMain.handle('claude:context', wrap(async ({ claudeId, cwd }) => {
+  const wd = validCwd(cwd) || (await workdirAbs());
+  return await execClaude.readContext(remote, { wd, claudeId: String(claudeId || '') });
+}));
+// 起标题：Claude Code 无界面模式不会自动起标题，用 Haiku 根据第一轮内容起一个（不保存记录）
+ipcMain.handle('claude:title', wrap(async ({ user, reply }) => {
+  const wd = await workdirAbs();
+  return { title: await execClaude.genTitle(remote, { wd, user: String(user || ''), reply: String(reply || '') }) };
+}));
+// ---------- 服务器上的历史会话 ----------
+ipcMain.handle('history:list', wrap(async (folder) => ({ items: await history.listSessions(remote, typeof folder === 'string' ? folder : '') })));
+// 列表名字跟服务器同步：读这些会话在服务器上最新的手动改名（custom-title）和 Claude Code 自动标题（ai-title），只读含这两种记录的行
+// 会话记录文件现在多大：界面用它判断这个对话有没有在别处（终端、别的电脑、手机）接着聊过
+ipcMain.handle('history:stat', wrap(async (claudeId, server) => {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(claudeId || '')) throw new Error('会话编号不合法');
+  const conn = remote;
+  // 顺带取出这段对话最后实际用的模型（记录末尾 3 MB 里主线的最后一条回复；子助手的不算）：
+  // 没记模型的对话（从服务器导入的、老版本留下的）接着聊时要用它原来的模型，不能跟着「新对话默认」走
+  const r = await conn.exec(`f=$(ls "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/${claudeId}.jsonl 2>/dev/null | head -1); [ -n "$f" ] && { wc -c < "$f"; tail -c 3000000 "$f" 2>/dev/null | grep '"type":"assistant"' | grep -v '"isSidechain":true' | grep -o '"model":"claude-[a-zA-Z0-9.-]*"' | tail -n 1; }`);
+  const out = r.out || '';
+  return { size: parseInt(out.trim(), 10) || 0, model: (/"model":"(claude-[a-zA-Z0-9.-]+)"/.exec(out) || [])[1] || '' };
+}));
+ipcMain.handle('history:titles', wrap(async (ids) => {
+  const list = (Array.isArray(ids) ? ids : []).filter((x) => UUID_RE.test(x)).slice(0, 300);
+  if (!list.length) return { titles: {} };
+  const script = `d="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"; for id in ${list.join(' ')}; do for f in "$d"/*/"$id".jsonl; do [ -f "$f" ] || continue; grep -h -E '"type":"(custom-title|ai-title)"' "$f" 2>/dev/null | tail -n 30 | sed "s/^/$id\t/"; break; done; done`;
+  const r = await remote.exec(script);
+  const titles = {};
+  for (const line of r.out.split('\n')) {
+    const i = line.indexOf('\t');
+    if (i < 0) continue;
+    const id = line.slice(0, i);
+    let j;
+    try { j = JSON.parse(line.slice(i + 1)); } catch (_) { continue; }
+    const t = (titles[id] = titles[id] || {});
+    if (j.type === 'custom-title' && j.customTitle) t.custom = j.customTitle;
+    if (j.type === 'ai-title' && j.aiTitle) t.ai = j.aiTitle;
+  }
+  return { titles };
+}));
+ipcMain.handle('history:load', wrap(async (sid, server) => history.loadSession(remote, sid)));
+ipcMain.handle('history:folders', wrap(async () => ({ items: await history.listFolders(remote) })));
+
+// 启动（连上）后接回本机记着会话的对话（p1c design.md 决策 5「启动和接回」）。返回中转端已经没有的 sid，界面清掉它们
+const UI_PERMS = new Set(['auto', 'manual', 'bypass']);
+ipcMain.handle('claude:resume', wrap(async (list) => {
+  if (!connected()) throw offlineError();
+  const convs = (Array.isArray(list) ? list : [])
+    .filter((c) => c && SESS_ID_RE.test(c.sessionId) && MOOR_SID_RE.test(c.sid || ''))
+    .map((c) => ({ sessionId: c.sessionId, sid: c.sid, lastSeq: Number.isSafeInteger(c.lastSeq) && c.lastSeq >= 0 ? c.lastSeq : 0, perm: UI_PERMS.has(c.perm) ? c.perm : 'auto' }));
+  if (!convs.length) return { cleared: [] };
+  return await bridge.resume(convs);
+}));
+// 删除对话：中转端还有它的会话时 session.close；VM 上的会话记录不删
+// 不管能不能连上 VM，都先让桥接忘掉这个对话的绑定：回退、删除之后下一条消息不会再发进原会话（p1c 审查第 2 轮 F5）
+ipcMain.handle('claude:close', wrap(async ({ sessionId, sid } = {}) => {
+  if (!SESS_ID_RE.test(sessionId || '')) throw new Error('对话编号不合法');
+  const target = bridge.forget(sessionId) ?? (MOOR_SID_RE.test(sid || '') ? sid : null);
+  // 正在进行的一轮的记录也丢掉：回退后对话编号不变，下一轮不能沿用旧的开始时间和文件名（审查第 3 轮 G4）
+  turns.delete(sessionId);
+  if (!connected()) throw offlineError();
+  await bridge.close(sessionId, target);
+}));
+
+// ---------- 全局能力：MCP 服务器、Skill、Claude Code 插件（p1c design.md 决策 9；实现在 main/caps.ts） ----------
+// 列表里 MCP 的环境变量和请求头只有名字，值在 VM 上就去掉了，不传回渲染层
+// cwd：对话的工作目录（local、project 范围的 MCP 跟着它）；没给时用工作文件夹
+const capsWd = async (cwd) => validCwd(cwd) || (await workdirAbs());
+ipcMain.handle('caps:detail', wrap(async ({ kind, name } = {}) => caps.capsDetail(remote, String(kind || ''), String(name || ''))));
+ipcMain.handle('caps:global', wrap(async (cwd) => caps.globalCaps(remote, await capsWd(cwd))));
+
+// 可选的模型和思考强度：向服务器上的 Claude Code 要（和 /model 里显示的是同一份），不在软件里写死。
+// 走 Claude Code 给程序用的控制协议发一个 initialize，不调用模型、不耗额度
+// 同一次初始化里顺便拿到无界面模式下能用的斜杠命令。账号字段在 VM 上就过滤掉（决策 8），不传回来
+ipcMain.handle('claude:models', wrap(async () => execClaude.listModels(remote)));
+
+// /status：只显示 claude 的版本（连接状态界面上本来就有），不显示账号、套餐和额度
+ipcMain.handle('claude:status', wrap(async () => ({ version: await execClaude.claudeVersion(remote) })));
+// 改名同步到服务器：和终端里 /rename 一样，往这个会话的记录文件末尾追加一行 custom-title（自动起的标题用 ai-title，手动改的优先）
+ipcMain.handle('claude:rename', wrap(async ({ claudeId, title, auto, server }) => {
+  if (!UUID_RE.test(claudeId || '')) throw new Error('会话编号不合法');
+  const t = String(title || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
+  if (!t) throw new Error('名称是空的');
+  const line = JSON.stringify(auto ? { type: 'ai-title', aiTitle: t, sessionId: claudeId } : { type: 'custom-title', customTitle: t, sessionId: claudeId }) + '\n';
+  const conn = remote;
+  const r = await conn.exec(`f=$(ls "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/${claudeId}.jsonl 2>/dev/null | head -1); [ -n "$f" ] || exit 3; cat >> "$f"`, line);
+  if (r.code === 3) throw new Error('服务器上还没有这个会话的记录');
+  if (r.code !== 0) throw new Error((r.err || '写入失败').slice(-200));
+  return {};
+}));
+// 会话记录在服务器上的哪个项目文件夹：Claude Code 按「会话开始时的文件夹」存（~/.claude/projects/<路径里非字母数字换成 ->/），
+// 之后换到别的文件夹里继续，记录文件也不挪。终端里的 claude --resume 列表只列当前文件夹的，所以在别的文件夹里看不到它
+const projectDirOf = (cwd) => String(cwd).replace(/[^A-Za-z0-9]/g, '-');
+ipcMain.handle('claude:sessionHome', wrap(async ({ claudeId, server }) => {
+  if (!UUID_RE.test(claudeId || '')) throw new Error('会话编号不合法');
+  const conn = remote;
+  const r = await conn.exec(`f=$(ls "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/${claudeId}.jsonl 2>/dev/null | head -1); [ -n "$f" ] || exit 3; basename "$(dirname "$f")"; grep -m1 -o '"cwd":"[^"]*"' "$f" | head -1`);
+  if (r.code === 3) return { exists: false };
+  const [dir, cwdLine] = r.out.trim().split('\n');
+  let cwd = '';
+  try { cwd = JSON.parse('{' + (cwdLine || '') + '}').cwd || ''; } catch (_) {}
+  return { exists: true, dir: dir || '', cwd };
+}));
+// 把会话记录挪到某个文件夹对应的项目目录：之后在那个文件夹的终端里 claude --resume 就能列出它。会话正在回复时不挪
+ipcMain.handle('claude:moveSession', wrap(async ({ sessionId, claudeId, cwd, server }) => {
+  if (!UUID_RE.test(claudeId || '')) throw new Error('会话编号不合法');
+  if (sessionId && bridge.alive().includes(sessionId)) throw new Error('这个对话正在回复，等它结束再挪');
+  const conn = remote;
+  const target = validCwd(cwd, conn);
+  if (!target) throw new Error('文件夹路径不合法');
+  const dir = projectDirOf(conn.toShell(target));
+  const r = await conn.exec(`d="\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"; f=$(ls "$d"/*/${claudeId}.jsonl 2>/dev/null | head -1); [ -n "$f" ] || exit 3; src=$(dirname "$f"); [ "$(basename "$src")" != ${shQuote(dir)} ] || exit 4; mkdir -p "$d/${dir}" && mv "$f" "$d/${dir}/" && { [ -d "$src/${claudeId}" ] && mv "$src/${claudeId}" "$d/${dir}/" || true; } && echo ok`);
+  if (r.code === 3) throw new Error('服务器上没有这个会话的记录');
+  if (r.code === 4) return { moved: false, dir };
+  if (r.code !== 0 || !/ok/.test(r.out)) throw new Error((r.err || '挪动失败').slice(-200));
+  return { moved: true, dir };
+}));
+// 附件缩略图（输入框上方、消息里的图片附件用）：小尺寸 JPEG data URL，存进对话里也不占地方
+// 附件的缩略图：只给用户选中的文件（上传白名单里的）做，渲染层不能借它读任意本地图片（p1c 审查意见 M4）
+ipcMain.handle('app:thumb', async (_e, p) => {
+  try {
+    const file = uploadAllowlist.check(p);
+    if (file === null || !/\.(png|jpe?g|gif|webp|bmp|heic|tiff?)$/i.test(file) || !fs.existsSync(file)) return '';
+    const { nativeImage } = require('electron');
+    let img = nativeImage.createFromPath(file);
+    if (img.isEmpty() && nativeImage.createThumbnailFromPath) img = await nativeImage.createThumbnailFromPath(file, { width: 160, height: 160 });
+    if (img.isEmpty()) return '';
+    const { width, height } = img.getSize();
+    const k = Math.min(1, 160 / Math.max(width, height));
+    return img.resize({ width: Math.max(1, Math.round(width * k)), height: Math.max(1, Math.round(height * k)) }).toJPEG(75).toString('base64').replace(/^/, 'data:image/jpeg;base64,');
+  } catch (_) { return ''; }
+});
+// 粘贴 / 拖进来的内容没有本地路径（截图、网页或聊天软件里的图片）：先存成临时文件，再按普通文件上传
+// 存下的文件登记进上传白名单（13.0 的 S3：名字含 ..、/、\ 时也只写在临时目录里，见 main/files.ts）
+const pasteDir = () => path.join(app.getPath('temp'), 'moor-paste');
+ipcMain.handle('app:saveTemp', wrap(async ({ name, data } = {}) => {
+  const r = await localFiles.saveTemp(pasteDir(), name, data);
+  if (uploadAllowlist.allow(r.path) === null) throw new Error('临时文件路径不合法');
+  return r;
+}));
+app.on('will-quit', () => { try { fs.rmSync(pasteDir(), { recursive: true, force: true }); } catch (_) {} });
+
+// /export：把对话存成 Markdown 文件（内容由界面拼好）
+ipcMain.handle('app:saveText', wrap(async ({ name, text }) => {
+  const r = await dialog.showSaveDialog(win, { title: '导出对话', defaultPath: path.join(app.getPath('downloads'), String(name || '对话').replace(/[\\/:*?"<>|]/g, '_') + '.md'), filters: [{ name: 'Markdown', extensions: ['md'] }] });
+  if (r.canceled || !r.filePath) return { canceled: true };
+  fs.writeFileSync(r.filePath, String(text || ''), 'utf8');
+  shell.showItemInFolder(r.filePath);
+  return { path: r.filePath };
+}));
+
+// ---------- Claude Code 插件（/plugin）：用 Claude Code 自带的 claude plugin 命令管理 ----------
+ipcMain.handle('cplugins:list', wrap(async ({ available } = {}) => caps.pluginList(remote, { available: !!available })));
+ipcMain.handle('cplugins:action', wrap(async ({ action, id, scope, projectPath } = {}) =>
+  caps.pluginAction(remote, { action, id, scope, projectPath: projectPath ? remote.toSftp(String(projectPath)) : undefined })));
+ipcMain.handle('caps:mcpStatus', wrap(async (cwd) => ({ status: await caps.mcpStatus(remote, await capsWd(cwd)) })));
+// 配置（含环境变量、请求头的值）只经 stdin 交给 claude mcp add-json，不进命令行；出错信息里的值换成 ***
+ipcMain.handle('caps:mcpAdd', wrap(async (spec) => { await caps.mcpAdd(remote, spec); }));
+ipcMain.handle('caps:mcpRemove', wrap(async (name, scope, cwd) => { await caps.mcpRemove(remote, name, scope, await capsWd(cwd)); }));
+// Skill 只能从主进程自己的选择框选，选中的路径也登记进上传白名单（13.0 的 S2、S4）
+ipcMain.handle('caps:skillAdd', wrap(async () => {
+  const r = await dialog.showOpenDialog(win, { title: '选择 Skill 文件夹（里面有 SKILL.md）或单个 SKILL.md', properties: ['openDirectory', 'openFile'], filters: [{ name: 'Skill', extensions: ['md'] }] });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  const src = uploadAllowlist.allow(r.filePaths[0]);
+  if (!src) throw new Error('选中的路径不合法');
+  return caps.skillAdd(remote, src);
+}));
+ipcMain.handle('caps:skillRemove', wrap(async (dir) => { await caps.skillRemove(remote, String(dir || '')); }));
+
+// ---------- 文件管理 ----------
+// 改动文件只允许在用户目录（或工作文件夹）以内；用户目录和工作文件夹本身不能删
+async function insideRoot(p) {
+  const home = await remote.homeDir();
+  const wd = await workdirAbs();
+  // VM 上是 Linux 的绝对路径；测试里中转端跑在 Windows 宿主机上，也认盘符开头的（同 validCwd），
+  // 盘符开头的把 \ 统一成 / 再比较（Linux 的路径不会以盘符开头，\ 在那里是文件名里的字符，不动）
+  const unify = (x) => { const s = String(x || ''); return /^[A-Za-z]:[\\/]/.test(s) ? s.replace(/\\/g, '/') : s; };
+  const n = path.posix.normalize(unify(remote.toSftp(String(p || ''))));
+  const inside = (r) => { r = unify(r); return n === r || n.startsWith(r.replace(/\/$/, '') + '/'); };
+  if (!/^(\/|[A-Za-z]:\/)/.test(n) || !(inside(home) || inside(wd))) throw new Error('只能操作你的用户目录里的文件');
+  return { root: n === unify(home) || n === unify(wd) ? n : null, n };
+}
+const validName = (name) => {
+  const n = String(name || '').trim();
+  if (!n || n === '.' || n === '..' || /[\/\\\0]/.test(n)) throw new Error('名称不能为空，也不能包含斜杠');
+  return n;
+};
+
+ipcMain.handle('files:mkdir', wrap(async (dir, name) => {
+  const { n } = await insideRoot(dir);
+  await remote.mkdir(path.posix.join(n, validName(name)));
+}));
+ipcMain.handle('files:rename', wrap(async (p, name) => {
+  const { n } = await insideRoot(p);
+  await remote.rename(n, path.posix.join(path.posix.dirname(n), validName(name)));
+}));
+ipcMain.handle('files:delete', wrap(async (p) => {
+  const { root, n } = await insideRoot(p);
+  if (n === root) throw new Error('不能删除用户目录或工作文件夹本身');
+  await remote.remove(n);
+}));
+ipcMain.handle('files:uploadTo', wrap(async ({ uploadId, localPath, dir } = {}) => {
+  localPath = uploadAllowlist.check(localPath);
+  if (!localPath) throw new Error('只能上传在选择框里选中、拖进来或粘贴的文件');
+  const { n } = await insideRoot(dir);
+  const st = fs.statSync(localPath);
+  if (st.isDirectory()) return uploadFolder(remote, localPath, n, (done, total) => send('files:progress', { uploadId, done, total }));
+  const remotePath = await remote.upload(localPath, n, (done, total) => send('files:progress', { uploadId, done, total }));
+  return { remotePath, size: st.size };
+}));
+ipcMain.handle('files:downloadDir', wrap(async (remoteDir) => {
+  const { n } = await insideRoot(remoteDir);
+  const r = await dialog.showOpenDialog(win, { title: '选择保存到哪个文件夹', defaultPath: app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  // 文件夹本身和里面每一项的名字都要在本机能用，否则一个文件也不写（13.0 的 S5，见 main/files.ts）
+  const res = await localFiles.downloadDirInto(remote, n, r.filePaths[0], (done, total, i, count) => send('files:dlprogress', { remoteDir: n, done, total, i, count }));
+  shell.showItemInFolder(res.localPath);
+  return res;
+}));
+
+// ---------- 预览 ----------
+const cacheDir = () => path.join(app.getPath('userData'), 'preview-cache');
+const PREVIEW_LIMIT = 300 * 1024 * 1024;
+
+// 预览开着的文件现在是哪一版（修改时间 + 大小）：重新点预览、或者 Claude 干完一轮活时，用它判断要不要重新加载
+ipcMain.handle('preview:stat', wrap(async (remotePath) => {
+  remotePath = await remote.resolve(remotePath);
+  const st = await remote.stat(remotePath);
+  return { ver: Number(st.mtime || 0) + ':' + st.size };
+}));
+ipcMain.handle('preview:fetch', wrap(async (remotePath, opts) => {
+  remotePath = await remote.resolve(remotePath);
+  const st = await remote.stat(remotePath);
+  if (st.isDirectory()) throw new Error('这是一个文件夹');
+  if (st.size > PREVIEW_LIMIT) throw new Error('文件超过 300MB，请下载后查看');
+  if (opts && opts.maxSize && st.size > opts.maxSize) throw new Error('文件太大');
+  const key = crypto.createHash('sha1').update(`vm|${remotePath}|${st.mtime}|${st.size}`).digest('hex').slice(0, 16);
+  const dir = path.join(cacheDir(), key);
+  const local = path.join(dir, path.posix.basename(remotePath));
+  const cached = fs.existsSync(local) && fs.statSync(local).size === st.size;
+  if (cached) {
+    // 记下最近一次使用，清理时按这个时间淘汰
+    try { fs.utimesSync(dir, new Date(), new Date()); } catch (_) {}
+  } else {
+    fs.mkdirSync(dir, { recursive: true });
+    // 先下到临时文件，下完再改名，中途失败不会留下半截缓存；进度最多每 150ms 报一次
+    const part = local + '.part';
+    let last = 0;
+    send('preview:progress', { remotePath, done: 0, total: st.size });
+    await remote.download(remotePath, part, (done, total) => {
+      const now = Date.now();
+      if (now - last < 150 && done < total) return;
+      last = now;
+      send('preview:progress', { remotePath, done, total });
+    });
+    fs.renameSync(part, local);
+  }
+  const page = /\.html?$/i.test(local) ? `crpage://${key}/${encodeURIComponent(path.basename(local))}` : null;
+  return { localPath: local, url: pathToFileURL(local).href, page, size: st.size, cached };
+}));
+ipcMain.handle('preview:read', wrap(async (localPath) => {
+  const p = path.resolve(localPath);
+  if (!p.startsWith(cacheDir() + path.sep)) throw new Error('非法路径');
+  const buf = await fs.promises.readFile(p);
+  return { data: buf };
+}));
+// 预览缓存：只在预览打开期间保留（切标签不用重新下载），关掉那个预览就删；启动和退出软件时整个清空
+function cleanPreviewCache() {
+  try { fs.rmSync(cacheDir(), { recursive: true, force: true }); } catch (_) {}
+}
+// 只允许删预览缓存里「<16位key>」这一个子文件夹；原文件、保存的记录、缓存目录本身都不碰
+ipcMain.handle('preview:drop', (_e, localPath) => {
+  const rel = path.relative(cacheDir(), path.resolve(String(localPath || ''))).split(path.sep);
+  if (rel.length < 2 || rel[0] === '..' || !/^[0-9a-f]{16}$/.test(rel[0])) return false;
+  try { fs.rmSync(path.join(cacheDir(), rel[0]), { recursive: true, force: true }); } catch (_) {}
+  return true;
+});
+
+// ---------- 版本 ----------
+// 版本号读自己这份代码里的 package.json
+const OWN_VERSION = require('../package.json').version;
+const currentVersion = () => (DEV && process.env.CR_FAKE_VERSION) || OWN_VERSION;
+// 未读的「刚完成」对话数：显示在 macOS 程序坞图标上
+ipcMain.on('app:badge', (_e, n) => { try { app.setBadgeCount(Math.max(0, Number(n) || 0)); } catch (_) {} });
+// 需要你做选择而软件不在前台：Mac 程序坞图标跳一下，Windows 任务栏按钮闪烁（回到软件就停）
+
+// 系统通知（Windows 右下角、macOS 右上角）：点一下回到软件并打开那个对话
+const shownNotifs = new Set(); // 留着引用，不然通知还没点就被回收，点了没反应
+// 系统通知发不出来（不支持，或者发了报 failed）：任务栏图标闪烁，并告诉界面，回到前台时在应用内提示（决策 13）。
+// 便携版没有开始菜单快捷方式，Windows 很可能不显示通知，这条退路是常态
+// 回到前台时停止闪烁的监听：连续失败多次也只挂一个（p1c 审查意见 M10）
+let flashing = false;
+function notifyFallback(kind, sid) {
+  try {
+    if (win && !win.isDestroyed() && !win.isFocused()) {
+      win.flashFrame(true);
+      if (!flashing) {
+        flashing = true;
+        win.once('focus', () => { flashing = false; win.flashFrame(false); });
+      }
+    }
+  } catch (_) {}
+  send('notify:failed', { kind: String(kind || ''), sid: sid || null });
+}
+ipcMain.on('notify:system', (_e, { title, body, sid, kind }) => {
+  if (!Notification.isSupported()) { notifyFallback(kind, sid); return; }
+  const n = new Notification({ title: String(title || 'Moor').slice(0, 120), body: String(body || '').slice(0, 300) });
+  shownNotifs.add(n);
+  const drop = () => shownNotifs.delete(n);
+  n.on('click', () => {
+    drop();
+    if (!win || win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    if (sid) send('notify:open', sid);
+  });
+  n.on('close', drop);
+  n.on('failed', () => { drop(); notifyFallback(kind, sid); });
+  setTimeout(drop, 10 * 60 * 1000);
+  n.show();
+});
+
+ipcMain.on('app:attention', () => {
+  try {
+    if (!win || win.isDestroyed() || win.isFocused()) return;
+    if (process.platform === 'darwin') app.dock.bounce('informational');
+    else { win.flashFrame(true); win.once('focus', () => win.flashFrame(false)); }
+  } catch (_) {}
+});
+// 触控板震感（只有 macOS；渲染进程按设置决定要不要发）
+ipcMain.on('haptic', (_e, kind) => haptic(kind));
+ipcMain.handle('app:version', () => currentVersion());
+
+// 打开预览时窗口向外加宽（不挤压对话），关闭预览时恢复原来的大小和位置
+let preExpandBounds = null;
+ipcMain.handle('win:expand', (_e, px) => {
+  if (!win || win.isMaximized() || win.isFullScreen()) return { added: 0 };
+  const b = win.getBounds();
+  const wa = screen.getDisplayMatching(b).workArea;
+  const width = Math.min(b.width + Math.ceil(Number(px) || 0), wa.width);
+  const added = width - b.width;
+  if (added <= 0) return { added: 0 };
+  if (!preExpandBounds) preExpandBounds = b;
+  // 右边放不下就整体往左挪
+  const x = b.x + width > wa.x + wa.width ? Math.max(wa.x, wa.x + wa.width - width) : b.x;
+  // 不带系统的缩放动画：带动画时窗口是慢慢变宽的，里面的内容会跟着先挤后松（或先拉长再缩回去），看着像抽了一下
+  win.setBounds({ x, y: b.y, width, height: b.height }, false);
+  return { added };
+});
+ipcMain.handle('win:restore', () => {
+  if (preExpandBounds && win && !win.isMaximized() && !win.isFullScreen()) win.setBounds(preExpandBounds, false);
+  preExpandBounds = null;
+});
+
+// ---------- 登录和到网关的连接（p1c design.md 决策 3）----------
+// 主进程里只有一份 ConnectionManager，界面第一次读登录状态时建好并开始（有保存的 token 就自动连接）。
+// token 只在 auth:login 的参数里经过，不回传界面、不写日志。
+const { createAuthStore } = require('./main/auth-store.ts');
+const { ConnectionManager } = require('./main/connection.ts');
+const MAX_CA_BYTES = 1024 * 1024;
+let moorConn = null;
+function moorConnection() {
+  if (moorConn) return moorConn;
+  const authStore = createAuthStore({ dir: app.getPath('userData'), safeStorage });
+  // 自动连接读出的 token 先登记给日志脱敏层
+  const store = { ...authStore, load: () => { const saved = authStore.load(); if (saved && saved.token) logRedactor.addSecret(saved.token); return saved; } };
+  moorConn = new ConnectionManager({ store });
+  moorConn.on('change', (view) => send('auth:changed', view));
+  moorConn.on('client', (client) => {
+    remote.setClient(client);
+    bridge.setClient(client);
+  });
+  moorConn.start();
+  return moorConn;
+}
+ipcMain.handle('auth:view', () => moorConnection().view());
+ipcMain.handle('auth:pickCa', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: '选择 CA 证书',
+    properties: ['openFile'],
+    filters: [{ name: 'CA 证书', extensions: ['pem', 'crt', 'cer'] }, { name: '所有文件', extensions: ['*'] }],
+  });
+  if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
+  const file = r.filePaths[0];
+  let pem;
+  try {
+    if (fs.statSync(file).size > MAX_CA_BYTES) return { ok: false, message: '证书文件太大' };
+    pem = fs.readFileSync(file, 'utf8');
+  } catch (_) {
+    return { ok: false, message: '读不了这个文件' };
+  }
+  if (!pem.includes('-----BEGIN CERTIFICATE-----')) return { ok: false, message: '这不是 PEM 格式的证书' };
+  moorConnection().setCa(file, pem);
+  return { ok: true };
+});
+ipcMain.handle('auth:clearCa', () => { moorConnection().clearCa(); return { ok: true }; });
+ipcMain.handle('auth:login', async (_e, url, token) => {
+  const t = String(token || '').trim();
+  logRedactor.addSecret(t); // 登录失败的 token 也算凭据，同样不进日志
+  return moorConnection().login(String(url || '').trim(), t);
+});
+ipcMain.handle('auth:logout', async () => { await moorConnection().logout(); return { ok: true }; });
+app.on('will-quit', () => { if (moorConn) void moorConn.close(); });
+
+app.whenReady().then(() => {
+  // macOS 需要应用菜单，否则 ⌘C/⌘V 等快捷键不可用
+  if (process.platform === 'darwin') {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      {
+        label: app.name,
+        submenu: [
+          { role: 'about', label: '关于 Moor' },
+          { type: 'separator' },
+          { label: '设置…', accelerator: 'Cmd+,', click: () => send('menu:settings') },
+          { type: 'separator' },
+          { role: 'hide', label: '隐藏' }, { role: 'hideOthers', label: '隐藏其他' }, { role: 'unhide', label: '全部显示' },
+          { type: 'separator' },
+          { role: 'quit', label: '退出' },
+        ],
+      },
+      { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
+    ]));
+  }
+  pageProtocol.handlePageProtocol(cacheDir);
+  cleanPreviewCache();
+  createWindow();
+});
+// macOS 点程序坞图标：主窗口不在了就重新开一个，在就拿到前面来
+app.on('activate', () => showMain());
+// 关窗口、退出应用都不停会话：只取消订阅和计时器，不发 interrupt、close（决策 5「退出不停会话」），下次启动接回
+app.on('window-all-closed', () => {
+  bridge.dispose();
+  setTimeout(() => app.quit(), 300);
+});
+app.on('before-quit', () => bridge.dispose());
+// 退出时清掉预览缓存（启动时也会清一次，防止上次异常退出留下）
+app.on('will-quit', () => { cleanPreviewCache(); stopHaptic(); });
+// 退出时后台还有没写完的存盘：先拦住，写完再退
+app.on('will-quit', (e) => {
+  if (!writeQueue.busy) return;
+  e.preventDefault();
+  writeQueue.flushAll().finally(() => app.quit());
+});

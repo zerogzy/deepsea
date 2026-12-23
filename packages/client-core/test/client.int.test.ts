@@ -1,6 +1,7 @@
 // client-core 的测试（tasks 9.2）：连一个测试自己写的假管理端（真实 WSS、测试 CA），由测试控制它发什么帧。
 import https from 'node:https';
 import type { IncomingMessage } from 'node:http';
+import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import {
   FORWARDED_FRAME_MAX_BYTES,
@@ -17,7 +18,8 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import { generateCa, issueServerCert } from '../../../manager/src/tls.ts';
-import { ClientError, RpcCallError, createClient } from '../src/client.ts';
+import { startBadTlsServer } from '../../test-kit/src/net.ts';
+import { ClientError, RpcCallError, connectErrorReason, createClient } from '../src/client.ts';
 import type { ClientStatus, MoorClient } from '../src/client.ts';
 
 const FAKE_TOKEN = 'fake-client-token-0000000000000000';
@@ -146,6 +148,66 @@ describe('连接', () => {
     expect(s.handshakes).toEqual([]);
   });
 
+  // p1c design.md 决策 3：使用端的登录页要区分"证书校验失败"
+  test('证书校验失败：发 connect_error，类别为 tls，照常重连', async () => {
+    const s = await startServer();
+    const other = await generateCa({ commonName: 'Other CA' });
+    const { statuses } = client(s, { ca: other.certPem });
+    await waitUntil(() => statuses.filter((x) => x.type === 'connect_error').length >= 2, 5000, 'two connect errors');
+    const errors = statuses.filter((x) => x.type === 'connect_error');
+    expect(errors.length).toBeGreaterThanOrEqual(2);
+    expect(errors.every((x) => x.reason === 'tls')).toBe(true);
+    expect(statuses.some((x) => x.type === 'connected')).toBe(false);
+  });
+
+  test('证书里的主机名不对：connect_error 的类别也是 tls', async () => {
+    const bad = await startBadTlsServer('wrong-host');
+    cleanups.push(() => bad.close());
+    const s = await startServer();
+    const { statuses } = client(s, { url: `wss://localhost:${bad.port}/client`, ca: bad.trustedCa });
+    await waitUntil(() => statuses.some((x) => x.type === 'connect_error'), 5000, 'connect error');
+    expect(statuses.find((x) => x.type === 'connect_error')).toEqual({ type: 'connect_error', reason: 'tls' });
+  });
+
+  test('端口上没有服务：connect_error 的类别为 network', async () => {
+    const s = await startServer();
+    // 拿一个刚关掉的端口：上面没有服务
+    const probe = net.createServer();
+    await new Promise<void>((r) => probe.listen(0, '127.0.0.1', r));
+    const port = (probe.address() as AddressInfo).port;
+    await new Promise((r) => probe.close(r));
+    const { statuses } = client(s, { url: `wss://localhost:${port}/client` });
+    await waitUntil(() => statuses.some((x) => x.type === 'connect_error'), 5000, 'connect error');
+    expect(statuses.find((x) => x.type === 'connect_error')).toEqual({ type: 'connect_error', reason: 'network' });
+  });
+
+  test('connect_error 只在握手之前：鉴权失败、连上之后断开都不发', async () => {
+    const s = await startServer();
+    const { c, statuses } = client(s);
+    await c.waitConnected(5000);
+    s.last().terminate();
+    await waitUntil(() => s.conns.length === 2 && c.connected, 5000, 'reconnect');
+    // 连上之后 ws 报错（收到非法 UTF-8 的文本帧，ws 关掉连接）也不算连接失败
+    s.last().send(Buffer.from([0xff, 0xfe]), { binary: false });
+    await waitUntil(() => s.conns.length === 3 && c.connected, 5000, 'reconnect after invalid frame');
+    expect(statuses.some((x) => x.type === 'connect_error')).toBe(false);
+    const s2 = await startServer();
+    s2.reject = 401;
+    const r = client(s2);
+    await expect(r.c.waitConnected(2000)).rejects.toMatchObject({ kind: 'auth_failed' });
+    await new Promise((res) => setTimeout(res, 100));
+    expect(r.statuses.some((x) => x.type === 'connect_error')).toBe(false);
+  });
+
+  test('connectErrorReason 按错误码分类，不看 message', () => {
+    for (const code of ['UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'CERT_HAS_EXPIRED', 'ERR_TLS_CERT_ALTNAME_INVALID', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY']) {
+      expect(connectErrorReason(Object.assign(new Error('x'), { code }))).toBe('tls');
+    }
+    for (const err of [Object.assign(new Error('certificate'), { code: 'ECONNREFUSED' }), new Error('CERT'), null, undefined, { code: 1 }]) {
+      expect(connectErrorReason(err)).toBe('network');
+    }
+  });
+
   test('只接受 wss 地址', () => {
     expect(() => createClient({ url: 'ws://localhost:1/client', ca: PEM, token: FAKE_TOKEN })).toThrow();
   });
@@ -247,7 +309,7 @@ describe('RPC', () => {
     const s = await startServer();
     const { c } = client(s);
     await c.waitConnected(5000);
-    const item = { sid: 'a', state: 'idle', lastSeq: 0, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0 };
+    const item = { sid: 'a', state: 'idle', lastSeq: 0, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0, cwd: '/home/moor-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 };
     s.reply = (req) => ({ ch: 'rpc', id: req.id, result: { sessions: [item] } });
     await expect(c.call('session.list', {})).resolves.toEqual({ sessions: [item] });
     s.reply = (req) => ({ ch: 'rpc', id: req.id, result: { sessions: [{ ...item, state: 'weird', lastSeq: -1 }] } });

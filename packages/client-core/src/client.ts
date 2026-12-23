@@ -6,6 +6,8 @@
 // - 创建后立即开始连接。连接失败或断开后按 protocol 包的 backoffDelay 退避重连，连上后失败次数清零。
 // - 鉴权失败（握手回 HTTP 401）不重连：发出 auth_failed 状态事件，客户端进入关闭状态，waitConnected 以
 //   ClientError('auth_failed') 失败。
+// - 连接没建立起来（握手之前失败）时发出 connect_error 状态事件，只带类别：TLS 证书校验失败为 tls，其他为 network
+//   （p1c design.md 决策 3：使用端的登录页要区分"证书校验失败"）；错误对象本身不往外传（里面可能带地址）。之后照常重连。
 // - 心跳：每 intervalMs 发 ping，timeoutMs 内没收到服务端的任何数据就断开重连。
 // - 收到的帧用 decodeAtClient 解码：非法帧和不合格的二进制消息丢弃，连接保持；超大帧关闭连接（之后照常重连）。
 //   合格的流帧交给 streams.ts 的 StreamTable；连接断开、客户端关闭时通知它。
@@ -70,7 +72,20 @@ export type ClientStatus =
   | { type: 'disconnected'; code: number | null }
   | { type: 'reconnect_scheduled'; delayMs: number; attempt: number }
   | { type: 'auth_failed'; status: number }
+  | { type: 'connect_error'; reason: ConnectErrorReason }
   | { type: 'agent_status'; online: boolean };
+
+/** 连接没建立起来的类别（见文件头）。 */
+export type ConnectErrorReason = 'tls' | 'network';
+
+/** Node 的证书校验错误码（tls 模块和 OpenSSL 的 X509 校验结果）。 */
+const TLS_CERT_ERROR = /CERT|SELF_SIGNED|UNABLE_TO_(VERIFY|GET)_|ALTNAME|HOSTNAME_MISMATCH/;
+
+/** 按错误码判断连接失败的类别。 */
+export function connectErrorReason(err: unknown): ConnectErrorReason {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && TLS_CERT_ERROR.test(code) ? 'tls' : 'network';
+}
 
 export type ClientErrorKind = 'disconnected' | 'timeout' | 'closed' | 'auth_failed' | 'too_large' | 'bad_response' | 'cancelled';
 
@@ -386,8 +401,9 @@ export function createClient(options: ClientOptions): MoorClient {
       }
       sock.terminate();
     });
-    sock.on('error', () => {
-      // 失败原因由 close 统一处理；错误对象里可能带地址，不往外传
+    sock.on('error', (err) => {
+      // 断开由 close 统一处理；错误对象里可能带地址，不往外传，握手之前失败的只报类别
+      if (!opened && !stopped) emit({ type: 'connect_error', reason: connectErrorReason(err) });
     });
     sock.on('ping', seen);
     sock.on('pong', seen);

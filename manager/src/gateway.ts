@@ -60,7 +60,7 @@ import type { Logger } from './log.ts';
 import { ConnectionLimiter } from './rate-limit.ts';
 import type { LimitKind } from './rate-limit.ts';
 import { CLOSE_REPLACED, CLOSE_TOO_LARGE, Router } from './router.ts';
-import type { AgentConn, ClientConn, Peer } from './router.ts';
+import type { AgentConn, ClientConn, ForwardedRequest, Peer } from './router.ts';
 import { bearerToken, findTokenIndex } from './tokens.ts';
 
 /** 网关使用的 WebSocket 关闭码。 */
@@ -83,6 +83,11 @@ export interface GatewayOptions {
   tlsPem?: { cert: string; key: string };
   /** 日志，默认写到 stderr。 */
   logger?: Logger;
+  /**
+   * 每个转发给中转端的请求发出后调用（test-kit 网关的 RPC 记录器用，p1c design.md 决策 14）。
+   * 只交给调用方，不写日志；调用方抛错不影响转发。
+   */
+  onForwardRequest?: (r: ForwardedRequest) => void;
 }
 
 export interface Gateway {
@@ -260,7 +265,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const { config } = options;
   const log = options.logger ?? createLogger();
   const tlsPem = options.tlsPem ?? { cert: readFileSync(config.tls.cert, 'utf8'), key: readFileSync(config.tls.key, 'utf8') };
-  const router = new Router(log);
+  const router = new Router(log, options.onForwardRequest);
   const sockets = new Set<WebSocket>();
   /** 每个客户端名当前的连接数。 */
   const clientConns = new Map<string, number>();

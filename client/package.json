@@ -1,0 +1,57 @@
+{
+  "name": "@moor/client",
+  "productName": "Moor",
+  "version": "1.10.4",
+  "description": "Moor 桌面使用端：经管理端网关使用 VM 上的 Claude Code",
+  "main": "out/main.js",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mts",
+    "start": "node scripts/build.mts && electron .",
+    "check": "node scripts/check-main.js && node scripts/check-renderer.js",
+    "predist": "node scripts/check-main.js && node scripts/check-renderer.js",
+    "dist": "node scripts/dist.mts"
+  },
+  "build": {
+    "appId": "io.moor.client",
+    "productName": "Moor",
+    "files": [
+      "out/**",
+      "src/renderer/**",
+      "package.json",
+      "!node_modules{,/**}",
+      "!out/*.map"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "afterPack": "build/afterPack.js",
+    "electronDist": "node_modules/electron/dist",
+    "win": {
+      "target": "zip",
+      "icon": "build/icon.ico",
+      "artifactName": "Moor-${version}-win-x64.${ext}",
+      "signAndEditExecutable": false
+    },
+    "npmRebuild": false,
+    "electronLanguages": [
+      "zh-CN",
+      "zh_CN",
+      "en-US",
+      "en"
+    ]
+  },
+  "dependencies": {
+    "@moor/client-core": "workspace:*",
+    "dompurify": "3.5.2",
+    "marked": "18.4.2"
+  },
+  "devDependencies": {
+    "electron": "44.7.2",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "playwright": "1.66.1",
+    "resedit": "2.0.3"
+  }
+}

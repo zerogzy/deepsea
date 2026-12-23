@@ -5,6 +5,9 @@
     "manager/**/*.ts",
     "packages/*/**/*.ts",
     "scripts/**/*.ts",
+    "client/scripts/*.mts",
+    "client/src/main/**/*.ts",
+    "client/test/**/*.ts",
     "*.ts"
   ],
   "exclude": ["**/node_modules/**", "reference/**", ".dev/**"]

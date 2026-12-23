@@ -209,3 +209,96 @@ test('驼峰词被切开的流式分片能正常脱敏写出，不被扫描误�
   expect(r.status, r.stderr).toBe(0);
   expect(readFileSync(out, 'utf8')).toContain('eCreationEphemeral1hInputTokens');
 });
+
+// ---------- 多对文件和会话记录（p1c-desktop-client design.md 决策 14） ----------
+
+function rawTranscript(dir: string, name = 'transcript.jsonl'): string {
+  const file = path.join(dir, name);
+  const lines = [
+    { type: 'user', sessionId: SECRET_SESSION, uuid: '9a8b7c6d-1111-4222-8333-444455556666', message: { role: 'user', content: `mail ${SECRET_EMAIL}` } },
+    { type: 'assistant', sessionId: SECRET_SESSION, parentUuid: '9a8b7c6d-1111-4222-8333-444455556666', message: { content: [{ type: 'text', text: 'ok' }] } },
+  ];
+  writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  return file;
+}
+
+test('会话记录：每行按 JSON 脱敏，输出里没有邮箱和会话 ID，行数不变', () => {
+  const dir = makeTempDir('redact');
+  const out = path.join(dir, 'out.jsonl');
+  const r = run('--transcript', rawTranscript(dir), out);
+  expect(r.status, r.stderr).toBe(0);
+  const text = readFileSync(out, 'utf8');
+  expect(text).not.toContain(SECRET_EMAIL);
+  expect(text).not.toContain(SECRET_SESSION);
+  const lines = text.trim().split('\n').map((l) => JSON.parse(l) as { parentUuid?: string; uuid?: string });
+  expect(lines).toHaveLength(2);
+  // 同一个文件里同一个 UUID 换成同一个占位符：parentUuid 仍指向上一条
+  expect(lines[1]!.parentUuid).toBe(lines[0]!.uuid);
+});
+
+test('一次给录制和会话记录：同一个会话 ID 换成同一个占位 UUID', () => {
+  const dir = makeTempDir('redact');
+  const outRec = path.join(dir, 'rec.out.jsonl');
+  const outTr = path.join(dir, 'tr.out.jsonl');
+  const r = run(rawRecording(dir), outRec, '--transcript', rawTranscript(dir), outTr);
+  expect(r.status, r.stderr).toBe(0);
+  const rec = readFileSync(outRec, 'utf8').trim().split('\n')[1]!;
+  const recSession = (JSON.parse((JSON.parse(rec) as { line: string }).line) as { session_id: string }).session_id;
+  const trSession = (JSON.parse(readFileSync(outTr, 'utf8').split('\n')[0]!) as { sessionId: string }).sessionId;
+  expect(recSession).toMatch(/^00000000-0000-4000-8000-\d{12}$/);
+  expect(trSession).toBe(recSession);
+});
+
+test('分开两次运行时编号各自从 1 开始（所以要一次给全）', () => {
+  const dir = makeTempDir('redact');
+  const a = path.join(dir, 'a.jsonl');
+  const b = path.join(dir, 'b.jsonl');
+  expect(run(rawRecording(dir), a).status).toBe(0);
+  const other = path.join(dir, 'other.jsonl');
+  writeFileSync(other, `${JSON.stringify({ t: 0, dir: 'out', line: JSON.stringify({ session_id: '11111111-2222-4333-8444-555555555555' }) })}\n`);
+  expect(run(other, b).status).toBe(0);
+  expect(readFileSync(a, 'utf8')).toContain('00000000-0000-4000-8000-000000000001');
+  expect(readFileSync(b, 'utf8')).toContain('00000000-0000-4000-8000-000000000001');
+});
+
+test.each([
+  ['--transcript 缺输出', ['--transcript', 'a.jsonl']],
+  ['--transcript 后面跟选项', ['--transcript', 'a.jsonl', '--claude-json']],
+  ['录制的文件对不齐', ['a.jsonl', 'b.jsonl', 'c.jsonl', '--transcript', 'd.jsonl', 'e.jsonl']],
+])('%s：用法错误，退出码 2', (_name, args) => {
+  const r = run(...args);
+  expect(r.status).toBe(2);
+  expect(r.stderr).toContain('用法');
+});
+
+test('同一个输出给了两次时报错，不写输出', () => {
+  const dir = makeTempDir('redact');
+  const out = path.join(dir, 'out.jsonl');
+  const r = run(rawRecording(dir), out, '--transcript', rawTranscript(dir), out);
+  expect(r.status).toBe(2);
+  expect(existsSync(out)).toBe(false);
+});
+
+test('其中一个文件脱敏后有残留时，一个输出都不写', () => {
+  const dir = makeTempDir('redact');
+  const bad = path.join(dir, 'bad.jsonl');
+  writeFileSync(bad, `${JSON.stringify({ type: 'user', text: '\nABCDEF012345678' })}\n`);
+  const good = path.join(dir, 'good.out.jsonl');
+  const badOut = path.join(dir, 'bad.out.jsonl');
+  const r = run(rawRecording(dir), good, '--transcript', bad, badOut);
+  expect(r.status).toBe(1);
+  expect(r.stderr).toContain('没有写输出');
+  expect(r.stderr).not.toContain('ABCDEF012345678');
+  expect(existsSync(good)).toBe(false);
+  expect(existsSync(badOut)).toBe(false);
+});
+
+test('会话记录里有一行不是 JSON 时报错，错误信息不带原文', () => {
+  const dir = makeTempDir('redact');
+  const input = path.join(dir, 'bad.jsonl');
+  writeFileSync(input, `{"ok":1}\nnot json ${SECRET_EMAIL}\n`);
+  const r = run('--transcript', input, path.join(dir, 'out.jsonl'));
+  expect(r.status).toBe(1);
+  expect(r.stderr).not.toContain(SECRET_EMAIL);
+  expect(existsSync(path.join(dir, 'out.jsonl'))).toBe(false);
+});

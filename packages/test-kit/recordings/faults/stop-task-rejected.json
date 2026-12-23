@@ -1,0 +1,5 @@
+{
+  "recording": "stop-tasks",
+  "basis": "真实的 claude 不拒绝 stop_task：claude 2.1.330 对不存在的任务 ID 也回成功（P1a 录制 background-stop 实测），停止指令被拒绝在真实环境里触发不了（p1c-desktop-client design.md 决策 14）。把 stop-tasks 录制第 105 行（第一个任务 stop_task 的成功回应）换成 claude 拒绝的格式：subtype 为 error，error 是说明文字，error_code 是错误码。格式取自 controls-reject 录制第 19 行 claude 对 setModel('moor-no-such-model') 的真实回应，只保留 subtype、request_id、error、error_code 四个字段；error 的文字是编的。第二个任务的 stop_task（第 110 行的回应）和之后照录制回放，用来测试一个任务停不掉时中转端仍去停其余的任务。",
+  "faults": [{ "kind": "replace", "line": 105, "with": "control_error", "error": "Task btza68k3r could not be stopped", "error_code": "rejected" }]
+}
