@@ -124,6 +124,8 @@ describe('scenarioCovered', () => {
   test('b. 场景名出现在别的需求那一段里、或者在 能力 / 需求 之前，不算', () => {
     expect(scenarioCovered(ref, texts('cap / 需求甲', '别的场景', 'cap / 需求乙', '场景一'))).toBe(false);
     expect(scenarioCovered(ref, texts('场景一', 'cap / 需求甲'))).toBe(false);
+    expect(scenarioCovered(ref, texts('场景一 见 cap / 需求甲'))).toBe(false);
+    expect(scenarioCovered(ref, texts('cap / 需求甲 见 场景一'))).toBe(true);
   });
 
   test('c. 写了能力，另一处写了 需求 / 场景', () => {

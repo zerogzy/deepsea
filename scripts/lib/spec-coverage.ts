@@ -199,8 +199,9 @@ export function scenarioCovered(ref: ScenarioRef, texts: readonly TestText[]): b
       inRequirement = opener.length > 0;
     }
     if (!inRequirement) continue;
+    // 开头那处里，场景名要写在 能力/需求 后面，且不落在它里面。
     const insideOpener = (i: number): boolean => opener.some((j) => i >= j && i < j + cr.length);
-    if (tokenPositions(t, s).some((i) => !insideOpener(i))) return true;
+    if (tokenPositions(t, s).some((i) => opener.length === 0 || (i >= opener[0]! && !insideOpener(i)))) return true;
   }
   return texts.some((t) => capabilityAt(t, c)) && texts.some((t) => containsToken(t, `${r}/${s}`));
 }
