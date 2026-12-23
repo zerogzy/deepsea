@@ -3,3 +3,9 @@ param([string]$Name, [string]$Text)
 Invoke-Expression $Text
 & ("Get-" + $Name)
 $sb = [scriptblock]::Create($Text)
+powershell -Command $Text
+pwsh -c $Text
+cmd /c $Text
+New-Module -Name moor-bad -ScriptBlock { }
+$ExecutionContext.InvokeCommand.ExpandString($Text)
+Get-VM -VMName $Name

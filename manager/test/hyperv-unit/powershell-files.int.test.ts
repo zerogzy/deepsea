@@ -18,6 +18,7 @@ interface Inspection {
   evaluators: string[];
   members: string[];
   buildCallsWithLiteralBlock: boolean[];
+  vmNameParams: string[];
 }
 
 function inspect(file: string): Inspection {
@@ -36,6 +37,7 @@ function inspect(file: string): Inspection {
     evaluators: arr(v.evaluators),
     members: arr(v.members),
     buildCallsWithLiteralBlock: arr(v.buildCallsWithLiteralBlock),
+    vmNameParams: arr(v.vmNameParams),
   };
 }
 
@@ -68,17 +70,20 @@ describe('manager/hyperv 的 PowerShell 文件', () => {
         expect(r.dynamic).toEqual(['$Body']);
         expect(r.buildCallsWithLiteralBlock.length).toBe(3);
         expect(r.buildCallsWithLiteralBlock.every((x) => x)).toBe(true);
+        // 建 VM 之后一律对 New-VM 返回的对象操作，不按名字（Hyper-V 允许重名）
+        expect(r.vmNameParams).toEqual([]);
       } else {
         expect(r.dynamic).toEqual([]);
       }
     }, 60_000);
   }
 
-  test('检查本身有效：故意放一个 Invoke-Expression 和拼接执行，能查出来', () => {
+  test('检查本身有效：bad-eval.ps1 里每一种反例都能查出来', () => {
     const r = inspect(path.join(fileURLToPath(new URL('./fixtures/', import.meta.url)), 'bad-eval.ps1'));
-    expect(r.evaluators).toEqual(['Invoke-Expression']);
+    expect(r.evaluators).toEqual(['Invoke-Expression', 'powershell', 'pwsh', 'cmd', 'New-Module']);
     expect(r.dynamic).toEqual(['("Get-" + $Name)']);
-    expect(r.members).toEqual(['[scriptblock]::Create($Text)']);
+    expect(r.members).toEqual(['[scriptblock]::Create($Text)', '$ExecutionContext.InvokeCommand.ExpandString($Text)']);
+    expect(r.vmNameParams).toEqual(['Get-VM']);
   }, 60_000);
 
   test('模块导出的只有 Invoke-MoorHyperVOp，每个 OPS 里的操作都有分支', async () => {
