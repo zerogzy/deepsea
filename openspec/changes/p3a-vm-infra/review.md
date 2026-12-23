@@ -156,6 +156,7 @@
     - 在卡住的那台上用 sudo 把 `/etc/resolv.conf` 指到 `/run/systemd/resolve/resolv.conf`（glibc 直接问网关），getent 和 curl 立即成功。
     所以原因是：开机时上游慢，几次 UDP 超时让 resolved 把网关降级成 TCP，而 TCP 查询不通，之后这台 VM 一直解析不了。生产环境的上行同样是 Default Switch，不只是测试的问题。改法见 design 决策 7「agent 镜像的 provisioning」：agent 镜像关掉 stub，`/etc/resolv.conf` 指向 resolved 写出的上游文件，由 glibc 直接问网关。路由一侧 TCP 查询拿不到回答的限制写进决策 8「DNS」，规格只要求 TCP 53 可达，不改。**记入报告（端到端发现的问题；路由一侧 TCP 查询的限制待用户知悉）。**修复后重建 agent 镜像，三个端到端文件 37 条全过（含重建 25 分钟）。
 52. **Hyper-V 按名字解析交换机不分大小写**（2026-12-24 实测，R3-H-1、R3-S-1）。宿主机上建 Private 交换机 `MOOR-TEST-CASECHK-SW`，`New-VM -SwitchName 'moor-test-casechk-sw'` 成功，网卡接到了大写的那台；`Get-VMSwitch -Name` 用小写名也找到它。再建小写的同名交换机后，`New-VM -SwitchName`、`Add-VMNetworkAdapter -SwitchName` 都报 "Sequence contains more than one element"。所以第 2 轮的 `-ceq` 检查有洞：只有大小写不同的另一台（比如管理员建的 External 交换机）时，检查找不到、放行，New-VM 把中转端 VM 接到那台上，绕开路由 VM。改法见第 3 轮"交换机名的各种情况"。测试资源都是 `moor-test-` 前缀，测完已删。**记入报告（审查发现、实测确认的隔离漏洞）。**
+53. **第 48 条要的防伪造变异检查**（2026-12-24，10.4）。去掉 router-config.ts 里 `iifname "vl*" iifname . ip saddr != @vm_addr drop` 这一行，只跑隔离端到端：11 条里只有"冒用另一台 VM 的地址"失败（`vm A should not get the answer to the spoofed query: expected 'received 422 from 10.64.63.249' to be 'nothing'`），其余 10 条通过。说明路由 VM 的 rp_filter 不是严格模式，挡住伪造源地址的是这条 nft 规则，UDP 判据有效。恢复后宿主机上没有残留。
 
 ## 审查记录
 

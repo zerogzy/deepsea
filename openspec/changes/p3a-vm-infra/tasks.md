@@ -305,8 +305,8 @@
     - 下载的文件是不是都校验了哈希。
 
   验证：本轮没有采纳的意见；`review.md` 记了每一轮。
-- [ ] 10.3 用 merge 把最新的 main 合进分支（main 上可能已经有 P2：`docs/architecture.md` 有冲突时两边的修改都保留），跑 `pnpm scan:secrets`，推送分支，等 CI 通过。看一次最慢的 10 个用例，超预算又没有注释原因的记进 `review.md`。验证：这次推送的提交上 workflow 的所有 job 都成功。
-- [ ] 10.4 需用户（已事先同意）：跑本变更的端到端测试：`MOOR_E2E=1 pnpm test:e2e manager/test/scenarios/`。只跑本变更的文件，不跑 P0–P1 的，那些要耗订阅额度。
+- [x] 10.3 用 merge 把最新的 main 合进分支（main 上可能已经有 P2：`docs/architecture.md` 有冲突时两边的修改都保留），跑 `pnpm scan:secrets`，推送分支，等 CI 通过。看一次最慢的 10 个用例，超预算又没有注释原因的记进 `review.md`。验证：这次推送的提交上 workflow 的所有 job 都成功。
+- [x] 10.4 需用户（已事先同意）：跑本变更的端到端测试：`MOOR_E2E=1 pnpm test:e2e manager/test/scenarios/`。只跑本变更的文件，不跑 P0–P1 的，那些要耗订阅额度。
   - 跑之前：
     - 确认 P2 的端到端测试没在跑：`ssh moor-dev 'flock -n ~/moor-e2e/lock true'` 退出码为 0；
     - 确认宿主机没有别的 Hyper-V 端到端测试在跑：锁目录不存在，或者它的进程已经不在。
@@ -319,6 +319,12 @@
     4. 再推送等 CI 通过，并重跑端到端测试。
 
   验证：全部通过；跑完 `Get-VM`、`Get-VMSwitch` 里没有本次运行的 `moor-test-` 资源。
+
+  结果（2026-12-24）：
+  - 首次构建共 21.3 分钟：下载约 9.5 分钟，base 第一阶段约 10.2 分钟（含自动回答 autoinstall），agent 第二阶段 0.9 分钟，router 0.7 分钟（review.md 第 43 条）。测试 VM 从开机到中转端上线 10–23 秒，路由 VM 从开机到中转端口可用 18–31 秒。
+  - 跑出并修掉的问题：弹出 seed 后重启连不回（第 44 条）、dnsmasq fd 上限、串口丢字节和 /run noexec（第 49 条）、两条写错的端到端断言（第 50 条）、VM 里 DNS 降级成 TCP（第 51 条）；第 3 轮审查改的交换机名大小写（第 52 条）由 psm1-hyperv 端到端确认。
+  - 最后一次：vm-image、vm-network-isolation、vm-provisioning 加 psm1-hyperv 共 45 条全过，31 分钟（含重建 agent、router 镜像），代码在 b5f962d（之后只改了一处空格、文档、注释和合入 main 的开发脚本）。跑完没有 `moor-test-` 资源。
+  - 第 48 条的防伪造变异检查见第 53 条。
 - [ ] 10.5 收尾说明：向用户报告，内容包括：
   - 完成了哪些功能；
   - CI 和端到端测试的结果；
