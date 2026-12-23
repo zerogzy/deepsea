@@ -98,13 +98,14 @@ docs/hyperv.md         用法
 - VM 目录是 `<VM 根目录>/<名字>/`，里面放 `disk.vhdx`（差分盘）、`seed.iso`，以及 Hyper-V 的配置文件（`New-VM -Path`）。
 - 删除之前对 VM 根目录和 VM 目录都做 `realpath`，确认 VM 目录的父目录等于 VM 根目录，并且最后一段等于 VM 名，否则拒绝。runner 跑完之后、删目录之前再定位一次，两次结果一致才删（runner 可能跑几分钟，这期间路径段可能被换成联接）。
 
-**同名和归属**（审查 A2、A6、A7、R2-S-2、R2-S-4）：Hyper-V 不保证 VM 名、交换机名唯一。
+**同名和归属**（审查 A2、A6、A7、R2-S-2、R2-S-4、R3-H-1）：Hyper-V 不保证 VM 名、交换机名唯一。
 - 模块按名字找 VM 或交换机，找到不止一个就以 `exists` 失败，什么都不动；建 VM 时只差大小写的已有 VM 也算已存在。
+- 交换机按名字找时不分大小写：Hyper-V 的 `-SwitchName` 按名字解析不分大小写（review.md 第 52 条）。找到的那台名字只差大小写也以 `exists` 失败；建交换机时已有只差大小写的也算已存在。建 VM 前确认要接的交换机正好一台、名字完全相同，找不到以 `not_found` 失败，不交给 New-VM：否则 New-VM 会接到只差大小写的另一台（可能是 External 交换机），绕开路由 VM。
 - 建出 VM 之后一律对 New-VM 返回的对象操作，不再按名字找。
 - removeVm、ejectSeed 先用 listVms 核对：同名的 VM 不在 `<VM 根目录>\<名字>` 就以 `exists` 失败。只读 Get-VM 的路径，不碰盘：盘文件不在的 VM 也要删得掉。
 - removeSwitch 时交换机上还接着网卡，就以 `exists` 失败，不用 `-Force` 断开别人的 VM。
 
-**建 VM 失败后的收拾**（审查 A1、R2-S-1、R2-F-2）：runner 超时等失败时 VM 可能已经建出来。用 listVms 查：没有就删目录；有且路径就是这次的目录就 removeVm，成功才删目录；在别处就不动它、删目录；查不清或 removeVm 失败就保留目录、记日志，调用方之后 removeVm 一次清掉。删目录前同样再定位一次。最后抛出原来的错误。各种情况的完整列表在 review.md 第 2 轮。
+**建 VM 失败后的收拾**（审查 A1、R2-S-1、R2-F-2、R3-H-3）：mkdir 之后马上定位目录就失败时，还没调 runner，不删任何东西、只记日志。runner 超时等失败时 VM 可能已经建出来。用 listVms 查：没有就删目录；有且路径就是这次的目录就 removeVm，成功才删目录；在别处就不动它、删目录；查不清或 removeVm 失败就保留目录、记日志，调用方之后 removeVm 一次清掉。删目录前同样再定位一次。最后抛出原来的错误。各种情况的完整列表在 review.md 第 2 轮。
 
 **状态归类**：
 - Running、Starting、Saving、Pausing、Resuming 归 `running`；
@@ -218,8 +219,9 @@ docs/hyperv.md         用法
   - 这个办法开发 VM 用过；
   - 多余的回车只会在安装进度页上切换日志视图，无害。
 - **串口**：构建 VM 的 COM1 接到命名管道 `\\.\pipe\moor-build-<VM 名>`，TS 用 `net.connect` 读取。autoinstall 的 late-commands 和第二阶段的脚本都往 `/dev/ttyS0` 写带 `MOOR-BUILD` 前缀的行。这是唯一的进度和结果通道：宿主机读不了 ext4。
-  - Hyper-V 的串口转命名管道会丢字节：客户机一次写约 90 字节的 manifest 行时，中间丢过 4–9 个字节，连行尾的换行也丢过，两次构建都复现（review.md 第 49 条）。所以第二阶段往串口写一律经 `/run/moor-build-serial`（provision.sh 开头写出的 python3 小脚本，/run 是 tmpfs，不进镜像）：每次写 8 字节，`tcdrain` 等发完再写下一块。/run 挂载带 noexec，要用 `python3 /run/moor-build-serial` 运行；它失败时退回直接 echo，provision.sh 和收尾单元都这样。
-  - 宿主机按 `\n` 和单独的 `\r` 都切行，前一行的换行丢了，下一条标记也认得出。
+  - Hyper-V 的串口转命名管道会丢字节：客户机一次写约 90 字节的 manifest 行时，中间丢过 4–9 个字节，连行尾的换行也丢过，两次构建都复现（review.md 第 49 条）。所以第二阶段往串口写一律经 `/run/moor-build-serial`（provision.sh 开头写出的 python3 小脚本，/run 是 tmpfs，不进镜像）：每次写 8 字节，`tcdrain` 等发完再写下一块。/run 挂载带 noexec，要用 `python3 /run/moor-build-serial` 运行，外面套 `timeout 20`（R3-I-2：`tcdrain` 没有期限，虚拟串口发不出去时不能一直挂着）；它失败或超时时退回直接 echo，provision.sh 和收尾单元都这样。
+  - 小脚本每条标记前先写一个 `\n`（R3-I-1）：前一行的行尾丢了、或写到一半失败由 echo 重写一整行时，这条标记仍从新行开始。
+  - 宿主机按 `\n` 和单独的 `\r` 都切行。`\r` 来自 ttyS0 默认的 ONLCR（把 `\n` 转成 `\r\n`），不是脚本写的。
 - **串口断开**（审查 B4、R2-I-1）：VM 重启时管道会断。断开时先看标记有没有已经到了；没有就查状态，Off 或 OffCritical 说明 VM 没写标记就关机了，立即失败，不等阶段期限；还在运行就重连，每次最多连 30 秒，连不上再查状态，直到阶段期限。
 - **下载**（审查 B5）：ISO 和 Node 包下载时 60 秒没收到数据就中止，删掉 `.part`。
 - **结束**：VM 关机后，摘掉 ISO，留下的系统盘就是 base。

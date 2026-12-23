@@ -154,7 +154,8 @@
     - 失败那台的 resolved 日志：开机第 10 秒 `Using degraded feature set UDP instead of UDP+EDNS0`，5 秒后 `Using degraded feature set TCP instead of UDP`；`resolvectl show-server-state` 显示 feature level 为 TCP、TCP 失败 2 次。另一台只降到 UDP，正常；
     - VLAN 一侧 TCP 53 能连上，但发查询后 4 秒没有回答：dnsmasq 把 TCP 查询照样用 TCP 转给上游，宿主机 ICS（192.168.192.1）只听 UDP 53（`Get-NetTCPConnection` 查不到 53 的监听，`Resolve-DnsName -TcpOnly` 失败）；宿主机自己用 UDP 问 ICS 也有一次用了 8.8 秒；
     - 在卡住的那台上用 sudo 把 `/etc/resolv.conf` 指到 `/run/systemd/resolve/resolv.conf`（glibc 直接问网关），getent 和 curl 立即成功。
-    所以原因是：开机时上游慢，几次 UDP 超时让 resolved 把网关降级成 TCP，而 TCP 查询不通，之后这台 VM 一直解析不了。生产环境的上行同样是 Default Switch，不只是测试的问题。改法见 design 决策 7「agent 镜像的 provisioning」：agent 镜像关掉 stub，`/etc/resolv.conf` 指向 resolved 写出的上游文件，由 glibc 直接问网关。路由一侧 TCP 查询拿不到回答的限制写进决策 8「DNS」，规格只要求 TCP 53 可达，不改。**记入报告（端到端发现的问题；路由一侧 TCP 查询的限制待用户知悉）。**
+    所以原因是：开机时上游慢，几次 UDP 超时让 resolved 把网关降级成 TCP，而 TCP 查询不通，之后这台 VM 一直解析不了。生产环境的上行同样是 Default Switch，不只是测试的问题。改法见 design 决策 7「agent 镜像的 provisioning」：agent 镜像关掉 stub，`/etc/resolv.conf` 指向 resolved 写出的上游文件，由 glibc 直接问网关。路由一侧 TCP 查询拿不到回答的限制写进决策 8「DNS」，规格只要求 TCP 53 可达，不改。**记入报告（端到端发现的问题；路由一侧 TCP 查询的限制待用户知悉）。**修复后重建 agent 镜像，三个端到端文件 37 条全过（含重建 25 分钟）。
+52. **Hyper-V 按名字解析交换机不分大小写**（2026-12-24 实测，R3-H-1、R3-S-1）。宿主机上建 Private 交换机 `MOOR-TEST-CASECHK-SW`，`New-VM -SwitchName 'moor-test-casechk-sw'` 成功，网卡接到了大写的那台；`Get-VMSwitch -Name` 用小写名也找到它。再建小写的同名交换机后，`New-VM -SwitchName`、`Add-VMNetworkAdapter -SwitchName` 都报 "Sequence contains more than one element"。所以第 2 轮的 `-ceq` 检查有洞：只有大小写不同的另一台（比如管理员建的 External 交换机）时，检查找不到、放行，New-VM 把中转端 VM 接到那台上，绕开路由 VM。改法见第 3 轮"交换机名的各种情况"。测试资源都是 `moor-test-` 前缀，测完已删。**记入报告（审查发现、实测确认的隔离漏洞）。**
 
 ## 审查记录
 
@@ -286,3 +287,31 @@ A：`manager/src/hyperv/`（不含 image）和 runner、模块、rules.json、in
 - 通过后 removeVm 删路由 VM（失败照常抛出，交换机没动）；再 removeSwitch。两次调用之间又有 VM 接上了交换机时，removeSwitch 以 `exists` 失败：这时路由 VM 已经删了，抛出的错误信息写明这一点。调用方不应该在删网络时同时建 VM，这只是兜底。
 
 **第 2 轮的返工提交**：design 3800742（R2-F-4、R2-I-4 和本轮要改的行为一起先写进设计）；R2-S-1、R2-S-2、R2-F-1、R2-F-2 a8dd814（同一个收拾和归属核对的函数）；R2-S-4 8ae74b2；docs/hyperv.md 5af30cb；R2-F-3 121abed；R2-I-1 817bf75；R2-I-3 b4a1bf7；R2-S-3 84c1b6b；R2-I-2 619b297；R2-I-4 的注释 6a81a3a；R2-S-5 e238de6、83301e1（场景测试由子代理改）。实测：psm1-hyperv 端到端确认 Hyper-V 允许交换机重名；变异检查都写在各提交说明里。R2-I-2 在开发 VM 上没法核对（没装 nftables），由重建镜像后的隔离端到端确认。
+
+### 第 3 轮（2026-12-24，范围 3f3db02..67291ad，3 个审查子代理：Hyper-V 层功能、镜像和路由功能、安全）
+
+范围包括第 2 轮的返工、重建镜像时的串口修复（第 49、50 条）和 DNS 修复（第 51 条）。三个子代理都确认没有被削弱的测试；本轮没有改规格场景。
+
+| 编号 | 意见 | 处理 |
+|---|---|---|
+| R3-H-1、R3-S-1 | 交换机的唯一性检查用 `-ceq`，`New-VM`、`Add-VMNetworkAdapter` 的 `-SwitchName` 由 Hyper-V 自己按名字解析，可能不分大小写；宿主机上有只差大小写的另一台交换机（比如 External 的 `MOOR-SW`）时，检查通过，网卡却可能接到那台，绕开路由 VM；`New-MoorSwitch` 也能在已有 `MOOR-SW` 时建出 `moor-sw` | 采纳。见下面"交换机名的各种情况（第 3 轮）" |
+| R3-H-2 | 重名交换机的端到端用例只覆盖 getSwitch、removeSwitch、createBuildVm；createVm、createRouterVm（trunk 和上行）、createSwitch、checkSwitchFree 的重名检查删掉也没有测试失败 | 采纳：同一条用例补上这几个操作，对 createVm、createRouterVm 的检查做变异检查 |
+| R3-H-3 | 第 2 轮定的"mkdir 后 resolveVmDir 抛错：不删任何东西，只记日志"，代码里却照样去 listVms，找到路径是 `<vmRoot>\<name>` 的 VM 会 removeVm；createVm 的注释还写 HyperVParamError 时"不写任何文件" | 采纳：代码按第 2 轮写的改（这时还没调 runner，VM 不可能是这次建的），补测试和变异检查；注释改正 |
+| R3-H-4 | 构建阶段重连和等关机的循环把 getVmState 的 null（VM 不在了）当成还在运行；done 之后变 OffCritical 也要等满期限 | 不采纳：阶段期限兜底，只影响报错的措辞和等待时间；第 3 轮起"可不改"的只采纳不加分支的，这条要加两个分支。记入报告 |
+| R3-H-5 | removeNetwork 重新包装 removeSwitch 的错误时丢了 exitCode | 采纳：照 installNetwork 的写法带上 |
+| R3-S-2 | 删掉 `ip_forward = 0` 后，开机时转发关着只靠内核默认；以后有包在 sysctl.d 里打开转发，nftables 加载规则集前会转发 | 不采纳：nftables.service 在 network-pre 之前加载"全部丢弃"的规则集，VLAN 子接口由 moor-router-up 之后才建，不构成绕过；要加构建期检查属于新增逻辑。记入报告 |
+| R3-I-1 | 宿主机看到的 `\r` 是 ttyS0 的 ONLCR 把 `\n` 转出来的；一行的 `\r\n` 都丢了，或 python 写到一半失败、echo 退路重写一整行时，下一条标记接在上一行后面，认不出来 | 采纳不加分支的那一半：小脚本每条标记前先写一个 `\n`，不再依赖上一行的结尾；design 写明 `\r` 的来源。宿主机按前缀的每个位置切分要加逻辑，不做 |
+| R3-I-2 | 小脚本的 `tcdrain` 没有期限，虚拟串口发不出去时 provision.sh 或收尾单元会一直挂着，不关机 | 采纳：`timeout 20 python3 …`，超时照样走 echo 退路（不加分支） |
+| R3-I-3 | guest-files 只拦 `ip_forward`，等价的 `net.ipv4.conf.*.forwarding` 拦不住 | 采纳：只改测试 |
+| R3-I-4 | glibc 不带 EDNS0，回答超过 512 字节时改走 TCP，而路由 VM 的 TCP 查询拿不到回答 | 不采纳：设 `RES_OPTIONS=edns0` 会改 VM 里的行为，第 51 条已写明这个限制，和第 51 条一起记入报告，待用户决定 |
+
+**交换机名的各种情况（第 3 轮）**（模块里，手里的数据：要用的交换机名，名字规则只允许小写）
+- 按名字找交换机（Find-MoorSwitch，getSwitch、removeSwitch、checkSwitchFree 和建 VM 的几个操作都经它）：按不分大小写比较。
+  - 0 台：不存在（和原来一样）；
+  - 1 台，名字只差大小写（比如要 `moor-sw`、找到 `MOOR-SW`）：按重名处理，以 `exists` 失败，不当成"就是它"，也不当成"不存在"；
+  - 不止 1 台：`exists`（和原来一样）。
+- 建交换机（New-MoorSwitch）：已有只差大小写的交换机时以 `exists` 失败，不建。
+- 建 VM（New-MoorVm、New-MoorRouterVm、New-MoorBuildVm，路由 VM 的 trunk 和上行两台都查）：先经上面的查找确认只有一台、名字完全相同，再用 `-SwitchName` 接上；Hyper-V 按名字解析不分大小写（第 52 条），这样它只可能解析到这一台。
+  - 找不到（不分大小写也没有）：以 `not_found` 失败，不调 New-VM。原来交给 New-VM 自己报错，而只有大小写不同的那台在时 New-VM 会接到它上面（第 52 条），这正是要堵的情况。
+  - 失败时什么都没建（检查在 New-VHD 之前），TS 层照"建 VM 失败后收拾的各种情况（第 2 轮）"里"runner 回其他错误"处理：listVms 查不到这台，删目录。
+- checkSwitchFree：交换机只差大小写时同样 `exists`，removeNetwork 什么都不动。
