@@ -967,6 +967,12 @@ export class SessionBridge extends EventEmitter {
     try {
       await s.client.call('session.interrupt', { sid: s.sid, stopTasks: true });
     } catch (err) {
+      // 会话在中转端已经没了：这一轮也随之结束，按已停止收尾（p1c 审查第 2 轮 F2）
+      if (isSessionGone(err)) {
+        this.send(s.conv, { type: 'stopped' });
+        this.endConv(s.conv);
+        return;
+      }
       // 停止没成：这一轮照常进行，之后的出错结果照常显示
       s.conv.translator.stopped = false;
       throw err;

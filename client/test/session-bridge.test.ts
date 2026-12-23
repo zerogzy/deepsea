@@ -538,6 +538,17 @@ describe('SessionBridge', () => {
     expect(types().at(-1)).toBe('end');
   });
 
+  it('停止时会话已经没了（SESSION_ENDED）：按已停止收尾，不报错', async () => {
+    const { fake, b, types } = bridge();
+    await b.run(RUN);
+    fake.push(INIT, TEXT);
+    fake.failOnce['session.interrupt'] = Object.assign(new Error('会话已结束'), { code: 'SESSION_ENDED' });
+    await b.stop('local1');
+    expect(types().slice(-2)).toEqual(['stopped', 'end']);
+    expect(b.alive()).toEqual([]);
+    expect(fake.subs[0]!.closed).toBe(true);
+  });
+
   it('不在一轮中时停止：不发 interrupt，让界面强制收尾', async () => {
     const { fake, b, out } = bridge();
     await b.stop('nope');

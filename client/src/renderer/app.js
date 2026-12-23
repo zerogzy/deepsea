@@ -2787,19 +2787,17 @@ function forceEndRun(sid, how) {
   if (live[sid]) finishLiveFallback(sid); // 最后一条不是 Claude 的回复等特殊情况，上面没处理到
 }
 // 点停止：先请主进程停；它那边没有这一轮了会通知强制收尾（forceEnd 事件）；再没动静就在这里强制结束。
-// 中转端明确回了失败：停止没成，不收尾，停止按钮留着可以再点（p1c 审查意见 R7）。返回停止请求是否发成了
+// 停止请求回了失败（含超时）：停止没成，不收尾，停止按钮留着可以再点（p1c 审查意见 R7）。
+// 兜底计时从停止请求成功之后才开始，免得请求还没回音界面就先收尾、之后又提示「可以再点一次」（第 2 轮 F2）。返回停止请求是否成功
 async function stopRun(sid) {
   if (!sid) return false;
   const run = live[sid];
-  let failed = false;
-  const timer = setTimeout(() => { if (!failed && run && live[sid] === run) forceEndRun(sid, { stopped: true }); }, 12000);
   const r = await api.stop(sid);
   if (r && r.ok === false) {
-    failed = true;
-    clearTimeout(timer);
-    toast(`停止没有发出去：${r.message || '未知原因'}。可以再点一次停止`, 6000);
+    if (run && live[sid] === run) toast(`停止没有完成：${r.message || '未知原因'}。可以再点一次停止`, 6000);
     return false;
   }
+  setTimeout(() => { if (run && live[sid] === run) forceEndRun(sid, { stopped: true }); }, 12000);
   return true;
 }
 
