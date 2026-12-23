@@ -1,4 +1,5 @@
-// 场景测试（界面层）：desktop-client「历史对话」「分叉」「删除对话」（p1c design.md 决策 5、14，tasks 11.1）。
+// 场景测试（界面层）：desktop-client「历史对话」「分叉」「删除对话」（p1c design.md 决策 5、14，tasks 11.1），
+// 以及第 1 轮审查补的「回退和编辑」（R1）、「额外说明沿用开对话时的那一份」（R5）。
 // 只测界面上看得到的：历史对话列表的标题和时间、继续一个历史对话后先显示历史消息、"从这里分叉"新建的对话显示到哪里、
 // 删除的确认、本机记录文件和 VM 上的会话记录。分叉和删除发给中转端的参数另在 resume-conversations.int.test.ts 里测；
 // 列表和读取脚本本身（只列这个文件夹、标题回退、mtime、读出消息）在 client/test/vm-scripts/history.linux.test.ts。
@@ -45,7 +46,10 @@ import {
   waitEmittedNth,
   waitRpc,
 } from './chat-helpers.ts';
-import { sessionInfo } from './resume-bridge.ts';
+import type { Json, UiCtx } from './chat-helpers.ts';
+import { setAppendPrompt } from './files-ui-helpers.ts';
+import { sessionInfo, waitSessionState } from './resume-bridge.ts';
+import type { ReplayScript } from '../../../../packages/test-kit/src/index.ts';
 import {
   placeTranscript,
   transcriptAssistantTexts,
@@ -357,6 +361,173 @@ test('回退和编辑 / 关不掉原来的会话时不回退，并提示', async
       be.appLink.dropAll();
     }
     await expectConnectionState(w, CONNECTION_STATE_TEXT.connected);
+  });
+});
+
+// ---------- 额外说明沿用开对话时的那一份（审查第 1 轮 R5） ----------
+//
+// 设置里的额外说明只对新对话生效：对话开始时记下一份，之后改设置不影响它。分支、/fork、/subtask 建的对话沿用原对话记下的
+// 那一份；导入的对话用导入时的设置；没记过的旧对话第一次开会话时记下当时的设置。看的是 session.open 的 appendSystemPrompt。
+// 造数据：
+// - 原对话用回放 single 真跑一轮（分叉点要有真实的回复）；分支、/fork、/subtask 各开一次会话，用第二份 single；
+// - 导入的对话：会话记录放进沙箱（同「继续一个历史对话」），在历史对话列表里点继续，claude 用 resume-2；
+// - 没记过的旧对话：直接构造。导入一个对话后，在渲染进程的对话数据里删掉它的 appendPrompt 字段——和升级前写下、
+//   启动时从数据文件读进来的对话一样（数据文件里的对话就是这份数据原样存盘）。不改数据文件再重启应用：一样的状态，省一次重启。
+// 每个用例结束时把设置改回空。
+
+/** 设置里的额外说明先改成 first，跑 body，最后改回空。 */
+async function withAppendPrompt(w: Page, first: string, body: () => Promise<void>): Promise<void> {
+  await setAppendPrompt(w, first);
+  try {
+    await body();
+  } finally {
+    await setAppendPrompt(w, '');
+  }
+}
+
+/** 新对话里发 single 的消息、等这一轮结束，返回 sid（这时额外说明是 expected）。 */
+async function originalConversation(ctx: UiCtx, script: ReplayScript, expected: string): Promise<string> {
+  const { rpcs, w } = ctx;
+  await newChat(w);
+  await send(w, userInputText(script));
+  await waitTurns(w, 1);
+  expect((await waitRpc(rpcs, 'session.open')).appendSystemPrompt).toBe(expected);
+  return sessionSid(rpcs);
+}
+
+/** 第 2 次 session.open（新建出来的对话开会话）。 */
+async function secondOpen(ctx: UiCtx): Promise<Json> {
+  await expect.poll(() => ctx.rpcs('session.open').length, { timeout: UI_WAIT_MS }).toBe(2);
+  return ctx.rpcs('session.open')[1]!.params;
+}
+
+test('额外说明 / 从回复分支：沿用原对话记下的那一份', async () => {
+  const script = recording('single');
+  const assistants = outs(script).filter((l) => l.obj.type === 'assistant');
+  expect(assistants.length).toBe(1);
+  const at = String(assistants[0]!.obj.uuid);
+  await chat([script, script], async (ctx) => {
+    const { replay, w } = ctx;
+    await withAppendPrompt(w, '说明一', async () => {
+      const sid = await originalConversation(ctx, script, '说明一');
+      await setAppendPrompt(w, '说明二');
+      await byAttr(w, ids.conversations.item, ATTRS.sid, sid).first().click({ timeout: UI_WAIT_MS });
+      const msg = byAttr(w, ids.messages.assistant, ATTRS.messageUuid, at);
+      await visible(msg);
+      await msg.first().hover({ timeout: UI_WAIT_MS });
+      await forkButton(w, at).first().click({ timeout: UI_WAIT_MS });
+      await send(w, userInputText(script));
+      const open = await secondOpen(ctx);
+      expect(open.forkAt).toBe(at);
+      expect(open.appendSystemPrompt).toBe('说明一');
+      await waitEmittedNth(replay, 2, isResult, '分支这一轮的 result');
+    });
+  });
+});
+
+for (const cmd of ['fork', 'subtask'] as const) {
+  test(`额外说明 / /${cmd}：沿用原对话记下的那一份`, async () => {
+    const script = recording('single');
+    await chat([script, script], async (ctx) => {
+      const { replay, w } = ctx;
+      await withAppendPrompt(w, '说明一', async () => {
+        const sid = await originalConversation(ctx, script, '说明一');
+        await setAppendPrompt(w, '说明二');
+        await byAttr(w, ids.conversations.item, ATTRS.sid, sid).first().click({ timeout: UI_WAIT_MS });
+        await send(w, `/${cmd} moor-test-${cmd}-task`);
+        const open = await secondOpen(ctx);
+        expect(open.forkAt).toBeDefined();
+        expect(open.appendSystemPrompt).toBe('说明一');
+        await waitEmittedNth(replay, 2, isResult, `/${cmd} 这一轮的 result`);
+      });
+    });
+  });
+}
+
+/** 把会话记录放进沙箱、在历史对话列表里点继续（导入），等历史消息显示出来。返回 Claude 对话 ID。 */
+async function importConversation(ctx: UiCtx, name: string): Promise<string> {
+  const { be, w } = ctx;
+  assertSandboxPython(be.sandbox);
+  const entries = transcriptEntries('fork-1');
+  const id = randomUUID();
+  const d = workDir(be.sandbox.home, name);
+  placeTranscript(entries, { configDir: be.sandbox.claudeConfigDir, cwd: d, sessionId: id });
+  const list = await openHistory(w, d);
+  const item = byAttr(list, ids.history.item, ATTRS.conversationId, id);
+  await visible(item);
+  await item.getByTestId(ids.history.resume).click({ timeout: UI_WAIT_MS });
+  await expectShownContaining(w, ids.messages.user, transcriptUserTexts(entries), '导入的对话的历史消息');
+  return id;
+}
+
+/** 回到本机对话 ID 为 convId 的导入对话（关掉设置页后），等它的用户消息显示出来：历史的，再加上之后发过的 sent。 */
+async function backTo(w: Page, convId: string, sent: string[] = []): Promise<void> {
+  await byAttr(w, ids.conversations.item, ATTRS.conversationId, convId).first().click({ timeout: UI_WAIT_MS });
+  await expectShownContaining(w, ids.messages.user, [...transcriptUserTexts(transcriptEntries('fork-1')), ...sent], '导入的对话的用户消息');
+}
+
+/**
+ * 导入的对话（Claude 对话 ID 为 claudeId）在本机的对话 ID。列表项上只有本机对话 ID，没有 Claude 对话 ID：
+ * 到渲染进程的对话数据里查（data 是页面脚本顶层的 let，只能用字符串表达式在页面的全局作用域里取）。
+ */
+async function importedConversationId(w: Page, claudeId: string): Promise<string> {
+  const id = (await w.evaluate(`(data.sessions.find((s) => s.claudeId === ${JSON.stringify(claudeId)}) || {}).id`)) as string | undefined;
+  expect(id, `导入的对话 ${claudeId}`).toBeTruthy();
+  return id!;
+}
+
+test('额外说明 / 导入的对话：用导入时的设置', async () => {
+  const script = recording('resume-2');
+  await chat([script], async (ctx) => {
+    const { rpcs, replay, w } = ctx;
+    await withAppendPrompt(w, '说明一', async () => {
+      const id = await importConversation(ctx, 'append-import');
+      const convId = await importedConversationId(w, id);
+      await setAppendPrompt(w, '说明二');
+      await backTo(w, convId);
+      await send(w, userInputText(script));
+      const open = await waitRpc(rpcs, 'session.open');
+      expect(open.resume).toBe(id);
+      expect(open.appendSystemPrompt).toBe('说明一');
+      await waitEmittedNth(replay, 1, isResult, ' result');
+    });
+  });
+});
+
+test('额外说明 / 没记过的旧对话：第一次开会话时记下，之后改设置不影响', async () => {
+  const script = recording('resume-2');
+  await chat([script, script], async (ctx) => {
+    const { replay, rpcs, w } = ctx;
+    await withAppendPrompt(w, '说明一', async () => {
+      const claudeId = await importConversation(ctx, 'append-legacy');
+      const convId = await importedConversationId(w, claudeId);
+      // 构造升级前的对话：删掉它记下的额外说明并存盘
+      const cid = JSON.stringify(convId);
+      const had = await w.evaluate(`(() => { const s = findSession(${cid}); const before = s.appendPrompt; delete s.appendPrompt; save(${cid}); return before; })()`);
+      expect(had).toBe('说明一');
+      expect(await w.evaluate(`'appendPrompt' in findSession(${cid})`)).toBe(false);
+
+      // 第一次开会话：用当时设置里的「说明二」
+      await setAppendPrompt(w, '说明二');
+      await backTo(w, convId);
+      await send(w, userInputText(script));
+      const open1 = await waitRpc(rpcs, 'session.open');
+      expect(open1.appendSystemPrompt).toBe('说明二');
+      await waitEmittedNth(replay, 1, isResult, '第一次会话的 result');
+      await hidden(w.getByTestId(ids.composer.stop));
+      const sid = await sessionSid(rpcs);
+
+      // 会话在中转端关掉，设置改成「说明三」，再发一条：仍是「说明二」
+      const other = await ctx.other();
+      await other.call('session.close', { sid });
+      await waitSessionState(other, sid, 'gone', UI_WAIT_MS);
+      await setAppendPrompt(w, '说明三');
+      await backTo(w, convId, [userInputText(script)]);
+      await send(w, userInputText(script));
+      const open2 = await secondOpen(ctx);
+      expect(open2.appendSystemPrompt).toBe('说明二');
+      await waitEmittedNth(replay, 2, isResult, '第二次会话的 result');
+    });
   });
 });
 
