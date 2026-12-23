@@ -756,13 +756,15 @@ describe('installNetwork、removeNetwork', () => {
     const { root } = netSetup();
     mkdirSync(path.join(root, 'moor-router'));
     const { run, calls } = fakeRunner((op) => {
-      if (op === 'removeSwitch') throw new HyperVOpError('removeSwitch', 'exists', 'switch still has network adapters connected');
+      if (op === 'removeSwitch') throw new HyperVOpError('removeSwitch', 'exists', 'switch still has network adapters connected', { exitCode: 1 });
       return null;
     });
     const err = await removeNetwork({ switchName: 'moor-sw', routerName: 'moor-router', vmRoot: root }, { runner: run }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HyperVOpError);
     expect((err as HyperVOpError).code).toBe('exists');
     expect((err as Error).message).toContain('the router vm was removed');
+    // 审查 R3-H-5：和 installNetwork 一样带上原来的退出码
+    expect((err as HyperVOpError).exitCode).toBe(1);
     expect(calls.map((c) => c.op)).toEqual(['checkSwitchFree', 'listVms', 'removeVm', 'removeSwitch']);
   });
 

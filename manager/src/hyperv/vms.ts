@@ -470,7 +470,14 @@ export async function removeNetwork(params: RemoveNetworkParams, options: HyperV
     await run('removeSwitch', { switchName });
   } catch (err) {
     // 两次调用之间又有 VM 接上了交换机：路由 VM 已经删了，错误里写明
-    if (err instanceof HyperVOpError) throw new HyperVOpError('removeNetwork', err.code, `the router vm was removed, but removing the switch failed: ${err.message}`);
+    if (err instanceof HyperVOpError) {
+      throw new HyperVOpError(
+        'removeNetwork',
+        err.code,
+        `the router vm was removed, but removing the switch failed: ${err.message}`,
+        err.exitCode === undefined ? {} : { exitCode: err.exitCode },
+      );
+    }
     throw err;
   }
 }
