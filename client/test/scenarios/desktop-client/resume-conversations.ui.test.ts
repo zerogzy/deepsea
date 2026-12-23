@@ -23,10 +23,15 @@ import {
   assistantBlocks,
   ATTRS,
   byAttr,
+  CONNECTION_STATE_TEXT,
+  expectConnectionState,
   expectShownContaining,
   expectShownTexts,
+  expectToast,
   hidden,
   ids,
+  isResult,
+  messageText,
   newChat,
   norm,
   outs,
@@ -37,6 +42,7 @@ import {
   UI_WAIT_MS,
   userInputText,
   visible,
+  waitEmittedNth,
   waitRpc,
 } from './chat-helpers.ts';
 import { sessionInfo } from './resume-bridge.ts';
@@ -221,6 +227,136 @@ test('分叉 / 从一条回复分叉', async () => {
     await expectShownTexts(w, ids.messages.assistant, replies, '原对话的回复');
     expect(rpcs('session.interrupt')).toEqual([]);
     expect(rpcs('session.close')).toEqual([]);
+  });
+});
+
+// ---------- 回退和编辑（审查第 1 轮 R1） ----------
+//
+// 回退、编辑之后，原来的会话要先关掉（session.close 原来的 sid），下一条消息开新会话：回退到第二条用户消息时从第一轮的回复
+// 分叉（session.open 带 resume 和 forkAt），编辑第一条用户消息时开一个全新的会话；都不能再 session.send 到原来的 sid。
+// 关不掉（没连上）时不回退，并提示。
+// 用户消息上的「回退到这里」「编辑」和确认框、编辑框的按钮在 ids.ts 里没有 testid：在 message-user 元素里按按钮文字找。
+
+/**
+ * 对话 sid 里第 i 条用户消息上的操作按钮（按文字）。
+ * 先在列表里点一下这个对话：现在的实现里，一轮结束后用户消息下面的「复制」「编辑」「回退到这里」不会出现，
+ * 要等消息区重画（切换对话）才有（已报告，见提交说明）。这里重画一次，测的是回退、编辑本身。
+ */
+async function userMessageAction(w: Page, sid: string, i: number, label: string): Promise<Locator> {
+  await byAttr(w, ids.conversations.item, ATTRS.sid, sid).first().click({ timeout: UI_WAIT_MS });
+  const msg = w.getByTestId(ids.messages.user).nth(i);
+  await visible(msg);
+  await msg.hover({ timeout: UI_WAIT_MS });
+  return msg.getByRole('button', { name: label, exact: true });
+}
+
+// 耗时超过 10 秒预算（本机约 10.5 秒）：原对话两轮加分叉后一轮，每轮按 3 秒安静期结束。
+test('回退和编辑 / 回退后下一条消息从分叉点开新会话，不再发进原会话', async () => {
+  const f1 = recording('fork-1');
+  const f2 = recording('fork-2');
+  const assistants = outs(f1).filter((l) => l.obj.type === 'assistant');
+  expect(assistants.length).toBe(2);
+  const at = String(assistants[0]!.obj.uuid);
+  expect(f2.args).toContain(`--resume-session-at=${at}`);
+  const users = [userInputText(f1, 0), userInputText(f1, 1)];
+
+  await chat([f1, f2], async (ctx) => {
+    const { replay, rpcs, w } = ctx;
+    await newChat(w);
+    await send(w, users[0]!);
+    await waitTurns(w, 1);
+    await send(w, users[1]!);
+    await waitTurns(w, 2);
+    const sid = await sessionSid(rpcs);
+    const original = await sessionInfo(await ctx.other(), sid);
+    expect(original).toBeDefined();
+    const sendsBefore = rpcs('session.send').length;
+
+    // 回退到第二条用户消息，确认
+    await (await userMessageAction(w, sid, 1, '回退到这里')).click({ timeout: UI_WAIT_MS });
+    await w.getByRole('button', { name: '回退', exact: true }).click({ timeout: UI_WAIT_MS });
+    // 原来的会话被关掉；那条消息放回输入框
+    const close = await waitRpc(rpcs, 'session.close');
+    expect(close.sid).toBe(sid);
+    await expect.poll(() => w.getByTestId(ids.composer.input).inputValue(), { timeout: UI_WAIT_MS }).toBe(users[1]);
+
+    // 改一下再发：开新会话，带 resume 和 forkAt（第一轮回复的 uuid）
+    await send(w, userInputText(f2));
+    const open = await waitRpc(rpcs, 'session.open', (p) => p.forkAt !== undefined, '回退后带 forkAt 的 session.open');
+    expect(open.resume).toBe(original!.claudeSessionId);
+    expect(open.forkAt).toBe(at);
+    await waitRpc(rpcs, 'session.send', (p) => p.sid !== sid, '回退后发到新会话的 session.send');
+    // 回退之后没有任何消息发进原会话
+    expect(rpcs('session.send').slice(sendsBefore).filter((r) => r.params.sid === sid)).toEqual([]);
+    expect(rpcs('session.open').length).toBe(2);
+    // 分叉出的这一轮按录制走完
+    await waitEmittedNth(replay, 3, isResult, ' result');
+    await hidden(w.getByTestId(ids.composer.stop));
+  });
+});
+
+test('回退和编辑 / 编辑第一条消息后开全新的会话，不再发进原会话', async () => {
+  const script = recording('single');
+  const edited = `${userInputText(script)} moor-test-edited`;
+  await chat([script, recording('single')], async (ctx) => {
+    const { replay, rpcs, w } = ctx;
+    await newChat(w);
+    await send(w, userInputText(script));
+    await waitTurns(w, 1);
+    const sid = await sessionSid(rpcs);
+    const original = await sessionInfo(await ctx.other(), sid);
+    expect(original).toBeDefined();
+
+    // 编辑第一条用户消息，保存并重新发送
+    await (await userMessageAction(w, sid, 0, '编辑')).click({ timeout: UI_WAIT_MS });
+    const box = w.getByTestId(ids.messages.user).first().getByRole('textbox');
+    await box.fill(edited, { timeout: UI_WAIT_MS });
+    await w.getByRole('button', { name: '保存并重新发送', exact: true }).click({ timeout: UI_WAIT_MS });
+
+    const close = await waitRpc(rpcs, 'session.close');
+    expect(close.sid).toBe(sid);
+    // 第一条消息之前没有回复可以分叉：开一个全新的会话（不带 resume、forkAt），不是接上原来的对话
+    await expect.poll(() => rpcs('session.open').length, { timeout: UI_WAIT_MS }).toBe(2);
+    const reopen = rpcs('session.open')[1]!.params;
+    expect(reopen.resume).toBeUndefined();
+    expect(reopen.forkAt).toBeUndefined();
+    const resent = await waitRpc(rpcs, 'session.send', (p) => p.sid !== sid, '编辑后发到新会话的 session.send');
+    expect(messageText(resent.message)).toBe(edited);
+    expect(rpcs('session.send').filter((r) => r.params.sid === sid).length, '原会话只收到编辑前的那一条').toBe(1);
+    await waitEmittedNth(replay, 2, isResult, ' result');
+    await hidden(w.getByTestId(ids.composer.stop));
+  });
+});
+
+test('回退和编辑 / 关不掉原来的会话时不回退，并提示', async () => {
+  const script = recording('single');
+  const text = userInputText(script);
+  await chat([script], async ({ be, rpcs, w }) => {
+    await newChat(w);
+    await send(w, text);
+    await waitTurns(w, 1);
+    const sid = await sessionSid(rpcs);
+    const convs = await w.getByTestId(ids.conversations.item).count();
+
+    // 断开应用和网关：关会话的请求发不出去
+    be.appLink.blackhole();
+    be.appLink.dropAll();
+    try {
+      await expectConnectionState(w, CONNECTION_STATE_TEXT.reconnecting);
+      await (await userMessageAction(w, sid, 0, '回退到这里')).click({ timeout: UI_WAIT_MS });
+      await w.getByRole('button', { name: '回退', exact: true }).click({ timeout: UI_WAIT_MS });
+      await expectToast(w, '现在不能回退', '关不掉原来的会话时应提示');
+      // 没有回退：消息都还在，输入框是空的，没有另存的对话
+      await expectShownContaining(w, ids.messages.user, [text], '用户消息');
+      expect(await w.getByTestId(ids.messages.assistant).count()).toBeGreaterThan(0);
+      expect(await w.getByTestId(ids.composer.input).inputValue()).toBe('');
+      expect(await w.getByTestId(ids.conversations.item).count()).toBe(convs);
+      expect(rpcs('session.close')).toEqual([]);
+    } finally {
+      be.appLink.restore();
+      be.appLink.dropAll();
+    }
+    await expectConnectionState(w, CONNECTION_STATE_TEXT.connected);
   });
 });
 
