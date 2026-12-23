@@ -74,19 +74,21 @@ describe('provisioning 脚本和镜像里的文件', () => {
       // 最后一步交给排在 cloud-final.service 之后的临时单元：clean 成功才写 done，否则写 failed，然后关机（审查 B1）
       const tail = script.trimEnd().split('\n').slice(-2);
       expect(tail).toEqual([
-        `finish='s() { python3 /run/moor-build-serial "$*" || echo "MOOR-BUILD $*" > /dev/ttyS0; }; if cloud-init clean --logs --machine-id; then s done; else s failed cloud-init clean; fi; systemctl poweroff --no-block'`,
+        `finish='s() { timeout 20 python3 /run/moor-build-serial "$*" || printf "\\nMOOR-BUILD %s\\n" "$*" > /dev/ttyS0; }; if cloud-init clean --logs --machine-id; then s done; else s failed cloud-init clean; fi; systemctl poweroff --no-block'`,
         'systemd-run --no-block --unit=moor-build-finish --property=Type=oneshot --property=After=cloud-final.service /bin/bash -c "$finish"',
       ]);
       // 脚本本身不再直接 clean、写 done
       expect(script.match(/cloud-init clean --logs/g)).toHaveLength(1);
       expect(script).not.toContain('serial "done"');
       // 串口一律经 /run 下的小脚本按 8 字节一块写（review.md 第 49 条），它在第一次 serial 之前写出来
-      expect(script).toContain('serial() { python3 /run/moor-build-serial "$*" || echo "MOOR-BUILD $*" > /dev/ttyS0 || true; }');
+      // 小脚本有 20 秒期限（R3-I-2），退路和小脚本都在标记前先写换行（R3-I-1）
+      expect(script).toContain('serial() { timeout 20 python3 /run/moor-build-serial "$*" || printf "\\nMOOR-BUILD %s\\n" "$*" > /dev/ttyS0 || true; }');
       const helper = script.indexOf("cat > /run/moor-build-serial <<'PY'\n");
       expect(helper).toBeGreaterThan(0);
       expect(helper).toBeLessThan(script.indexOf(`serial "provision ${kind} start"`));
       const body = script.slice(helper, script.indexOf('\nPY\n', helper));
       expect(body).toContain('range(0, len(data), 8)');
+      expect(body).toContain('data = ("\\nMOOR-BUILD " + ');
       expect(body).toContain('termios.tcdrain(fd)');
       // /run 挂载带 noexec：除了写出它的那一处，每次用到都经 python3 运行，不直接执行
       const code = script

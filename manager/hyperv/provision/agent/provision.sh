@@ -11,7 +11,9 @@ GUEST=/tmp/moor-guest
 
 # Hyper-V 的串口转命名管道在连续写长行时会丢字节（review.md 第 49 条）：经 /run/moor-build-serial 每次写 8 字节、
 # tcdrain 等发完再写下一块。/run 是 tmpfs，不进镜像；它挂载带 noexec，所以用 python3 运行。小脚本失败时退回直接 echo。
-serial() { python3 /run/moor-build-serial "$*" || echo "MOOR-BUILD $*" > /dev/ttyS0 || true; }
+# 每条标记前先写一个换行（R3-I-1）：上一行的行尾丢了、或小脚本写到一半失败由退路重写时，标记仍从新行开始。
+# tcdrain 没有期限，套 timeout 20，发不出去时也走退路（R3-I-2）。
+serial() { timeout 20 python3 /run/moor-build-serial "$*" || printf "\nMOOR-BUILD %s\n" "$*" > /dev/ttyS0 || true; }
 on_error() {
   serial "failed line $1: $2"
   systemctl poweroff --no-block || true
@@ -20,7 +22,7 @@ trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
 
 cat > /run/moor-build-serial <<'PY'
 import os, sys, termios, time
-data = ("MOOR-BUILD " + " ".join(sys.argv[1:]) + "\n").encode()
+data = ("\nMOOR-BUILD " + " ".join(sys.argv[1:]) + "\n").encode()
 fd = os.open("/dev/ttyS0", os.O_WRONLY | os.O_NOCTTY)
 try:
     for i in range(0, len(data), 8):
@@ -103,5 +105,5 @@ journalctl --vacuum-time=1s || true
 # 这个脚本在 cloud-final.service 的 runcmd 里跑。这时就 cloud-init clean，cloud-final 结束时还会写状态，
 # 可能把 /var/lib/cloud/instance 建成真目录，正式 VM 起不来。所以 clean、写 done、关机交给一个排在
 # cloud-final.service 之后的临时单元：cloud-final 的启动任务做完它才开始。
-finish='s() { python3 /run/moor-build-serial "$*" || echo "MOOR-BUILD $*" > /dev/ttyS0; }; if cloud-init clean --logs --machine-id; then s done; else s failed cloud-init clean; fi; systemctl poweroff --no-block'
+finish='s() { timeout 20 python3 /run/moor-build-serial "$*" || printf "\nMOOR-BUILD %s\n" "$*" > /dev/ttyS0; }; if cloud-init clean --logs --machine-id; then s done; else s failed cloud-init clean; fi; systemctl poweroff --no-block'
 systemd-run --no-block --unit=moor-build-finish --property=Type=oneshot --property=After=cloud-final.service /bin/bash -c "$finish"
