@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { BUILD_DISK_GIB } from '../../../src/hyperv/image/build.ts';
 import type { ImageManifest } from '../../../src/hyperv/image/build.ts';
 import { NODE_VERSION, UBUNTU_ISO } from '../../../src/hyperv/image/inputs.ts';
+import { vlanAddresses } from '../../../src/hyperv/vlan.ts';
 import { resourceName } from '../../hyperv/resources.ts';
 import { EXEC_REPLY_MARGIN_MS } from '../../hyperv/vm-gateway.ts';
 import {
@@ -137,6 +138,34 @@ describe('vm-image：镜像里的软件', () => {
     expectExit0(r, 'node --version');
     expect(r.stdout.trim()).toBe('v24.24.0');
   }, EXEC_MS + 10_000);
+});
+
+describe('vm-image：DNS', () => {
+  // design.md 决策 7 的 DNS 一条：resolved 会把网关降级成 TCP，路由 VM 的 TCP 查询拿不到回答，所以 glibc 直接问网关
+  test('DNS 直接问网关，不经 resolved 的 stub', async () => {
+    const link = await vmExec(env, VM, 'readlink /etc/resolv.conf');
+    expectExit0(link, 'readlink /etc/resolv.conf');
+    expect(link.stdout.trim(), `readlink /etc/resolv.conf printed ${link.stdout}`).toBe('../run/systemd/resolve/resolv.conf');
+
+    const conf = await vmExec(env, VM, 'cat /etc/resolv.conf');
+    expectExit0(conf, 'cat /etc/resolv.conf');
+    const nameservers = conf.stdout
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => /^nameserver\s/.test(l))
+      .map((l) => l.split(/\s+/)[1]);
+    expect(nameservers, `/etc/resolv.conf:\n${conf.stdout}`).toEqual([vlanAddresses(VLAN).gateway]);
+
+    const ns = await vmExec(env, VM, "grep -E '^[[:space:]]*hosts:' /etc/nsswitch.conf");
+    expectExit0(ns, 'grep hosts in /etc/nsswitch.conf');
+    const hostsLines = ns.stdout.split('\n').filter((l) => l.trim() !== '');
+    expect(hostsLines.length, `hosts lines in /etc/nsswitch.conf:\n${ns.stdout}`).toBeGreaterThanOrEqual(1);
+    for (const l of hostsLines) expect(l, `hosts lines in /etc/nsswitch.conf:\n${ns.stdout}`).not.toMatch(/\bresolve\b/);
+
+    const q = await vmExec(env, VM, 'timeout 15 getent ahostsv4 api.anthropic.com');
+    expectExit0(q, 'timeout 15 getent ahostsv4 api.anthropic.com');
+    expect(q.stdout.trim(), `getent ahostsv4 api.anthropic.com printed ${q.stdout}`).not.toBe('');
+  }, 4 * EXEC_MS + 10_000);
 });
 
 /** `ss -ltnH` 一行的本地地址（第 4 列）去掉端口和 `%网卡` 后是不是回环地址（127.0.0.0/8、::1）。 */
