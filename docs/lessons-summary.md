@@ -16,6 +16,8 @@
 - Edit 的原文和替换文本都不以空白结尾，末尾的空格会被吞掉；把后面紧跟的内容一起写进去。
 - 新 worktree 先 `pnpm install --frozen-lockfile` 再跑 `node scripts/dev-init.ts`，否则报缺依赖；删 worktree 后留下的 `node_modules` 目录要手动删。
 - 往 Hyper-V VM 控制台输入用逐键 `TypeKey` 并检查返回值，`TypeText` 返回 0 也可能没送到；看不到 VM 里面时先截屏幕缩略图，不凭日志猜。
+- Hyper-V 串口会丢字节：客户机分小块写并 `tcdrain`，宿主机 `\n`、`\r` 都切行；/run 带 noexec，那里的脚本用 `python3 <文件>` 跑；加退路时不吞错误输出。
+- 判包装没装看 `dpkg-query -W -f='${db:Status-Status}'`，不看 `-W` 的退出码；claude 原生安装自己写 `autoUpdates: false`，断言第三方配置前先在临时 HOME 里装一遍看。
 
 ## 测试脚本和 Node 进程
 

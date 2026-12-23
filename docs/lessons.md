@@ -316,3 +316,15 @@
 - 现象：p3a 第 1 轮审查指出（A2、A6、A10）：模块建 VM 后用 `-VMName` 改网卡和 DVD，建失败后按名字重找再删，删除按名字取第一台，同名检查区分大小写。有同名的别的 VM 时会改到、删到它。
 - 原因：把 VM 名当成唯一键。Hyper-V 不保证名字唯一，名字只差大小写的也可以并存。
 - 做法：建出资源之后一律对返回的对象操作（`-VM $vm`、`-VMNetworkAdapter $nic`），不再按名字找；按名字查时找到不止一个就报错、什么都不动；删除前核对它的路径就是我们的目录。用静态检查（语言解析器）保证模块里没有 `-VMName`。
+
+## 2026-12-24 Hyper-V 串口丢字节；/run 带 noexec，退路把失败掩盖了
+
+- 现象：p3a 重建镜像时，构建 VM 经串口回报的约 90 字节的 manifest 行中间丢了几个字节，一次连行尾的换行也丢了，`MOOR-BUILD done` 并进上一行没认出来；短行都完整，首次构建同样的行也完整。改成"写到 /run 下的 python3 小脚本分块写"之后，manifest 完整了，done 却没了。
+- 原因：Hyper-V 的串口转命名管道在客户机连续写时会丢数据，跟时机有关。第二次是 Ubuntu 的 /run 挂载带 noexec，直接执行 /run 下的脚本失败；provision.sh 的 `serial()` 有 `|| echo` 退路，又把 stderr 丢进 /dev/null，所以那几行照样送到，看不出小脚本没跑；收尾单元没有退路，done 就没了。
+- 做法：串口这类不可靠的通道，客户机分小块写并 `tcdrain`，宿主机按 `\n` 和单独的 `\r` 都切行。写到 /run、/tmp、/dev/shm 的脚本用解释器运行（`python3 <文件>`、`bash <文件>`），不靠可执行位；用 `findmnt -no OPTIONS <目录>` 先看挂载选项。给一条路径加"失败就退回旧做法"时，不吞掉错误输出，并且要有一个检查能看出走的是新路径还是退路，否则新路径坏了也不知道。
+
+## 2026-12-24 端到端断言把工具的正常状态当成了违规
+
+- 现象：p3a vm-image 端到端第一次对真镜像跑，"没有 sshd""没有关闭自动更新"两条失败，镜像其实符合规格。
+- 原因：`dpkg-query -W <包>` 对 dpkg 知道、但没装的包也退出 0（输出包名加空版本），断言"退出码非 0"不成立。claude 官方安装脚本（原生安装）自己就在 `~/.claude.json` 写 `autoUpdates: false` 和 `autoUpdatesProtectedForNative: true`，这时 `claude doctor` 报自动更新是开着的；断言只看了 `autoUpdates`。这两个判据都是凭印象写的，没在真系统上看过输出。
+- 做法：判"装没装"看包状态（`dpkg-query -W -f='${db:Status-Status}'`），不看 `-W` 的退出码。断言第三方工具的配置含义之前，先在开发 VM 上用临时 HOME 装一遍，看它自己写了什么，并用它的诊断命令（如 `claude doctor`）确认含义。开发 VM 的环境里设了 `DISABLE_AUTOUPDATER`，看 claude 的更新行为时先 `env -u DISABLE_AUTOUPDATER`。
