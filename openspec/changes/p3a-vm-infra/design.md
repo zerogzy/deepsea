@@ -218,6 +218,8 @@ docs/hyperv.md         用法
   - 这个办法开发 VM 用过；
   - 多余的回车只会在安装进度页上切换日志视图，无害。
 - **串口**：构建 VM 的 COM1 接到命名管道 `\\.\pipe\moor-build-<VM 名>`，TS 用 `net.connect` 读取。autoinstall 的 late-commands 和第二阶段的脚本都往 `/dev/ttyS0` 写带 `MOOR-BUILD` 前缀的行。这是唯一的进度和结果通道：宿主机读不了 ext4。
+  - Hyper-V 的串口转命名管道会丢字节：客户机一次写约 90 字节的 manifest 行时，中间丢过 4–9 个字节，连行尾的换行也丢过，两次构建都复现（review.md 第 49 条）。所以第二阶段往串口写一律经 `/run/moor-build-serial`（provision.sh 开头写出的 python3 小脚本，/run 是 tmpfs，不进镜像）：每次写 8 字节，`tcdrain` 等发完再写下一块。
+  - 宿主机按 `\n` 和单独的 `\r` 都切行，前一行的换行丢了，下一条标记也认得出。
 - **串口断开**（审查 B4、R2-I-1）：VM 重启时管道会断。断开时先看标记有没有已经到了；没有就查状态，Off 或 OffCritical 说明 VM 没写标记就关机了，立即失败，不等阶段期限；还在运行就重连，每次最多连 30 秒，连不上再查状态，直到阶段期限。
 - **下载**（审查 B5）：ISO 和 Node 包下载时 60 秒没收到数据就中止，删掉 `.part`。
 - **结束**：VM 关机后，摘掉 ISO，留下的系统盘就是 base。
