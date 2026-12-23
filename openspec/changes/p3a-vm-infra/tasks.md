@@ -54,11 +54,11 @@
 
 ## 1. 设计文档（不写场景测试：这一组只改文档）
 
-- [ ] 1.1 按 design.md 决策 11 修改 `docs/architecture.md` 第 6 节和 4.4 的"Hyper-V 编排"那一条，单独提交。验证：
+- [x] 1.1 按 design.md 决策 11 修改 `docs/architecture.md` 第 6 节和 4.4 的"Hyper-V 编排"那一条，单独提交。验证：
   - 这次提交只改了 `docs/architecture.md`；
   - `git diff` 只落在第 6 节和 4.4 的那一条；
   - 第 6 节写着 `10.64.0.0/18`、`VLAN 2–4094`、路由 VM 上行接 Default Switch，并说明端口 ACL 方案不采用。
-- [ ] 1.2 新建 `docs/hyperv.md`，先写"宿主机前提"一节：Hyper-V Administrators、Default Switch、防火墙允许 node 入站、约 10 GB 磁盘空间。用法部分留标题，第 7、8、9 组各自补上。验证：文件存在，"宿主机前提"一节写了上面四项。
+- [x] 1.2 新建 `docs/hyperv.md`，先写"宿主机前提"一节：Hyper-V Administrators、Default Switch、防火墙允许 node 入站、约 10 GB 磁盘空间。用法部分留标题，第 7、8、9 组各自补上。验证：文件存在，"宿主机前提"一节写了上面四项。
 
 ## 2. 参数校验和 VLAN 换算（vm-provisioning「建 VM 的参数先校验」；vm-network-isolation「按 VLAN 号分配地址」）
 
