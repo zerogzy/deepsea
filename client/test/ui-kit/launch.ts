@@ -72,7 +72,10 @@ export interface MoorApp {
   close(): Promise<void>;
 }
 
-/** 启动应用、等主窗口的期限：要比界面层单个用例的 60 秒短，失败时还来得及结束进程。 */
+/**
+ * 启动应用加上等主窗口的总期限：要比界面层单个用例的 60 秒短，失败时还来得及结束进程。
+ * launch 和 firstWindow 共用这一个期限：各给 30 秒时加起来等于用例期限，窗口一直不出来时用例先超时，进程留了下来。
+ */
 const LAUNCH_TIMEOUT_MS = 30_000;
 
 function killFromPidFile(file: string): void {
@@ -110,6 +113,7 @@ export async function launchMoor(options: LaunchOptions = {}): Promise<MoorApp> 
   // launch 失败（例如主进程加载出错）时拿不到进程对象：stubs.cjs 一开始就把主进程的 PID 写进这个文件，按它结束自己启动的进程
   const pidFile = path.join(makeTempDir('electronpid'), 'electron.pid');
   env.MOOR_TEST_PID_FILE = pidFile;
+  const deadline = Date.now() + LAUNCH_TIMEOUT_MS;
   let app: ElectronApplication;
   try {
     app = await _electron.launch({ executablePath: ELECTRON_PATH, args: ['-r', STUBS, appDir], env, cwd: appDir, timeout: LAUNCH_TIMEOUT_MS });
@@ -151,9 +155,9 @@ export async function launchMoor(options: LaunchOptions = {}): Promise<MoorApp> 
   for (const page of app.windows()) watch(page);
   let window: Page;
   try {
-    window = await app.firstWindow({ timeout: LAUNCH_TIMEOUT_MS });
+    window = await app.firstWindow({ timeout: Math.max(1, deadline - Date.now()) });
     watch(window);
-    await window.waitForLoadState('domcontentloaded');
+    await window.waitForLoadState('domcontentloaded', { timeout: Math.max(1, deadline - Date.now()) });
   } catch (err) {
     killQuietly(app.process().pid ?? -1);
     throw err;
