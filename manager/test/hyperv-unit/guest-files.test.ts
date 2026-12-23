@@ -153,6 +153,8 @@ describe('provisioning 脚本和镜像里的文件', () => {
     expect(dns).toContain('LimitNOFILE=16384');
 
     const sysctl = lines('guest/router/99-moor-router.conf');
+    // IPv4 转发只由 moor-router 开关；sysctl.d 里设了，重新应用 sysctl 时会在运行中把它关掉（R2-S-3）
+    expect(sysctl.filter((l) => !l.startsWith('#') && l.includes('ip_forward'))).toEqual([]);
     expect(sysctl).toContain('net.ipv6.conf.all.forwarding = 0');
     expect(sysctl).toContain('net.ipv6.conf.all.disable_ipv6 = 1');
   });
