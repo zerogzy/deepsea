@@ -226,8 +226,8 @@ docs/hyperv.md         用法
   - 装 systemd 单元，加 `/etc/profile.d/moor.sh`，把 `/home/moor/.local/bin` 加进 PATH，保证 `bash -lc` 找得到 claude；
   - 确认没有 sshd；
   - 往串口写清单，内容有 claude 版本、node 版本，标记为 `MOOR-BUILD manifest <json>`；
-  - 清理：`cloud-init clean --logs --machine-id`，`apt clean`，删 shell 历史和 journal；
-  - 关机。
+  - 清理：`apt clean`，删 shell 历史和 journal；
+  - 最后用 `systemd-run --no-block` 起一个排在 `cloud-final.service` 之后的临时单元，在里面 `cloud-init clean --logs --machine-id`，成功才往串口写 `MOOR-BUILD done`，然后关机。provisioning 是在 cloud-final 的 runcmd 里跑的，这时就 clean，cloud-final 结束时还会写状态，可能把 `/var/lib/cloud/instance` 建成真目录（审查 B1）。
 - **路由镜像的 provisioning**：
   - 用 apt 装 nftables 和 dnsmasq；
   - 装 `guest/router/` 下的脚本和单元，启用 nftables 和 dnsmasq，dnsmasq 用路由 seed 里的配置，只在 VLAN 一侧服务；
