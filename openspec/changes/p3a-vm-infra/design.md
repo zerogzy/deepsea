@@ -138,7 +138,8 @@ docs/hyperv.md         用法
 - `write_files`：
   - `/etc/moor/agent.json`（root，0644）；
   - `/etc/moor/ca.crt`（root，0644）；
-  - `/etc/moor/agent.token`（`owner: moor:moor`，0600，`defer: true`，等用户和权限都就绪之后再写）。
+  - `/etc/moor/agent.token`（`owner: moor:moor`，0600，`defer: true`，等用户和权限都就绪之后再写）；
+  - `/var/lib/cloud/seed/nocloud/meta-data`（root，0644）：和 seed 里的 meta-data 一字不差，只有 instance-id 和主机名，没有 token。见下面"弹出 seed 之后的开机"。
 - `manage_etc_hosts: false`。
 - `bootcmd` 里幂等地在 `/etc/hosts` 写一行 `<网关地址> moor-manager`：先删旧的 moor-manager 行再追加，每次开机都执行，免得被别的工具改掉。
 
@@ -154,6 +155,15 @@ docs/hyperv.md         用法
 - seed ISO 里有 token，只写在 VM 目录；
 - `ejectSeed` 先 `Set-VMDvdDrive -Path $null`，再删文件；
 - VM 里 `/var/lib/cloud/instance/user-data.txt` 也有 token。按 architecture.md 8.4，VM 里的一切都按"子账号读得到"对待，不额外处理。
+
+**弹出 seed 之后的开机**（2026-12-24 端到端测试"弹出后重启照常连回"发现，读 cloud-init 26.2 源码核实）：
+- 镜像的 `datasource_list: [ NoCloud, None ]` 正好是"一项加 None"，ds-identify 遇到这种列表不检查就启用 cloud-init；
+- cloud-init 每次开机先看缓存的实例还能不能用：NoCloud 的 `check_instance_id` 只读内核命令行和 `/var/lib/cloud/seed/nocloud{,-net}/meta-data`，不读光驱；
+- 读不到 instance-id 就重新找数据源，光驱已经空了，落到 None：当成新实例，按回退配置把 eth0 改成 DHCP，VM 就连不回来了；
+- 所以第一次开机时把同一份 meta-data 写到 `/var/lib/cloud/seed/nocloud/`。之后开机 instance-id 对得上，沿用缓存的实例，网络配置、主机名和写好的文件都不变；
+- 不选的做法：
+  - 写 `/etc/cloud/cloud-init.disabled` 关掉 cloud-init：`cloud-init status` 会报 disabled，看不出第一次开机有没有做完；
+  - 系统配置里写 `network: {config: disabled}`：它的优先级高于数据源，seed 的网络配置也会被忽略。
 
 ### 6. VLAN 和地址
 
