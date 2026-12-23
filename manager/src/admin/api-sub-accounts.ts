@@ -6,7 +6,9 @@
 //   POST sub-accounts/:id/disable           → 204；没有这个 ID 404 not_found。已停用的再停用也是 204
 //   POST sub-accounts/:id/enable            → 204；404
 //   POST sub-accounts/:id/reset-password {password} → 204；400 weak_password；404；503 busy
-//   DELETE sub-accounts/:id                 → 第 9 组（要先销毁 VM）
+//   DELETE sub-accounts/:id {confirmName}   → 204；404；400 confirm_mismatch（confirmName 不是它的用户名，什么都不做）；
+//                                             502 destroy_failed（它的 VM 没销毁成功，子账号保持停用，可以重试）。
+//                                             先停用、以 4001 断开，再销毁它的 VM，最后删掉（决策 7）
 // 密码不进日志和错误响应。
 import type { AdminActionResult, SubAccountService } from '../accounts/sub-accounts.ts';
 import type { Logger } from '../log.ts';
@@ -16,6 +18,8 @@ import type { ApiRequest, ApiResponse, Route } from './http.ts';
 export interface SubAccountRoutesDeps {
   accounts: SubAccountService;
   logger: Logger;
+  /** 删除子账号时销毁它的 VM（没有 VM 时返回 true）；返回是否成功。默认当作没有 VM。 */
+  destroyVmOf?: (subAccountId: number) => Promise<boolean>;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -87,6 +91,21 @@ export function subAccountRoutes(deps: SubAccountRoutesDeps): Route[] {
         const b = req.body;
         if (!isRecord(b) || typeof b.password !== 'string') return apiError(400, 'bad_request');
         return actionResult(await accounts.resetPassword(id, b.password));
+      }),
+    },
+    {
+      method: 'DELETE',
+      pattern: '/admin/api/sub-accounts/:id',
+      handler: withId(async (id, req) => {
+        const b = req.body;
+        const r = await accounts.remove(id, isRecord(b) ? b.confirmName : undefined, deps.destroyVmOf ?? (async () => true));
+        if (r.ok) {
+          logger.info('admin_sub_account_deleted', { subAccountId: id, by: req.admin!.adminId });
+          return { status: 204 };
+        }
+        if (r.error === 'not_found') return apiError(404, 'not_found');
+        if (r.error === 'destroy_failed') return apiError(502, 'destroy_failed');
+        return apiError(400, 'confirm_mismatch');
       }),
     },
   ];

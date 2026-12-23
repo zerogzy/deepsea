@@ -5,6 +5,7 @@ import {
   MANAGER_METHOD_PREFIX,
   MANAGER_METHOD_TIMEOUT_MS,
   METHODS,
+  decodeAtAgent,
   parseManagerParams,
   parseManagerResult,
   parseSignInFailedData,
@@ -78,5 +79,49 @@ describe('schema 的细节', () => {
     const r = parseManagerResult('agent.usage', { days });
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.result.days).toHaveLength(10000);
+  });
+});
+
+describe('中转端解码管理端专用方法（决策 9，任务 9.4）', () => {
+  const at = (frame: unknown) => decodeAtAgent({ data: JSON.stringify(frame), binary: false });
+
+  test('cid 为 mgr：解出请求，参数按 schema 校验', () => {
+    const r = at({ ch: 'rpc', id: 'm1', method: 'agent.setReclaim', params: { idleMs: 1, unattendedMs: 2 }, cid: 'mgr' });
+    expect(r).toEqual({ kind: 'ok', frame: { ch: 'rpc', id: 'm1', method: 'agent.setReclaim', params: { idleMs: 1, unattendedMs: 2 }, cid: 'mgr' } });
+  });
+
+  test('cid 不是 mgr：回 UNKNOWN_METHOD，不解出请求', () => {
+    for (const cid of ['c3', 'MGR', 'mgr1', 'c1']) {
+      const r = at({ ch: 'rpc', id: 'm1', method: 'agent.logout', params: {}, cid });
+      expect(r.kind, cid).toBe('reply');
+      if (r.kind === 'reply') expect(r.error.code, cid).toBe('UNKNOWN_METHOD');
+    }
+  });
+
+  test('cid 缺失或不合格：回 BAD_REQUEST', () => {
+    for (const cid of [undefined, '', 5, null, 'mgr ']) {
+      const r = at({ ch: 'rpc', id: 'm1', method: 'agent.logout', params: {}, cid });
+      expect(r.kind, String(cid)).toBe('reply');
+      if (r.kind === 'reply') expect(r.error.code, String(cid)).toBe('BAD_REQUEST');
+    }
+  });
+
+  test('cid 为 mgr、参数不合格：回 BAD_REQUEST，不带收到的值', () => {
+    const r = at({ ch: 'rpc', id: 'm1', method: 'agent.signIn.submit', params: { code: 'abc#def', extra: 'moor_secret_value' }, cid: 'mgr' });
+    expect(r.kind).toBe('reply');
+    if (r.kind === 'reply') {
+      expect(r.error.code).toBe('BAD_REQUEST');
+      expect(JSON.stringify(r.error)).not.toContain('moor_secret_value');
+    }
+  });
+
+  test('以 agent. 开头但不在 MANAGER_METHODS 里：即使 cid 为 mgr 也回 UNKNOWN_METHOD', () => {
+    const r = at({ ch: 'rpc', id: 'm1', method: 'agent.shell', params: {}, cid: 'mgr' });
+    expect(r.kind).toBe('reply');
+    if (r.kind === 'reply') expect(r.error.code).toBe('UNKNOWN_METHOD');
+  });
+
+  test('cid 为 mgr 的普通方法照常解出（审计订阅用 session.list、session.subscribe）', () => {
+    expect(at({ ch: 'rpc', id: 'm2', method: 'session.list', params: {}, cid: 'mgr' }).kind).toBe('ok');
   });
 });

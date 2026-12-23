@@ -79,6 +79,8 @@ export const ERROR_MESSAGES: Record<string, string> = {
   sub_account_disabled: '这个子账号已停用',
   already_has_vm: '这个子账号已经有一台 VM',
   restart_failed: '重启失败',
+  confirm_mismatch: '输入的名字不对，没有执行',
+  destroy_failed: '销毁失败，可以重试',
   internal: '服务器内部错误',
 };
 

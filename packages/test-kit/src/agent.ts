@@ -16,8 +16,8 @@ import type { Agent } from '../../../agent/src/agent.ts';
 import type { AgentLogger } from '../../../agent/src/connection.ts';
 import type { TestGateway } from './gateway.ts';
 import type { TcpProxy } from './net.ts';
-import { createReplaySpawn } from './replay.ts';
-import type { ReplayProcess, ReplayScript, ReplaySpawnSequence } from './replay.ts';
+import { createCliReplay, createReplaySpawn } from './replay.ts';
+import type { CliReplay, ReplayProcess, ReplayScript, ReplaySpawnSequence } from './replay.ts';
 import type { FindConversation, FindMessage, ReclaimOptions } from '../../../agent/src/sessions.ts';
 import { sandboxShell } from './sandbox.ts';
 import { testShell } from './shell.ts';
@@ -52,6 +52,11 @@ export interface TestAgentOptions {
    * CLAUDE_CONFIG_DIR 都在沙箱里，PATH 最前面是 <沙箱>/bin；homeDir 没给时也用它。
    */
   sandbox?: string;
+  /**
+   * claude 命令行的回放（createCliReplay，p2-manager 决策 15、18）。不给时用一份没有录制的回放：
+   * 任何 claude 命令行都以 1 退出、记进 TestAgent.cli.errors，测试里绝不启动真的 claude。
+   */
+  cli?: CliReplay;
 }
 
 export interface LogEntry {
@@ -66,6 +71,8 @@ export interface TestAgent {
   readonly claudes: ReplayProcess[];
   /** 中转端写的日志。 */
   readonly logs: LogEntry[];
+  /** claude 命令行的回放（传入的那份，或默认的空回放）：spawns 记下每次启动的参数和环境变量。 */
+  readonly cli: CliReplay;
   /** 等到中转端连上（管理端已登记上线）。 */
   waitConnected(timeoutMs?: number): Promise<void>;
   close(): Promise<void>;
@@ -100,7 +107,9 @@ export async function startTestAgent(gw: AgentTarget, options: TestAgentOptions)
   const port = options.via?.port ?? gw.port;
   const sh = options.sandbox !== undefined ? (({ shell, shellArgs }) => ({ path: shell, args: shellArgs }))(sandboxShell(options.sandbox)) : testShell();
   const homeDir = options.homeDir ?? options.sandbox;
+  const cli = options.cli ?? createCliReplay([]);
   const agent = startAgent({
+    spawnClaudeCli: cli.spawn,
     managerUrl: `wss://localhost:${port}/agent`,
     ca: gw.ca,
     token: gw.agentToken(agentId),
@@ -127,5 +136,5 @@ export async function startTestAgent(gw: AgentTarget, options: TestAgentOptions)
     }
   };
   await waitConnected();
-  return { agent, claudes, logs, waitConnected, close: () => agent.close() };
+  return { agent, claudes, logs, cli, waitConnected, close: () => agent.close() };
 }

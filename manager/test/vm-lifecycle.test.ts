@@ -1,7 +1,7 @@
 // 单元测试：VM 的新建、分配、重启和操作队列（p2-manager 任务 7.4，design.md 决策 8）。
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { createFakeClock, createFakeProvider, makeTempDir } from '../../packages/test-kit/src/index.ts';
+import { FAKE_CLOCK_START, createFakeClock, createFakeProvider, makeTempDir } from '../../packages/test-kit/src/index.ts';
 import type { FakeClock, FakeProvider } from '../../packages/test-kit/src/index.ts';
 import { createLogger } from '../src/log.ts';
 import { openStore } from '../src/store/index.ts';
@@ -293,5 +293,168 @@ describe('中转端连上和在线状态', () => {
     expect(vms.ownerOf(id)).toBeUndefined();
     expect(vms.vmOf(sub.id)).toBeUndefined();
     expect(store.vms.get(id)?.assignedTo).toBe(sub.id);
+  });
+});
+
+describe('收回和删除（任务 9.5，决策 8）', () => {
+  type Step = { step: string; detail?: unknown };
+
+  /** 记下每一步的假网关和包了一层的建 VM 接口，步骤按发生顺序记在同一个数组里。 */
+  async function destroyable(opts: { online?: boolean; logout?: 'ok' | 'rpc' | 'timeout' } = {}) {
+    const provider = createFakeProvider();
+    const steps: Step[] = [];
+    const wrapped: VmProvider = {
+      create: (s) => provider.create(s),
+      ejectSeed: (id, d) => provider.ejectSeed(id, d),
+      restart: (id, d) => provider.restart(id, d),
+      state: (id, d) => provider.state(id, d),
+      destroy: (id, d) => {
+        steps.push({ step: 'provider.destroy', detail: { tokenHash: ctx.store.vms.get(id)?.agentTokenHash ?? null } });
+        return provider.destroy(id, d);
+      },
+    };
+    const ctx = setup(wrapped);
+    const { store, vms } = ctx;
+    const id = newVm(vms, 'vm-a');
+    await vms.idle(id);
+    store.vms.update(id, { state: 'ready' });
+    const sub = store.subAccounts.insert({ username: 'alice', passwordHash: 'x', disabled: false, createdAt: 0 });
+    expect((await vms.assign(id, sub.id)).ok).toBe(true);
+    if (opts.online ?? true) {
+      vms.agentConnected(id);
+      await vms.idle(id);
+    }
+    const token = provider.agentToken(id)!;
+    vms.attachAgents({
+      disconnectAgentClients: (vmId, code) => {
+        const row = store.vms.get(vmId)!;
+        steps.push({ step: 'clients', detail: { code, destroying: row.destroying, owner: vms.ownerOf(vmId) ?? null } });
+        return 1;
+      },
+      requestAgent: (async (vmId: string, method: string, _params: unknown, o: { timeoutMs: number }) => {
+        steps.push({ step: 'request', detail: { method, timeoutMs: o.timeoutMs } });
+        const kind = opts.logout ?? 'ok';
+        if (kind === 'ok') return { ok: true, result: {} };
+        if (kind === 'rpc') return { ok: false, error: 'rpc', rpc: { code: 'EXEC_FAILED', message: 'x' } };
+        return { ok: false, error: 'timeout' };
+      }) as never,
+      disconnectAgent: (vmId) => {
+        steps.push({ step: 'agent', detail: { tokenHash: store.vms.get(vmId)?.agentTokenHash ?? null } });
+        return true;
+      },
+    });
+    return { ...ctx, id, sub, token, steps, provider };
+  }
+
+  test('按顺序：标 destroying、去掉分配 → 4002 断开使用端 → agent.logout → 清空凭据再断开中转端 → destroy', async () => {
+    const { store, vms, id, sub, token, steps, logs } = await destroyable();
+    const r = await vms.destroy(id, 'vm-a');
+    expect(r.ok).toBe(true);
+    expect(steps).toEqual([
+      { step: 'clients', detail: { code: 4002, destroying: true, owner: null } },
+      { step: 'request', detail: { method: 'agent.logout', timeoutMs: 30_000 } },
+      { step: 'agent', detail: { tokenHash: null } },
+      { step: 'provider.destroy', detail: { tokenHash: null } },
+    ]);
+    const row = store.vms.get(id)!;
+    expect(row.state).toBe('destroyed');
+    expect(row.destroying).toBe(false);
+    expect(row.destroyedAt).toBe(FAKE_CLOCK_START);
+    expect(vms.ownerOf(id)).toBeUndefined();
+    expect(vms.vmOf(sub.id)).toBeUndefined();
+    expect(vms.liveVmOf(sub.id)).toBeUndefined();
+    expect(vms.authenticateAgent(token)).toBeNull();
+    expect(logs.join('\n')).not.toContain(token);
+  });
+
+  test('中转端不在线：不发 agent.logout，照样作废凭据、销毁', async () => {
+    const { store, vms, id, steps, logs } = await destroyable({ online: false });
+    expect((await vms.destroy(id, 'vm-a')).ok).toBe(true);
+    expect(steps.map((s) => s.step)).toEqual(['clients', 'agent', 'provider.destroy']);
+    expect(store.vms.get(id)!.state).toBe('destroyed');
+    expect(logs.some((l) => l.includes('"vm_destroy_logout"') && l.includes('skipped_offline'))).toBe(true);
+  });
+
+  test('agent.logout 回错误或超时：记下结果类别，继续往下走', async () => {
+    for (const logout of ['rpc', 'timeout'] as const) {
+      const { store, vms, id, steps, logs } = await destroyable({ logout });
+      expect((await vms.destroy(id, 'vm-a')).ok, logout).toBe(true);
+      expect(steps.map((s) => s.step), logout).toEqual(['clients', 'request', 'agent', 'provider.destroy']);
+      expect(store.vms.get(id)!.state, logout).toBe('destroyed');
+      const want = logout === 'rpc' ? 'EXEC_FAILED' : 'timeout';
+      expect(logs.some((l) => l.includes('"vm_destroy_logout"') && l.includes(want)), logout).toBe(true);
+    }
+  });
+
+  test('destroy 失败：保持 destroying、凭据已作废；重试跳过前几步，直接再调 destroy', async () => {
+    const { store, vms, id, token, steps, provider } = await destroyable();
+    provider.failNext('destroy');
+    expect(await vms.destroy(id, 'vm-a')).toEqual({ ok: false, error: 'destroy_failed' });
+    let row = store.vms.get(id)!;
+    expect(row.state).toBe('assigned');
+    expect(row.destroying).toBe(true);
+    expect(row.agentTokenHash).toBeNull();
+    expect(vms.authenticateAgent(token)).toBeNull();
+    expect(vms.ownerOf(id)).toBeUndefined();
+    steps.length = 0;
+    expect((await vms.destroy(id, 'vm-a')).ok).toBe(true);
+    expect(steps.map((s) => s.step)).toEqual(['provider.destroy']);
+    row = store.vms.get(id)!;
+    expect(row.state).toBe('destroyed');
+    expect(row.destroying).toBe(false);
+  });
+
+  test('确认名不对：什么都不做', async () => {
+    const { store, vms, id, sub, steps } = await destroyable();
+    for (const bad of ['vm-b', 'VM-A', '', undefined, 1, null]) {
+      expect(await vms.destroy(id, bad), String(bad)).toEqual({ ok: false, error: 'confirm_mismatch' });
+    }
+    expect(steps).toEqual([]);
+    const row = store.vms.get(id)!;
+    expect(row.destroying).toBe(false);
+    expect(row.agentTokenHash).not.toBeNull();
+    expect(vms.ownerOf(id)).toBe(sub.id);
+  });
+
+  test('已销毁的再销毁回 destroyed；没有的回 not_found', async () => {
+    const { vms, id, steps } = await destroyable();
+    expect((await vms.destroy(id, 'vm-a')).ok).toBe(true);
+    steps.length = 0;
+    expect(await vms.destroy(id, 'vm-a')).toEqual({ ok: false, error: 'destroyed' });
+    expect(await vms.destroy('vm-000000000000', 'vm-a')).toEqual({ ok: false, error: 'not_found' });
+    expect(steps).toEqual([]);
+  });
+
+  test('没接上网关时照样销毁（当作中转端不在线）', async () => {
+    const { store, vms } = setup();
+    const id = newVm(vms, 'vm-a');
+    await vms.idle(id);
+    expect((await vms.destroy(id, 'vm-a')).ok).toBe(true);
+    expect(store.vms.get(id)!.state).toBe('destroyed');
+  });
+
+  test('liveVmOf 查得到上次没销毁成功、还在 destroying 的 VM；destroyForDeletion 不核对名字', async () => {
+    const { vms, id, sub, provider } = await destroyable();
+    provider.failNext('destroy');
+    expect((await vms.destroy(id, 'vm-a')).ok).toBe(false);
+    expect(vms.vmOf(sub.id)).toBeUndefined();
+    expect(vms.liveVmOf(sub.id)).toBe(id);
+    expect((await vms.destroyForDeletion(id)).ok).toBe(true);
+    expect(vms.liveVmOf(sub.id)).toBeUndefined();
+  });
+
+  test('销毁排在还在进行的 create 后面', async () => {
+    const provider = createFakeProvider();
+    const { store, vms } = setup(provider);
+    const h = provider.hold('create');
+    const id = newVm(vms, 'vm-a');
+    await h.reached;
+    const p = vms.destroy(id, 'vm-a');
+    await Promise.resolve();
+    expect(provider.count('destroy')).toBe(0);
+    h.release();
+    expect((await p).ok).toBe(true);
+    expect(provider.calls.map((c) => c.method)).toEqual(['create', 'destroy']);
+    expect(store.vms.get(id)!.state).toBe('destroyed');
   });
 });

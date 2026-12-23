@@ -67,6 +67,8 @@ export interface ManagerApp {
   readonly store: Store;
   /** VM 生命周期（测试的进程内句柄用：dropOwnerInMemory）。 */
   readonly vms: VmLifecycle;
+  /** 管理端以 mgr 向中转端发请求（决策 9；测试的进程内句柄用）。 */
+  readonly requestAgent: Gateway['requestAgent'];
   close(): Promise<void>;
 }
 
@@ -182,9 +184,21 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     const sessions = new AdminSessions(store, clock);
     const adminApi = createAdminServer({ logger: log, authenticate: (cookie) => sessions.authenticate(cookie) });
     adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate }));
-    adminApi.register(subAccountRoutes({ accounts, logger: log }));
     const vms = new VmLifecycle({ store, clock, logger: log, provider: options.provider ?? new UnavailableProvider() });
     closers.push(() => vms.close());
+    adminApi.register(
+      subAccountRoutes({
+        accounts,
+        logger: log,
+        // 删除子账号时按收回的流程销毁它的 VM（决策 7、8）；数据库里查，含上次没销毁成功、还在 destroying 的
+        destroyVmOf: async (subId) => {
+          const vmId = vms.liveVmOf(subId);
+          if (vmId === undefined) return true;
+          const r = await vms.destroyForDeletion(vmId);
+          return r.ok || r.error === 'destroyed';
+        },
+      }),
+    );
     adminApi.register(
       settingsRoutes({
         store,
@@ -206,6 +220,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     gateway = await startGateway({
       config: { limits: { client: clientLimitsOf(settings), agent: DEFAULT_LIMITS.agent }, heartbeat: DEFAULT_HEARTBEAT },
       logger: log,
+      clock,
       directory: new DbDirectory({ accounts, vms }),
       entries: [
         {
@@ -235,6 +250,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     });
     const gw = gateway;
     closers.unshift(() => gw.close());
+    vms.attachAgents(gw);
     const [agentEntry, clientEntry] = gateway.addresses as [ListenAddress, ListenAddress];
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
     adminApi.setPort(admin.port);
@@ -261,6 +277,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       ca: certs.ca,
       store,
       vms,
+      requestAgent: (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
       close() {
         closing ??= (async () => {
           if (pruneTimer !== undefined) clock.clearTimeout(pruneTimer);

@@ -74,7 +74,8 @@ import type { Logger } from './log.ts';
 import { ConnectionLimiter } from './rate-limit.ts';
 import type { LimitKind } from './rate-limit.ts';
 import { CLOSE_REPLACED, CLOSE_TOO_LARGE, Router } from './router.ts';
-import type { AgentConn, ClientConn, ForwardedRequest, Peer, RouterObserver } from './router.ts';
+import type { AgentConn, AgentRequestResult, ClientConn, ForwardedRequest, MgrMethod, MgrParamsOf, Peer, RouterObserver } from './router.ts';
+import type { Clock } from './clock.ts';
 import { bearerToken } from './tokens.ts';
 
 /** 网关使用的 WebSocket 关闭码。 */
@@ -133,6 +134,8 @@ export interface GatewayOptions {
   /** 审计的接入点，交给路由。 */
   observer?: RouterObserver;
   agentEvents?: AgentEvents;
+  /** 管理端请求中转端的超时计时（交给路由），默认 systemClock。 */
+  clock?: Clock;
   /**
    * 证书和私钥的 PEM 文本。给出时不读 config.tls 里的文件（测试用）。
    */
@@ -160,6 +163,8 @@ export interface Gateway {
   /** 使用端的限速和连接数上限改了（设置立即生效）：已有的令牌桶截到新上限。 */
   setClientLimits(limits: ClientLimits): void;
   isAgentOnline(agentId: string): boolean;
+  /** 管理端以 cid mgr 向中转端发请求（决策 9），见 Router.requestAgent。 */
+  requestAgent<M extends MgrMethod>(agentId: string, method: M, params: MgrParamsOf<M>, opts: { timeoutMs: number }): Promise<AgentRequestResult<M>>;
   /** 停止接受新连接，关闭所有现有连接（关闭码 1001），等服务器关闭后返回。 */
   close(): Promise<void>;
 }
@@ -366,6 +371,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const router = new Router(log, options.onForwardRequest, {
     ownsNow: (identity, agentId) => directory.ownsNow(identity, agentId),
     ...(options.observer !== undefined ? { observer: options.observer } : {}),
+    ...(options.clock !== undefined ? { clock: options.clock } : {}),
   });
   const sockets = new Set<WebSocket>();
   /** 使用端的限速和连接数上限：setClientLimits 换掉（设置立即生效）。 */
@@ -720,6 +726,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       for (const c of allClients) c.inbound.kick();
     },
     isAgentOnline: (agentId) => router.isAgentOnline(agentId),
+    requestAgent: (agentId, method, params, opts) => router.requestAgent(agentId, method, params, opts),
     async close() {
       for (const ws of sockets) ws.close(CLOSE_CODES.shutdown, 'shutdown');
       // 不等对端回关闭帧：给一点时间发出关闭帧后直接断开

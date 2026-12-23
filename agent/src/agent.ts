@@ -54,6 +54,8 @@
 // - 收到 client_gone(cid) 时取消该 cid 的全部订阅；与管理端的连接断开时取消全部订阅
 //   （管理端重启后 cid 会被重新分配，旧订阅不能留到新连接上）。
 // exec：交给 runExec，shell 和 shellArgs 来自选项；exec.stream 交给 runExecStream，同样的 shell。
+// 管理端专用方法（mgr-methods.ts，p2-manager design.md 决策 9、15）：agent.logout 跑 `claude auth logout`；claude 命令行
+// 由 spawnClaudeCli 启动（默认按 claudePath 真的启动，测试注入回放），关闭中转端时结束还在跑的命令行进程。
 // 流（streams.ts）：流帧交给 StreamManager；使用端断开（client_gone）、和管理端断开时结束对应的流。
 // 文件操作（files.ts）：fs.* 交给 files.ts，相对路径按 homeDir（默认 os.homedir()）解析；fs.download、fs.upload
 // 和 exec.stream 一样在处理函数一开始登记流。
@@ -63,7 +65,10 @@
 import os from 'node:os';
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import type { BackoffOptions } from '@moor/protocol';
+import { realSpawnClaudeCli } from './claude-cli.ts';
+import type { CliProcess, SpawnClaudeCli } from './claude-cli.ts';
 import { startAgentConnection } from './connection.ts';
+import { createMgrHandlers } from './mgr-methods.ts';
 import type { AgentConnection, AgentLogger } from './connection.ts';
 import { runExec } from './exec.ts';
 import { runExecStream } from './exec-stream.ts';
@@ -87,6 +92,8 @@ export interface AgentOptions {
   claudePath?: string;
   /** 测试时注入的模拟 claude（test-kit 的 createReplaySpawn）。 */
   spawnClaudeCodeProcess?: (options: SpawnOptions) => SpawnedProcess;
+  /** 测试时注入的 claude 命令行回放（test-kit 的 createCliReplay().spawn，p2-manager design.md 决策 15）。 */
+  spawnClaudeCli?: SpawnClaudeCli;
   eventBufferSize?: number;
   /** 中断的超时，默认 30000。 */
   interruptTimeoutMs?: number;
@@ -147,6 +154,17 @@ export function startAgent(options: AgentOptions): Agent {
     logger,
   });
   const files: FilesOptions = { homeDir: options.homeDir ?? os.homedir() };
+  // 还在跑的 claude 命令行进程：关闭中转端时结束它们
+  const cliProcs = new Set<CliProcess>();
+  const mgrHandlers = createMgrHandlers({
+    spawnCli: options.spawnClaudeCli ?? realSpawnClaudeCli(options.claudePath),
+    // 子进程环境 childEnv 在第 12 组加；在那之前照原样继承
+    env: () => ({ ...process.env }),
+    track: (proc) => {
+      cliProcs.add(proc);
+      proc.once('exit', () => cliProcs.delete(proc));
+    },
+  });
   connection = startAgentConnection({
     url: options.managerUrl,
     ca: options.ca,
@@ -176,6 +194,7 @@ export function startAgent(options: AgentOptions): Agent {
       'fs.remove': (p) => fsRemove(p, files),
       'fs.realpath': (p) => fsRealpath(p, files),
     },
+    mgrHandlers,
     onClientGone: (cid) => {
       streams.dropClient(cid);
       sessions.dropClient(cid);
@@ -200,6 +219,7 @@ export function startAgent(options: AgentOptions): Agent {
     connection: conn,
     close() {
       closing ??= (async () => {
+        for (const proc of cliProcs) proc.kill('SIGKILL');
         await sessions.closeAll();
         await conn.close();
       })();

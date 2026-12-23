@@ -18,6 +18,8 @@
 //   - 抛其他任何异常，或者 handlers 里没有这个方法：回 INTERNAL，message 固定，不带异常内容；
 //   - 响应编码后超过 MAX_FRAME_BYTES 时改回 INTERNAL。
 //   同一连接上的请求并发处理，响应按完成顺序发出。
+// - 管理端专用方法 agent.*（p2-manager design.md 决策 9）：解码时已核对 cid 为 mgr（cid 不对回 UNKNOWN_METHOD，
+//   不到这里），交给 mgrHandlers；没有对应函数同样回 INTERNAL。
 // - 收到 client_gone 时调用 onClientGone(cid)，和请求按收到的顺序处理（都排进微任务）。
 // - sendEvent 发出带 cid 的会话事件；发出的帧不超过 MAX_FRAME_BYTES（超过的不发，返回 false）。
 // - 发送积压（design.md 决策 9「资源的最小防护」）：发帧前 bufferedAmount 加上这一帧超过 SEND_BUFFER_LIMIT_BYTES
@@ -30,9 +32,11 @@ import {
   encodeStreamFrame,
   errorFrame,
   internalError,
+  isManagerMethod,
   isStreamMethod,
   resultFrame,
 } from '@moor/protocol';
+import type { AgentMgrRequest, ManagerMethod, ManagerParamsOf, ManagerResultOf } from '@moor/protocol';
 import type { AgentRpcRequest, AgentSessionEvent, AgentStreamFrame, AgentSubscriptionLostCtl, Method, ParamsOf, ResultOf, RpcError, RpcResponse } from '@moor/protocol';
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
@@ -60,6 +64,11 @@ export type MethodHandlers = {
   [M in Method]: (params: ParamsOf<M>, ctx: RequestContext) => Promise<ResultOf<M>> | ResultOf<M>;
 };
 
+/** 管理端专用方法的处理函数（p2-manager design.md 决策 9）；ctx.cid 总是 'mgr'。 */
+export type ManagerHandlers = {
+  [M in ManagerMethod]: (params: ManagerParamsOf<M>, ctx: RequestContext) => Promise<ManagerResultOf<M>> | ManagerResultOf<M>;
+};
+
 /** 日志：一条事件名加字段。字段里不得放 token 等凭据。 */
 export interface AgentLogger {
   info(event: string, fields?: Record<string, unknown>): void;
@@ -75,6 +84,8 @@ export interface AgentConnectionOptions {
   /** 接入 token（明文，只用于握手头）。 */
   token: string;
   handlers: Partial<MethodHandlers>;
+  /** 管理端专用方法（agent.*，cid 为 mgr）的处理函数；没有对应函数时回 INTERNAL，和 handlers 相同。 */
+  mgrHandlers?: Partial<ManagerHandlers>;
   onClientGone?: (cid: string) => void;
   /** 收到 client_flow 时调用（p1b design.md 决策 10），和请求、client_gone 按收到的顺序处理（都排进微任务）。 */
   onClientFlow?: (cid: string, paused: boolean) => void;
@@ -189,12 +200,13 @@ export function startAgentConnection(options: AgentConnectionOptions): AgentConn
     });
   };
 
-  const dispatch = (sock: WebSocket, req: AgentRpcRequest): void => {
-    const handler = options.handlers[req.method] as
+  const dispatch = (sock: WebSocket, req: AgentRpcRequest | AgentMgrRequest): void => {
+    // 管理端专用方法：解码时已核对 cid 是 mgr（codec.ts），这里只从 mgrHandlers 里找
+    const handler = (isManagerMethod(req.method) ? options.mgrHandlers?.[req.method] : options.handlers[req.method as Method]) as
       | ((params: unknown, ctx: RequestContext) => Promise<unknown> | unknown)
       | undefined;
     // 打开流的请求：响应发出之后才告诉流管理，结果总在这个流的帧之前（design.md 决策 4）
-    const streamId = isStreamMethod(req.method) ? (req.params as { streamId: number }).streamId : undefined;
+    const streamId = !isManagerMethod(req.method) && isStreamMethod(req.method) ? (req.params as { streamId: number }).streamId : undefined;
     const openToken = {};
     const opened = (ok: boolean): void => {
       if (streamId === undefined) return;

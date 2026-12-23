@@ -350,9 +350,24 @@
 
 ## 9. 管理端到中转端的通道，收回和删除（wire-protocol「管理端专用的方法和保留的 cid」的中转端部分；gateway-routing「管理端自己的请求和订阅不投递给使用端」；vm-lifecycle「收回和删除」和剩下的场景；sub-accounts"删除"）
 
-- [ ] 9.1 先读「审查循环」的安全审查必查项。这一组涉及：`mgr` 通道的隔离、中转端对 cid 的检查、收回时凭据作废和断开的顺序。把要测的项写在本任务下面。验证：清单至少包括"cid 不是 `mgr` 的 `agent.*` 不执行""`mgr` 的帧不投递给使用端""VM 收回后连不上""收回后用接入凭据握手回 401"。
-- [ ] 9.2 主代理写接口定义：路由的 `requestAgent`、中转端的 `mgr-methods.ts` 分发、`claude-cli.ts`、`agent.logout` 的处理函数、`AgentOptions.spawnClaudeCli`（决策 9、15）。验证：`pnpm typecheck` 通过。
-- [ ] 9.3 派子代理写场景测试：
+- [x] 9.1 先读「审查循环」的安全审查必查项。这一组涉及：`mgr` 通道的隔离、中转端对 cid 的检查、收回时凭据作废和断开的顺序。把要测的项写在本任务下面。验证：清单至少包括"cid 不是 `mgr` 的 `agent.*` 不执行""`mgr` 的帧不投递给使用端""VM 收回后连不上""收回后用接入凭据握手回 401"。
+
+  本组的安全检查清单：
+  1. cid 不是 `mgr` 的 `agent.*` 不执行：中转端回 `UNKNOWN_METHOD`，回放的 claude 命令行没有被启动（场景"cid 不对的管理端方法"，加单元测试：cid 缺失回 `BAD_REQUEST`、`agent.*` 不在 `MANAGER_METHODS` 里的回 `UNKNOWN_METHOD`）。
+  2. 使用端发不出 `agent.*`：第 8 组已测（使用端发 `agent.*` 回 `UNKNOWN_METHOD`、不转发）；本组不改。
+  3. `mgr` 的帧不投递给使用端：cid 为 `mgr` 的会话事件、`subscription_lost`、流帧，以及 `requestAgent` 的响应，都不到任何使用端连接（场景"审计订阅的事件"，加单元测试覆盖 `subscription_lost` 和流帧）。
+  4. 管理端分给使用端的 cid 不会是 `mgr`：路由的 cid 是 `c<n>`（第 8 组已测 100 条连接）。
+  5. 收回的顺序：先标 `destroying`、从内存分配关系里去掉，再以 4002 断开使用端，再 `agent.logout`，再清空凭据哈希、断开中转端，最后 `provider.destroy`。单元测试断言顺序；变异检查"先作废凭据再销毁"。
+  6. VM 收回后连不上：使用端换票据 `vm` 为 `null`、握手回 409；分配关系检查（`ownsNow`）为假。
+  7. 收回后用接入凭据握手回 401（内存缓存和数据库两处都不认）。
+  8. `destroy` 失败时凭据已作废、VM 保持 `destroying`，不能再分配（第 8 组已有 `destroying` 的分配检查）。
+  9. `confirmName` 不对时什么都不做：连接不断、销毁接口没被调用。
+  10. 凭据不进日志：`claude auth logout` 的输出不写日志，`agent.logout` 的错误信息是固定文字；收回的日志只有 vmId、结果类别。
+  11. 删除子账号：先作废登录、以 4001 断开，再销毁 VM，最后删行；VM 销毁失败时子账号保持停用（登录回 `disabled`）。
+  12. `claude` 命令行以参数数组启动、不经 shell。
+- [x] 9.2 主代理写接口定义：路由的 `requestAgent`、中转端的 `mgr-methods.ts` 分发、`claude-cli.ts`、`agent.logout` 的处理函数、`AgentOptions.spawnClaudeCli`（决策 9、15）。验证：`pnpm typecheck` 通过。
+  - 结果：typecheck 通过。另加了 `AgentMgrRequest`（frames.ts）、`AgentConnectionOptions.mgrHandlers`、`Gateway.requestAgent`、`VmLifecycle.destroy` / `attachAgents` / `liveVmOf` / `destroyForDeletion`、`SubAccountService.remove`，test-kit 的 `TestManager.requestAgent`、`startTestAgent` 的 `cli`（review.md 第 56–62 条）。
+- [x] 9.3 派子代理写场景测试：
   - `agent/test/scenarios/agent-connection/mgr-methods.int.test.ts`：wire-protocol「管理端专用的方法和保留的 cid」的"cid 不对的管理端方法""管理端发来的方法"，用回放的 `auth-status`；
   - `manager/test/scenarios/gateway-routing/p2-mgr-isolation.int.test.ts`：「管理端自己的请求和订阅不投递给使用端」，管理端用 `requestAgent` 以 `mgr` 订阅；
   - `manager/test/scenarios/vm-lifecycle/destroy.int.test.ts`：「收回和删除」六个场景（中转端的 `claude auth logout` 用录制 `auth-logout`；"退出登录超时"用 `auth-logout-hang`，假时钟走 30 秒）；「每台 VM 的接入凭据」的"用销毁了的 VM 的凭据连接"；「分配」的"旧的销毁后再分一台"；gateway-routing「中转端连接鉴权」的"已销毁的 VM 的凭据"和「分配关系变化时断开」的"收回时"；
@@ -360,15 +375,28 @@
   - 已登录时退出登录的真实行为在第 19 组端到端测。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 9.4 实现路由的 `mgr` 通道和中转端的分发（决策 9），补单元测试：`m<n>` 和转发请求的 ID 不冲突；中转端断开时未完成的请求以 `agent_offline` 失败；cid 为 `mgr` 的流帧被丢弃。验证：`pnpm test:related manager/src/router.ts agent/src/mgr-methods.ts agent/test/scenarios/agent-connection/mgr-methods.int.test.ts manager/test/scenarios/gateway-routing/p2-mgr-isolation.int.test.ts` 通过。
-- [ ] 9.5 实现 `claude-cli.ts`、`agent.logout`（决策 15），以及收回、删除和删除子账号的流程（决策 7、8）。补单元测试：
+  - 结果：四个文件 30 个用例（mgr-methods 4、p2-mgr-isolation 5、destroy 16、delete 5），子代理只读规格和接口写。"审计不随 VM 删除"留到第 13 组（review.md 第 65 条）。`agent.health` 在第 12 组才有，"管理端发来的方法"用 `agent.logout`（录制 `auth-logout`）作代表。
+  - 偏离：本组先写了实现再派子代理，"因为还没有实现而失败"没能按原样验证（review.md 第 69 条）。用变异检查代替：去掉中转端的 cid 检查，mgr-methods 的 4 个场景失败；把"作废凭据"挪到 destroy 之后，destroy / delete 的 3 个场景失败（见 9.6）。
+  - 子代理报告的唯一失败："退出登录超时"的 `auth-logout-hang` 回放不停住：中转端跑不需要输入的命令时马上关 stdin，命令行回放对 killed 的录制在 stdin 关上时就退出。判断是 test-kit 的问题（真的进程 stdin 关上不一定退出，决策 18 要的是"停住"），改了 test-kit 的命令行回放（review.md 第 69 条），没有改测试。改后四个文件连跑 3 次都通过。
+- [x] 9.4 实现路由的 `mgr` 通道和中转端的分发（决策 9），补单元测试：`m<n>` 和转发请求的 ID 不冲突；中转端断开时未完成的请求以 `agent_offline` 失败；cid 为 `mgr` 的流帧被丢弃。验证：`pnpm test:related manager/src/router.ts agent/src/mgr-methods.ts agent/test/scenarios/agent-connection/mgr-methods.int.test.ts manager/test/scenarios/gateway-routing/p2-mgr-isolation.int.test.ts` 通过。
+  - 单元测试：`manager/test/router-mgr.test.ts`（12 个：结果校验、和转发请求交错 10 个 ID 互不相同且各回各处、`rpc`、`bad_result`、不在线、断开和被替换、假时钟超时及超时后的响应不到使用端、别的中转端回同一 ID 不算；`mgr` 的事件、`subscription_lost` 交给 observer、流帧丢弃（带对照）、observer 抛错照常路由）；`packages/protocol/test/p2-methods.test.ts` 加 6 个中转端解码的用例。
+  - 验证：和 9.5 合在一起跑的 test:related，见 9.5。
+- [x] 9.5 实现 `claude-cli.ts`、`agent.logout`（决策 15），以及收回、删除和删除子账号的流程（决策 7、8）。补单元测试：
   - `claude-cli` 以参数数组启动，不经 shell；超时时结束进程并报 `timedOut`；
   - 收回每一步失败时的处理：中转端不在线、`agent.logout` 回错误、超时、`destroy` 失败后重试跳过前几步。
 
   验证：
   - `pnpm test:related agent/src/ manager/src/ manager/test/scenarios/vm-lifecycle/ manager/test/scenarios/sub-accounts/ agent/test/scenarios/agent-connection/` 通过；
   - 本组的场景测试全部通过。
-- [ ] 9.6 提交前自查：对照本组的规格逐条看；按 9.1 的清单逐条过一遍；对中转端的 cid 检查、收回时"先作废凭据再销毁"各做一次变异检查。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+  - 单元测试：`agent/test/claude-cli.test.ts`（8 个：shell 元字符原样到 argv、stdin 和环境变量、超时结束进程报 `timedOut`、命令不存在、输出上限；`agent.logout` 成功、失败不带输出、交给 track）；`manager/test/vm-lifecycle.test.ts` 加 9 个收回的用例（步骤顺序、不在线、logout 回错误和超时、destroy 失败后重试只调 destroy、确认名不对、已销毁、没接网关、`liveVmOf` / `destroyForDeletion`、排在 create 后面）；`manager/test/sub-accounts.test.ts` 加 5 个（删除的顺序、确认名不对、销毁失败保持停用再重试、not_found、销毁中票据 `vm` 为 null）；`packages/test-kit/test/cli-replay.test.ts` 加 2 个（review.md 第 69 条）。
+  - 结果：test:related（agent/src、manager/src、codec、frames、test-kit 三个文件和本组的测试，232 个文件）在宿主机负载高时跑（别的项目 6 个 cargo 进程，CPU 54% 到 96%）：第一次超过后台 30 分钟上限被停；第二次（`--maxWorkers=6`）205 个文件通过、27 个失败，全是起子进程的测试超时（exec 超时、沙箱、命令行客户端、界面层），本组的文件都通过。27 个按 lessons 小并发重跑：非界面层 21 个里 19 个通过，界面层 6 个（`--maxWorkers=1`）全部通过；剩下两个：`caps-cli.int` 的超时 main 上一样（见 review.md 范围外），`exec-cli.int` 分支和 main 各单独跑 3 次都通过。本组的 4 个场景文件连跑 3 次都通过。改了中转端的解码，按 lessons 当组跑了 `pnpm test:vm`：27 个文件 94 个测试全部通过。
+- [x] 9.6 提交前自查：对照本组的规格逐条看；按 9.1 的清单逐条过一遍；对中转端的 cid 检查、收回时"先作废凭据再销毁"各做一次变异检查。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+  - 规格：wire-protocol「管理端专用的方法和保留的 cid」三个场景、gateway-routing「管理端自己的请求和订阅不投递给使用端」和本组负责的两个场景、vm-lifecycle「收回和删除」五个场景（"审计不随 VM 删除"留到第 13 组）和另两个、sub-accounts"删除"，都有场景测试。决策 8 第 7 步"未处理告警标为已处理"留到第 12 组（12.6 已加），"每一步记进管理审计"留到第 13 组（13.3 已加）。
+  - 9.1 清单：1、3、5、6、7、9、10、11、12 有本组的测试；2、4 第 8 组已测；8 由"销毁失败后重试"场景覆盖（重试前分给 bob 回 409 `destroying`）。查出一处：销毁失败停在 `destroying` 时票据还显示这台 VM，改为 `null`（review.md 第 70 条，加了单元测试，变异检查：去掉判断后该用例失败、恢复后通过）。
+  - 变异检查（都用 Edit 改、`git diff` 确认后跑，跑完恢复并确认）：
+    - 去掉中转端 `cid !== 'mgr'` 的检查：`mgr-methods.int` 的 3 个"cid 不对"场景和 `p2-methods` 的 1 个单元测试失败；恢复后通过。
+    - 把"清空凭据哈希、断开中转端"挪到 `provider.destroy` 之后：7 个用例失败（vm-lifecycle 单元 4 个、destroy 场景 2 个、delete 场景 1 个）；恢复后通过。
+    - test-kit 的命令行回放恢复成"stdin 关上就退出"：新单元测试和"退出登录超时"场景各 1 个失败；恢复后通过。
 
 ## 10. 回收时长由管理端下发（session-idle-reclaim「只在等回答时的等待上限」「回收时长可以配置」的新场景；admin-console「设置项」里回收时长立即生效的部分）
 
@@ -434,7 +462,7 @@
   验证：
   - `pnpm test:related agent/src/health.ts agent/src/quota.ts agent/src/connectors.ts agent/src/agent.ts agent/test/scenarios/vm-health/` 通过；
   - `pnpm test:vm` 通过。
-- [ ] 12.6 实现管理端的健康轮询、三个标记和告警（决策 13）。验证：
+- [ ] 12.6 实现管理端的健康轮询、三个标记和告警（决策 13）。同时补上第 9 组留下的：VM 销毁成功后，这台 VM 的未处理告警标为已处理（决策 8 第 7 步，review.md 第 63 条），加单元测试。验证：
   - `pnpm test:related manager/src/agent-ops/health.ts manager/test/scenarios/vm-health/ manager/test/scenarios/claude-sign-in/duplicate.int.test.ts` 通过；
   - 本组的场景测试全部通过。
 - [ ] 12.7 提交前自查：对照本组的规格逐条看；按 12.1 的清单逐条过一遍。验证：查出的问题已改掉，或写明留到哪一组。
@@ -455,6 +483,7 @@
   - `storage.int.test.ts`：「审计的存储和保留」两个场景（假时钟）；
   - `query.int.test.ts`：「查看审计」两个场景；
   - `no-secrets.int.test.ts`：「审计里没有凭据」。
+  - 第 9 组留下的：vm-lifecycle「收回和删除」的"审计不随 VM 删除"，放进 `manager/test/scenarios/vm-lifecycle/destroy.int.test.ts`（review.md 第 65 条）；收回每一步的结果记进管理审计（决策 8，review.md 第 64 条，第 9 组已在这些点记日志）。
   - 网页上的显示放第 16 组。
 
   验证：测试能运行，并且因为还没有实现而失败。

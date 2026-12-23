@@ -1,6 +1,6 @@
 // 管理端网关场景测试共用的小工具（不是测试文件）。只依赖测试脚手架和协议包，不依赖网关实现。
 import type { Method } from '@moor/protocol';
-import type { ConnectResult, ReceivedFrame, TestConnection, TestManager } from '../../../packages/test-kit/src/index.ts';
+import type { AdminClient, ConnectResult, FakeProvider, ReceivedFrame, TestConnection, TestManager } from '../../../packages/test-kit/src/index.ts';
 
 /** 使用端发一个 RPC 请求。 */
 export function sendRpc(conn: TestConnection, id: string, method: Method | string, params?: unknown): void {
@@ -155,6 +155,42 @@ export async function subWithVm(
   const { vmId, agentToken } = await tm.createVm(vmName);
   tm.markReady(vmId);
   const res = await tm.assign(vmId, subId);
+  if (res.status !== 200) throw new Error(`assign ${vmName} to ${username} failed: ${res.status} ${String(res.body?.error)}`);
+  return { subId, vmId, agentToken };
+}
+
+/**
+ * 同 tm.createVm：经给定的后台会话建一台 VM，返回 vmId 和假接口截下的接入凭据。
+ * tm.createVm、createSubAccount、assign 每次都重新登录后台（每次一个 scrypt），一个用例里调好几次时用这几个省掉重复登录。
+ */
+export async function createVmAs(tm: TestManager, s: AdminClient, name: string): Promise<{ vmId: string; agentToken: string }> {
+  const res = await s.post('/admin/api/vms', { name, cpuCount: 2, memoryMiB: 4096, diskGiB: 64 });
+  if (res.status !== 201) throw new Error(`create vm ${name} failed: ${res.status} ${String(res.body?.error)}`);
+  const vmId = res.body.id as string;
+  const agentToken = (tm.provider as Partial<FakeProvider>).agentToken?.(vmId);
+  if (agentToken === undefined) throw new Error('createVmAs needs the default fake provider');
+  return { vmId, agentToken };
+}
+
+/** 同 tm.createSubAccount，经给定的后台会话。 */
+export async function createSubAccountAs(s: AdminClient, username: string, password: string): Promise<number> {
+  const res = await s.post('/admin/api/sub-accounts', { username, password });
+  if (res.status !== 201) throw new Error(`create sub account ${username} failed: ${res.status} ${String(res.body?.error)}`);
+  return res.body.id as number;
+}
+
+/** 同 subWithVm，经给定的后台会话（只登录一次后台）。 */
+export async function subWithVmAs(
+  tm: TestManager,
+  s: AdminClient,
+  username: string,
+  password: string,
+  vmName: string,
+): Promise<{ subId: number; vmId: string; agentToken: string }> {
+  const subId = await createSubAccountAs(s, username, password);
+  const { vmId, agentToken } = await createVmAs(tm, s, vmName);
+  tm.markReady(vmId);
+  const res = await s.post(`/admin/api/vms/${vmId}/assign`, { subAccountId: subId });
   if (res.status !== 200) throw new Error(`assign ${vmName} to ${username} failed: ${res.status} ${String(res.body?.error)}`);
   return { subId, vmId, agentToken };
 }

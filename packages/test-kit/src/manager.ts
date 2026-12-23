@@ -105,6 +105,12 @@ export interface TestManager {
    * 测试专用：只从内存的分配关系里去掉这台 VM，不改数据库、不断开连接（模拟"分配关系改了、断开的通知还没执行"）。
    */
   dropOwnerInMemory(vmId: string): void;
+  /**
+   * 管理端以 cid mgr 向这台 VM 的中转端发请求（p2-manager design.md 决策 9，Router.requestAgent）。总是 resolve：
+   * {ok:true, result} | {ok:false, error:'agent_offline'|'timeout'|'bad_result'} | {ok:false, error:'rpc', rpc}。
+   * 超时按管理端的时钟（startTestManager 的 clock）计。
+   */
+  requestAgent: ManagerApp['requestAgent'];
   /** 数据目录（moor-test-* 临时目录）。 */
   readonly dir: string;
   /** 数据目录里 CA 证书的 PEM，连两个 HTTPS 入口时作为 ca 传入。 */
@@ -278,6 +284,9 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
     },
     dropOwnerInMemory(vmId) {
       app.vms.dropOwner(vmId);
+    },
+    requestAgent(vmId, method, params, o) {
+      return app.requestAgent(vmId, method, params, o);
     },
     get clientApiBase() {
       return `https://localhost:${app.clientEntry.port}/client/api/`;

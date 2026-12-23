@@ -349,3 +349,71 @@ describe('TicketTable', () => {
     for (const s of ['', 'moor_tk_', `moor_rt_${'a'.repeat(43)}`, `moor_tk_${'a'.repeat(44)}`]) expect(t.take(s)).toEqual({ ok: false, reason: 'unknown' });
   });
 });
+
+describe('删除子账号（任务 9.5，决策 7）', () => {
+  test('先停用、作废登录（4001 的通知），再销毁 VM，最后删行；同名可以再建', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    const login = await h.svc.login('alice', 'moor-test-pass-1');
+    if (!login.ok) throw new Error('login');
+    const order: string[] = [];
+    const r = await h.svc.remove(id, 'alice', async (subId) => {
+      order.push(`destroy:${subId}`);
+      // 销毁时子账号已停用、登录已作废，行还在
+      expect(h.store.subAccounts.get(subId)?.disabled).toBe(true);
+      expect(h.svc.checkRefresh(login.refreshToken).ok).toBe(false);
+      return true;
+    });
+    expect(r).toEqual({ ok: true });
+    expect(h.revoked).toEqual([[id, 'disabled']]);
+    expect(order).toEqual([`destroy:${id}`]);
+    expect(h.store.subAccounts.get(id)).toBeUndefined();
+    expect((await h.svc.login('alice', 'moor-test-pass-1')).ok).toBe(false);
+    expect((await h.svc.create('alice', 'moor-test-pass-2')).ok).toBe(true);
+  });
+
+  test('确认名不对：什么都不做', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    let called = false;
+    for (const bad of ['Alice', 'bob', '', undefined, 3]) {
+      expect(await h.svc.remove(id, bad, async () => (called = true)), String(bad)).toEqual({ ok: false, error: 'confirm_mismatch' });
+    }
+    expect(called).toBe(false);
+    expect(h.revoked).toEqual([]);
+    expect(h.store.subAccounts.get(id)?.disabled).toBe(false);
+  });
+
+  test('VM 销毁失败：destroy_failed，子账号保持停用、行还在；重试成功后删掉', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    expect(await h.svc.remove(id, 'alice', async () => false)).toEqual({ ok: false, error: 'destroy_failed' });
+    const row = h.store.subAccounts.get(id);
+    expect(row?.disabled).toBe(true);
+    expect(await h.svc.login('alice', 'moor-test-pass-1')).toMatchObject({ ok: false, error: 'disabled' });
+    expect(await h.svc.remove(id, 'alice', async () => true)).toEqual({ ok: true });
+    expect(h.store.subAccounts.get(id)).toBeUndefined();
+  });
+
+  test('没有这个 ID：not_found', async () => {
+    const h = harness();
+    expect(await h.svc.remove(999, 'alice', async () => true)).toEqual({ ok: false, error: 'not_found' });
+  });
+});
+
+describe('票据里的 VM（review.md 第 70 条）', () => {
+  test('分到的 VM 正在销毁时，票据的 vm 为 null；没在销毁时是它的名字', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    const login = await h.svc.login('alice', 'moor-test-pass-1');
+    if (!login.ok) throw new Error('login');
+    h.store.vms.insert({ id: 'vm-0123456789ab', name: 'vm-a', cpuCount: 1, memoryMib: 1024, diskGib: 16, state: 'creating', agentTokenHash: 'h', createdAt: 0 });
+    h.store.vms.update('vm-0123456789ab', { state: 'assigned', assignedTo: id, assignedUsername: 'alice', assignedAt: 0 });
+    const t1 = h.svc.ticket(login.refreshToken);
+    expect(t1.ok && t1.vm).toEqual({ name: 'vm-a' });
+    h.store.vms.update('vm-0123456789ab', { destroying: true });
+    const t2 = h.svc.ticket(login.refreshToken);
+    expect(t2.ok).toBe(true);
+    expect(t2.ok && t2.vm).toBeNull();
+  });
+});

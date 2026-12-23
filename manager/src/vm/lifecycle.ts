@@ -1,7 +1,7 @@
 // VM 的生命周期：新建、分配、重启，每台 VM 的操作队列，内存里的分配关系（p2-manager design.md 决策 3、8；规格 vm-lifecycle）。
-// 收回和删除在第 9 组，创建超时和授权在第 11 组。
+// 创建超时和授权在第 11 组。
 //
-// - 每台 VM 的操作（create、restart、assign，以及以后的 destroy）排进它自己的队列，依次执行。队列空闲时新操作同步开始
+// - 每台 VM 的操作（create、restart、assign、destroy、ejectSeed）排进它自己的队列，依次执行。队列空闲时新操作同步开始
 //   （新建时 provider.create 在 201 返回之前就已被调用），排着的等前一个结束（成功或失败都算结束）。
 // - 新建：
 //   1. 校验参数：name 是 1 到 64 个字符（按码点）的字符串；cpuCount ≥ 1、memoryMiB ≥ 1024、diskGiB ≥ 16，都是安全整数。
@@ -21,9 +21,12 @@
 // - 中转端连上（网关的 agentEvents）：creating 且没标 createFailed 的转为 awaiting_auth；seed 没弹出的排进队列
 //   （在 create 之后）调 ejectSeed，成功置 seed_ejected，失败记 eject_seed_failed、下次连上再试。标了 createFailed 的
 //   接受连接，状态、标记都不变，也不弹 seed。
+// - 收回和删除（destroy）：步骤见 #destroy 的注释（决策 8）。网关由 app 用 attachAgents 接上。
 // - 在线状态只在内存里；last_seen_at 在内存里随收到的帧更新，有在线的中转端时每 LAST_SEEN_FLUSH_MS 和断开时写回。
 import { randomBytes } from 'node:crypto';
+import { MANAGER_METHOD_TIMEOUT_MS, WS_CLOSE_CODES } from '@moor/protocol';
 import type { Clock, TimerHandle } from '../clock.ts';
+import type { Gateway } from '../gateway.ts';
 import type { Logger } from '../log.ts';
 import { UniqueError } from '../store/index.ts';
 import type { Store, VmRow } from '../store/index.ts';
@@ -68,6 +71,11 @@ export type AssignResult = { ok: true; vm: VmRow } | { ok: false; error: AssignE
 
 export type RestartResult = { ok: true; vm: VmRow } | { ok: false; error: 'not_found' | 'destroyed' | 'create_failed' | 'restart_failed' };
 
+export type DestroyResult = { ok: true; vm: VmRow } | { ok: false; error: 'not_found' | 'confirm_mismatch' | 'destroyed' | 'destroy_failed' };
+
+/** 销毁时要用到的网关操作（app 在网关起来后用 attachAgents 接上；没接上时当作中转端都不在线）。 */
+export type AgentLink = Pick<Gateway, 'disconnectAgentClients' | 'disconnectAgent' | 'requestAgent'>;
+
 export interface VmLifecycleDeps {
   store: Store;
   clock: Clock;
@@ -111,6 +119,7 @@ export class VmLifecycle {
   /** 已排进队列、还没结束的 ejectSeed。 */
   readonly #ejecting = new Set<string>();
   #flushTimer: TimerHandle | undefined;
+  #agents: AgentLink | undefined;
 
   constructor(deps: VmLifecycleDeps) {
     this.#d = deps;
@@ -232,6 +241,76 @@ export class VmLifecycle {
       logger.info('vm_restarted', { vmId });
       return { ok: true, vm: store.vms.get(vmId)! };
     });
+  }
+
+  /** 接上网关（销毁时断开连接、发 agent.logout 用）。 */
+  attachAgents(link: AgentLink): void {
+    this.#agents = link;
+  }
+
+  /**
+   * 收回或删除（决策 8，`POST vms/:id/destroy {confirmName}`）：confirmName 和 VM 的名字不同 → confirm_mismatch，
+   * 什么都不做；其余见 #destroy。
+   */
+  destroy(vmId: string, confirmName: unknown): Promise<DestroyResult> {
+    const vm = this.#d.store.vms.get(vmId);
+    if (vm === undefined) return Promise.resolve({ ok: false, error: 'not_found' });
+    if (typeof confirmName !== 'string' || confirmName !== vm.name) return Promise.resolve({ ok: false, error: 'confirm_mismatch' });
+    return this.#enqueue(vmId, () => this.#destroy(vmId));
+  }
+
+  /** 这个子账号未销毁的 VM（按数据库，含 destroying 的；删除子账号时用，内存的分配关系里已经没有 destroying 的）。 */
+  liveVmOf(subAccountId: number): string | undefined {
+    return this.#d.store.vms.list().find((v) => v.state !== 'destroyed' && v.assignedTo === subAccountId)?.id;
+  }
+
+  /** 删除子账号时销毁它的 VM：不核对名字，其余同 destroy。 */
+  destroyForDeletion(vmId: string): Promise<DestroyResult> {
+    return this.#enqueue(vmId, () => this.#destroy(vmId));
+  }
+
+  /**
+   * 销毁的步骤（决策 8），每一步记日志：
+   * 1. 已销毁 → destroyed；
+   * 2. 持久化 destroying，从内存的分配关系里去掉（之后 ownsNow 为假）；
+   * 3. 以 4002 断开连着这台 VM 的使用端连接；
+   * 4. 中转端在线时发 agent.logout，最多等 MANAGER_METHOD_TIMEOUT_MS；失败、超时都继续；不在线跳过；
+   * 5. 清空接入凭据的哈希并持久化（内存缓存也去掉），再断开中转端（之后它重连握手回 401）；
+   * 6. 调 provider.destroy（没有 providerData 也调，接口幂等）；
+   * 7. 成功：destroyed、destroying 清掉、记 destroyedAt；失败：保持 destroying，回 destroy_failed。
+   * 重试时凭据哈希已空，第 3 到 5 步跳过，直接到第 6 步。
+   */
+  async #destroy(vmId: string): Promise<DestroyResult> {
+    const { store, clock, logger, provider } = this.#d;
+    const vm = store.vms.get(vmId);
+    if (vm === undefined) return { ok: false, error: 'not_found' };
+    if (vm.state === 'destroyed') return { ok: false, error: 'destroyed' };
+    if (!vm.destroying) store.vms.update(vmId, { destroying: true });
+    this.#owners.delete(vmId);
+    logger.info('vm_destroying', { vmId });
+    if (vm.agentTokenHash !== null) {
+      const agents = this.#agents;
+      const kicked = agents?.disconnectAgentClients(vmId, WS_CLOSE_CODES.vmReclaimed) ?? 0;
+      logger.info('vm_destroy_clients_closed', { vmId, count: kicked });
+      if (agents !== undefined && this.isOnline(vmId)) {
+        const r = await agents.requestAgent(vmId, 'agent.logout', {}, { timeoutMs: MANAGER_METHOD_TIMEOUT_MS['agent.logout'] });
+        const outcome = r.ok ? 'ok' : r.error === 'rpc' ? r.rpc.code : r.error;
+        (r.ok ? logger.info : logger.warn).call(logger, 'vm_destroy_logout', { vmId, outcome });
+      } else logger.info('vm_destroy_logout', { vmId, outcome: 'skipped_offline' });
+      store.vms.update(vmId, { agentTokenHash: null });
+      this.#agentTokens.delete(vm.agentTokenHash);
+      const was = agents?.disconnectAgent(vmId) ?? false;
+      logger.info('vm_destroy_token_revoked', { vmId, agentWasOnline: was });
+    }
+    try {
+      await provider.destroy(vmId, store.vms.get(vmId)!.providerData);
+    } catch (err) {
+      logger.warn('vm_destroy_failed', { vmId, errorName: errorName(err) });
+      return { ok: false, error: 'destroy_failed' };
+    }
+    store.vms.update(vmId, { state: 'destroyed', destroying: false, destroyedAt: clock.now() });
+    logger.info('vm_destroyed', { vmId });
+    return { ok: true, vm: store.vms.get(vmId)! };
   }
 
   /** 这台 VM 此刻分给了谁（内存里的分配关系）。 */

@@ -8,7 +8,10 @@
 //                                 409 destroyed / create_failed / destroying / already_assigned / not_ready /
 //                                 sub_account_disabled / already_has_vm
 //   POST vms/:id/restart        → 200 VmView；404；409 destroyed / create_failed；502 restart_failed
-//   destroy、probe、sign-in/* 在后面的组。
+//   POST vms/:id/destroy {confirmName}
+//                               → 200 VmView（destroyed）；404；400 confirm_mismatch（confirmName 不是这台 VM 的名字，什么都不做）；
+//                                 409 destroyed；502 destroy_failed（保持 destroying，可以重试）。收回和删除都走它（决策 8）
+//   probe、sign-in/* 在后面的组。
 // ID 不是 `vm-` 加 12 个小写十六进制字符的，按没有这台 VM 回 404。
 //
 // VmView（时间都是 ISO 字符串或 null）：
@@ -96,6 +99,8 @@ const STATUS: Record<string, number> = {
   bad_spec: 400,
   no_provider: 503,
   restart_failed: 502,
+  confirm_mismatch: 400,
+  destroy_failed: 502,
 };
 
 function failed(error: string, extra: Record<string, unknown> = {}): ApiResponse {
@@ -153,6 +158,16 @@ export function vmRoutes(deps: VmRoutesDeps): Route[] {
       pattern: '/admin/api/vms/:id/restart',
       handler: withVm(async (id) => {
         const r = await vms.restart(id);
+        return r.ok ? { status: 200, body: view(r.vm) } : failed(r.error);
+      }),
+    },
+    {
+      method: 'POST',
+      pattern: '/admin/api/vms/:id/destroy',
+      handler: withVm(async (id, req) => {
+        const b = req.body;
+        const r = await vms.destroy(id, isRecord(b) ? b.confirmName : undefined);
+        if (r.ok) logger.info('admin_vm_destroyed', { vmId: id, by: req.admin!.adminId });
         return r.ok ? { status: 200, body: view(r.vm) } : failed(r.error);
       }),
     },

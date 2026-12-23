@@ -63,6 +63,8 @@ export type ChangePasswordResult =
 
 export type AdminActionResult = { ok: true } | { ok: false; error: 'not_found' | 'weak_password' | 'busy' };
 
+export type RemoveResult = { ok: true } | { ok: false; error: 'not_found' | 'confirm_mismatch' | 'destroy_failed' };
+
 /** 一次登录尝试（审计用，第 12 组接上）。 */
 export interface LoginAttempt {
   username: string;
@@ -235,7 +237,9 @@ export class SubAccountService {
     if (!c.ok) return c;
     const vm = this.#vmOf(c.subAccountId);
     const ticket = this.#d.tickets.issue(c.subAccountId, c.refreshHash);
-    return { ok: true, ticket, expiresInMs: TICKET_TTL_MS, vm: vm === null ? null : { name: vm.name } };
+    // 正在销毁（含上次没销毁成功）的 VM 已经连不上（握手回 409），票据里也当作没有（review.md 第 70 条）
+    const usable = vm !== null && this.#d.store.vms.get(vm.id)?.destroying !== true;
+    return { ok: true, ticket, expiresInMs: TICKET_TTL_MS, vm: usable ? { name: vm.name } : null };
   }
 
   /**
@@ -299,6 +303,27 @@ export class SubAccountService {
     this.#revokeAll(id);
     logger.info('sub_account_disabled', { subAccountId: id });
     events?.onLoginsRevoked?.(id, 'disabled');
+    return { ok: true };
+  }
+
+  /**
+   * 删除子账号（决策 7）：confirmName 不是它的用户名 → confirm_mismatch，什么都不做。否则：
+   * 1. 停用并作废全部登录（onLoginsRevoked 'disabled'，网关以 4001 断开）；
+   * 2. destroyVm 销毁它的 VM（没有 VM 时直接返回 true）；失败 → destroy_failed，子账号保持停用，可以重试删除；
+   * 3. 删掉这一行（记住登录随之级联删除，VM 记录的 assigned_to 置空，assignedUsername 快照保留）。
+   */
+  async remove(id: number, confirmName: unknown, destroyVm: (subAccountId: number) => Promise<boolean>): Promise<RemoveResult> {
+    const { store, logger } = this.#d;
+    const row = store.subAccounts.get(id);
+    if (row === undefined) return { ok: false, error: 'not_found' };
+    if (typeof confirmName !== 'string' || confirmName !== row.username) return { ok: false, error: 'confirm_mismatch' };
+    this.disable(id);
+    if (!(await destroyVm(id))) {
+      logger.warn('sub_account_delete_failed', { subAccountId: id, reason: 'destroy_failed' });
+      return { ok: false, error: 'destroy_failed' };
+    }
+    if (store.subAccounts.get(id) !== undefined) store.subAccounts.delete(id);
+    logger.info('sub_account_deleted', { subAccountId: id });
     return { ok: true };
   }
 
