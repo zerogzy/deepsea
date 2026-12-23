@@ -770,10 +770,12 @@ ipcMain.handle('claude:resume', wrap(async (list) => {
   return await bridge.resume(convs);
 }));
 // 删除对话：中转端还有它的会话时 session.close；VM 上的会话记录不删
+// 不管能不能连上 VM，都先让桥接忘掉这个对话的绑定：回退、删除之后下一条消息不会再发进原会话（p1c 审查第 2 轮 F5）
 ipcMain.handle('claude:close', wrap(async ({ sessionId, sid } = {}) => {
   if (!SESS_ID_RE.test(sessionId || '')) throw new Error('对话编号不合法');
+  const target = bridge.forget(sessionId) ?? (MOOR_SID_RE.test(sid || '') ? sid : null);
   if (!connected()) throw offlineError();
-  await bridge.close(sessionId, MOOR_SID_RE.test(sid || '') ? sid : null);
+  await bridge.close(sessionId, target);
 }));
 
 // ---------- 全局能力：MCP 服务器、Skill、Claude Code 插件（p1c design.md 决策 9；实现在 main/caps.ts） ----------

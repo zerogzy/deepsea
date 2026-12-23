@@ -1282,11 +1282,14 @@ async function rewindTo(sid, index, opts = {}) {
     const ok = await confirmModal('回退到这里', '这条消息和它之后的对话会被撤回，消息内容会放回输入框，可以修改后重新发送。原来的完整对话会另存为一个新对话，不会丢失。', '回退');
     if (!ok) return;
   }
+  // 等确认的时候开始了新的一轮（claude 自己开的、别的使用端发的）：不回退，免得关会话打断它（第 2 轮 F5）
+  if (live[sid]) return toast(`这一轮还在进行，等它结束或先停止再${opts.text == null ? '回退' : '编辑'}`, 5000);
   // 回退后要从分叉点重新开会话（p1c 审查意见 R1）：先关掉原来的会话、让主进程忘掉这个对话的绑定，
-  // 否则下一条消息仍发进原会话（claude 看到的还是完整的旧上下文）。关不掉（没连上）就不回退
+  // 否则下一条消息仍发进原会话（claude 看到的还是完整的旧上下文）。主进程不管关没关成都先忘掉绑定，
+  // 所以没连上、关不掉时照样回退，旧会话留在 VM 上等空闲回收（第 2 轮 F5）
   if (s.moorSid) {
     const r = await api.closeRun({ sessionId: s.id, sid: s.moorSid });
-    if (!r || !r.ok) return toast(`现在不能${opts.text == null ? '回退' : '编辑'}：${(r && r.message) || '没连上 VM'}`, 5000);
+    if (!r || !r.ok) console.warn('回退时没能关掉原来的会话：', (r && r.message) || '');
   }
   const suffix = `（${opts.text == null ? '回退前' : '编辑前'} ${stampNow()}）`;
   // 原来的完整对话另存一份，放进「历史版本」，不在分组里越积越多

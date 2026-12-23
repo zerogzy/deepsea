@@ -28,7 +28,6 @@ import {
   expectConnectionState,
   expectShownContaining,
   expectShownTexts,
-  expectToast,
   hidden,
   ids,
   isResult,
@@ -238,7 +237,8 @@ test('分叉 / 从一条回复分叉', async () => {
 //
 // 回退、编辑之后，原来的会话要先关掉（session.close 原来的 sid），下一条消息开新会话：回退到第二条用户消息时从第一轮的回复
 // 分叉（session.open 带 resume 和 forkAt），编辑第一条用户消息时开一个全新的会话；都不能再 session.send 到原来的 sid。
-// 关不掉（没连上）时不回退，并提示。
+// 没连上、关不掉原来的会话时照样回退（第 2 轮 F5）：应用先忘掉这个对话和原会话的绑定，session.close 发不出去也不提示，
+// 旧会话留在 VM 上等空闲回收；连上后下一条消息照样开新会话，不发进原来的 sid。
 // 用户消息上的「回退到这里」「编辑」和确认框、编辑框的按钮在 ids.ts 里没有 testid：在 message-user 元素里按按钮文字找。
 
 /**
@@ -333,10 +333,11 @@ test('回退和编辑 / 编辑第一条消息后开全新的会话，不再发�
   });
 });
 
-test('回退和编辑 / 关不掉原来的会话时不回退，并提示', async () => {
+// 回退到第一条用户消息：之前没有回复可以分叉，连上后开的是全新的会话（同「编辑第一条消息」）。
+test('回退和编辑 / 没连上时照样回退，连上后下一条消息开新会话', async () => {
   const script = recording('single');
   const text = userInputText(script);
-  await chat([script], async ({ be, rpcs, w }) => {
+  await chat([script, script], async ({ be, replay, rpcs, w }) => {
     await newChat(w);
     await send(w, text);
     await waitTurns(w, 1);
@@ -350,18 +351,32 @@ test('回退和编辑 / 关不掉原来的会话时不回退，并提示', async
       await expectConnectionState(w, CONNECTION_STATE_TEXT.reconnecting);
       await (await userMessageAction(w, 0, '回退到这里')).click({ timeout: UI_WAIT_MS });
       await w.getByRole('button', { name: '回退', exact: true }).click({ timeout: UI_WAIT_MS });
-      await expectToast(w, '现在不能回退', '关不掉原来的会话时应提示');
-      // 没有回退：消息都还在，输入框是空的，没有另存的对话
-      await expectShownContaining(w, ids.messages.user, [text], '用户消息');
-      expect(await w.getByTestId(ids.messages.assistant).count()).toBeGreaterThan(0);
-      expect(await w.getByTestId(ids.composer.input).inputValue()).toBe('');
-      expect(await w.getByTestId(ids.conversations.item).count()).toBe(convs);
+      // 照样回退：消息撤回到回退点，原文放回输入框，原来的完整对话另存了一份
+      await expect.poll(() => w.getByTestId(ids.composer.input).inputValue(), { timeout: UI_WAIT_MS }).toBe(text);
+      await expect.poll(() => w.getByTestId(ids.messages.user).count(), { timeout: UI_WAIT_MS }).toBe(0);
+      expect(await w.getByTestId(ids.messages.assistant).count()).toBe(0);
+      await expect.poll(() => w.getByTestId(ids.conversations.item).count(), { timeout: UI_WAIT_MS }).toBe(convs + 1);
+      // session.close 没发出去，也没有「现在不能回退」的提示
       expect(rpcs('session.close')).toEqual([]);
+      expect((await w.getByTestId(ids.main.toast).allTextContents()).filter((t) => t.includes('现在不能回退'))).toEqual([]);
     } finally {
       be.appLink.restore();
       be.appLink.dropAll();
     }
     await expectConnectionState(w, CONNECTION_STATE_TEXT.connected);
+
+    // 连上后发这条消息：开新会话（全新的，不带 resume、forkAt），不发进原来的 sid
+    await w.getByTestId(ids.composer.send).click({ timeout: UI_WAIT_MS });
+    await expect.poll(() => rpcs('session.open').length, { timeout: UI_WAIT_MS }).toBe(2);
+    const reopen = rpcs('session.open')[1]!.params;
+    expect(reopen.resume).toBeUndefined();
+    expect(reopen.forkAt).toBeUndefined();
+    const resent = await waitRpc(rpcs, 'session.send', (p) => p.sid !== sid, '回退后发到新会话的 session.send');
+    expect(messageText(resent.message)).toBe(text);
+    await waitEmittedNth(replay, 2, isResult, ' result');
+    expect(rpcs('session.send').filter((r) => r.params.sid === sid).length, '原会话只收到回退前的那一条').toBe(1);
+    expect((await w.getByTestId(ids.main.toast).allTextContents()).filter((t) => t.includes('现在不能回退'))).toEqual([]);
+    await hidden(w.getByTestId(ids.composer.stop));
   });
 });
 

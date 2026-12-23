@@ -549,6 +549,17 @@ describe('SessionBridge', () => {
     expect(fake.subs[0]!.closed).toBe(true);
   });
 
+  it('forget：只忘掉绑定、取消订阅，不发 RPC；下次发消息开新会话', async () => {
+    const { fake, b } = bridge();
+    await b.run(RUN);
+    expect(b.forget('local1')).toBe('s1');
+    expect(fake.subs[0]!.closed).toBe(true);
+    expect(fake.methods()).toEqual(['session.open', 'session.send']);
+    expect(b.forget('local1')).toBeNull();
+    await b.run({ ...RUN, prompt: 'again' });
+    expect(fake.methods()).toEqual(['session.open', 'session.send', 'session.open', 'session.send']);
+  });
+
   it('不在一轮中时停止：不发 interrupt，让界面强制收尾', async () => {
     const { fake, b, out } = bridge();
     await b.stop('nope');

@@ -675,6 +675,15 @@ export class SessionBridge extends EventEmitter {
   }
 
   /** 删除对话：会话在中转端还在时 session.close（不在就跳过），取消订阅，忘掉这个对话。 */
+  /** 忘掉这个对话的绑定（取消订阅、计时器），不发 RPC。返回它原来接着的会话 sid。 */
+  forget(sessionId: string): string | null {
+    const conv = this.convs.get(sessionId);
+    if (conv === undefined) return null;
+    this.drop(conv);
+    this.convs.delete(sessionId);
+    return conv.sid;
+  }
+
   async close(sessionId: string, sid?: string | null): Promise<void> {
     const conv = this.convs.get(sessionId);
     const target = conv?.sid ?? sid ?? null;
