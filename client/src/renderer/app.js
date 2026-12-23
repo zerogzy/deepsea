@@ -1229,6 +1229,16 @@ function fmtMsgTime(ts) {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
 }
 
+// 一轮进行中用户消息只画时间、不画按钮；一轮结束时只重画最后一条回复，这里把画面上用户消息的按钮补上
+//（不然要等切换对话、整片重画后才能复制、编辑、回退）
+function refreshUserActs(s) {
+  document.querySelectorAll('#messages .msg.user').forEach((w) => {
+    const i = Number(w.dataset.index);
+    const old = w.querySelector(':scope > .msg-acts');
+    if (old && s.messages[i]) old.replaceWith(msgActions(s, s.messages[i], i));
+  });
+}
+
 // 消息下面一行：时间（回复还带用时）一直显示；按钮鼠标移上去才出现。buttons=false 时只有时间
 function msgActions(s, m, index, buttons = true) {
   const bar = el('div', 'msg-acts');
@@ -2722,7 +2732,7 @@ function onRunEventInner({ sessionId, ev, seq }) {
       s.updatedAt = Date.now();
       save();
       renderSidebar();
-      if (sessionId === currentId) renderComposerState();
+      if (sessionId === currentId) { renderComposerState(); refreshUserActs(s); }
       // 第一轮结束后让 Haiku 起个标题（用户自己改过名的不动；从服务器导入的沿用 Claude 起的标题）
       if (!s.titleSet && !s.titleLocked && !s.imported && !msg.error && s.messages.length >= 2 && !(s.messages[0].text || '').startsWith('/')) {
         s.titleSet = true;
