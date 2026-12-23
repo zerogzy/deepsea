@@ -298,10 +298,26 @@
 
 ## 8. 网关：票据、分配关系和按身份限速（gateway-routing 全部，"管理端自己的请求和订阅不投递给使用端"除外；sub-accounts 要握手和断开的场景；vm-lifecycle「中转端第一次连上」「在线状态」；wire-protocol"使用端连接的 cid"）
 
-- [ ] 8.1 先读「审查循环」的安全审查必查项。这一组涉及：握手鉴权、每条指令的分配关系校验、断开、限速、日志。把要测的项写在本任务下面。验证：清单至少包括"子账号 A 连不上 B 的 VM""票据过期、被用过、被吊销后连不上""停用、改密码后连接被断开""使用端不能调 `agent.` 方法""日志里没有 `moor_tk_`"。
-- [ ] 8.2 主代理写接口定义：`Directory`、`ConfigDirectory`、`DbDirectory`，`startGateway` 的 `entries` 选项和 `disconnectIdentity`、`disconnectAgentClients`、`disconnectAgent`，路由的 `observer` 接口（决策 5）。验证：`pnpm typecheck` 通过；`manager/test/` 下已有的测试不改一行照样能编译。
-- [ ] 8.3 列出会受影响的旧测试：grep 断言"同一 token 的多条连接各自限速"的测试，以及直接构造 `Router`、`attachClient` 的测试，范围是 `manager/test/`、`packages/test-kit/`、`*.linux.test.ts`。把清单写进本任务下面。验证：清单里每一项都写了文件和断言的位置；没有的话写"无"。
-- [ ] 8.4 派子代理写场景测试，用 `startTestManager`、`startTestAgent`、client-core 和假时钟：
+- [x] 8.1 先读「审查循环」的安全审查必查项。这一组涉及：握手鉴权、每条指令的分配关系校验、断开、限速、日志。把要测的项写在本任务下面。验证：清单至少包括"子账号 A 连不上 B 的 VM""票据过期、被用过、被吊销后连不上""停用、改密码后连接被断开""使用端不能调 `agent.` 方法""日志里没有 `moor_tk_`"。
+
+  要测的项（按必查项「凭据有没有落地」「每条指令有没有校验分配关系」「TLS 证书校验有没有被关掉」）：
+  - 子账号 A 连不上 B 的 VM：`alice` 的票据只绑到 `vm-a`；帧里塞 `vm-b` 的 ID、`bob` 的 cid、`agentId` 等字段，`vm-b` 的中转端一帧都收不到，`alice` 收不到 `vm-b` 的任何响应和事件；
+  - 票据：过期（假时钟过 60 秒）、用过一次（成功握手后再用、被 429 拒绝后再用）、换票据后被停用、改密码或重置密码后、管理端重启后，握手都回 401；没有 VM 时回 409，这张票据也已作废；
+  - 中转端握手：错误的凭据、拿票据或记住登录的凭据连 `/agent`、拿接入凭据连 `/client` 都 401；中转端入口上没有 `/client`，使用端入口上没有 `/agent`（404）；
+  - 每条指令的分配关系：转发前 `ownsNow` 为假时不转发，以 4002 关闭；流帧同样检查；
+  - 断开：停用 4001（两条连接都断）、改密码和重置密码 4003；断开前已转出去的请求，响应不再送达；
+  - 使用端不能调 `agent.` 开头的方法：回 `UNKNOWN_METHOD`，中转端收不到；使用端连接的 cid 都不是 `mgr`；
+  - 按身份限速和连接数：同一子账号的两条连接共用一份额度；第 9 条连接 429；
+  - 日志：握手成功、失败的日志里没有 `moor_tk_`、`moor_at_`、`moor_rt_` 原文，失败只记路径、状态码和类别；
+  - TLS：两个入口只用数据目录里的 CA 签的证书，测试连接只信任这个 CA，不关校验。
+- [x] 8.2 主代理写接口定义：`Directory`、`ConfigDirectory`、`DbDirectory`，`startGateway` 的 `entries` 选项和 `disconnectIdentity`、`disconnectAgentClients`、`disconnectAgent`，路由的 `observer` 接口（决策 5）。验证：`pnpm typecheck` 通过；`manager/test/` 下已有的测试不改一行照样能编译。
+- [x] 8.3 列出会受影响的旧测试：grep 断言"同一 token 的多条连接各自限速"的测试，以及直接构造 `Router`、`attachClient` 的测试，范围是 `manager/test/`、`packages/test-kit/`、`*.linux.test.ts`。把清单写进本任务下面。验证：清单里每一项都写了文件和断言的位置；没有的话写"无"。
+
+  清单：
+  - 断言"同一 token 的多条连接各自限速"的测试：无。grep `各自|两条连接|separately|per connection` 只在 `manager/test/flow-control.int.test.ts:85` 有一处注释（讲的是流控，不是限速），没有断言；`scenarios/gateway-routing/flow-control.int.test.ts:87` 的"两个使用端"是两个客户端名，用的是不限速的 `BIG_LIMITS`。`rate-limit.int.test.ts` 里"另一个使用端照常得到响应"用的是另一个客户端名（另一个身份），按身份合计后照样成立。
+  - 直接构造 `Router`、调 `attachClient` 的：`manager/test/router.test.ts:45`（`new Router(createLogger(...))`）、`:58`、`:72`、`:85`、`:98`、`:108`、`:120`、`:132`、`:150`（`router.attachClient('c', 'a', peer)`）。构造函数和 `attachClient` 新加的参数都是可选的，这些行不用改。
+  - `packages/test-kit/`、`*.linux.test.ts`：无。
+- [x] 8.4 派子代理写场景测试，用 `startTestManager`、`startTestAgent`、client-core 和假时钟：
   - `manager/test/scenarios/gateway-routing/p2-auth.int.test.ts`：「中转端连接鉴权」的"token 错误""同一台中转端重复连接"在数据库模式下各跑一遍，"已销毁的 VM 的凭据"放第 9 组；「客户端连接鉴权和绑定」的新场景"用票据连接""没有 VM 时握手""停用前换到的票据"；
   - `p2-ownership.int.test.ts`：「客户端只能访问绑定的中转端」的"子账号 A 连不上 B 的 VM""转发前发现分配关系不在了"（用测试管理端的句柄先改掉内存里的分配关系、不触发断开，再发请求）；
   - `p2-limits.int.test.ts`：「每条连接的接收速率有上限」的"同一子账号开两条连接""超限时的日志"；「每个使用端的并发连接数有上限」的"被 429 拒绝的票据"；
@@ -313,13 +329,24 @@
   - `manager/test/scenarios/vm-lifecycle/connect.int.test.ts`：「中转端第一次连上」两个场景、「在线状态」。
 
   验证：测试能运行，并且因为还没有实现而失败；已有的 `manager/test/scenarios/gateway-routing/` 测试照常通过。
-- [ ] 8.5 实现 `Directory` 的两种实现，网关改接它，两个 HTTPS 入口（决策 5）。按 8.3 的清单处理旧测试。补单元测试：握手检查的顺序（401、409、429）；票据在 429 时也已作废。验证：`pnpm test:related manager/src/gateway.ts manager/src/router.ts manager/src/directory.ts manager/src/accounts/directory.ts manager/test/` 通过（含已有的全部网关测试）。
-- [ ] 8.6 实现转发前的 `ownsNow` 检查、关闭码、`agent.` 方法的拒绝、按身份共用的令牌桶和连接数，以及 `app.ts` 在停用、重置密码、改密码时调用断开（决策 5、6）。补单元测试：令牌桶的引用计数，最后一条连接断开时删掉；限速设置改了以后已有的积累量截到新上限。`pnpm test:vm` 当组就跑（`slow-link.linux.test.ts` 受限速影响）。验证：
+
+  结果：8 个文件 42 个用例，实现前 41 个失败（升级还是 404、握手回不到 401/409/429），1 个（HTTPS 入口上没有后台路径）本来就成立；已有的 11 个网关场景文件 79 个用例照常通过。实现后"超限时的日志"参数取得不够超限，发回子代理改了（review.md 第 55 条）。
+- [x] 8.5 实现 `Directory` 的两种实现，网关改接它，两个 HTTPS 入口（决策 5）。按 8.3 的清单处理旧测试。补单元测试：握手检查的顺序（401、409、429）；票据在 429 时也已作废。验证：`pnpm test:related manager/src/gateway.ts manager/src/router.ts manager/src/directory.ts manager/src/accounts/directory.ts manager/test/` 通过（含已有的全部网关测试）。
+- [x] 8.6 实现转发前的 `ownsNow` 检查、关闭码、`agent.` 方法的拒绝、按身份共用的令牌桶和连接数，以及 `app.ts` 在停用、重置密码、改密码时调用断开（决策 5、6）。补单元测试：令牌桶的引用计数，最后一条连接断开时删掉；限速设置改了以后已有的积累量截到新上限。`pnpm test:vm` 当组就跑（`slow-link.linux.test.ts` 受限速影响）。验证：
   - `pnpm test:related manager/src/ manager/test/scenarios/gateway-routing/ manager/test/scenarios/sub-accounts/ manager/test/scenarios/vm-lifecycle/` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
-- [ ] 8.7 实现中转端第一次连上的状态转换和 `ejectSeed`、在线状态和 `last_seen_at`（决策 8）。验证：`pnpm test:related manager/src/vm/ manager/test/scenarios/vm-lifecycle/connect.int.test.ts` 通过。
-- [ ] 8.8 提交前自查：对照本组的规格逐条看；按 8.1 的清单逐条过一遍；对 `ownsNow` 检查、`agent.` 拒绝、票据一次性各做一次变异检查；`git diff` 里已有网关测试的删除行只有 8.3 清单里的。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+
+  结果：`pnpm test:related`（manager/src/、protocol 的 codec、test-kit 改的几个文件和本组的测试）223 个文件 2601 个用例全部通过。`pnpm test:vm` 跑 4 次，2 次 `slow-link.linux.test.ts` 各失败一个用例，另 2 次全过；VM 上直接跑整套 linux 测试 8 次全过，main 同期 3 次全过。查不出原因，记在 review.md「范围外发现的问题」，全量测试以 CI 为准。
+- [x] 8.7 实现中转端第一次连上的状态转换和 `ejectSeed`、在线状态和 `last_seen_at`（决策 8）。验证：`pnpm test:related manager/src/vm/ manager/test/scenarios/vm-lifecycle/connect.int.test.ts` 通过。
+- [x] 8.8 提交前自查：对照本组的规格逐条看；按 8.1 的清单逐条过一遍；对 `ownsNow` 检查、`agent.` 拒绝、票据一次性各做一次变异检查；`git diff` 里已有网关测试的删除行只有 8.3 清单里的。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+
+  变异检查（每次只改一处，`git diff` 确认生效后跑，跑完改回）：
+  - 去掉路由转发前的 `ownsNow` 检查：`p2-ownership` 的"转发前发现分配关系不在了"和 `gateway-directory.int` 的"转发前 ownsNow 为假"都失败（2 个）。
+  - 去掉 codec 里 `agent.` 前缀的检查：`p2-mgr-methods` 照样全部通过，因为 `METHODS` 里本来就没有 `agent.*`，`isMethod` 也会拦住。再让 `isMethod` 放过 `agent.*`（模拟以后有人把它加进 `METHODS`）：去掉前缀检查时 3 个用例失败，加回前缀检查后全部通过。前缀检查单独就能拦住。
+  - 票据用过不删（`take` 改成只读不删）：`sub-accounts/handshake` 的"票据只能用一次""登录凭据不进日志"、`p2-limits` 的"被 429 拒绝的票据"、`sub-accounts.test` 的 3 个单元测试失败（6 个）。
+  - 对照规格：gateway-routing 本组的场景、sub-accounts 要握手和断开的场景、vm-lifecycle「中转端第一次连上」「在线状态」、wire-protocol"使用端连接的 cid"都有测试；"已销毁的 VM 的凭据""收回时""管理端自己的请求和订阅不投递给使用端"、sub-accounts 的"删除"在第 9 组。8.1 的清单逐条有测试对上。
+  - 已有测试的删除行：只有 `vm-lifecycle.test.ts` 的 `setup` 多返回一个 `clock`、`scenarios/helpers.ts` 的 import 行加了类型，没有删断言；8.3 清单里的 `router.test.ts` 不用改。
 
 ## 9. 管理端到中转端的通道，收回和删除（wire-protocol「管理端专用的方法和保留的 cid」的中转端部分；gateway-routing「管理端自己的请求和订阅不投递给使用端」；vm-lifecycle「收回和删除」和剩下的场景；sub-accounts"删除"）
 

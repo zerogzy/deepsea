@@ -45,11 +45,29 @@
 41. **VM 的 JSON 不含 `providerData` 和接入凭据的哈希**（任务 7.2）：后台用不到，少暴露一点。`online` 在第 8 组接到网关前一律为 `false`。
 42. **测试管理端默认注入假的建 VM 接口**（任务 7.2）：design.md 决策 18 写"可以注入假的建 VM 接口"；要测 `no_provider` 时显式传 `UnavailableProvider`。
 43. **`markReady` 只改数据库的 `state`**：VM 的状态不在内存里缓存，内存里只有分配关系。
+44. **握手失败带上类别**（任务 8.2）：决策 5 的 `authenticateClient` 失败只有 `{ok:false, status}`；加了 `reason`（`bad_token`、`expired`、`revoked`、`disabled`、`no_vm`），只进日志，对端只看到状态码。没有 Bearer 记 `no_bearer`。用过的票据和从没签过的分不出来（握手时已删掉），都记 `bad_token`。
+45. **`ownsNow` 也查使用端的流帧**（任务 8.6）：决策 5 写"每个使用端请求转发前"。上传的 DATA 帧同样要转给中转端，不查的话分配关系变了以后还能往 VM 里写；只多一次内存查找。格式不对、回错误的帧（`reply`）不转发，不查。
+46. **`ownsNow` 为假时日志 `ownership_lost`**（任务 8.6）：带 cid、身份和 VM ID，没有凭据。
+47. **按身份断开时，连接立即从路由表、连接数和令牌桶的引用里去掉**（任务 8.6）：不等关闭握手完成，这样被 4003 断开的使用端换了新票据马上能再连，不会撞上旧连接还占着的连接数。
+48. **标了 `createFailed` 的 VM 连上时不弹 seed**（任务 8.7）：决策 8 写"接受连接，但状态和标记都不变"；`seed_ejected` 也是标记，这样的 VM 只能删除，弹不弹都无所谓，按"都不变"处理。
+49. **ejectSeed 排在 VM 的操作队列里**（任务 8.7）：中转端可能在 `provider.create` 返回前就连上（providerData 还没存），排在 create 后面才拿得到；同一台 VM 已排着一个 ejectSeed 时不再排。
+50. **`last_seen_at` 用管理端的时钟，在线时每 60 秒写回一次，都不在线后停掉计时器**（任务 8.7）：收到中转端的帧和 pong 都算；被替换的旧连接的帧不算。管理端关闭时写回一次。
+51. **数据库模式的心跳和中转端限速用默认值**（任务 8.5）：设置里只有使用端的限速，中转端的限速和心跳不进设置，用 `DEFAULT_LIMITS.agent`、`DEFAULT_HEARTBEAT`。
+52. **`agent.` 前缀的拒绝放在 protocol 的解码里**（任务 8.6）：`decodeFromClient` 在 `isMethod` 之前查前缀。现在 `METHODS` 里本来就没有 `agent.*`，两道检查任一道都能拦住；变异检查见 tasks.md 8.8。
+53. **观察者（observer）第 8 组只定义接口**（任务 8.2）：路由的构造函数接受 `observer`，调用点在用到的组里接上：`mgr` 在第 9 组，其余在第 13 组（审计）。
+54. **测试管理端加了 `login`、`ticket`、`loginTicket`、`agentTarget`、`connectClient`、`connectAgent`、`dropOwnerInMemory`**（任务 8.2）：`startTestAgent` 的第一个参数放宽成 `{port, ca, agentToken}`，测试网关和 `tm.agentTarget(凭据)` 都能传。`dropOwnerInMemory` 调 `VmLifecycle.dropOwner`，只改内存，收回的第 2 步（第 9 组）也用它。
+55. **场景测试的限速参数取得让"边到边补"也一定超限**（任务 8.4）：第一版"超限时的日志"用 8 MiB/s 补充，超出的 2 MiB 只要 250 毫秒就补回，9 MiB 的帧经 TLS 传过来也要这么久，实测没触发限速。按已有 `rate-limit.int.test.ts` 的做法发回写测试的子代理，改成补回要 4 秒，并加了"确实超限"的前提断言（同一子账号两条连接的两个用例也一并检查、补上）。
 ## 范围外发现的问题（告诉用户）
 
 - `pnpm scan:secrets` 报了一条 `generic-api-key`，位置是 P3a 的提交 6b81347 里的 `manager/test/scenarios/vm-provisioning/params.test.ts:118`，不在本分支上（gitleaks 扫了全部引用）。推送前再看一次，仍在就告诉用户。
 - `client/test/scenarios/desktop-client/caps-cli.int.test.ts` 的"删除一个 MCP 服务器"有一次超过 5 秒超时（2026-12-24，23 个测试文件一起跑时）；单独跑这个文件两次、同一批再跑一次都通过。这个测试不读 P2 的录制，先记下，全量测试时再看。
 - `client/test/scenarios/desktop-client/chat-turn.int.test.ts:48`「一轮结束 / 回复结束」有一次报 `expected 2999 to be greater than or equal to 3000`（2026-12-24，第 3 组的单项测试，179 个文件一起跑）；单独跑通过。被测代码按 `setTimeout(3000)` 发 end，测试用 `Date.now()` 量间隔：计时器按单调时钟走，`Date.now()` 取整到毫秒，量出来可能差 1 毫秒。是 P1c 测试本身的问题，和本变更无关，没有改。
 - `manager/test/scenarios/gateway-routing/slow-link.linux.test.ts`（`pnpm test:vm`）在第 3 组跑了 5 次，前 2 次各失败一个用例，失败点不同：一次是慢读途中连接以 1006 断开（26/42 条），一次是前提"停读时收到的帧比暂停时多"不成立；后 3 次连续通过。main（e784be2）同期跑 3 次都通过。本组对这段代码只改了常量（心跳超时的关闭码 4001 → 4004，`ws.close` 的第一个参数），判断是否断开的逻辑没动；第一次失败时 P3a 的 test:vm 可能还在同一台 VM 上跑（它的锁文件是 16:57，我这次在 17:00 左右开始）。先记下，全量测试和 CI 上再看；再出现就按 docs/review-and-testing.md 拿 main 对照。
+- 第 8 组又碰到 `slow-link.linux.test.ts` 偶发失败（2026-12-24）：分支上 `pnpm test:vm` 跑 4 次失败 2 次，一次是慢读途中 1006（27/42 条），一次是前提"停读时收到的帧比暂停时多"不成立，和第 3 组的两种一样。对照：
+  - 同一时段 main（89acc80）的 `pnpm test:vm` 跑 3 次都通过；
+  - 在 VM 上已同步好的分支代码里直接跑整套 linux 测试 8 次，全部通过；单独跑这个文件 3 次也都通过；
+  - 分支比 main 多的 linux 测试只有 `manager/test/data-dir.linux.test.ts`（算 scrypt、生成 CA，约 0.5 秒）。想去掉它对照，`--exclude` 没生效（两边都是 94 个），但 8 次直接跑都带着它也全通过，看不出是它挤占了 CPU；
+  - 这个测试对负载很敏感（文件头写了"整套并行、负载高时会晚于心跳超时"），开发 VM 和宿主机共用 CPU，P3a 的会话同时在宿主机上跑测试时会拖慢 VM。
+  本组改动在配置文件模式下对这条路径只多了按身份共用令牌桶（这个测试只有一个使用端，用不限速的 `BIG_LIMITS`）和中转端的 `seen` 回调。查不出是分支引入的，也不能断定不是；全量测试时以 CI（Ubuntu runner）的结果为准，CI 上失败就按 docs/review-and-testing.md 拿 main 对照。
 - 第 7 组的单项测试（2026-12-24，180 个文件一起跑）里 4 个起子进程的测试超过 5 秒超时：`client/test/ui-kit/backend.int.test.ts`、`client/test/ui-kit/sandbox.int.test.ts`、`packages/test-kit/test/sandbox.int.test.ts`、`client/test/scenarios/desktop-client/exec-cli.int.test.ts`，另有一次下面那条 `chat-thinking.ui` 的 `boundingBox` 为 null。5 个文件单独跑全部通过。它们进范围只是因为 test-kit 的 index 导出的 `manager.ts` 改了，本组没有改沙箱和使用端的代码。和前面 `caps-cli.int` 的超时一样，全量测试时按 lessons 的"到处超时"条目先排查负载。
 - `client/test/scenarios/desktop-client/chat-thinking.ui.test.ts:34`「显示思考摘要 / 思考摘要」有一次报 `expected null not to be null`（思考块的 `boundingBox()` 为 null，2026-12-24，第 4 组的单项测试，161 个文件一起跑）；单独跑通过。它进了这次的范围只是因为 test-kit 的 index 导出了新的 `manager.ts`，本组没有改使用端的代码。先记下，全量测试时再看。

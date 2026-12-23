@@ -15,8 +15,12 @@ import type { ManagerApp } from '../../../manager/src/app.ts';
 import type { Clock } from '../../../manager/src/clock.ts';
 import { initDataDir } from '../../../manager/src/data-dir.ts';
 import { createLogger } from '../../../manager/src/log.ts';
+import { login as accountLogin, ticket as accountTicket } from '../../client-core/src/account-api.ts';
+import type { AgentTarget } from './agent.ts';
 import { createFakeProvider } from './fake-provider.ts';
 import type { FakeProvider } from './fake-provider.ts';
+import { openTestConnection } from './gateway.ts';
+import type { ConnectOptions, ConnectResult, TestConnection } from './gateway.ts';
 import { makeTempDir } from './temp.ts';
 import type { Settings } from '../../../manager/src/settings.ts';
 import type { Store } from '../../../manager/src/store/index.ts';
@@ -85,6 +89,22 @@ export interface TestManager {
   markReady(vmId: string): void;
   /** 经后台 API 分配，返回响应（不检查状态码）。 */
   assign(vmId: string, subAccountId: number): Promise<AdminHttpResponse>;
+  /** 经 /client/api/login 登录子账号，返回记住登录的凭据；不是 200 时抛错。 */
+  login(username: string, password: string): Promise<string>;
+  /** 经 /client/api/ticket 换一张票据；不是 200 时抛错。 */
+  ticket(refreshToken: string): Promise<string>;
+  /** login 加 ticket。 */
+  loginTicket(username: string, password: string): Promise<string>;
+  /** 给 startTestAgent 的目标：中转端入口的端口和 CA，以这个接入凭据连接。 */
+  agentTarget(agentToken: string): AgentTarget;
+  /** 用任意凭据连使用端入口的 /client（undefined 时不带 Authorization 头）。stop 时断开。 */
+  connectClient(token: string | undefined, options?: ConnectOptions): Promise<ConnectResult>;
+  /** 用任意凭据连中转端入口的 /agent。stop 时断开。 */
+  connectAgent(token: string | undefined, options?: ConnectOptions): Promise<ConnectResult>;
+  /**
+   * 测试专用：只从内存的分配关系里去掉这台 VM，不改数据库、不断开连接（模拟"分配关系改了、断开的通知还没执行"）。
+   */
+  dropOwnerInMemory(vmId: string): void;
   /** 数据目录（moor-test-* 临时目录）。 */
   readonly dir: string;
   /** 数据目录里 CA 证书的 PEM，连两个 HTTPS 入口时作为 ca 传入。 */
@@ -197,6 +217,13 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
 
   let app = await start();
   let stopped = false;
+  /** connectClient、connectAgent 开的连接，stop 时断开。 */
+  const conns = new Set<TestConnection>();
+  const dropConns = async (): Promise<void> => {
+    for (const c of conns) c.terminate();
+    await Promise.all([...conns].map((c) => c.closed));
+    conns.clear();
+  };
   const adminRequest = (method: string, urlPath: string, o: AdminRequestOptions = {}): Promise<AdminHttpResponse> =>
     adminHttp(app.admin.port, method, urlPath, o);
   const tm: TestManager = {
@@ -226,6 +253,31 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
     async assign(vmId, subAccountId) {
       const s = await tm.adminSession();
       return s.post(`/admin/api/vms/${vmId}/assign`, { subAccountId });
+    },
+    async login(username, password) {
+      const r = await accountLogin({ base: tm.clientApiBase, ca: app.ca }, { username, password });
+      if (!r.ok) throw new Error(`sub account login failed: ${r.status} ${r.error}`);
+      return r.refreshToken;
+    },
+    async ticket(refreshToken) {
+      const r = await accountTicket({ base: tm.clientApiBase, ca: app.ca }, refreshToken);
+      if (!r.ok) throw new Error(`ticket failed: ${r.status} ${r.error}`);
+      return r.ticket;
+    },
+    async loginTicket(username, password) {
+      return tm.ticket(await tm.login(username, password));
+    },
+    agentTarget(agentToken) {
+      return { port: app.agentEntry.port, ca: app.ca, agentToken: () => agentToken };
+    },
+    connectClient(token, o) {
+      return openTestConnection(`wss://localhost:${app.clientEntry.port}`, '/client', app.ca, token, o, (c) => conns.add(c));
+    },
+    connectAgent(token, o) {
+      return openTestConnection(`wss://localhost:${app.agentEntry.port}`, '/agent', app.ca, token, o, (c) => conns.add(c));
+    },
+    dropOwnerInMemory(vmId) {
+      app.vms.dropOwner(vmId);
     },
     get clientApiBase() {
       return `https://localhost:${app.clientEntry.port}/client/api/`;
@@ -300,6 +352,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       if (stopped) return;
       stopped = true;
       await app.close();
+      await dropConns();
       rmSync(root, { recursive: true, force: true });
     },
   };

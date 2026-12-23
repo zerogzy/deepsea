@@ -270,6 +270,47 @@ export interface TestGateway {
   close(): Promise<void>;
 }
 
+/**
+ * 连 `<baseUrl><path>`（baseUrl 如 wss://localhost:1234），只信任给定的 CA。token 为 undefined 时不带 Authorization 头；
+ * options.header 给出时原样作为 Authorization 头。连上后调 onOpen（调用方据此登记，收尾时断开）。
+ * 测试网关和测试管理端共用。
+ */
+export function openTestConnection(
+  baseUrl: string,
+  path: string,
+  ca: string,
+  token: string | undefined,
+  opts: ConnectOptions = {},
+  onOpen?: (conn: TestConnection) => void,
+): Promise<ConnectResult> {
+  return new Promise((resolve) => {
+    const headers: Record<string, string> = {};
+    if (opts.header !== undefined) headers.authorization = opts.header;
+    else if (token !== undefined) headers.authorization = `Bearer ${token}`;
+    // 只信任测试 CA；不关 TLS 校验
+    const ws = new WebSocket(`${baseUrl}${path}`, { ca, headers, maxPayload: 64 * 1024 * 1024, autoPong: opts.autoPong ?? true });
+    const conn = new TestConnection(ws, { streamWithCid: path === '/agent' });
+    let settled = false;
+    ws.once('open', () => {
+      settled = true;
+      onOpen?.(conn);
+      resolve({ ok: true, conn });
+    });
+    ws.once('unexpected-response', (_req, res) => {
+      settled = true;
+      resolve({ ok: false, status: res.statusCode ?? 0 });
+      res.resume();
+      ws.terminate();
+    });
+    ws.once('error', (err: NodeJS.ErrnoException) => {
+      if (!settled) {
+        settled = true;
+        resolve({ ok: false, error: err.code ?? err.message });
+      }
+    });
+  });
+}
+
 function mergeLimits(over: TestGatewayOptions['limits']): Limits {
   return {
     client: { ...DEFAULT_LIMITS.client, ...over?.client },
@@ -333,32 +374,7 @@ export async function startTestGateway(options: TestGatewayOptions = {}): Promis
   const parseLogs = (): Array<Record<string, unknown>> => logLines.map((l) => JSON.parse(l) as Record<string, unknown>);
 
   const connect = (path: string, token: string | undefined, opts: ConnectOptions = {}): Promise<ConnectResult> =>
-    new Promise((resolve) => {
-      const headers: Record<string, string> = {};
-      if (opts.header !== undefined) headers.authorization = opts.header;
-      else if (token !== undefined) headers.authorization = `Bearer ${token}`;
-      // 只信任测试 CA；不关 TLS 校验
-      const ws = new WebSocket(`${url}${path}`, { ca: ca.certPem, headers, maxPayload: 64 * 1024 * 1024, autoPong: opts.autoPong ?? true });
-      const conn = new TestConnection(ws, { streamWithCid: path === '/agent' });
-      let settled = false;
-      ws.once('open', () => {
-        settled = true;
-        conns.add(conn);
-        resolve({ ok: true, conn });
-      });
-      ws.once('unexpected-response', (_req, res) => {
-        settled = true;
-        resolve({ ok: false, status: res.statusCode ?? 0 });
-        res.resume();
-        ws.terminate();
-      });
-      ws.once('error', (err: NodeJS.ErrnoException) => {
-        if (!settled) {
-          settled = true;
-          resolve({ ok: false, error: err.code ?? err.message });
-        }
-      });
-    });
+    openTestConnection(url, path, ca.certPem, token, opts, (conn) => conns.add(conn));
 
   const must = async (path: string, token: string, opts: { autoPong?: boolean } = {}): Promise<TestConnection> => {
     const r = await connect(path, token, opts);

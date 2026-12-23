@@ -1,6 +1,6 @@
 // 管理端网关场景测试共用的小工具（不是测试文件）。只依赖测试脚手架和协议包，不依赖网关实现。
 import type { Method } from '@moor/protocol';
-import type { ReceivedFrame, TestConnection } from '../../../packages/test-kit/src/index.ts';
+import type { ConnectResult, ReceivedFrame, TestConnection, TestManager } from '../../../packages/test-kit/src/index.ts';
 
 /** 使用端发一个 RPC 请求。 */
 export function sendRpc(conn: TestConnection, id: string, method: Method | string, params?: unknown): void {
@@ -140,4 +140,54 @@ export function execRequestOfSize(id: string, command: string, bytes: number): s
   const text = head + 'a'.repeat(pad) + tail;
   if (Buffer.byteLength(text) !== bytes) throw new Error('size mismatch');
   return text;
+}
+
+// ---- 数据库模式（startTestManager）用的小工具（p2-manager 第 8 组） ----
+
+/** 建一个子账号和一台分给它的 VM（建 VM → markReady → 分配），返回子账号 ID、vmId 和假接口截下的接入凭据。 */
+export async function subWithVm(
+  tm: TestManager,
+  username: string,
+  password: string,
+  vmName: string,
+): Promise<{ subId: number; vmId: string; agentToken: string }> {
+  const subId = await tm.createSubAccount(username, password);
+  const { vmId, agentToken } = await tm.createVm(vmName);
+  tm.markReady(vmId);
+  const res = await tm.assign(vmId, subId);
+  if (res.status !== 200) throw new Error(`assign ${vmName} to ${username} failed: ${res.status} ${String(res.body?.error)}`);
+  return { subId, vmId, agentToken };
+}
+
+/** 用接入凭据连上中转端入口的 /agent（原始连接，测试自己读请求、回响应），握手失败时抛错。 */
+export async function mustConnectAgent(tm: TestManager, agentToken: string): Promise<TestConnection> {
+  const r = await tm.connectAgent(agentToken);
+  if (!r.ok) throw new Error(`connect /agent failed: ${r.status ?? r.error}`);
+  return r.conn;
+}
+
+/** 用票据连上使用端入口的 /client，握手失败时抛错。 */
+export async function mustConnectClient(tm: TestManager, ticket: string): Promise<TestConnection> {
+  const r = await tm.connectClient(ticket);
+  if (!r.ok) throw new Error(`connect /client failed: ${r.status ?? r.error}`);
+  return r.conn;
+}
+
+/** 只取握手结果的要点（连接成功时不把整个 ws 对象连同 Authorization 头打进断言输出）。 */
+export function handshakeOutcome(r: ConnectResult): { ok: boolean; status?: number } {
+  if (r.ok) {
+    // 本不该连上的连接也要断开，免得留到 stop 之后
+    r.conn.terminate();
+    return { ok: true };
+  }
+  return { ok: false, status: r.status };
+}
+
+/** 等日志里某个事件达到 n 条（确认管理端已经处理完连接关闭这一类异步的事）。 */
+export async function waitLogCount(tm: TestManager, event: string, n: number, timeoutMs = 2000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (tm.logs().filter((e) => e.event === event).length < n) {
+    if (Date.now() > deadline) throw new Error(`log "${event}" did not reach ${n} within ${timeoutMs} ms`);
+    await sleep(10);
+  }
 }

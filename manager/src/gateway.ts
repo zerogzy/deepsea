@@ -1,11 +1,20 @@
-// 管理端网关（规格 gateway-routing，design.md 决策 6、7、11、13）。
+// 管理端网关（规格 gateway-routing，design.md 决策 6、7、11、13；p2-manager design.md 决策 5）。
 //
-// 一个 HTTPS 服务器，两个接入路径：
-//   /agent   中转端接入。握手带 `Authorization: Bearer <中转端 token>`，匹配配置里某台中转端的哈希才升级。
-//   /client  使用端接入。握手带 `Authorization: Bearer <使用端 token>`，匹配配置里某个客户端的哈希才升级，
-//            连接绑定到这个客户端配置的中转端。
-// 鉴权失败（缺头、不是 Bearer、token 不匹配、拿中转端 token 连 /client 或反过来）回 HTTP 401，不升级；
-// 其他路径回 404。不提供不加密的服务。
+// 两个接入路径：
+//   /agent   中转端接入。握手带 `Authorization: Bearer <凭据>`，Directory.authenticateAgent 认出是哪台中转端才升级。
+//   /client  使用端接入。握手带 `Authorization: Bearer <凭据>`，Directory.authenticateClient 给出身份和绑定的中转端。
+// Directory 有两种（directory.ts）：配置文件模式查配置里的 token 哈希（默认，身份 `cfg:<客户端名>`）；
+// 数据库模式查 VM 的接入凭据和连接票据（accounts/directory.ts，身份 `sub:<子账号 ID>`，app.ts 用）。
+// 入口：不传 entries 时一个 HTTPS 服务器，两个路径都接受，普通 HTTP 请求回 426；传 entries 时每个入口一个服务器，
+// 只接受自己的路径，普通 HTTP 请求交给入口的 onRequest（没有时 404）。
+// 握手的检查顺序：路径（404）→ 有没有 Bearer（401）→ authenticate*（401 或 409；票据在这一步就用掉了）→
+// 这个身份的连接数（429）→ 升级。不提供不加密的服务。
+// 鉴权失败的日志只记来源地址、路径、状态码和失败的类别，不记收到的头。
+//
+// 分配关系（决策 5）：使用端发来、要转给中转端的每一帧（请求和流帧）先经 Directory.ownsNow 查这个身份此刻是否仍拥有
+// 这台中转端，为假时不转发，以 4002 关闭。disconnectIdentity、disconnectAgentClients 立即把连接从路由表和计数里去掉
+// （已转出去的请求，响应回来时直接丢弃），再以给定关闭码关闭；disconnectAgent 以 4002 关闭中转端连接。
+// 使用端发来 agent. 开头的方法，解码时就回 UNKNOWN_METHOD（protocol 的 codec），不转发。
 //
 // 连接建立后的行为：
 // - 使用端的每个请求只转给它绑定的中转端，请求 ID 换成管理端生成的 ID，并带上该使用端连接的 cid；
@@ -17,10 +26,12 @@
 // - 使用端断开时，向它绑定的中转端发 {ch:'ctl',type:'client_gone',cid}。
 // - 同一台中转端的新连接鉴权通过后，关闭旧连接，以新连接为准。
 // - 帧大小：ws 的 maxPayload 等于 MAX_FRAME_BYTES，超过的帧由 ws 关闭发送方连接（关闭码 1009）。
-// - 每个使用端（客户端名）同时保持的连接数不超过 limits.client.maxConnections，达到上限后新连接的握手回 429。
+// - 每个使用端身份同时保持的连接数不超过 limits.client.maxConnections，达到上限后新连接的握手回 429。
 // - 发送积压：发帧前积压（ws 的 bufferedAmount）加这一帧超过 SEND_BUFFER_LIMIT_BYTES 就不发，terminate 这条连接
 //   （对端不读数据，关闭握手完不成）。中转端连接因此断开时按掉线处理。
-// - 每条连接的接收限速见 config.limits 和 p0 design.md 决策 11。超限时使用端和中转端一样处理
+// - 接收限速见 config.limits 和 p0 design.md 决策 11：中转端按每条连接；使用端按身份共用一个令牌桶（引用计数，
+//   最后一条连接断开时删掉），各条连接各自暂停、各自恢复读取。setClientLimits 换上新上限，已有的积累量截到新上限。
+//   超限时使用端和中转端一样处理
 //   （p1b-files-and-streams design.md 决策 8 第 1 条）：后来的帧按序排队，暂停读取 socket，令牌够了再按序处理，
 //   不断开、不丢帧。日志：使用端 rate_limited / client_resumed（cid、path、kind），中转端 agent_paused / agent_resumed。
 // - 流控（p1b design.md 决策 8 第 2、3 条）：
@@ -48,20 +59,23 @@
 // - 处理帧时的未预料异常：带合法 id 的请求回 INTERNAL（message 固定，不带异常内容），连接保持。
 import { readFileSync } from 'node:fs';
 import https from 'node:https';
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo, Socket } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { MAX_FRAME_BYTES, WS_CLOSE_CODES } from '@moor/protocol';
+import type { CloseCode } from '@moor/protocol';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { RawData } from 'ws';
-import type { ManagerConfig } from './config.ts';
+import type { ClientLimits, ManagerConfig } from './config.ts';
+import { ConfigDirectory } from './directory.ts';
+import type { Directory } from './directory.ts';
 import { createLogger } from './log.ts';
 import type { Logger } from './log.ts';
 import { ConnectionLimiter } from './rate-limit.ts';
 import type { LimitKind } from './rate-limit.ts';
 import { CLOSE_REPLACED, CLOSE_TOO_LARGE, Router } from './router.ts';
-import type { AgentConn, ClientConn, ForwardedRequest, Peer } from './router.ts';
-import { bearerToken, findTokenIndex } from './tokens.ts';
+import type { AgentConn, ClientConn, ForwardedRequest, Peer, RouterObserver } from './router.ts';
+import { bearerToken } from './tokens.ts';
 
 /** 网关使用的 WebSocket 关闭码。 */
 export const CLOSE_CODES = {
@@ -75,8 +89,50 @@ export const CLOSE_CODES = {
   tooLarge: CLOSE_TOO_LARGE,
 } as const;
 
+/**
+ * 网关用到的配置。配置文件模式直接传 ManagerConfig；数据库模式（app.ts）不传 listen、tls、agents、clients，
+ * 改传 entries 和 directory。
+ */
+export type GatewayConfig = Pick<ManagerConfig, 'limits' | 'heartbeat'> & Partial<Pick<ManagerConfig, 'listen' | 'tls' | 'agents' | 'clients'>>;
+
+/** 一个 HTTPS 入口（p2-manager design.md 决策 2、5）。 */
+export interface GatewayEntry {
+  /** 日志里的名字，如 agentEntry、clientEntry。 */
+  name: string;
+  host: string;
+  /** 0 由系统分配。 */
+  port: number;
+  tls: { cert: string; key: string };
+  /** 这个入口上接受升级的路径；其他路径的升级回 404。 */
+  paths: ReadonlyArray<'/agent' | '/client'>;
+  /** 普通 HTTP 请求（不是升级）。不给时一律回 404。 */
+  onRequest?: (req: IncomingMessage, res: ServerResponse) => void;
+}
+
+/** 中转端连接的状态变化（VM 的在线状态和 last_seen_at，决策 8）。回调抛出的异常由网关接住，记 internal_error。 */
+export interface AgentEvents {
+  /** 中转端握手成功、已登记上线（替换旧连接时也调）。 */
+  connected?(agentId: string): void;
+  /** 当前的中转端连接断开（被替换的旧连接断开时不调）。 */
+  disconnected?(agentId: string): void;
+  /** 收到中转端的一帧（含 pong）。 */
+  seen?(agentId: string): void;
+}
+
+export interface ListenAddress {
+  host: string;
+  port: number;
+}
+
 export interface GatewayOptions {
-  config: ManagerConfig;
+  config: GatewayConfig;
+  /** 查身份，默认 new ConfigDirectory(config)（要求 config 有 agents、clients）。 */
+  directory?: Directory;
+  /** 入口。不给时照旧按 config.listen 起一个服务器，/agent、/client 两个路径都接受（要求 config 有 listen、tls）。 */
+  entries?: GatewayEntry[];
+  /** 审计的接入点，交给路由。 */
+  observer?: RouterObserver;
+  agentEvents?: AgentEvents;
   /**
    * 证书和私钥的 PEM 文本。给出时不读 config.tls 里的文件（测试用）。
    */
@@ -91,25 +147,42 @@ export interface GatewayOptions {
 }
 
 export interface Gateway {
-  /** 实际监听的端口（config.listen.port 为 0 时由系统分配）。 */
+  /** 实际监听的端口（config.listen.port 为 0 时由系统分配）；给了 entries 时是第一个入口的端口。 */
   readonly port: number;
+  /** 各入口实际监听的地址，顺序同 entries；没给 entries 时只有一个。 */
+  readonly addresses: ListenAddress[];
+  /** 断开一个身份的所有使用端连接，返回断开了几条。 */
+  disconnectIdentity(identity: string, code: CloseCode): number;
+  /** 断开连着某台中转端的所有使用端连接，返回断开了几条。 */
+  disconnectAgentClients(agentId: string, code: CloseCode): number;
+  /** 断开这台中转端的连接（关闭码 4002），返回它原来是否在线。 */
+  disconnectAgent(agentId: string): boolean;
+  /** 使用端的限速和连接数上限改了（设置立即生效）：已有的令牌桶截到新上限。 */
+  setClientLimits(limits: ClientLimits): void;
+  isAgentOnline(agentId: string): boolean;
   /** 停止接受新连接，关闭所有现有连接（关闭码 1001），等服务器关闭后返回。 */
   close(): Promise<void>;
 }
 
-type Identity = { kind: 'agent'; agentId: string } | { kind: 'client'; name: string; agentId: string };
+/** 通过鉴权的握手：中转端，或使用端的身份和绑定的中转端。 */
+type Identity = { kind: 'agent'; agentId: string } | { kind: 'client'; identity: string; label: string; agentId: string };
 
-/** 握手鉴权：按路径查对应的那一张表，两张表互不相通。 */
-function authenticate(config: ManagerConfig, path: string, header: string | undefined): Identity | undefined {
+type HandshakeResult = { ok: true; who: Identity } | { ok: false; status: 401 | 409; reason: string };
+
+/**
+ * 握手鉴权（p2-manager design.md 决策 5）：有没有 Bearer → 按路径查 Directory 的对应那一半，两半互不相通。
+ * 使用端这一步就用掉了票据。
+ */
+function authenticate(directory: Directory, path: '/agent' | '/client', header: string | undefined): HandshakeResult {
   const token = bearerToken(header);
+  if (token === undefined) return { ok: false, status: 401, reason: 'no_bearer' };
   if (path === '/agent') {
-    const i = findTokenIndex(token ?? '', config.agents.map((a) => a.tokenSha256));
-    return token === undefined || i < 0 ? undefined : { kind: 'agent', agentId: config.agents[i]!.id };
+    const a = directory.authenticateAgent(token);
+    return a === null ? { ok: false, status: 401, reason: 'bad_token' } : { ok: true, who: { kind: 'agent', agentId: a.agentId } };
   }
-  const i = findTokenIndex(token ?? '', config.clients.map((c) => c.tokenSha256));
-  if (token === undefined || i < 0) return undefined;
-  const c = config.clients[i]!;
-  return { kind: 'client', name: c.name, agentId: c.agentId };
+  const c = directory.authenticateClient(token);
+  if (!c.ok) return c;
+  return { ok: true, who: { kind: 'client', identity: c.identity, label: c.label, agentId: c.agentId } };
 }
 
 /** 发送积压上限（design.md 决策 11）：两条最大的帧。 */
@@ -131,8 +204,10 @@ export const FLOW_POLL_MS = 25;
  */
 export const STALLED_BACKLOG_TIMEOUT_FACTOR = 4;
 
-function rejectUpgrade(socket: Duplex, status: 401 | 404 | 429): void {
-  const text = status === 401 ? 'Unauthorized' : status === 404 ? 'Not Found' : 'Too Many Requests';
+const STATUS_TEXT = { 401: 'Unauthorized', 404: 'Not Found', 409: 'Conflict', 429: 'Too Many Requests', 500: 'Internal Server Error' } as const;
+
+function rejectUpgrade(socket: Duplex, status: keyof typeof STATUS_TEXT): void {
+  const text = STATUS_TEXT[status];
   socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   socket.destroy();
 }
@@ -264,23 +339,54 @@ function readQueue(
 export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   const { config } = options;
   const log = options.logger ?? createLogger();
-  const tlsPem = options.tlsPem ?? { cert: readFileSync(config.tls.cert, 'utf8'), key: readFileSync(config.tls.key, 'utf8') };
-  const router = new Router(log, options.onForwardRequest);
-  const sockets = new Set<WebSocket>();
-  /** 每个客户端名当前的连接数。 */
-  const clientConns = new Map<string, number>();
+  let directory: Directory;
+  if (options.directory !== undefined) directory = options.directory;
+  else if (config.agents !== undefined && config.clients !== undefined) directory = new ConfigDirectory({ agents: config.agents, clients: config.clients });
+  else throw new Error('directory or config.agents and config.clients are required');
+  // 不传 entries 时照旧：一个服务器，/agent、/client 两个路径都接受，普通 HTTP 请求回 426
+  let entries: GatewayEntry[];
+  if (options.entries !== undefined) entries = options.entries;
+  else if (config.listen !== undefined && config.tls !== undefined) {
+    const tlsPem = options.tlsPem ?? { cert: readFileSync(config.tls.cert, 'utf8'), key: readFileSync(config.tls.key, 'utf8') };
+    entries = [
+      {
+        name: 'gateway',
+        host: config.listen.host,
+        port: config.listen.port,
+        tls: tlsPem,
+        paths: ['/agent', '/client'],
+        onRequest: (_req, res) => {
+          res.writeHead(426, { 'content-length': '0', connection: 'close' });
+          res.end();
+        },
+      },
+    ];
+  } else throw new Error('entries or config.listen and config.tls are required');
 
-  const server = https.createServer({ cert: tlsPem.cert, key: tlsPem.key, minVersion: 'TLSv1.2' }, (_req, res) => {
-    res.writeHead(426, { 'content-length': '0', connection: 'close' });
-    res.end();
+  const router = new Router(log, options.onForwardRequest, {
+    ownsNow: (identity, agentId) => directory.ownsNow(identity, agentId),
+    ...(options.observer !== undefined ? { observer: options.observer } : {}),
   });
-  // 握手阶段的 TLS 错误（含用不加密的 ws:// 连过来）只断开那条 socket
-  server.on('tlsClientError', (_err, socket) => socket.destroy());
+  const sockets = new Set<WebSocket>();
+  /** 使用端的限速和连接数上限：setClientLimits 换掉（设置立即生效）。 */
+  let clientLimits: ClientLimits = config.limits.client;
+  /** 每个身份当前的连接数（决策 5：连接数按身份计）。 */
+  const identityConns = new Map<string, number>();
+  /** 每个身份共用的令牌桶，引用计数，最后一条连接断开时删掉（决策 5）。 */
+  const identityLimiters = new Map<string, { limiter: ConnectionLimiter; refs: number }>();
+
+  const agentEvent = (what: keyof AgentEvents, agentId: string): void => {
+    try {
+      options.agentEvents?.[what]?.(agentId);
+    } catch (err) {
+      log.error('internal_error', { path: '/agent', agentId, what, errorName: err instanceof Error ? err.name : typeof err });
+    }
+  };
 
   // maxPayload 和解码上限相同（design.md 决策 7），超过的帧由 ws 以 1009 关闭连接
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES, perMessageDeflate: false });
 
-  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  function onUpgrade(entry: GatewayEntry, req: IncomingMessage, socket: Duplex, head: Buffer): void {
     socket.on('error', () => socket.destroy());
     let path: string;
     try {
@@ -289,38 +395,53 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       rejectUpgrade(socket, 404);
       return;
     }
-    if (path !== '/agent' && path !== '/client') {
+    const p = entry.paths.find((x) => x === path);
+    if (p === undefined) {
       rejectUpgrade(socket, 404);
       return;
     }
-    const identity = authenticate(config, path, req.headers.authorization);
-    if (identity === undefined) {
-      // 只记时间、来源地址和接入路径，不记收到的头
-      log.warn('auth_failed', { remote: remoteAddress(req), path });
-      rejectUpgrade(socket, 401);
+    let auth: HandshakeResult;
+    try {
+      auth = authenticate(directory, p, req.headers.authorization);
+    } catch (err) {
+      log.error('internal_error', { path: p, errorName: err instanceof Error ? err.name : typeof err });
+      rejectUpgrade(socket, 500);
       return;
     }
-    if (identity.kind === 'client' && (clientConns.get(identity.name) ?? 0) >= config.limits.client.maxConnections) {
-      log.warn('too_many_connections', { client: identity.name, path });
+    if (!auth.ok) {
+      // 只记时间、来源地址、接入路径、状态码和失败的类别，不记收到的头
+      log.warn('auth_failed', { remote: remoteAddress(req), path: p, status: auth.status, reason: auth.reason });
+      rejectUpgrade(socket, auth.status);
+      return;
+    }
+    const who = auth.who;
+    if (who.kind === 'client' && (identityConns.get(who.identity) ?? 0) >= clientLimits.maxConnections) {
+      // 票据在上一步已经用掉了：这张票据不能再用（规格"被 429 拒绝的票据"）
+      log.warn('too_many_connections', { client: who.label, identity: who.identity, path: p });
       rejectUpgrade(socket, 429);
       return;
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       // ws 8 在没有 verifyClient 时同步调用这个回调，所以上面的检查和这里的计数之间不会插进别的握手
-      if (identity.kind === 'client') {
-        const name = identity.name;
-        clientConns.set(name, (clientConns.get(name) ?? 0) + 1);
-        ws.once('close', () => {
-          const n = (clientConns.get(name) ?? 1) - 1;
-          if (n <= 0) clientConns.delete(name);
-          else clientConns.set(name, n);
-        });
-      }
       sockets.add(ws);
       ws.once('close', () => sockets.delete(ws));
-      if (identity.kind === 'agent') serveAgent(ws, identity.agentId);
-      else serveClient(ws, identity.name, identity.agentId);
+      if (who.kind === 'agent') serveAgent(ws, who.agentId);
+      else serveClient(ws, who);
     });
+  }
+
+  const servers = entries.map((entry) => {
+    const server = https.createServer({ cert: entry.tls.cert, key: entry.tls.key, minVersion: 'TLSv1.2' }, (req, res) => {
+      if (entry.onRequest !== undefined) entry.onRequest(req, res);
+      else {
+        res.writeHead(404, { 'content-length': '0', connection: 'close' });
+        res.end();
+      }
+    });
+    // 握手阶段的 TLS 错误（含用不加密的 ws:// 连过来）只断开那条 socket
+    server.on('tlsClientError', (_err, socket) => socket.destroy());
+    server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => onUpgrade(entry, req, socket, head));
+    return server;
   });
 
   /**
@@ -370,20 +491,49 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     readonly inbound: Inbound;
     /** 已向中转端发了 client_flow paused: true、还没发 false。 */
     flowPaused: boolean;
+    /** 以给定关闭码断开（决策 5）：立即从路由表和计数里去掉，再发关闭帧。 */
+    kill(code: CloseCode, reason: string): void;
   }
+  /** 所有使用端连接（按身份断开时遍历）。 */
+  const allClients = new Set<ClientCtl>();
+
+  const CLOSE_REASONS: Partial<Record<CloseCode, string>> = {
+    [WS_CLOSE_CODES.accountDisabled]: 'disabled',
+    [WS_CLOSE_CODES.vmReclaimed]: 'reclaimed',
+    [WS_CLOSE_CODES.loginInvalid]: 'login invalid',
+  };
+  /** 每台中转端当前的连接（disconnectAgent 用）。 */
+  const agentSockets = new Map<string, WebSocket>();
 
   /** 中转端的拥塞解除、上线或离线后，让绑定它的使用端连接接着处理队列里的帧。 */
   function kickClients(agentId: string): void {
     for (const c of boundClients.get(agentId) ?? []) c.inbound.kick();
   }
 
-  function serveClient(ws: WebSocket, name: string, agentId: string): void {
-    const limiter = new ConnectionLimiter(config.limits.client, Date.now());
+  function serveClient(ws: WebSocket, who: Extract<Identity, { kind: 'client' }>): void {
+    const { identity, agentId } = who;
+    // 同一身份的连接共用令牌桶（决策 5），各自暂停、各自恢复读取
+    let shared = identityLimiters.get(identity);
+    if (shared === undefined) identityLimiters.set(identity, (shared = { limiter: new ConnectionLimiter(clientLimits, Date.now()), refs: 0 }));
+    shared.refs++;
+    identityConns.set(identity, (identityConns.get(identity) ?? 0) + 1);
+    const limiter = shared.limiter;
+    /** 计数和令牌桶的引用只还一次：kill 时立即还（断开后马上能再连），否则等 close。 */
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      const n = (identityConns.get(identity) ?? 1) - 1;
+      if (n <= 0) identityConns.delete(identity);
+      else identityConns.set(identity, n);
+      const s = identityLimiters.get(identity);
+      if (s !== undefined && --s.refs <= 0) identityLimiters.delete(identity);
+    };
     let ctl: ClientCtl | undefined;
     let poll: NodeJS.Timeout | undefined;
     let closed = false;
     const conn: ClientConn = router.attachClient(
-      name,
+      who.label,
       agentId,
       peerOf(
         ws,
@@ -393,6 +543,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
           if (ctl !== undefined && !ctl.flowPaused && ws.bufferedAmount >= CLIENT_FLOW_PAUSE_BYTES) flowPause(ctl);
         },
       ),
+      identity,
     );
     const flowPause = (c: ClientCtl): void => {
       c.flowPaused = true;
@@ -415,13 +566,9 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       resumed: (kind) => log.info('client_resumed', { cid: conn.cid, path: '/client', kind }),
       seen: () => hb?.seen(),
     });
-    ctl = { conn, inbound, flowPaused: false };
-    let set = boundClients.get(agentId);
-    if (set === undefined) boundClients.set(agentId, (set = new Set()));
-    set.add(ctl);
-    hb = heartbeat(ws, () => inbound.paused);
-    onWsError(ws, '/client');
-    ws.once('close', () => {
+    /** 不再处理这条连接：停队列和计时器，从各张表里去掉。close 和 kill 都调，只做一次。 */
+    const teardown = (): void => {
+      if (closed) return;
       closed = true;
       if (poll !== undefined) clearInterval(poll);
       inbound.stop();
@@ -429,8 +576,27 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       const s = boundClients.get(agentId);
       s?.delete(ctl!);
       if (s?.size === 0) boundClients.delete(agentId);
+      allClients.delete(ctl!);
+      // 已转出去的请求，响应回来时找不到连接，直接丢弃（决策 5）
       router.detachClient(conn);
-    });
+      release();
+    };
+    ctl = {
+      conn,
+      inbound,
+      flowPaused: false,
+      kill: (code, reason) => {
+        teardown();
+        ws.close(code, reason);
+      },
+    };
+    let set = boundClients.get(agentId);
+    if (set === undefined) boundClients.set(agentId, (set = new Set()));
+    set.add(ctl);
+    allClients.add(ctl);
+    hb = heartbeat(ws, () => inbound.paused);
+    onWsError(ws, '/client');
+    ws.once('close', teardown);
   }
 
   function serveAgent(ws: WebSocket, agentId: string): void {
@@ -463,6 +629,8 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     );
     // 替换旧连接时旧连接的拥塞状态作废
     agentFlows.set(agentId, flow);
+    agentSockets.set(agentId, ws);
+    agentEvent('connected', agentId);
     for (const c of boundClients.get(agentId) ?? []) {
       // 中转端（重新）上线时不知道哪些使用端连接还积压着，补发 paused: true（补充细节）
       if (c.flowPaused && router.sendClientFlow(c.conn, true)) log.info('client_flow', { cid: c.conn.cid, paused: true });
@@ -473,9 +641,15 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       blocked: () => false,
       limited: (kind) => log.info('agent_paused', { agentId, kind }),
       resumed: (kind) => log.info('agent_resumed', { agentId, kind }),
-      seen: () => hb?.seen(),
+      seen: () => {
+        hb?.seen();
+        if (agentFlows.get(agentId) === flow) agentEvent('seen', agentId);
+      },
     });
     hb = heartbeat(ws, () => inbound.paused);
+    ws.on('pong', () => {
+      if (agentFlows.get(agentId) === flow) agentEvent('seen', agentId);
+    });
     onWsError(ws, '/agent');
     ws.once('close', () => {
       if (poll !== undefined) clearInterval(poll);
@@ -484,31 +658,88 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       router.detachAgent(conn);
       if (agentFlows.get(agentId) === flow) {
         agentFlows.delete(agentId);
+        agentSockets.delete(agentId);
         // 离线后使用端的请求由路由回 AGENT_OFFLINE，不再等拥塞解除
         kickClients(agentId);
+        agentEvent('disconnected', agentId);
       }
     });
   }
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(config.listen.port, config.listen.host, () => {
-      server.off('error', reject);
-      resolve();
-    });
-  });
-  const port = (server.address() as AddressInfo).port;
-  log.info('gateway_listening', { port });
+  const addresses: ListenAddress[] = [];
+  try {
+    for (const [i, server] of servers.entries()) {
+      const entry = entries[i]!;
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(entry.port, entry.host, () => {
+          server.off('error', reject);
+          resolve();
+        });
+      });
+      const a = server.address() as AddressInfo;
+      addresses.push({ host: a.address, port: a.port });
+    }
+  } catch (err) {
+    await Promise.all(servers.map((s) => new Promise<void>((resolve) => (s.listening ? s.close(() => resolve()) : resolve()))));
+    throw err;
+  }
+  const port = addresses[0]!.port;
+  log.info('gateway_listening', options.entries === undefined ? { port } : { entries: entries.map((e, i) => ({ name: e.name, ...addresses[i] })) });
+
+  const killAll = (pick: (c: ClientCtl) => boolean, code: CloseCode): number => {
+    const hit = [...allClients].filter(pick);
+    for (const c of hit) c.kill(code, CLOSE_REASONS[code] ?? 'closed');
+    return hit.length;
+  };
 
   return {
     port,
+    addresses,
+    disconnectIdentity: (identity, code) => {
+      const n = killAll((c) => c.conn.identity === identity, code);
+      if (n > 0) log.info('clients_disconnected', { identity, code, count: n });
+      return n;
+    },
+    disconnectAgentClients: (agentId, code) => {
+      const n = killAll((c) => c.conn.agentId === agentId, code);
+      if (n > 0) log.info('clients_disconnected', { vm: agentId, code, count: n });
+      return n;
+    },
+    disconnectAgent: (agentId) => {
+      const ws = agentSockets.get(agentId);
+      if (ws === undefined) return false;
+      ws.close(WS_CLOSE_CODES.vmReclaimed, 'reclaimed');
+      return true;
+    },
+    setClientLimits: (limits) => {
+      clientLimits = limits;
+      const now = Date.now();
+      // 已有的积累量截到新上限；连接数上限只管之后的握手，已有的连接不断开
+      for (const s of identityLimiters.values()) s.limiter.reconfigure(limits, now);
+      for (const c of allClients) c.inbound.kick();
+    },
+    isAgentOnline: (agentId) => router.isAgentOnline(agentId),
     async close() {
       for (const ws of sockets) ws.close(CLOSE_CODES.shutdown, 'shutdown');
       // 不等对端回关闭帧：给一点时间发出关闭帧后直接断开
       await new Promise((r) => setTimeout(r, 20));
       for (const ws of sockets) ws.terminate();
       wss.close();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await Promise.all(
+        servers.map(
+          (s) =>
+            new Promise<void>((resolve) => {
+              if (!s.listening) {
+                resolve();
+                return;
+              }
+              s.close(() => resolve());
+              // 还开着的普通 HTTPS 连接（子账号 API 的 keep-alive）一起断开
+              s.closeAllConnections();
+            }),
+        ),
+      );
     },
   };
 }

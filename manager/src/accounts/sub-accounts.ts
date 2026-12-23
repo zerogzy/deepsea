@@ -43,6 +43,11 @@ export type LoginResult =
   | { ok: false; error: 'bad_credentials' | 'disabled' | 'busy' }
   | { ok: false; error: 'locked'; retryAfterSec: number };
 
+/** 握手时用掉一张票据的结果（DbDirectory 用）。reason 只进日志。 */
+export type RedeemResult =
+  | { ok: true; subAccountId: number; username: string }
+  | { ok: false; reason: 'bad_token' | 'expired' | 'revoked' | 'disabled' };
+
 export type TicketResult =
   | { ok: true; ticket: string; expiresInMs: number; vm: { name: string } | null }
   | { ok: false; error: BearerError };
@@ -231,6 +236,21 @@ export class SubAccountService {
     const vm = this.#vmOf(c.subAccountId);
     const ticket = this.#d.tickets.issue(c.subAccountId, c.refreshHash);
     return { ok: true, ticket, expiresInMs: TICKET_TTL_MS, vm: vm === null ? null : { name: vm.name } };
+  }
+
+  /**
+   * 握手时用掉一张票据（决策 4）：先从表里删掉，再查换它的记住登录凭据是否还有效、子账号是否启用。
+   * 查不到（含用过的）bad_token，过期 expired，凭据已作废或过期 revoked，子账号停用或不在了 disabled。
+   */
+  redeemTicket(ticket: string): RedeemResult {
+    const { store, clock, tickets } = this.#d;
+    const t = tickets.take(ticket);
+    if (!t.ok) return { ok: false, reason: t.reason === 'expired' ? 'expired' : 'bad_token' };
+    const refresh = store.refreshTokens.get(t.entry.refreshHash);
+    if (refresh === undefined || refresh.revokedAt !== null || clock.now() >= refresh.expiresAt) return { ok: false, reason: 'revoked' };
+    const row = store.subAccounts.get(t.entry.subAccountId);
+    if (row === undefined || row.disabled) return { ok: false, reason: 'disabled' };
+    return { ok: true, subAccountId: row.id, username: row.username };
   }
 
   /** 作废这一个凭据。已作废、已过期的也回 ok；格式不对或查不到回 bad_credentials。 */

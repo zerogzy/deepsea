@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createFakeClock, createFakeProvider, makeTempDir } from '../../packages/test-kit/src/index.ts';
-import type { FakeProvider } from '../../packages/test-kit/src/index.ts';
+import type { FakeClock, FakeProvider } from '../../packages/test-kit/src/index.ts';
 import { createLogger } from '../src/log.ts';
 import { openStore } from '../src/store/index.ts';
 import type { Store, VmPatch } from '../src/store/index.ts';
@@ -15,12 +15,13 @@ afterEach(() => {
   for (const s of opened.splice(0)) s.close();
 });
 
-function setup(provider: VmProvider = createFakeProvider()): { store: Store; vms: VmLifecycle; logs: string[]; provider: VmProvider } {
+function setup(provider: VmProvider = createFakeProvider()): { store: Store; vms: VmLifecycle; logs: string[]; provider: VmProvider; clock: FakeClock } {
   const store = openStore(path.join(makeTempDir('vm-unit'), 'moor.db'));
   opened.push(store);
   const logs: string[] = [];
-  const vms = new VmLifecycle({ store, clock: createFakeClock(), logger: createLogger((l) => logs.push(l)), provider });
-  return { store, vms, logs, provider };
+  const clock = createFakeClock();
+  const vms = new VmLifecycle({ store, clock, logger: createLogger((l) => logs.push(l)), provider });
+  return { store, vms, logs, provider, clock };
 }
 
 const SPEC = { cpuCount: 2, memoryMiB: 4096, diskGiB: 64 };
@@ -167,5 +168,130 @@ describe('重启和队列', () => {
     expect(await vms.restart(id)).toEqual({ ok: false, error: 'restart_failed' });
     expect(logs.join('\n')).not.toContain('fake provider: restart failed');
     expect((await vms.restart(id)).ok).toBe(true);
+  });
+});
+
+// 第 8 组：中转端连上、在线状态、接入凭据的内存缓存（design.md 决策 3、8）
+describe('中转端连上和在线状态', () => {
+  test('creating 连上转 awaiting_auth，ejectSeed 排在 create 之后、只调一次；同时连上两次也只调一次', async () => {
+    const provider = createFakeProvider();
+    const { store, vms } = setup(provider);
+    const held = provider.hold('create');
+    const id = newVm(vms, 'vm-a');
+    await held.reached;
+    vms.agentConnected(id);
+    vms.agentConnected(id);
+    expect(store.vms.get(id)?.state).toBe('awaiting_auth');
+    expect(provider.count('ejectSeed')).toBe(0);
+    held.release();
+    await vms.idle(id);
+    expect(provider.count('ejectSeed', id)).toBe(1);
+    expect(provider.calls.find((c) => c.method === 'ejectSeed')?.providerData).toEqual({ fakeVmId: id });
+    expect(store.vms.get(id)?.seedEjected).toBe(true);
+    vms.agentDisconnected(id);
+    vms.agentConnected(id);
+    await vms.idle(id);
+    expect(provider.count('ejectSeed', id)).toBe(1);
+  });
+
+  test('ejectSeed 失败记 eject_seed_failed（只有类型名），下次连上再试；已不是 creating 的不改状态', async () => {
+    const provider = createFakeProvider();
+    const { store, vms, logs } = setup(provider);
+    const id = newVm(vms, 'vm-a');
+    await vms.idle(id);
+    provider.failNext('ejectSeed');
+    vms.agentConnected(id);
+    await vms.idle(id);
+    expect(store.vms.get(id)?.seedEjected).toBe(false);
+    const failed = logs.map((l) => JSON.parse(l) as Record<string, unknown>).find((e) => e.event === 'eject_seed_failed');
+    expect(failed).toMatchObject({ vmId: id, errorName: 'FakeProviderError' });
+    expect(logs.join('\n')).not.toContain('fake provider');
+    store.vms.update(id, { state: 'ready' });
+    vms.agentDisconnected(id);
+    vms.agentConnected(id);
+    await vms.idle(id);
+    expect(provider.count('ejectSeed', id)).toBe(2);
+    expect(store.vms.get(id)?.seedEjected).toBe(true);
+    expect(store.vms.get(id)?.state).toBe('ready');
+  });
+
+  test('标了 createFailed 的：接受连接，状态和标记都不变，不弹 seed', async () => {
+    const provider = createFakeProvider();
+    const { store, vms } = setup(provider);
+    provider.failNext('create');
+    const id = newVm(vms, 'vm-a');
+    await vms.idle(id);
+    vms.agentConnected(id);
+    await vms.idle(id);
+    expect(store.vms.get(id)).toMatchObject({ state: 'creating', createFailed: 'provider_error', seedEjected: false });
+    expect(provider.count('ejectSeed')).toBe(0);
+    expect(vms.isOnline(id)).toBe(true);
+  });
+
+  test('last_seen_at：收到帧只改内存，每 60 秒和断开时写回；都不在线后不再定时写', async () => {
+    const { store, vms, clock } = setup();
+    const id = newVm(vms, 'vm-a');
+    await vms.idle(id);
+    vms.agentConnected(id);
+    const t0 = clock.now();
+    clock.advance(10_000);
+    vms.agentSeen(id);
+    expect(store.vms.get(id)?.lastSeenAt).toBeNull();
+    clock.advance(50_000);
+    expect(store.vms.get(id)?.lastSeenAt).toBe(t0 + 10_000);
+    clock.advance(5_000);
+    vms.agentSeen(id);
+    vms.agentDisconnected(id);
+    expect(vms.isOnline(id)).toBe(false);
+    expect(store.vms.get(id)?.lastSeenAt).toBe(t0 + 65_000);
+    // 不在线时收到的"帧"（被替换的旧连接）不算
+    vms.agentSeen(id);
+    clock.advance(120_000);
+    expect(store.vms.get(id)?.lastSeenAt).toBe(t0 + 65_000);
+    expect(clock.pending()).toBe(0);
+  });
+
+  test('close 停掉定时写回，并写回内存里的值', async () => {
+    const { store, vms, clock } = setup();
+    const id = newVm(vms, 'vm-a');
+    await vms.idle(id);
+    vms.agentConnected(id);
+    clock.advance(1_000);
+    vms.agentSeen(id);
+    vms.close();
+    expect(store.vms.get(id)?.lastSeenAt).toBe(clock.now());
+    expect(clock.pending()).toBe(0);
+  });
+
+  test('接入凭据：按原文查到 VM；哈希被清空或已销毁后查不到；重新打开数据库后从库里恢复缓存', async () => {
+    const provider = createFakeProvider();
+    const { store, vms, clock } = setup(provider);
+    const a = newVm(vms, 'vm-a');
+    const b = newVm(vms, 'vm-b');
+    const tokenA = (provider as FakeProvider).agentToken(a)!;
+    const tokenB = (provider as FakeProvider).agentToken(b)!;
+    expect(vms.authenticateAgent(tokenA)).toEqual({ agentId: a, label: 'vm-a' });
+    expect(vms.authenticateAgent('moor_at_nope')).toBeNull();
+    const again = new VmLifecycle({ store, clock, logger: createLogger(() => {}), provider });
+    expect(again.authenticateAgent(tokenB)).toEqual({ agentId: b, label: 'vm-b' });
+    store.vms.update(a, { agentTokenHash: null });
+    expect(vms.authenticateAgent(tokenA)).toBeNull();
+    store.vms.update(b, { state: 'destroyed' });
+    expect(vms.authenticateAgent(tokenB)).toBeNull();
+  });
+
+  test('vmOf 和 dropOwner：按内存的分配关系查，dropOwner 只改内存', async () => {
+    const { store, vms } = setup();
+    const id = newVm(vms, 'vm-a');
+    await vms.idle(id);
+    store.vms.update(id, { state: 'ready' });
+    const sub = store.subAccounts.insert({ username: 'alice', passwordHash: 'x', disabled: false, createdAt: 0 });
+    expect((await vms.assign(id, sub.id)).ok).toBe(true);
+    expect(vms.vmOf(sub.id)).toBe(id);
+    expect(vms.vmOf(sub.id + 1)).toBeUndefined();
+    vms.dropOwner(id);
+    expect(vms.ownerOf(id)).toBeUndefined();
+    expect(vms.vmOf(sub.id)).toBeUndefined();
+    expect(store.vms.get(id)?.assignedTo).toBe(sub.id);
   });
 });

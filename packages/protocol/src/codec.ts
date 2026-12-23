@@ -14,6 +14,7 @@ import type {
   RpcRequest,
   RpcResponse,
 } from './frames.ts';
+import { MANAGER_METHOD_PREFIX } from './manager-methods.ts';
 import { MAX_FRAME_BYTES, MAX_JSON_DEPTH, isMethod } from './methods.ts';
 import type { FsFailedData, Method, ParamsOf, ResultOf, StreamEndSpec, StreamGapData, StreamMethod } from './methods.ts';
 import { decodeStreamFrame } from './stream-frames.ts';
@@ -136,6 +137,9 @@ function decodeRequest(obj: Obj, withCid: boolean): { kind: 'ok'; frame: AgentRp
   if (!id.success) return { kind: 'drop', reason: 'request without valid id' };
   const { method } = obj;
   if (typeof method !== 'string') return badRequest(id.data, 'missing method');
+  // 使用端发来的管理端专用方法：在 METHODS 校验之前就回 UNKNOWN_METHOD（p2-manager design.md 决策 5），
+  // 以后有人把 agent.* 加进 METHODS 也不会转给中转端
+  if (!withCid && method.startsWith(MANAGER_METHOD_PREFIX)) return { kind: 'reply', id: id.data, error: rpcError('UNKNOWN_METHOD', 'unknown method') };
   if (!isMethod(method)) return { kind: 'reply', id: id.data, error: rpcError('UNKNOWN_METHOD', 'unknown method') };
   let cid: string | undefined;
   if (withCid) {

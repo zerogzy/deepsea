@@ -78,9 +78,42 @@ export interface AgentConn {
 
 export interface ClientConn {
   readonly cid: string;
+  /** 日志里的名字：客户端名或子账号用户名。 */
   readonly name: string;
+  /** 限速、连接数、断开和 ownsNow 的单位（p2-manager design.md 决策 5）：`cfg:<客户端名>` 或 `sub:<子账号 ID>`。 */
+  readonly identity: string;
   readonly agentId: string;
   readonly peer: Peer;
+}
+
+/** 路由转发的一个使用端请求（审计用）。 */
+export interface ObservedRequest {
+  agentId: string;
+  cid: string;
+  identity: string;
+  method: Method;
+  params: unknown;
+}
+
+/**
+ * 审计的接入点（p2-manager design.md 决策 5、10）。每个回调都在路由里接住异常，记 internal_error，不影响转发。
+ * 都是可选的：第 8 组只定义接口，调用点在用到它的组里接上（mgr 在第 9 组，其余在第 13 组）。
+ */
+export interface RouterObserver {
+  /** 转发了一个使用端请求。 */
+  request?(e: ObservedRequest): void;
+  /** 转发的请求有了结局：响应回来（result 或 error），或作废（连接断开、中转端离线）。 */
+  outcome?(e: ObservedRequest & ({ result: unknown } | { error: { code: string } } | { abandoned: true })): void;
+  /** 转发了一个流帧。up 是使用端到中转端。 */
+  stream?(e: { agentId: string; cid: string; identity: string; direction: 'up' | 'down'; frame: StreamFrame }): void;
+  /** 中转端发来 cid 为 mgr 的帧（解码后的帧或流帧）。 */
+  mgr?(agentId: string, frame: unknown): void;
+}
+
+export interface RouterOptions {
+  /** 转发使用端的每一帧前调；为假时不转发，以 4002 关闭这条连接（决策 5）。默认总为真。 */
+  ownsNow?: (identity: string, agentId: string) => boolean;
+  observer?: RouterObserver;
 }
 
 interface AgentState extends AgentConn {
@@ -143,9 +176,12 @@ export class Router {
   private readonly log: Logger;
   private readonly onForward: ((r: ForwardedRequest) => void) | undefined;
 
-  constructor(log: Logger, onForward?: (r: ForwardedRequest) => void) {
+  private readonly options: RouterOptions;
+
+  constructor(log: Logger, onForward?: (r: ForwardedRequest) => void, options: RouterOptions = {}) {
     this.log = log;
     this.onForward = onForward;
+    this.options = options;
   }
 
   /** 中转端上线。已有同一台中转端的连接时，关闭旧连接，以新连接为准。 */
@@ -186,11 +222,12 @@ export class Router {
     }
   }
 
-  attachClient(name: string, agentId: string, peer: Peer): ClientConn {
+  /** identity 默认 `cfg:<name>`（配置文件模式）。cid 是 `c<n>`，不会是保留的 `mgr`。 */
+  attachClient(name: string, agentId: string, peer: Peer, identity = `cfg:${name}`): ClientConn {
     const cid = `c${++this.nextClient}`;
-    const conn: ClientState = { cid, name, agentId, peer, open: true, subscribed: new Set(), subscribing: new Map(), streams: new Map() };
+    const conn: ClientState = { cid, name, identity, agentId, peer, open: true, subscribed: new Set(), subscribing: new Map(), streams: new Map() };
     this.clients.set(cid, conn);
-    this.log.info('client_connected', { cid, client: name });
+    this.log.info('client_connected', { cid, client: name, identity, vm: agentId });
     return conn;
   }
 
@@ -257,6 +294,13 @@ export class Router {
       }
       if (decoded.kind === 'reply') {
         client.peer.send(encodeFrame(errorFrame(decoded.id, decoded.error)));
+        return;
+      }
+      // 要转给中转端的帧（请求和流帧）：先查这个身份此刻是否仍拥有这台中转端（决策 5）
+      if (this.options.ownsNow !== undefined && !this.options.ownsNow(client.identity, client.agentId)) {
+        this.log.warn('ownership_lost', { cid: client.cid, identity: client.identity, vm: client.agentId });
+        this.detachClient(client);
+        client.peer.close(WS_CLOSE_CODES.vmReclaimed, 'reclaimed');
         return;
       }
       if (decoded.kind === 'stream') {

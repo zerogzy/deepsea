@@ -71,7 +71,12 @@ export interface TestAgent {
   close(): Promise<void>;
 }
 
-export async function startTestAgent(gw: TestGateway, options: TestAgentOptions): Promise<TestAgent> {
+/**
+ * 中转端连到哪里：测试网关本身，或测试管理端的 agentTarget(凭据)（中转端入口的端口、CA，agentToken 总是回那个凭据）。
+ */
+export type AgentTarget = Pick<TestGateway, 'port' | 'ca' | 'agentToken'>;
+
+export async function startTestAgent(gw: AgentTarget, options: TestAgentOptions): Promise<TestAgent> {
   const agentId = options.agentId ?? 'agent-a';
   const sequence = 'spawn' in options.claude ? options.claude : undefined;
   const scripts = sequence !== undefined ? [] : Array.isArray(options.claude) ? options.claude : [options.claude as ReplayScript];

@@ -3,25 +3,49 @@
 import type { RateLimit } from './config.ts';
 
 /** 令牌桶：最多积累 capacity 个令牌，每秒补充 refillPerSec 个。开始时是满的。 */
+function checkRate(capacity: number, refillPerSec: number): void {
+  if (!(capacity > 0) || !(refillPerSec > 0) || !Number.isFinite(capacity) || !Number.isFinite(refillPerSec)) {
+    throw new RangeError('capacity and refillPerSec must be positive finite numbers');
+  }
+}
+
 export class TokenBucket {
-  readonly capacity: number;
-  readonly refillPerSec: number;
+  private cap: number;
+  private rate: number;
   private tokens: number;
   private last: number;
 
   constructor(capacity: number, refillPerSec: number, now: number) {
-    if (!(capacity > 0) || !(refillPerSec > 0) || !Number.isFinite(capacity) || !Number.isFinite(refillPerSec)) {
-      throw new RangeError('capacity and refillPerSec must be positive finite numbers');
-    }
-    this.capacity = capacity;
-    this.refillPerSec = refillPerSec;
+    checkRate(capacity, refillPerSec);
+    this.cap = capacity;
+    this.rate = refillPerSec;
     this.tokens = capacity;
     this.last = now;
   }
 
+  get capacity(): number {
+    return this.cap;
+  }
+
+  get refillPerSec(): number {
+    return this.rate;
+  }
+
+  /**
+   * 换上新的上限（设置立即生效，p2-manager design.md 决策 5）：先按旧速率补到 now，再把已有的积累量截到新容量。
+   * 不往上补：新容量更大时，从现有的量开始按新速率积累。
+   */
+  reconfigure(capacity: number, refillPerSec: number, now: number): void {
+    checkRate(capacity, refillPerSec);
+    this.refill(now);
+    this.cap = capacity;
+    this.rate = refillPerSec;
+    this.tokens = Math.min(this.tokens, capacity);
+  }
+
   private refill(now: number): void {
     if (now > this.last) {
-      this.tokens = Math.min(this.capacity, this.tokens + ((now - this.last) * this.refillPerSec) / 1000);
+      this.tokens = Math.min(this.cap, this.tokens + ((now - this.last) * this.rate) / 1000);
       this.last = now;
     }
   }
@@ -71,6 +95,12 @@ export class ConnectionLimiter {
     this.frames.tryTake(1, now);
     this.bytes.tryTake(byteLength, now);
     return undefined;
+  }
+
+  /** 换上新的上限，已有的积累量截到新上限（见 TokenBucket.reconfigure）。 */
+  reconfigure(limit: RateLimit, now: number): void {
+    this.frames.reconfigure(limit.framesBurst, limit.framesPerSec, now);
+    this.bytes.reconfigure(limit.bytesBurst, limit.bytesPerSec, now);
   }
 
   /** 两个桶都够处理这一帧还要多少毫秒。 */

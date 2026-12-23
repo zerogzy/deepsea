@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createFakeClock, makeTempDir } from '../../packages/test-kit/src/index.ts';
 import type { FakeClock } from '../../packages/test-kit/src/index.ts';
+import { DbDirectory } from '../src/accounts/directory.ts';
 import { DUMMY_PASSWORD_HASH, isValidPassword, isValidUsername } from '../src/accounts/password.ts';
 import { REFRESH_PRUNE_AFTER_MS, REFRESH_TTL_MS, SubAccountService } from '../src/accounts/sub-accounts.ts';
 import type { LoginAttempt } from '../src/accounts/sub-accounts.ts';
@@ -224,6 +225,82 @@ describe('作废全部登录', () => {
     expect(h.svc.enable(999)).toEqual({ ok: false, error: 'not_found' });
     expect(await h.svc.resetPassword(999, 'moor-test-pass-3')).toEqual({ ok: false, error: 'not_found' });
     expect(await h.svc.resetPassword(id, 'short')).toEqual({ ok: false, error: 'weak_password' });
+  });
+});
+
+// 第 8 组：握手时用掉票据（design.md 决策 4、5）
+describe('SubAccountService.redeemTicket 和 DbDirectory', () => {
+  async function ticketFor(h: Harness): Promise<{ refreshToken: string; ticket: string }> {
+    const l = await h.svc.login('alice', 'moor-test-pass-1');
+    if (!l.ok) throw new Error('login');
+    const t = h.svc.ticket(l.refreshToken);
+    if (!t.ok) throw new Error('ticket');
+    return { refreshToken: l.refreshToken, ticket: t.ticket };
+  }
+
+  test('成功一次后再用是 bad_token；过期 expired（过期的也用掉了）；格式不对 bad_token', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    const a = await ticketFor(h);
+    expect(h.svc.redeemTicket(a.ticket)).toEqual({ ok: true, subAccountId: id, username: 'alice' });
+    expect(h.svc.redeemTicket(a.ticket)).toEqual({ ok: false, reason: 'bad_token' });
+    const b = await ticketFor(h);
+    h.clock.advance(TICKET_TTL_MS);
+    expect(h.svc.redeemTicket(b.ticket)).toEqual({ ok: false, reason: 'expired' });
+    expect(h.svc.redeemTicket(b.ticket)).toEqual({ ok: false, reason: 'bad_token' });
+    expect(h.svc.redeemTicket('moor_rt_x')).toEqual({ ok: false, reason: 'bad_token' });
+  });
+
+  test('换它的记住登录凭据已作废或过期 revoked；子账号停用或不在了 disabled；都先用掉票据', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    // 退出只作废这一个凭据，不删它换的票据：握手时才发现
+    const a = await ticketFor(h);
+    h.svc.logout(a.refreshToken);
+    expect(h.svc.redeemTicket(a.ticket)).toEqual({ ok: false, reason: 'revoked' });
+    expect(h.tickets.size).toBe(0);
+    // 票据 60 秒内有效，凭据在这之间到期（凭据快到 30 天时换的票据）
+    const b = await ticketFor(h);
+    h.clock.advance(REFRESH_TTL_MS - 30_000);
+    const t = h.svc.ticket(b.refreshToken);
+    if (!t.ok) throw new Error('ticket');
+    h.clock.advance(30_000);
+    expect(h.svc.redeemTicket(t.ticket)).toEqual({ ok: false, reason: 'revoked' });
+    // 直接改库模拟"停用的通知还没删掉票据"
+    const c = await ticketFor(h);
+    h.store.subAccounts.setDisabled(id, true);
+    expect(h.svc.redeemTicket(c.ticket)).toEqual({ ok: false, reason: 'disabled' });
+    h.store.subAccounts.setDisabled(id, false);
+    const d = await ticketFor(h);
+    h.store.subAccounts.delete(id);
+    expect(h.svc.redeemTicket(d.ticket).ok).toBe(false);
+    expect(h.tickets.size).toBe(0);
+  });
+
+  test('DbDirectory：没有 VM 409 no_vm；有 VM 时 identity 是 sub:<ID>；ownsNow 按内存的分配关系', () => {
+    const owners = new Map<string, number>();
+    let redeem: ReturnType<SubAccountService['redeemTicket']> = { ok: true, subAccountId: 7, username: 'alice' };
+    const dir = new DbDirectory({
+      accounts: { redeemTicket: () => redeem },
+      vms: {
+        authenticateAgent: (b) => (b === 'ok' ? { agentId: 'vm-a', label: 'a' } : null),
+        vmOf: (id) => [...owners].find(([, o]) => o === id)?.[0],
+        ownerOf: (vm) => owners.get(vm),
+      },
+    });
+    expect(dir.authenticateClient('t')).toEqual({ ok: false, status: 409, reason: 'no_vm' });
+    owners.set('vm-a', 7);
+    expect(dir.authenticateClient('t')).toEqual({ ok: true, identity: 'sub:7', label: 'alice', agentId: 'vm-a' });
+    redeem = { ok: false, reason: 'expired' };
+    expect(dir.authenticateClient('t')).toEqual({ ok: false, status: 401, reason: 'expired' });
+    expect(dir.ownsNow('sub:7', 'vm-a')).toBe(true);
+    expect(dir.ownsNow('sub:8', 'vm-a')).toBe(false);
+    expect(dir.ownsNow('cfg:7', 'vm-a')).toBe(false);
+    expect(dir.ownsNow('sub:7', 'vm-b')).toBe(false);
+    owners.delete('vm-a');
+    expect(dir.ownsNow('sub:7', 'vm-a')).toBe(false);
+    expect(dir.authenticateAgent('ok')).toEqual({ agentId: 'vm-a', label: 'a' });
+    expect(dir.authenticateAgent('no')).toBeNull();
   });
 });
 

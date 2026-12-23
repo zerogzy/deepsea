@@ -4,17 +4,19 @@
 //   中转端入口  HTTPS，设置 agentEntry.host/port，证书 agent-entry.crt；只有 /agent
 //   使用端入口  HTTPS，设置 clientEntry.host/port，证书 client-entry.crt；/client、/client/api/*
 //   管理后台    HTTP，固定 127.0.0.1，设置 admin.port；/、/admin/api/*、静态文件
-// 不在表里的路径一律 404。后台的登录、管理员和设置 API 在第 5 组接上（admin/server.ts）；网关、子账号 API 在后面的组接上，
-// 现在两个 HTTPS 入口除 TLS 外都回 404。
+// 不在表里的路径一律 404。两个 HTTPS 入口由网关起（gateway.ts 的 entries，决策 5），身份经 DbDirectory 查：
+// 中转端用 VM 的接入凭据，使用端用连接票据。子账号停用时以 4001、改密码和重置密码时以 4003 断开它的所有连接；
+// 使用端限速的设置改了立即生效。
 //
 // 启动后写一条 listening 日志：agentEntry、clientEntry、admin 三个入口实际的 {host, port}。
-// close()：不再接新连接，关闭现有连接，关数据库。
+// close()：不再接新连接，关闭现有连接（网关），写回 last_seen_at，关数据库。
 import type { Server, ServerResponse } from 'node:http';
-import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
+import { WS_CLOSE_CODES } from '@moor/protocol';
 import { CLIENT_API_PREFIX, createClientApi } from './accounts/client-api.ts';
+import { DbDirectory, subIdentity } from './accounts/directory.ts';
 import { SubAccountService } from './accounts/sub-accounts.ts';
 import { LoginThrottle, ScryptGate } from './accounts/throttle.ts';
 import { TicketTable } from './accounts/tickets.ts';
@@ -26,10 +28,15 @@ import { createAdminServer } from './admin/server.ts';
 import { AdminSessions } from './admin/session.ts';
 import { systemClock } from './clock.ts';
 import type { Clock, TimerHandle } from './clock.ts';
+import { DEFAULT_HEARTBEAT, DEFAULT_LIMITS } from './config.ts';
+import type { ClientLimits } from './config.ts';
 import { DB_FILE, ensureEntryCerts, isInitialized } from './data-dir.ts';
+import { startGateway } from './gateway.ts';
+import type { Gateway } from './gateway.ts';
 import { createLogger } from './log.ts';
 import type { Logger } from './log.ts';
 import { resolveSettings } from './settings.ts';
+import type { Settings } from './settings.ts';
 import { openStore, StoreVersionError } from './store/index.ts';
 import type { Store } from './store/index.ts';
 import { VmLifecycle } from './vm/lifecycle.ts';
@@ -58,6 +65,8 @@ export interface ManagerApp {
   readonly ca: string;
   /** 数据库（测试的进程内句柄用）。 */
   readonly store: Store;
+  /** VM 生命周期（测试的进程内句柄用：dropOwnerInMemory）。 */
+  readonly vms: VmLifecycle;
   close(): Promise<void>;
 }
 
@@ -77,12 +86,22 @@ export const ADMIN_HOST = '127.0.0.1';
 /** 清理过期的记住登录凭据的间隔。 */
 const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
+function clientLimitsOf(s: Settings): ClientLimits {
+  return {
+    bytesPerSec: s['limits.client.bytesPerSec'],
+    bytesBurst: s['limits.client.bytesBurst'],
+    framesPerSec: s['limits.client.framesPerSec'],
+    framesBurst: s['limits.client.framesBurst'],
+    maxConnections: s['limits.client.maxConnections'],
+  };
+}
+
 function notFound(res: ServerResponse): void {
   res.writeHead(404, { 'content-length': '0', connection: 'close' });
   res.end();
 }
 
-/** 第 4 组：升级请求一律 404（网关在第 8 组接上）。 */
+/** 后台上没有 WebSocket：升级请求一律 404。 */
 function rejectUpgrade(socket: Duplex): void {
   socket.on('error', () => socket.destroy());
   socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
@@ -125,6 +144,17 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     throw err;
   }
   const servers: Server[] = [];
+  /** 关闭时依次执行：网关（断开所有连接）在前，VM 生命周期（写回 last_seen_at）在后，最后才关数据库。 */
+  const closers: Array<() => void | Promise<void>> = [];
+  const runClosers = async (): Promise<void> => {
+    for (const c of closers.splice(0)) {
+      try {
+        await c();
+      } catch (err) {
+        log.error('close_failed', { errorName: err instanceof Error ? err.name : typeof err });
+      }
+    }
+  };
   try {
     const settings = resolveSettings(store.settings.all());
     const certs = await ensureEntryCerts(dataDir, settings, () => clock.now());
@@ -133,33 +163,79 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     // scrypt 的并发上限是整个管理端的（决策 4），后台和子账号共用一个队列；锁定各一份
     const gate = new ScryptGate();
     const tickets = new TicketTable(clock);
-    const accounts = new SubAccountService({ store, clock, logger: log, throttle: new LoginThrottle(clock), gate, tickets });
+    // 网关在后面才起来；停用、改密码、重置密码时以 4001 / 4003 断开这个子账号的所有连接（决策 5、6）
+    let gateway: Gateway | undefined;
+    const accounts = new SubAccountService({
+      store,
+      clock,
+      logger: log,
+      throttle: new LoginThrottle(clock),
+      gate,
+      tickets,
+      events: {
+        onLoginsRevoked: (id, reason) => {
+          gateway?.disconnectIdentity(subIdentity(id), reason === 'disabled' ? WS_CLOSE_CODES.accountDisabled : WS_CLOSE_CODES.loginInvalid);
+        },
+      },
+    });
     const clientApi = createClientApi({ accounts, logger: log });
     const sessions = new AdminSessions(store, clock);
     const adminApi = createAdminServer({ logger: log, authenticate: (cookie) => sessions.authenticate(cookie) });
     adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate }));
     adminApi.register(subAccountRoutes({ accounts, logger: log }));
-    adminApi.register(settingsRoutes({ store, running: settings, caPem: certs.ca }));
     const vms = new VmLifecycle({ store, clock, logger: log, provider: options.provider ?? new UnavailableProvider() });
-    adminApi.register(vmRoutes({ vms, get: (id) => store.vms.get(id), list: () => store.vms.list(), logger: log }));
+    closers.push(() => vms.close());
+    adminApi.register(
+      settingsRoutes({
+        store,
+        running: settings,
+        caPem: certs.ca,
+        // 使用端的限速改了立即生效：已有的令牌桶截到新上限（决策 5）
+        onChange: (changed, after) => {
+          if (changed.some((k) => k.startsWith('limits.client.'))) gateway?.setClientLimits(clientLimitsOf(after));
+        },
+      }),
+    );
+    adminApi.register(vmRoutes({ vms, get: (id) => store.vms.get(id), list: () => store.vms.list(), logger: log, isOnline: (id) => vms.isOnline(id) }));
 
-    const tls = { minVersion: 'TLSv1.2' as const };
-    const agentServer = https.createServer({ ...tls, cert: certs.agentEntry.cert, key: certs.agentEntry.key }, (_req, res) => notFound(res));
-    const clientServer = https.createServer({ ...tls, cert: certs.clientEntry.cert, key: certs.clientEntry.key }, (req, res) => {
-      if ((req.url ?? '').startsWith(CLIENT_API_PREFIX)) clientApi(req, res);
-      else notFound(res);
-    });
     const adminServer = adminApi.server;
-    for (const s of [agentServer, clientServer]) {
-      // 握手阶段的 TLS 错误只断开那条 socket
-      s.on('tlsClientError', (_err, socket) => socket.destroy());
-      s.on('upgrade', (_req, socket: Duplex) => rejectUpgrade(socket));
-    }
     adminServer.on('upgrade', (_req, socket: Duplex) => rejectUpgrade(socket));
-    servers.push(agentServer, clientServer, adminServer);
+    servers.push(adminServer);
 
-    const agentEntry = await listen(agentServer, settings['agentEntry.host'], settings['agentEntry.port']);
-    const clientEntry = await listen(clientServer, settings['clientEntry.host'], settings['clientEntry.port']);
+    // 两个 HTTPS 入口由网关起（决策 2、5）：中转端入口只有 /agent，使用端入口有 /client 和 /client/api/*，其余 404
+    gateway = await startGateway({
+      config: { limits: { client: clientLimitsOf(settings), agent: DEFAULT_LIMITS.agent }, heartbeat: DEFAULT_HEARTBEAT },
+      logger: log,
+      directory: new DbDirectory({ accounts, vms }),
+      entries: [
+        {
+          name: 'agentEntry',
+          host: settings['agentEntry.host'],
+          port: settings['agentEntry.port'],
+          tls: certs.agentEntry,
+          paths: ['/agent'],
+        },
+        {
+          name: 'clientEntry',
+          host: settings['clientEntry.host'],
+          port: settings['clientEntry.port'],
+          tls: certs.clientEntry,
+          paths: ['/client'],
+          onRequest: (req, res) => {
+            if ((req.url ?? '').startsWith(CLIENT_API_PREFIX)) clientApi(req, res);
+            else notFound(res);
+          },
+        },
+      ],
+      agentEvents: {
+        connected: (id) => vms.agentConnected(id),
+        disconnected: (id) => vms.agentDisconnected(id),
+        seen: (id) => vms.agentSeen(id),
+      },
+    });
+    const gw = gateway;
+    closers.unshift(() => gw.close());
+    const [agentEntry, clientEntry] = gateway.addresses as [ListenAddress, ListenAddress];
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
     adminApi.setPort(admin.port);
     log.info('listening', { agentEntry, clientEntry, admin });
@@ -184,9 +260,11 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       admin,
       ca: certs.ca,
       store,
+      vms,
       close() {
         closing ??= (async () => {
           if (pruneTimer !== undefined) clock.clearTimeout(pruneTimer);
+          await runClosers();
           await Promise.all(servers.map(closeServer));
           store.close();
           log.info('stopped');
@@ -195,6 +273,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       },
     };
   } catch (err) {
+    await runClosers();
     await Promise.all(servers.map(closeServer));
     store.close();
     throw err;
