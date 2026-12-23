@@ -97,12 +97,28 @@ async function listResources(run: OpRunner): Promise<HyperVResource[]> {
   return [...vms.map((v) => ({ kind: 'vm' as const, name: v.name })), ...sws.map((s) => ({ kind: 'switch' as const, name: s.name }))];
 }
 
+/**
+ * 逐个删：一个删不掉不影响后面的，最后把所有错误一起抛出（AggregateError）。
+ * 名字不合 VM 名规则的（比如有人手建的 `moor-test-abc123-My VM`）runner 会以 bad_param 拒绝，跳过并记一行日志，
+ * 免得残留清理每次都卡在它上面。
+ */
 async function removeAll(run: OpRunner, picked: readonly HyperVResource[], log: (line: string) => void): Promise<void> {
+  const errors: unknown[] = [];
   for (const r of picked) {
+    if (!checkRule(RULES.name, r.name)) {
+      log(`skipping ${r.kind} ${JSON.stringify(r.name)}: not a valid name`);
+      continue;
+    }
     log(`removing ${r.kind} ${r.name}`);
-    if (r.kind === 'vm') await run('removeVm', { name: r.name });
-    else await run('removeSwitch', { switchName: r.name });
+    try {
+      if (r.kind === 'vm') await run('removeVm', { name: r.name });
+      else await run('removeSwitch', { switchName: r.name });
+    } catch (err) {
+      log(`cannot remove ${r.kind} ${r.name}: ${(err as Error).message}`);
+      errors.push(err);
+    }
   }
+  if (errors.length > 0) throw new AggregateError(errors, `${errors.length} of ${picked.length} hyper-v test resources could not be removed`);
 }
 
 /** 残留清理：删掉运行编号已经没有活进程的 `moor-test-` VM 和交换机。返回删了哪些。 */

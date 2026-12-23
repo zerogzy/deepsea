@@ -113,6 +113,27 @@ describe('teardownRun', () => {
       ['removeSwitch', { switchName: 'moor-test-run001-sw' }],
     ]);
   });
+
+  test('一个删不掉时接着删后面的，最后一起报错；名字不合规则的跳过', async () => {
+    const calls: [OpName, Record<string, unknown>][] = [];
+    const run: OpRunner = async (op, params) => {
+      calls.push([op, params]);
+      if (op === 'listVms') return [{ name: 'moor-test-run001-a' }, { name: 'moor-test-run001-My VM' }, { name: 'moor-test-run001-b' }];
+      if (op === 'listSwitches') return [{ name: 'moor-test-run001-sw' }];
+      if (op === 'removeVm' && params.name === 'moor-test-run001-a') throw new Error('timeout');
+      return null;
+    };
+    const lines: string[] = [];
+    const err = await teardownRun(run, 'run001', (l) => lines.push(l)).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AggregateError);
+    expect((err as AggregateError).errors).toHaveLength(1);
+    expect(calls.slice(2)).toEqual([
+      ['removeVm', { name: 'moor-test-run001-a' }],
+      ['removeVm', { name: 'moor-test-run001-b' }],
+      ['removeSwitch', { switchName: 'moor-test-run001-sw' }],
+    ]);
+    expect(lines.some((l) => l.includes('skipping') && l.includes('My VM'))).toBe(true);
+  });
 });
 
 describe('锁', () => {
