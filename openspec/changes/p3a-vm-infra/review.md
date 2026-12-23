@@ -45,3 +45,12 @@
 35. **残留清理的两处细节**（第 9 组，`resources.ts`）。`moor-test-shared-sw` 按运行编号的规则会解析出编号 `shared`，所以 selectStale 和 selectOwn 都按名字单独排除它，不靠"解析不出编号"。删除时 VM 排在交换机前面：交换机上还连着网卡时删不掉。
 36. **防火墙检查按 node.exe 的真实路径匹配**（第 9 组，`preflight.ts`）。design 写"允许 `process.execPath` 入站"。第一次在本机跑 preflight 时判为不通过：`process.execPath` 是 nvm 的目录联接 `C:\nvm4w\nodejs\node.exe`，防火墙规则写的是联接指向的 `...\nvm\v26.14.0\node.exe`（只读核对过：启用、入站、允许、Public）。Windows 防火墙按进程映像的真实路径匹配，所以改成先 `realpathSync.native` 再交给 preflight.ps1，补了目录联接的单元测试，docs/hyperv.md 写明换 Node 版本要给新的 `node.exe` 加规则。Default Switch 网卡读不到网络类型时（本机 `Get-NetConnectionProfile` 不列它），只认覆盖 Public 的规则。
 37. **9.3 的 preflight 结果**。2026-12-24 在本机跑 `node manager/test/hyperv/preflight.ts`：在 Hyper-V Administrators 组里（未提权），Default Switch 存在，宿主机地址 192.168.192.1，有两条启用的入站允许规则（Public），输出 `preflight ok`。
+38. **三个端到端文件共用 `manager/test/scenarios/hyperv-e2e.ts`**（10.1，写测试的子代理加的）。准备（前提检查 → 锁 → 残留清理 → 构建镜像 → 网关 → 网络安装）和收尾（关网关 → teardownRun → removeNetwork → 释放锁，每步都尝试，错误最后一起抛）三个文件一样，放一处。还没拿到锁时收尾不碰 Hyper-V。beforeAll 的期限是等锁 30 分钟加首次构建 60 分钟加网络安装 8 分钟，再加每台 VM 15 分钟和 10 分钟余量。
+39. **端到端测试里按 10.1 自定的几处**：
+    - "连不上"除了断言退出码不为 0，还断言是 124（超时）：规格的要求写了路由 VM 不回应、连接以超时失败；
+    - `moor-test-shared-sw` 存在且是 Private 时用它，收尾留下（tasks「会停下来找用户的情况」第 1 条用户建它之后测试改用它）；
+    - 杀中转端进程、重启服务经 `setsid -f bash -c 'sleep 1; …'` 脱离 exec 执行：exec 本身在中转端的控制组里，会被一起结束；
+    - "冒用另一台 VM 的地址"的判据：网关看不到原始源地址（路由 VM 做了地址转换），也不记 TLS 层的失败，所以用"`auth_failed` 的条数不增加"，以不冒用地址的同样请求（得到 401，`auth_failed` 加一）作对照；
+    - 测试文件里另有两处固定字符串的 `powershell -Command`（`Get-NetIPAddress`、`Get-VMNetworkAdapter -ManagementOS`），只读、不带外部输入，和第 33 条一样。
+40. **"路由 VM 从开机到中转端口可用"只记上限**（10.1）。路由 VM 没有 exec 入口，记的是 installNetwork 返回到第一台中转端上线的时间，含测试 VM 自己的开机时间。上限不超过 3 分钟就满足 design 风险一节的要求；超过时再单独量。**记入报告。**
+41. **待端到端确认：宿主机有公网 IPv4 地址时的隔离**（10.1 写测试时发现）。路由 VM 的 forward 只丢弃私有地址段和 host_target。如果宿主机在某张网卡上有公网地址，VM 连这个地址会被放行出 Default Switch，可能到达宿主机的其他端口。"连宿主机上的其他端口"会探测宿主机的全部非回环 IPv4 地址，本机目前没有公网地址，测不出这种情况。**记入报告，待用户决定是否要补规则。**

@@ -271,7 +271,7 @@
 
 ## 10. 收尾
 
-- [ ] 10.1 派子代理写端到端测试，按能力放 `manager/test/scenarios/vm-image/image.e2e.test.ts`、`vm-provisioning/provisioning.e2e.test.ts`、`vm-network-isolation/isolation.e2e.test.ts`。
+- [x] 10.1 派子代理写端到端测试，按能力放 `manager/test/scenarios/vm-image/image.e2e.test.ts`、`vm-provisioning/provisioning.e2e.test.ts`、`vm-network-isolation/isolation.e2e.test.ts`。
   - 用第 9 组的辅助，每个文件开始时：
     - 跑 preflight；
     - 拿锁；

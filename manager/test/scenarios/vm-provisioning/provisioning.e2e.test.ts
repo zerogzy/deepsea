@@ -1,0 +1,223 @@
+// 端到端测试：vm-provisioning（真实 Hyper-V）。
+// 依据：openspec/changes/p3a-vm-infra/specs/vm-provisioning/spec.md
+//       「建出的 VM 的设置」（VM 的设置、磁盘扩到要的大小、同名的 VM 已存在）、
+//       「seed 的格式」（cloud-init 认得它）、「seed 的内容」（VM 里的文件）、
+//       「弹出 seed」（弹出后文件没了、重复弹出、弹出后重启照常连回）、
+//       「开机、关机、重启和查状态」（关机再开机、查一台不存在的 VM）、
+//       「删除 VM」（删除后什么都不剩、删除不存在的 VM）；
+//       tasks.md 10.1；design.md 决策 3（目录、状态归类、关机）、决策 5（seed）、决策 10。
+//
+// 一台 VM：CPU 2、内存 2048 MiB、磁盘 40 GiB、VLAN 100（规格"VM 的设置""磁盘扩到要的大小"给的值）。
+// 用例按顺序跑、共用这台 VM：先读设置和 VM 里的文件，再试同名重建，然后弹出 seed、重启、关机再开机，最后删除。
+// 读回 Hyper-V 设置用 runner 的 inspectVm（形状见 MoorHyperV.psm1 Get-MoorVmInfo）。
+// 准备和收尾见 ../hyperv-e2e.ts。只在 MOOR_E2E=1 时收集。
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import { HyperVOpError } from '../../../src/hyperv/errors.ts';
+import { vlanAddresses } from '../../../src/hyperv/vlan.ts';
+import { createVm, ejectSeed, getVmState, removeVm, restartVm, startVm, stopVm } from '../../../src/hyperv/vms.ts';
+import { resourceName } from '../../hyperv/resources.ts';
+import {
+  CREATE_VM_OP_MS,
+  createVmsAndWaitOnline,
+  e2eLog,
+  EXEC_MS,
+  expectExit0,
+  inspectVm,
+  logRouterTiming,
+  samePath,
+  setupHyperVE2e,
+  setupTimeoutMs,
+  teardownHyperVE2e,
+  teardownTimeoutMs,
+  VM_ONLINE_MS,
+  vmExec,
+} from '../hyperv-e2e.ts';
+import type { HyperVE2eEnv, HyperVE2eState, TestVm } from '../hyperv-e2e.ts';
+
+const VM = resourceName('prov');
+/** 从没建过的名字。 */
+const MISSING = resourceName('none');
+const VLAN = 100;
+const CPUS = 2;
+const MEMORY_MIB = 2048;
+const DISK_GIB = 40;
+/** 关机：正常关机期限 60 秒（DEFAULT_GRACE_SEC）加上 runner 的期限。 */
+const STOP_MS = 60_000 + 2 * 60_000;
+/** 重启下线：VM 正常关机时中转端被 systemd 停掉，连接断开。 */
+const GOING_OFFLINE_MS = STOP_MS;
+/** runner 的一次普通调用（DEFAULT_OP_TIMEOUT_MS）。 */
+const OP_MS = 2 * 60_000;
+
+const state: HyperVE2eState = {};
+let env: HyperVE2eEnv;
+let vm: TestVm;
+let imageMtimeMs: number;
+
+beforeAll(async () => {
+  env = await setupHyperVE2e(state, [VM]);
+  // 建 VM 之前记下黄金镜像的修改时间（"删除后什么都不剩"：黄金镜像不变）
+  imageMtimeMs = statSync(env.agentImage.path).mtimeMs;
+  vm = (await createVmsAndWaitOnline(env, [{ name: VM, vlan: VLAN, cpus: CPUS, memoryMiB: MEMORY_MIB, diskGiB: DISK_GIB }]))[0]!;
+  logRouterTiming(env, [vm]);
+}, setupTimeoutMs(1));
+
+afterAll(async () => {
+  await teardownHyperVE2e(state);
+}, teardownTimeoutMs(1));
+
+function sha256File(file: string): string {
+  return createHash('sha256').update(readFileSync(file)).digest('hex');
+}
+
+describe('vm-provisioning：建出的 VM 的设置', () => {
+  test('VM 的设置', async () => {
+    const info = await inspectVm(env, VM);
+    expect(info.generation).toBe(2);
+    expect(info.secureBoot).toBe('On');
+    expect(info.secureBootTemplate).toBe('MicrosoftUEFICertificateAuthority');
+    expect(info.dynamicMemory).toBe(false);
+    expect(info.memoryStartupMiB).toBe(MEMORY_MIB);
+    expect(info.processorCount).toBe(CPUS);
+    expect(info.checkpointType).toBe('Disabled');
+    expect(info.automaticStartAction).toBe('Start');
+    expect(info.adapters).toHaveLength(1);
+    const nic = info.adapters[0]!;
+    expect(nic.switchName).toBe(env.network.switchName);
+    expect(nic.vlanMode).toBe('Access');
+    expect(nic.accessVlanId).toBe(VLAN);
+    expect(nic.dhcpGuard).toBe('On');
+    expect(nic.routerGuard).toBe('On');
+    expect(nic.macAddressSpoofing).toBe('Off');
+    expect(info.disks).toHaveLength(1);
+    expect(samePath(info.disks[0]!.parentPath, env.agentImage.path), `parent disk is ${info.disks[0]!.parentPath}`).toBe(true);
+    expect(info.state).toBe('Running');
+    // VM 的文件都在 <VM 根目录>/<名字>/ 下
+    expect(samePath(info.path, vm.vmDir), `vm path is ${info.path}`).toBe(true);
+    expect(samePath(info.disks[0]!.path, vm.diskPath), `system disk is ${info.disks[0]!.path}`).toBe(true);
+    expect(info.dvds.some((d) => d !== '' && samePath(d, vm.seedPath)), `dvd drives: ${info.dvds.join(', ')}`).toBe(true);
+  }, OP_MS + 10_000);
+
+  test('磁盘扩到要的大小', async () => {
+    const r = await vmExec(env, VM, 'df -B1G --output=size /');
+    expectExit0(r, 'df');
+    const lines = r.stdout.split('\n').map((l) => l.trim()).filter((l) => l !== '');
+    // 第一行是表头 1G-blocks，第二行是大小，形如 "39G"
+    const m = /^(\d+)G?$/.exec(lines[1] ?? '');
+    expect(m, `df output:\n${r.stdout}`).not.toBeNull();
+    expect(Number(m![1])).toBeGreaterThanOrEqual(37);
+  }, EXEC_MS + 10_000);
+});
+
+describe('vm-provisioning：seed', () => {
+  test('cloud-init 认得它', async () => {
+    const r = await vmExec(env, VM, 'hostname');
+    expectExit0(r, 'hostname');
+    expect(r.stdout.trim()).toBe(VM);
+  }, EXEC_MS + 10_000);
+
+  test('VM 里的文件', async () => {
+    const st = await vmExec(env, VM, "stat -c '%U %a' /etc/moor/agent.token");
+    expectExit0(st, 'stat agent.token');
+    expect(st.stdout.trim()).toBe('moor 600');
+    const h = await vmExec(env, VM, 'getent hosts moor-manager');
+    expectExit0(h, 'getent hosts moor-manager');
+    const addrs = h.stdout.split('\n').map((l) => l.trim().split(/\s+/)[0]).filter((a) => a !== undefined && a !== '');
+    expect(addrs).toEqual([vlanAddresses(VLAN).gateway]);
+  }, 2 * EXEC_MS + 10_000);
+});
+
+describe('vm-provisioning：同名的 VM', () => {
+  test('同名的 VM 已存在', async () => {
+    const before = await inspectVm(env, VM);
+    const filesBefore = readdirSync(vm.vmDir).sort();
+    const seedBefore = sha256File(vm.seedPath);
+
+    const err = await createVm({
+      name: VM,
+      cpus: CPUS,
+      memoryMiB: MEMORY_MIB,
+      diskGiB: DISK_GIB,
+      vlan: VLAN,
+      managerUrl: env.gateway.managerUrl,
+      caPem: env.gateway.caPem,
+      token: env.gateway.agentToken(VM),
+      switchName: env.network.switchName,
+      baseImage: env.agentImage.path,
+      vmRoot: env.vmRoot,
+    }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err, 'creating a vm with an existing name should fail').toBeInstanceOf(HyperVOpError);
+    expect((err as HyperVOpError).code).toBe('exists');
+
+    const after = await inspectVm(env, VM);
+    expect(after.state).toBe('Running');
+    // 差分盘的文件大小随 VM 运行变化，只比路径和父盘
+    const disks = (i: typeof before) => i.disks.map((d) => ({ path: d.path, parentPath: d.parentPath }));
+    expect(disks(after)).toEqual(disks(before));
+    expect(after.dvds).toEqual(before.dvds);
+    expect(after.adapters).toEqual(before.adapters);
+    expect(readdirSync(vm.vmDir).sort()).toEqual(filesBefore);
+    expect(sha256File(vm.seedPath)).toBe(seedBefore);
+    expect(env.gateway.isOnline(VM)).toBe(true);
+  }, CREATE_VM_OP_MS + 2 * OP_MS + 10_000);
+});
+
+describe('vm-provisioning：弹出 seed', () => {
+  test('弹出后文件没了', async () => {
+    await ejectSeed(VM, env.vmRoot, { log: e2eLog });
+    const info = await inspectVm(env, VM);
+    expect(info.dvds.length, 'the dvd drive should still be there').toBeGreaterThan(0);
+    for (const d of info.dvds) expect(d, 'no dvd drive should have a file mounted').toBe('');
+    expect(existsSync(path.join(vm.vmDir, 'seed.iso'))).toBe(false);
+    expect(readdirSync(vm.vmDir).filter((f) => f.toLowerCase().endsWith('.iso'))).toEqual([]);
+    expect(await getVmState(VM)).toBe('running');
+  }, 3 * OP_MS + 10_000);
+
+  test('重复弹出', async () => {
+    await expect(ejectSeed(VM, env.vmRoot, { log: e2eLog })).resolves.toBeUndefined();
+  }, OP_MS + 10_000);
+
+  test('弹出后重启照常连回', async () => {
+    const since = Date.now();
+    await restartVm(VM, { log: e2eLog });
+    const offlineAt = await env.gateway.waitOffline(VM, GOING_OFFLINE_MS, since);
+    await env.gateway.waitOnline(VM, VM_ONLINE_MS, offlineAt);
+    expect(env.gateway.isOnline(VM)).toBe(true);
+  }, STOP_MS + OP_MS + GOING_OFFLINE_MS + VM_ONLINE_MS + 10_000);
+});
+
+describe('vm-provisioning：开机、关机、重启和查状态', () => {
+  test('关机再开机', async () => {
+    await stopVm(VM, { log: e2eLog });
+    expect(await getVmState(VM)).toBe('stopped');
+    const since = Date.now();
+    await startVm(VM, { log: e2eLog });
+    expect(await getVmState(VM)).toBe('running');
+    await env.gateway.waitOnline(VM, VM_ONLINE_MS, since);
+  }, STOP_MS + 3 * OP_MS + VM_ONLINE_MS + 10_000);
+
+  test('查一台不存在的 VM', async () => {
+    expect(await getVmState(MISSING)).toBe('missing');
+  }, OP_MS + 10_000);
+});
+
+describe('vm-provisioning：删除 VM', () => {
+  test('删除后什么都不剩', async () => {
+    // 删的是一台运行中的 VM
+    expect(await getVmState(VM)).toBe('running');
+    await removeVm(VM, env.vmRoot, { log: e2eLog });
+    expect(await getVmState(VM)).toBe('missing');
+    expect(existsSync(vm.vmDir)).toBe(false);
+    expect(existsSync(env.agentImage.path)).toBe(true);
+    expect(statSync(env.agentImage.path).mtimeMs).toBe(imageMtimeMs);
+  }, 5 * 60_000 + 2 * OP_MS + 10_000);
+
+  test('删除不存在的 VM', async () => {
+    await expect(removeVm(MISSING, env.vmRoot, { log: e2eLog })).resolves.toBeUndefined();
+  }, 5 * 60_000 + 10_000);
+});
