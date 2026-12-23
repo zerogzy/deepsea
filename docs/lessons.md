@@ -286,3 +286,9 @@
 - 现象：flow-control.int.test.ts「积压不动时照常超时」先断言「管理端的积压从没减少过」，注释写"减少过那一支在本机造不出来"。CI 的 Windows Server 上每次都在 c1 最后发数据之后 1.2 到 1.4 秒出现一次积压减少，断言必败；管理端行为本身符合规格。
 - 原因：积压是否减少取决于内核 TCP 缓冲的自动调节，不同 Windows 版本不同。测试把一种内核行为当成前提，而规格对两种情况都有规定。
 - 做法：断言内核行为的测试按规格分情况断言各自的时间边界，不把"本机观察到的那一种"写成前提；不靠排除测试、加重试或放宽超时。写这类测试时，把注释里"本机造不出来"的分支当成待验证的风险，首次上 CI 就看它是否出现。
+
+## 2026-12-23 新 worktree 里直接跑 dev-init，报缺 reflect-metadata
+
+- 现象：`git worktree add` 之后在新 worktree 里按 CLAUDE.md 跑 `node scripts/dev-init.ts`，报 `ERR_MODULE_NOT_FOUND: Cannot find package 'reflect-metadata' imported from manager/src/tls.ts`。
+- 原因：`node_modules/` 不进仓库，新 worktree 里没有依赖；dev-init 要 import manager 的代码，依赖没装就加载失败。
+- 做法：新 worktree 先 `pnpm install --frozen-lockfile`，再 `node scripts/dev-init.ts`。删 worktree 时 `git worktree remove` 删不掉被忽略的 `node_modules`，目录会留下，确认里面的 junction 都指向自己之后再手动删。

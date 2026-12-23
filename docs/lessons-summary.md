@@ -14,6 +14,7 @@
 - 子代理在工作区里干活时不 stash、checkout、reset 工作区；验证部分暂存的提交用 `git show :<文件>` 取暂存内容查。
 - 挑块暂存用带上下文的补丁（至少 `-U1`），不用 `-U0`；暂存后 grep 暂存内容核对每处插入的位置。
 - Edit 的原文和替换文本都不以空白结尾，末尾的空格会被吞掉；把后面紧跟的内容一起写进去。
+- 新 worktree 先 `pnpm install --frozen-lockfile` 再跑 `node scripts/dev-init.ts`，否则报缺依赖；删 worktree 后留下的 `node_modules` 目录要手动删。
 
 ## 测试脚本和 Node 进程
 
