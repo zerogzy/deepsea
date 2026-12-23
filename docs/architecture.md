@@ -205,7 +205,11 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 - **用户 API**（经 frp 对公网）：子账号登录，签发短期票据；WSS 网关校验票据后接到对应 VM 的通道。
 - **管理后台**：只在内网开放，或加 2FA 和 IP 白名单。用量报表按子账号、VM、模型、日期统计输入、输出、缓存读、缓存写。
 - **中转端接入**：每台 VM 用独立凭据（token 或 mTLS 证书），只能声明自己的身份；管理端把中转端视为不可信。
-- **Hyper-V 编排**：用 PowerShell 完成。黄金镜像 VHDX 加差分盘，cloud-init 的 NoCloud seed ISO 注入主机名、中转端凭据、管理端地址和 CA 证书。
+- **Hyper-V 编排**（P3a，`manager/src/hyperv/`、`manager/hyperv/`）：
+  - PowerShell 只是调 Hyper-V cmdlet 的薄层：TS 用固定的脚本路径启动它，操作名和参数编成一个 JSON 经 stdin 传入，不拼命令字符串；参数的计算和校验、seed 和路由规则的生成都在 TS 里，脚本侧按同一套规则再校验一次。
+  - 黄金镜像 VHDX 由固定版本的 Ubuntu Server ISO 两阶段构建（autoinstall 装基础系统，再 provisioning 装 Node、中转端和 claude），按构建输入的内容哈希命名和缓存；每台 VM 用以它为父盘的差分盘。
+  - cloud-init 的 NoCloud seed ISO 由管理端自己生成（ISO9660 加 Joliet，不依赖外部工具），注入主机名、静态网络配置、中转端配置和凭据、`moor-manager` 的 hosts 记录和 CA 证书。
+  - seed 在中转端第一次连上后弹出并删除，配置和凭据此时已写在 VM 的磁盘上。
 - **frpc**：内置并托管 frpc 进程，配置由管理端按管理员填写的 frps 参数生成。
 
 ## 5. 使用端（client，claude-remote 改造）
@@ -230,14 +234,19 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 
 ## 6. 网络隔离
 
-- 所有 VM 接一个 **Private 交换机**，每台 VM 分一个独立 VLAN（`Set-VMNetworkAdapterVlan -Access -VlanId N`），VM 之间二层不通。
-- 一台**路由 VM**（Linux），trunk 接入所有 VLAN，再加一张外网网卡：
-  - 做 NAT 出网
-  - 拒绝一切去往 10/8、172.16/12、192.168/16、169.254/16 的流量
-  - 唯一例外：放行管理端的中转端口
+- 所有 VM 接一个 **Private 交换机**，每台 VM 分一个独立 VLAN（`Set-VMNetworkAdapterVlan -Access -VlanId N`，VLAN 2–4094，最多 4093 台），VM 之间二层不通。VLAN 号由调用方分配（P3b）。
+- 地址按 VLAN 号 v 换算：子网是 `10.64.0.0` 加 4v 起的 /30，网络地址加 1 是路由 VM 在这个 VLAN 上的地址（VM 的网关、DNS 和 `moor-manager`），加 2 是 VM 的地址。全部子网都在 `10.64.0.0/18` 里，只在路由 VM 内部有意义。
+- 一台**路由 VM**（Linux，用单独的路由镜像建），一张网卡 trunk 接 Private 交换机、放行 VLAN 2–4094，另一张上行网卡接 Default Switch、从它的 DHCP 取地址。不用管理员权限，不改宿主机的网卡、IP 和 NAT：
+  - 做 NAT 出网；
+  - 中转端口：VM 发往本 VLAN 网关地址中转端口的 TCP 连接 DNAT 到上行默认网关（宿主机）的同一端口。宿主机重启后 Default Switch 换网段，路由 VM 里的脚本每 10 秒查一次上行默认网关，变了就只替换这一个转发目标；
+  - 拒绝一切去往 10/8、172.16/12、192.168/16、169.254/16、100.64/10 和宿主机其他端口的流量，丢弃 VLAN 之间的流量，不回应；
+  - 防伪造源地址：每个 VLAN 只接受源地址等于这个 VLAN 的 VM 地址的包；
+  - DNS 由路由 VM 提供（dnsmasq），只在 VLAN 一侧服务；
+  - 路由 VM 不跑 sshd，也不开别的管理入口，从 VLAN 一侧只能用 DNS 和中转端口的转发。
+- VM 一侧的网卡打开 DHCP 防护和路由器防护，关闭 MAC 地址欺骗。
 - 宿主不接入这个 Private 交换机。
-- 备选方案：Internal 交换机加 Hyper-V 端口 ACL，需要实测它在 Windows 客户端版上是否可用。
-- 管理端的中转端入口和使用端入口分开监听：中转端入口只对 VM 网络开放，frp 只穿透使用端入口（见 8.4）。
+- 端口 ACL 方案（Internal 交换机加 Hyper-V 端口 ACL）不采用：要在宿主机上建带 IP 的虚拟网卡、配 NAT，都要管理员权限并改动宿主机网络，ACL 在 Windows 客户端版上的效果也没实测过（p3a-vm-infra design.md 决策 8）。
+- 管理端的中转端入口和使用端入口分开监听（P3b 做）：中转端入口只对 VM 网络开放，frp 只穿透使用端入口（见 8.4）。
 - VM 内的防火墙只算辅助：VM 里的 `moor` 用户有免密 sudo，Claude 能拿到 root（见 8.4）。
 
 ## 7. 分阶段计划
