@@ -12,7 +12,14 @@ import {
   requirementsToCheck,
   runCoverage,
   scenarioCovered,
+  toTestText,
+  type TestText,
 } from './spec-coverage.ts';
+
+test('toTestText：去掉空白但记下空白的位置', () => {
+  expect(toTestText('ab c\n')).toEqual({ text: 'abc', gaps: [false, false, true, true] });
+  expect(toTestText('（x） y')).toEqual({ text: '(x)y', gaps: [false, false, false, true, false] });
+});
 
 test('normalizeName：去掉空白和引号，全角标点换成半角', () => {
   expect(normalizeName(' 带模型和 effort（"x"）：「y」，z／w ')).toBe('带模型和effort(x):y,z/w');
@@ -36,7 +43,7 @@ describe('extractTestTexts', () => {
       '  test(`模板名`, () => {});',
       '});',
     ].join('\n');
-    expect(extractTestTexts(src)).toEqual([
+    expect(extractTestTexts(src).map((t) => t.text)).toEqual([
       '场景测试:cap/需求甲第二行',
       'cap/需求甲',
       'cap/需求甲/场景(%s)',
@@ -56,13 +63,13 @@ describe('extractTestTexts', () => {
       "obj.it('方法');",
       "test.concurrent('cap / 需求 / 并发', () => {});",
     ].join('\n');
-    expect(extractTestTexts(src)).toEqual(['cap/需求/并发']);
+    expect(extractTestTexts(src).map((t) => t.text)).toEqual(['cap/需求/并发']);
   });
 });
 
 describe('scenarioCovered', () => {
   const ref = { capability: 'cap', requirement: '需求甲', scenario: '场景一' };
-  const texts = (...t: string[]): string[] => t.map(normalizeName);
+  const texts = (...t: string[]): TestText[] => t.map(toTestText);
 
   test('a. 一处写了 能力 / 需求 / 场景', () => {
     expect(scenarioCovered(ref, texts('cap / 需求甲 / 场景一：细节'))).toBe(true);
@@ -88,6 +95,30 @@ describe('scenarioCovered', () => {
     expect(scenarioCovered(ref, texts('cap / 需求甲 / 场景一二'))).toBe(false);
     expect(scenarioCovered(ref, texts('cap / 需求甲', '场景一的设置'))).toBe(false);
     expect(scenarioCovered(ref, texts('cap', '需求甲 / 场景一二'))).toBe(false);
+  });
+
+  test('原文的空白和 ！？— 也算分界；名字里的空白不影响比较', () => {
+    expect(scenarioCovered(ref, texts('cap / 需求甲 / 场景一 时报错'))).toBe(true);
+    expect(scenarioCovered(ref, texts('cap / 需求甲', '场景一 成功'))).toBe(true);
+    expect(scenarioCovered(ref, texts('// cap / 需求甲', '覆盖 场景一'))).toBe(true);
+    expect(scenarioCovered(ref, texts('cap / 需求甲 / 场景一！'))).toBe(true);
+    expect(scenarioCovered(ref, texts('cap / 需求甲 / 场景一——补'))).toBe(true);
+    const spaced = { capability: 'cap', requirement: '需求', scenario: '带模型和 effort' };
+    expect(scenarioCovered(spaced, texts('cap / 需求 / 带模型和effort'))).toBe(true);
+    expect(scenarioCovered(spaced, texts('cap / 需求', '带模型和 effort：细节'))).toBe(true);
+  });
+
+  test('需求名、能力名也要整段：需求甲甲、my-cap、cap-x 都不算', () => {
+    expect(scenarioCovered(ref, texts('cap / 需求甲甲 / 场景一'))).toBe(false);
+    expect(scenarioCovered(ref, texts('cap / 需求甲甲', '场景一'))).toBe(false);
+    expect(scenarioCovered(ref, texts('my-cap / 需求甲 / 场景一'))).toBe(false);
+    expect(scenarioCovered(ref, texts('my-cap / 需求甲', '场景一'))).toBe(false);
+    expect(scenarioCovered(ref, texts('cap-x', '需求甲 / 场景一'))).toBe(false);
+    // 更短的需求名"需求"写过之后，"需求甲"那一段照常开始
+    const short = { capability: 'cap', requirement: '需求', scenario: '场景一' };
+    expect(scenarioCovered(short, texts('cap / 需求甲', '场景一'))).toBe(false);
+    // 能力名前面紧挨着中文照样认
+    expect(scenarioCovered(ref, texts('场景测试：cap / 需求甲 里的几个场景', '场景一'))).toBe(true);
   });
 
   test('b. 场景名出现在别的需求那一段里、或者在 能力 / 需求 之前，不算', () => {
@@ -132,8 +163,8 @@ describe('requirementsToCheck', () => {
 test('checkCoverage 和 formatCoverage：没对上的一行一个，最后一行是合计', () => {
   const reqs = [req('cap', '需求甲', 'ADDED', ['场景一', '场景二']), req('cap', '需求乙', 'ADDED', ['场景三'])];
   const files = new Map([
-    ['a.test.ts', [normalizeName('cap / 需求甲 / 场景一')]],
-    ['b.test.ts', [normalizeName('cap / 需求乙'), '场景三']],
+    ['a.test.ts', [toTestText('cap / 需求甲 / 场景一')]],
+    ['b.test.ts', [toTestText('cap / 需求乙'), toTestText('场景三')]],
   ]);
   const result = checkCoverage(reqs, files);
   expect(result.missing).toEqual([{ capability: 'cap', requirement: '需求甲', scenario: '场景二' }]);
