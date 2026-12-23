@@ -292,3 +292,27 @@
 - 现象：`git worktree add` 之后在新 worktree 里按 CLAUDE.md 跑 `node scripts/dev-init.ts`，报 `ERR_MODULE_NOT_FOUND: Cannot find package 'reflect-metadata' imported from manager/src/tls.ts`。
 - 原因：`node_modules/` 不进仓库，新 worktree 里没有依赖；dev-init 要 import manager 的代码，依赖没装就加载失败。
 - 做法：新 worktree 先 `pnpm install --frozen-lockfile`，再 `node scripts/dev-init.ts`。删 worktree 时 `git worktree remove` 删不掉被忽略的 `node_modules`，目录会留下，确认里面的 junction 都指向自己之后再手动删。
+
+## 2026-12-24 Hyper-V 虚拟键盘的 TypeText 返回成功，安装器什么也没收到
+
+- 现象：p3a 首次构建镜像，第一阶段要经虚拟键盘回答 `Continue with autoinstall?`。`Msvm_Keyboard.TypeText("yes")` 返回 0，安装器每 15 秒重问一次，一直卡住。
+- 原因：Ubuntu 24.04.5 安装器的 tty1 收不到 TypeText 送的字符，只有 `TypeKey 13`（回车）到了。代码也没检查 TypeText 的返回值，看日志以为输入成功了。
+- 做法：往 VM 控制台输入用逐键的 `TypeKey`（小写字母发对应大写字母的虚拟键码），每次检查返回值，不为 0 就报错。卡在 VM 里面看不到的地方时，先用 `Msvm_VirtualSystemManagementService.GetVirtualSystemThumbnailImage` 截一张屏幕缩略图（只读），看清 VM 停在哪一步，不要凭日志猜。
+
+## 2026-12-24 设计依赖 cloud-init 弹出 seed 之后的行为，没先实测：重启后网络被改成 DHCP
+
+- 现象：p3a vm-provisioning 端到端里，弹出 seed 后重启、关机再开机的两条失败：VM 到了登录提示，中转端 10 分钟没连回。审查第 1 轮其实提过这种可能（B9），当时定为"待端到端确认"。
+- 原因：镜像的 `datasource_list: [ NoCloud, None ]` 让 ds-identify 不检查就启用 cloud-init；NoCloud 判断缓存实例是否有效只读 `/var/lib/cloud/seed/nocloud{,-net}/meta-data`，不读光驱。seed 弹出后读不到 instance-id，落到 None 数据源，当成新实例，按回退配置把 eth0 改成 DHCP。
+- 做法：设计里"cloud-init 会怎样"的前提，和"claude 会怎样"一样，先读源码或实测再写，尤其是 seed 拿走之后、重启之后这类第二次开机的行为。审查提出"可能有问题、待端到端确认"的，尽早排一次端到端去确认，不要等到最后一轮。
+
+## 2026-12-24 路由 VM 的 dnsmasq 在 4093 个子接口上监听，超过 fd 上限直接退出
+
+- 现象：p3a vm-network-isolation 端到端首跑，VM 访问外网、查 DNS 都失败，网关的 53 端口 Connection refused。
+- 原因：dnsmasq 用 bind-dynamic 在每个 vl* 子接口上各开 UDP 和 TCP 监听，约 8000 个 fd，超过 systemd 默认的软上限 1024，启动时报 "Too many open files" 退出。设计时只在网络命名空间里试过 nftables 规则集和建 4093 个子接口，没有在同样规模下起 dnsmasq。
+- 做法：按 VLAN 数放大的组件（监听、规则、子接口）都要在真实规模下各起一次看资源上限；dnsmasq 的 drop-in 设 `LimitNOFILE=16384`。在开发 VM 上用网络命名空间加 dummy 接口复现，比等端到端快得多。
+
+## 2026-12-24 Hyper-V 操作按名字定位 VM，没想到 Hyper-V 允许重名
+
+- 现象：p3a 第 1 轮审查指出（A2、A6、A10）：模块建 VM 后用 `-VMName` 改网卡和 DVD，建失败后按名字重找再删，删除按名字取第一台，同名检查区分大小写。有同名的别的 VM 时会改到、删到它。
+- 原因：把 VM 名当成唯一键。Hyper-V 不保证名字唯一，名字只差大小写的也可以并存。
+- 做法：建出资源之后一律对返回的对象操作（`-VM $vm`、`-VMNetworkAdapter $nic`），不再按名字找；按名字查时找到不止一个就报错、什么都不动；删除前核对它的路径就是我们的目录。用静态检查（语言解析器）保证模块里没有 `-VMName`。
