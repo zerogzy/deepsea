@@ -12,10 +12,9 @@
 //   系统临时目录和用户在保存框里选的位置不在检查范围内（规格允许）。
 import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import type { Stats } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import { makeTempDir } from '../../../../packages/test-kit/src/index.ts';
+import { canonicalTmpdir, makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 import { CONNECTION_STATE_TEXT } from '../../../src/main/agent-remote.ts';
 import { AUTH_FILE } from '../../../src/main/auth-store.ts';
 import { launchMoor, loginMoor, startUiBackend, TEST_PRODUCT_NAME } from '../../ui-kit/index.ts';
@@ -63,7 +62,7 @@ test('数据目录 / 改到别的目录', async () => {
 
   const t = makeTempDir('userdata');
   // 前提：T 在系统临时目录下、带 moor-test- 前缀，还没有登录信息和对话记录
-  expect(path.relative(os.tmpdir(), t).startsWith('..')).toBe(false);
+  expect(path.relative(canonicalTmpdir(), t).startsWith('..')).toBe(false);
   expect(path.basename(t).startsWith('moor-test-')).toBe(true);
   expect(existsSync(path.join(t, AUTH_FILE))).toBe(false);
   expect(message.trim().length).toBeGreaterThan(0);
