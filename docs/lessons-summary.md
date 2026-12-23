@@ -27,6 +27,7 @@
 - 测试以"文件出现"为信号时，写方先写临时文件再 `renameSync`；`copyFileSync`、`writeFileSync` 直接写目标会被读到半截。
 - 用 Playwright 启动 Electron：`-r` 预加载里把 `showErrorBox` 换成退出、先写下 PID，`launch` 失败时按 PID 结束；打包产物不依赖 `node_modules`。
 - 全量测试到处超时、每次不同：先看只起一个子进程的单元测试是否也超时，再用 `--maxWorkers` 小并发对照；调 `maxWorkers` 用 `Math.min(上限, CPU 数 - 1)`，写死的数字在小机器上反而变大。
+- 要回放停住、等测试做完准备再继续，用 hold 故障由测试放行，不用 delay 故障赛跑；Playwright 输入后页面 `document.hasFocus()` 会变 true，不能在后台窗口里发消息。
 
 ## 校验和脱敏
 
