@@ -274,3 +274,5 @@ A：`manager/src/hyperv/`（不含 image）和 runner、模块、rules.json、in
   - 都没有：通过。
 - checkSwitchFree 失败（上面的 `exists`，或超时、hyperv）：什么都没动，抛出这个错误。
 - 通过后 removeVm 删路由 VM（失败照常抛出，交换机没动）；再 removeSwitch。两次调用之间又有 VM 接上了交换机时，removeSwitch 以 `exists` 失败：这时路由 VM 已经删了，抛出的错误信息写明这一点。调用方不应该在删网络时同时建 VM，这只是兜底。
+
+**第 2 轮的返工提交**：design 3800742（R2-F-4、R2-I-4 和本轮要改的行为一起先写进设计）；R2-S-1、R2-S-2、R2-F-1、R2-F-2 a8dd814（同一个收拾和归属核对的函数）；R2-S-4 8ae74b2；docs/hyperv.md 5af30cb；R2-F-3 121abed；R2-I-1 817bf75；R2-I-3 b4a1bf7；R2-S-3 84c1b6b；R2-I-2 619b297；R2-I-4 的注释 6a81a3a；R2-S-5 e238de6、83301e1（场景测试由子代理改）。实测：psm1-hyperv 端到端确认 Hyper-V 允许交换机重名；变异检查都写在各提交说明里。R2-I-2 在开发 VM 上没法核对（没装 nftables），由重建镜像后的隔离端到端确认。
