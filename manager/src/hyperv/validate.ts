@@ -218,9 +218,13 @@ export function validateManagerUrl(value: unknown, param = 'managerUrl'): number
   return port;
 }
 
-/** 校验 CA：一张能被解析的 PEM 证书。 */
+/**
+ * 校验 CA：恰好一张能被解析的 PEM 证书。
+ * 块的正文只许 base64 字符和换行，所以夹着私钥或第二张证书的串（"证书 + PRIVATE KEY + 证书"）不合格：
+ * 整串会原样写进 seed，私钥不能进 VM。
+ */
 export function validateCaPem(value: unknown, param = 'caPem'): string {
-  if (typeof value !== 'string' || !/^-----BEGIN CERTIFICATE-----\r?\n[\s\S]+\r?\n-----END CERTIFICATE-----\s*$/.test(value)) {
+  if (typeof value !== 'string' || !/^-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\s*$/.test(value)) {
     throw new HyperVParamError(param, 'must be a PEM certificate');
   }
   try {

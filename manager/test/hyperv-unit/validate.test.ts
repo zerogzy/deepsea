@@ -137,6 +137,20 @@ describe('validateCreateVmParams', () => {
     }
   });
 
+  test('CA 里夹着私钥或第二张证书时不行，错误不回显内容', () => {
+    const cert = params({}).caPem.trim();
+    const key = '-----BEGIN PRIVATE KEY-----\nS3cretKeyMaterialAAAA\n-----END PRIVATE KEY-----';
+    const cases = [`${cert}\n${key}\n${cert}\n`, `${cert}\n${key}\n`, `${key}\n${cert}\n`, `${cert}\n${cert}\n`];
+    for (const bad of cases) {
+      const e = paramError(() => validateCreateVmParams(params({ caPem: bad }), size20));
+      expect(e.param).toBe('caPem');
+      expect(e.message).not.toContain('S3cretKeyMaterial');
+    }
+    // 对照：单独一张证书（结尾有无换行）照常通过
+    expect(validateCreateVmParams(params({ caPem: `${cert}\n` }), size20).caPem).toBe(`${cert}\n`);
+    expect(validateCreateVmParams(params({ caPem: cert }), size20).caPem).toBe(cert);
+  });
+
   test('token 含空白时，错误信息里没有 token', () => {
     const token = 'moor_at_S3cretA S3cretB';
     const e = paramError(() => validateCreateVmParams(params({ token }), size20));
