@@ -774,6 +774,8 @@ ipcMain.handle('claude:resume', wrap(async (list) => {
 ipcMain.handle('claude:close', wrap(async ({ sessionId, sid } = {}) => {
   if (!SESS_ID_RE.test(sessionId || '')) throw new Error('对话编号不合法');
   const target = bridge.forget(sessionId) ?? (MOOR_SID_RE.test(sid || '') ? sid : null);
+  // 正在进行的一轮的记录也丢掉：回退后对话编号不变，下一轮不能沿用旧的开始时间和文件名（审查第 3 轮 G4）
+  turns.delete(sessionId);
   if (!connected()) throw offlineError();
   await bridge.close(sessionId, target);
 }));
