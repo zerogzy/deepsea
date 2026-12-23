@@ -144,6 +144,59 @@ describe('vm-provisioning / 参数经结构化数据传给 PowerShell / 脚本�
     },
     TEST_TIMEOUT_MS,
   );
+
+  /** 一组能通过 runner.ps1 校验的 createVm 参数（路径规则只看形状，不查是否存在）。 */
+  const validCreateVmOpParams = (): Record<string, unknown> => ({
+    name: 'vm-a',
+    cpus: 2,
+    memoryMiB: 2048,
+    diskGiB: 40,
+    vlan: 100,
+    switchName: 'sw-a',
+    baseImage: 'C:\\moor-test\\agent.vhdx',
+    vmRoot: 'C:\\moor-test',
+    seedPath: 'C:\\moor-test\\vm-a\\seed.iso',
+  });
+
+  test(
+    '对照：一组合法的 createVm 参数通过 runner.ps1 的校验，调用了记录模块（下面改其中一项的用例以它为基准）',
+    async () => {
+      const { modulePath, callsLog } = recordingModule();
+
+      await runOp('createVm', validCreateVmOpParams(), { modulePath, timeoutMs: OP_TIMEOUT_MS });
+
+      expect(readFileSync(callsLog, 'utf8').split(/\r?\n/).filter((l) => l.trim() !== '')).toEqual(['createVm']);
+    },
+    TEST_TIMEOUT_MS,
+  );
+
+  // 每个只坏一处，其余合法；param 为 undefined 的只断言 bad_param（未知操作）
+  const badRequests: { what: string; op: string; params: Record<string, unknown>; param: string | undefined }[] = [
+    { what: "名字末尾带换行 'vm-a\\n'", op: 'removeVm', params: { name: 'vm-a\n' }, param: 'name' },
+    { what: "名字是大写 'VM-A'", op: 'removeVm', params: { name: 'VM-A' }, param: 'name' },
+    { what: '缺参数（removeVm 没有 name）', op: 'removeVm', params: {}, param: 'name' },
+    { what: '多参数（removeVm 多一个 extra）', op: 'removeVm', params: { name: 'vm-a', extra: 'x' }, param: 'extra' },
+    { what: 'cpus 是字符串 "2"', op: 'createVm', params: { ...validCreateVmOpParams(), cpus: '2' }, param: 'cpus' },
+    { what: 'memoryMiB 是奇数 1025', op: 'createVm', params: { ...validCreateVmOpParams(), memoryMiB: 1025 }, param: 'memoryMiB' },
+    { what: '未知操作', op: 'formatDisk', params: { name: 'vm-a' }, param: undefined },
+    { what: '路径里带 ..', op: 'getVhd', params: { path: 'C:\\moor-test\\..\\agent.vhdx' }, param: 'path' },
+  ];
+
+  test.each(badRequests)(
+    '绕过 TS 校验交给 runner.ps1：$what → bad_param，模块一次也没被调用',
+    async ({ op, params, param }) => {
+      const { modulePath, callsLog } = recordingModule();
+
+      const err = await rejectionOf(runOp(op, params, { modulePath, timeoutMs: OP_TIMEOUT_MS }));
+
+      expect(err).toBeInstanceOf(HyperVOpError);
+      const opErr = err as HyperVOpError;
+      expect(opErr.code).toBe('bad_param');
+      if (param !== undefined) expect(opErr.param).toBe(param);
+      expect(existsSync(callsLog)).toBe(false);
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
 
 describe('vm-provisioning / 参数经结构化数据传给 PowerShell / PowerShell 失败', () => {
@@ -153,7 +206,14 @@ describe('vm-provisioning / 参数经结构化数据传给 PowerShell / PowerShe
     '以非 0 退出（3）：HyperVOpError 带操作名和退出码，不含 stdin 的内容',
     async () => {
       const op = 'crashTest';
-      const err = await rejectionOf(runOp(op, { s: MARKER }, { runnerPath: EXIT_RUNNER, timeoutMs: OP_TIMEOUT_MS }));
+      const logLines: string[] = [];
+      const log = (line: string): void => {
+        logLines.push(line);
+      };
+      const err = await rejectionOf(runOp(op, { s: MARKER }, { runnerPath: EXIT_RUNNER, timeoutMs: OP_TIMEOUT_MS, log }));
+      // 日志也不含 stdin 的内容（先断言确实写了日志，免得空列表让下面的检查白过）
+      expect(logLines.length).toBeGreaterThan(0);
+      for (const line of logLines) expect(line).not.toContain(MARKER);
 
       expect(err).toBeInstanceOf(HyperVOpError);
       const opErr = err as HyperVOpError;
@@ -170,7 +230,13 @@ describe('vm-provisioning / 参数经结构化数据传给 PowerShell / PowerShe
     '以 0 退出但 stdout 最后一行不是合法 JSON：HyperVOpError 带操作名和退出码，不含 stdin 的内容',
     async () => {
       const op = 'garbageTest';
-      const err = await rejectionOf(runOp(op, { s: MARKER }, { runnerPath: NONJSON_RUNNER, timeoutMs: OP_TIMEOUT_MS }));
+      const logLines: string[] = [];
+      const log = (line: string): void => {
+        logLines.push(line);
+      };
+      const err = await rejectionOf(runOp(op, { s: MARKER }, { runnerPath: NONJSON_RUNNER, timeoutMs: OP_TIMEOUT_MS, log }));
+      expect(logLines.length).toBeGreaterThan(0);
+      for (const line of logLines) expect(line).not.toContain(MARKER);
 
       expect(err).toBeInstanceOf(HyperVOpError);
       const opErr = err as HyperVOpError;
@@ -207,6 +273,61 @@ function validCreateParams(label: string): CreateVmParams {
 /** 假黄金镜像的虚拟大小：10 GiB，diskGiB 给 40，满足"不小于镜像虚拟大小"。 */
 const imageVirtualSizeBytes = (_imagePath: string): number => 10 * GiB;
 
+/**
+ * 按 Windows 的规则（CommandLineToArgvW）拆命令行：
+ * - 第一项是可执行文件：以双引号开头时取到下一个双引号，否则取到第一个空白，不处理反斜杠；
+ * - 其余各项以空白分隔，双引号切换"在引号里"，引号前的 2n 个反斜杠变成 n 个、引号起切换作用，2n+1 个变成 n 个加一个字面的引号，
+ *   不在引号前的反斜杠原样保留；引号里连续两个引号是一个字面的引号。
+ */
+function splitWindowsCommandLine(line: string): { program: string; args: string[] } {
+  let i = 0;
+  let program = '';
+  if (line[0] === '"') {
+    const end = line.indexOf('"', 1);
+    program = end < 0 ? line.slice(1) : line.slice(1, end);
+    i = end < 0 ? line.length : end + 1;
+  } else {
+    while (i < line.length && !/\s/.test(line[i]!)) program += line[i++];
+  }
+  const args: string[] = [];
+  for (;;) {
+    while (i < line.length && /\s/.test(line[i]!)) i++;
+    if (i >= line.length) break;
+    let arg = '';
+    let quoted = false;
+    while (i < line.length && (quoted || !/\s/.test(line[i]!))) {
+      if (line[i] === '\\') {
+        let n = 0;
+        while (line[i] === '\\') {
+          n++;
+          i++;
+        }
+        if (line[i] === '"') {
+          arg += '\\'.repeat(Math.floor(n / 2));
+          if (n % 2 === 1) {
+            arg += '"';
+            i++;
+          }
+        } else {
+          arg += '\\'.repeat(n);
+        }
+      } else if (line[i] === '"') {
+        if (quoted && line[i + 1] === '"') {
+          arg += '"';
+          i += 2;
+        } else {
+          quoted = !quoted;
+          i++;
+        }
+      } else {
+        arg += line[i++];
+      }
+    }
+    args.push(arg);
+  }
+  return { program, args };
+}
+
 interface EnvEcho {
   commandLine: string;
   env: { name: string; value: string }[];
@@ -240,9 +361,16 @@ describe('vm-provisioning / 凭据不进命令行和日志 / 建 VM 时的命令
         expect(echo.env.length).toBeGreaterThan(0);
         expect(typeof echo.stdin).toBe('string');
 
-        // 命令行固定：-File 跑脚本，不用 -Command、-EncodedCommand。
+        // 命令行固定：-File 跑脚本，不用 -Command、-EncodedCommand。拆成参数后和固定列表逐项全等。
         expect(echo.commandLine).toContain(ENV_RUNNER);
         expect(echo.commandLine).not.toMatch(/\s-(Command|EncodedCommand)\b/i);
+        const { program, args } = splitWindowsCommandLine(echo.commandLine);
+        // 可执行文件单独看：Windows PowerShell 5.1（powershell.exe），按绝对路径启动或按名字启动都认
+        expect(path.win32.basename(program).toLowerCase(), `program is ${program}`).toBe('powershell.exe');
+        expect(args).toEqual(['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', ENV_RUNNER]);
+        // 参数一个也不进命令行
+        expect(echo.commandLine).not.toContain(params.name);
+        expect(echo.commandLine).not.toContain(path.win32.join(params.vmRoot, params.name, 'seed.iso'));
         expect(echo.commandLine).not.toContain(TOKEN_PART);
         for (const { name, value } of echo.env) {
           expect(name).not.toContain(TOKEN_PART);
