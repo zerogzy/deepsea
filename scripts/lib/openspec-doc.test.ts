@@ -127,6 +127,17 @@ test('extractDecisionRefs：本变更的和别的变更的分开，去重', () =
   expect(extractDecisionRefs('p2-manager 决策 3', 'p2-manager')).toEqual([{ number: '3', otherChange: null }]);
 });
 
+test('extractDecisionRefs：连写的几个号都算（决策 6、7；决策 1、2 和 3；决策 8，10）', () => {
+  const nums = (t: string): string[] => extractDecisionRefs(t, 'x').map((d) => d.number);
+  expect(nums('按决策 6、7 做')).toEqual(['6', '7']);
+  expect(nums('决策 1、2 和 3')).toEqual(['1', '2', '3']);
+  expect(nums('决策 8，10；另见第 4 组')).toEqual(['8', '10']);
+  expect(extractDecisionRefs('p1c-desktop-client 决策 3、5', 'x')).toEqual([
+    { number: '3', otherChange: 'p1c-desktop-client' },
+    { number: '5', otherChange: 'p1c-desktop-client' },
+  ]);
+});
+
 describe('lookupRequirement', () => {
   const req = (capability: string, name: string): Requirement => ({ capability, name, section: 'ADDED', scenarios: [], text: '' });
   const change = [req('a', '开会话'), req('b', '开会话')];

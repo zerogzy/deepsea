@@ -181,17 +181,22 @@ export interface DecisionRef {
   otherChange: string | null;
 }
 
-/** 组里写到的"决策 N"，按出现顺序去重。`p1c-desktop-client 决策 14` 这种指别的变更的单独标出。 */
+/**
+ * 组里写到的"决策 N"，按出现顺序去重。`决策 6、7`、`决策 1、2 和 3` 连写的几个号都算。
+ * `p1c-desktop-client 决策 14` 这种指别的变更的单独标出。
+ */
 export function extractDecisionRefs(text: string, changeName: string): DecisionRef[] {
   const out: DecisionRef[] = [];
   const seen = new Set<string>();
-  for (const m of text.matchAll(/(?:([a-z0-9]+(?:-[a-z0-9]+)+)\s*)?决策\s*(\d+)/g)) {
+  for (const m of text.matchAll(/(?:([a-z0-9]+(?:-[a-z0-9]+)+)\s*)?决策\s*(\d+(?:\s*[、，,和及与]\s*\d+)*)/g)) {
     const prefix = m[1];
     const otherChange = prefix !== undefined && prefix !== changeName ? prefix : null;
-    const key = `${otherChange ?? ''}\u0000${m[2]}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({ number: m[2]!, otherChange });
+    for (const n of m[2]!.match(/\d+/g)!) {
+      const key = `${otherChange ?? ''}\u0000${n}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ number: n, otherChange });
+    }
   }
   return out;
 }
