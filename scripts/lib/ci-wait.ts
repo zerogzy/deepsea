@@ -196,7 +196,7 @@ async function failedLog(deps: CiDeps, id: number): Promise<string | null> {
 
 export async function ciWait(argv: readonly string[], deps: CiDeps): Promise<number> {
   if (argv.length > 1 || argv.some((a) => a.startsWith('-'))) {
-    deps.print('用法：pnpm ci:wait [分支]');
+    deps.print('用法：pnpm ci:wait [分支]（不带参数等当前分支的 HEAD；给了分支名等那个分支的本地最新提交）');
     return 2;
   }
   try {
@@ -227,6 +227,7 @@ export async function ciWait(argv: readonly string[], deps: CiDeps): Promise<num
       return text === undefined ? [] : [{ name: job.name, entries: summarizeJobLog(text) }];
     });
     // 已经打印了：开头一行、每个 job 一行、"没通过"一行；最后还有"完整日志"一行。
+    // job 超过 16 个时余量为负，layoutFailures 仍会放下第一条，总输出会超过 20 行；现在只有 8 个 job。
     const budget = MAX_OUTPUT_LINES - (view.jobs.length + 3);
     for (const l of layoutFailures(jobs, budget)) deps.print(l);
     deps.print(`完整日志 ${path}`);
