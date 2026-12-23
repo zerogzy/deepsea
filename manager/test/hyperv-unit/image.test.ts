@@ -547,6 +547,85 @@ describe('hypervStageRunner', () => {
     expect(calls.map((c) => c.op)).toEqual(['createBuildVm', 'startVm', 'getVmState', 'removeVm']);
   });
 
+  // 审查 R2-I-1：断开时 Hyper-V 还报 Running、随后才变 Off，管道也不在了
+  test('串口断开时还是 Running、重连连不上、随后变 Off：按重连期限再查状态，远早于阶段期限失败', async () => {
+    const dir = makeTempDir('image-stage');
+    const { calls, runner } = fakeOps({}, ['Running', 'Off']);
+    const serial = new PassThrough();
+    const deadlines: number[] = [];
+    let opened = 0;
+    const run = hypervStageRunner({
+      runner,
+      pollMs: 5,
+      reconnectMs: 50,
+      openSerial: async (_p, deadline) => {
+        opened++;
+        if (opened === 1) {
+          setTimeout(() => serial.end('MOOR-BUILD something-else\n'), 10);
+          return serial;
+        }
+        // 管道不在了：一直连到给的期限才放弃
+        deadlines.push(deadline - Date.now());
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())));
+        throw new Error('cannot connect to serial pipe: ENOENT');
+      },
+    });
+    const t0 = Date.now();
+    const err = await run(stageSpec(dir, { timeoutMs: 60_000 })).catch((e: unknown) => e);
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect((err as Error).message).toContain(`vm powered off before "${STAGE2_DONE}"`);
+    // 重连的期限是 reconnectMs，不是阶段期限
+    expect(deadlines).toHaveLength(1);
+    expect(deadlines[0]!).toBeLessThanOrEqual(50);
+    expect(calls.map((c) => c.op)).toEqual(['createBuildVm', 'startVm', 'getVmState', 'getVmState', 'removeVm']);
+  });
+
+  test('串口断开后一直 Running、管道一直连不上：到阶段期限以连不上的错误失败', async () => {
+    const dir = makeTempDir('image-stage');
+    const { calls, runner } = fakeOps({}, ['Running']);
+    const serial = new PassThrough();
+    let opened = 0;
+    const run = hypervStageRunner({
+      runner,
+      pollMs: 5,
+      reconnectMs: 50,
+      openSerial: async (_p, deadline) => {
+        opened++;
+        if (opened === 1) {
+          setTimeout(() => serial.end('rebooting\n'), 10);
+          return serial;
+        }
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, deadline - Date.now())));
+        throw new Error('cannot connect to serial pipe: ENOENT');
+      },
+    });
+    const t0 = Date.now();
+    // 要跑满阶段期限才能看到"到期限失败"，所以这条用例约 0.4 秒，超出单元测试 0.1 秒的预算
+    const err = await run(stageSpec(dir, { timeoutMs: 400 })).catch((e: unknown) => e);
+    expect((err as Error).message).toContain('cannot connect to serial pipe');
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(390);
+    // 期间每次连不上都再查了一次状态
+    expect(calls.filter((c) => c.op === 'getVmState').length).toBeGreaterThan(2);
+    expect(calls.at(-1)!.op).toBe('removeVm');
+  });
+
+  test('串口断开后状态是 OffCritical：同样当成已经关机，立即失败', async () => {
+    const dir = makeTempDir('image-stage');
+    const { calls, runner } = fakeOps({}, ['OffCritical']);
+    const serial = new PassThrough();
+    const run = hypervStageRunner({
+      runner,
+      pollMs: 5,
+      openSerial: async () => {
+        setTimeout(() => serial.end('x\n'), 10);
+        return serial;
+      },
+    });
+    const err = await run(stageSpec(dir, { timeoutMs: 60_000 })).catch((e: unknown) => e);
+    expect((err as Error).message).toContain(`vm powered off before "${STAGE2_DONE}"`);
+    expect(calls.map((c) => c.op)).toEqual(['createBuildVm', 'startVm', 'getVmState', 'removeVm']);
+  });
+
   test('第一阶段：输入 yes 的期间标记和串口断开一起到、VM 随后关机：照常完成，不当成提前关机', async () => {
     const dir = makeTempDir('image-stage');
     const base = fakeOps();
