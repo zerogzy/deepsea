@@ -17,10 +17,11 @@ async function waitFor(cond: () => boolean, ms: number): Promise<void> {
   }
 }
 
-// 期限 15 秒：冷启动 powershell.exe 要一两秒，期限本身给 3 秒，再等进程消失
-test('超时后结束 PowerShell 进程，以 timeout 失败', { timeout: 15_000 }, async () => {
+// runOp 的期限 10 秒：冷启动 powershell.exe 在负载重的 CI 机器上可能要好几秒，要在期限内跑到写 PID 那一步；
+// 脚本睡 60 秒，远长于期限，结束它的只能是 runOp。用例期限 25 秒 = 10 秒期限 + 等进程消失 5 秒 + 余量。
+test('超时后结束 PowerShell 进程，以 timeout 失败', { timeout: 25_000 }, async () => {
   const pidFile = path.join(makeTempDir('ps-timeout'), 'pid');
-  const err = await runOp('sleepTest', { pidFile }, { runnerPath: SLEEP_RUNNER, timeoutMs: 3000 }).catch((e: unknown) => e);
+  const err = await runOp('sleepTest', { pidFile }, { runnerPath: SLEEP_RUNNER, timeoutMs: 10_000 }).catch((e: unknown) => e);
   expect(err).toBeInstanceOf(HyperVOpError);
   expect((err as HyperVOpError).code).toBe('timeout');
   expect((err as HyperVOpError).exitCode).toBeNull();
