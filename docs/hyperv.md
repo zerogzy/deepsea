@@ -60,7 +60,7 @@ node manager/src/hyperv/cli.ts remove-network --switch <交换机名> --router <
   - 不存在就建一个 Private 交换机；
   - 已经存在并且是 Private 的，直接用；
   - 存在但不是 Private 的，以 `exists` 失败。
-- 然后用路由镜像建路由 VM：1 个 CPU、1024 MiB，自动启动。trunk 网卡接这个交换机，放行 VLAN 2–4094；上行网卡接 `--uplink`。两张网卡的 MAC 由路由 VM 名算出，每次都一样。中转端口写进路由 VM 自己的 seed，改端口就先 `remove-network --keep-switch` 再 `install-network`，中转端 VM 留在交换机上，镜像不用重建。
+- 然后用路由镜像建路由 VM：1 个 CPU、1024 MiB，自动启动。trunk 网卡接这个交换机，放行 VLAN 2–4094；上行网卡接 `--uplink`，写法要和交换机名完全一致（`"default switch"` 这样只差大小写的以 `exists` 失败）。两张网卡的 MAC 由路由 VM 名算出，每次都一样。中转端口写进路由 VM 自己的 seed，改端口就先 `remove-network --keep-switch` 再 `install-network`，中转端 VM 留在交换机上，镜像不用重建。
 - 宿主机的网卡、IP 设置和 NAT 都不改，Private 交换机没有宿主机网卡。
 - **没有权限建交换机**：错误码是 `permission`，信息里写明要跑哪个脚本。以管理员身份打开 PowerShell，跑一次：
 

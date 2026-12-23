@@ -305,7 +305,7 @@ A：`manager/src/hyperv/`（不含 image）和 runner、模块、rules.json、in
 | R3-I-3 | guest-files 只拦 `ip_forward`，等价的 `net.ipv4.conf.*.forwarding` 拦不住 | 采纳：只改测试 |
 | R3-I-4 | glibc 不带 EDNS0，回答超过 512 字节时改走 TCP，而路由 VM 的 TCP 查询拿不到回答 | 不采纳：设 `RES_OPTIONS=edns0` 会改 VM 里的行为，第 51 条已写明这个限制，和第 51 条一起记入报告，待用户决定 |
 
-**交换机名的各种情况（第 3 轮）**（模块里，手里的数据：要用的交换机名，名字规则只允许小写）
+**交换机名的各种情况（第 3 轮）**（模块里，手里的数据：要用的交换机名。switchName 的名字规则只允许小写；路由 VM 的 uplinkSwitch 和构建 VM 的 switchName 走 switchRef 规则，可以带大写和空格，比如 `Default Switch`，同样要求写法和交换机名完全一致，`default switch` 以 `exists` 失败，第 4 轮 R4-F-2 补）
 - 按名字找交换机（Find-MoorSwitch，getSwitch、removeSwitch、checkSwitchFree 和建 VM 的几个操作都经它）：按不分大小写比较。
   - 0 台：不存在（和原来一样）；
   - 1 台，名字只差大小写（比如要 `moor-sw`、找到 `MOOR-SW`）：按重名处理，以 `exists` 失败，不当成"就是它"，也不当成"不存在"；
