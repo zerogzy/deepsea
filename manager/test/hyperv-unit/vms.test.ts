@@ -12,6 +12,7 @@ import type { CreateVmParams, OpName } from '../../src/hyperv/validate.ts';
 import { validateOpParams } from '../../src/hyperv/validate.ts';
 import {
   classifyVmState,
+  cleanupFailedCreate,
   createVm,
   ejectSeed,
   getVmState,
@@ -266,6 +267,21 @@ describe('createVm', () => {
       expect(await createVm(params, { ...size, runner: run, log: (l) => lines.push(l) }).catch((e: unknown) => e)).toBe(original);
       expect(readdirSync(path.join(root, 'vm-a'))).toEqual(['seed.iso']);
       expect(lines.some((l) => l.includes('the vm directory is kept') && l.includes('remove broke'))).toBe(true);
+    });
+
+    // 审查 R3-H-3：mkdir 之后马上定位目录就失败（dirReal 为 undefined）时还没调 runner，VM 不可能是这次建的。
+    // createVm 里 mkdir 和定位是同步连着的，插不进路径替换，所以直接测 cleanupFailedCreate
+    test('mkdir 之后马上定位就失败：不查也不删 VM（同名 VM 正好在这次的目录也不删），不删目录，记日志', async () => {
+      const { root } = setup();
+      const dir = path.join(root, 'vm-a');
+      mkdirSync(dir);
+      const lines: string[] = [];
+      const { run, calls } = fakeRunner((op) => (op === 'listVms' ? listed(path.win32.join(root, 'vm-a')) : null));
+      const err = new HyperVParamError('vmRoot', 'the vm directory does not resolve to <vmRoot>\\<name>');
+      await cleanupFailedCreate('createVm', 'vm-a', root, undefined, err, run, (l) => lines.push(l));
+      expect(calls).toEqual([]);
+      expect(existsSync(dir)).toBe(true);
+      expect(lines.some((l) => l.includes('nothing is removed'))).toBe(true);
     });
 
     // 审查 R2-S-1：和 removeVm 一样，删目录之前再定位一次

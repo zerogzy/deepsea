@@ -40,7 +40,8 @@ export interface CreatedVm {
 /**
  * 建 VM 并开机：校验参数 → 建 VM 目录（已存在就以 exists 失败，不动它）→ 写 seed.iso → runner 的 createVm。
  * runner 失败时按 cleanupFailedCreate 收拾（VM 可能已经建出来），再抛原来的错误。
- * 参数不合格抛 HyperVParamError，这时没有调用 runner，也没有写任何文件。
+ * 参数不合格（validateCreateVmParams）抛 HyperVParamError，这时没有调用 runner，也没有写任何文件。
+ * 建出目录后马上定位它就失败（resolveVmDir 抛 HyperVParamError，或目录不见了）时，目录留着、不收拾。
  */
 export async function createVm(params: CreateVmParams, options: HyperVOptions = {}): Promise<CreatedVm> {
   const v = validateCreateVmParams(params, options);
@@ -90,7 +91,8 @@ function createdVmDir(op: string, name: string, vmRoot: string): string {
 
 /**
  * 建 VM（中转端或路由）失败后的收拾（p3a-vm-infra review.md「建 VM 失败后收拾的各种情况（第 2 轮）」）。
- * 自己不抛错，调用方接着抛原来的错误。dirReal 是 mkdir 之后马上 resolveVmDir 的结果，那一步就失败时为 undefined。
+ * 自己不抛错，调用方接着抛原来的错误。dirReal 是 mkdir 之后马上 resolveVmDir 的结果，那一步就失败时为 undefined：
+ *   这时还没调 runner，什么都不删，只记日志（审查 R3-H-3）。
  * - exists（同名 VM 本来就在，不是这次建的）、bad_param（脚本侧校验没过，没碰 Hyper-V）：删目录；
  * - 其他错误（timeout、hyperv、permission、进程异常退出；还没调 runner 就失败的也按这样）：VM 可能已经建出来了。
  *   用 listVms 查（不碰盘）：没有就删目录；路径正是这次的目录就 removeVm，成功才删目录；在别处说明不是这次建的，
@@ -98,7 +100,7 @@ function createdVmDir(op: string, name: string, vmRoot: string): string {
  *   这时删目录会留下一台登记着却没有盘的 VM。调用方之后 removeVm 一次就能把 VM 和目录一起清掉。
  * - 删目录之前再定位一次，和 dirReal 一致才删（runner 跑的这几分钟里路径段可能被换成联接）；删目录失败只记日志。
  */
-async function cleanupFailedCreate(
+export async function cleanupFailedCreate(
   op: string,
   name: string,
   vmRoot: string,
@@ -107,14 +109,19 @@ async function cleanupFailedCreate(
   run: OpRunner,
   log: ((line: string) => void) | undefined,
 ): Promise<void> {
+  if (dirReal === undefined) {
+    // mkdir 之后马上定位就失败：还没调 runner，VM 不可能是这次建的；目录说不清在哪，也不删（审查 R3-H-3）
+    log?.(`${op} ${name}: the vm directory could not be located right after it was created, nothing is removed`);
+    return;
+  }
   const vmDir = path.win32.join(vmRoot, name);
-  const vmMayExist = !(runnerErr instanceof HyperVOpError && (runnerErr.code === 'exists' || runnerErr.code === 'bad_param'));
+  const vmMayExist =!(runnerErr instanceof HyperVOpError && (runnerErr.code === 'exists' || runnerErr.code === 'bad_param'));
   if (vmMayExist) {
     try {
       const vmPath = await listedVmPath(run, name);
       if (vmPath === undefined) {
         log?.(`${op} ${name}: no vm was created`);
-      } else if (samePath(vmPath, vmDir) || (dirReal !== undefined && samePath(vmPath, dirReal))) {
+      } else if (samePath(vmPath, vmDir) || samePath(vmPath, dirReal)) {
         await run('removeVm', { name });
         log?.(`${op} ${name}: removed the vm created by this call`);
       } else {
@@ -128,8 +135,8 @@ async function cleanupFailedCreate(
     }
   }
   try {
-    const again = dirReal === undefined ? undefined : resolveVmDir(name, vmRoot);
-    if (dirReal === undefined || again === undefined || again.toLowerCase() !== dirReal.toLowerCase()) {
+    const again = resolveVmDir(name, vmRoot);
+    if (again === undefined || again.toLowerCase() !== dirReal.toLowerCase()) {
       log?.(`${op} ${name}: the vm directory moved or is gone, left alone`);
       return;
     }
