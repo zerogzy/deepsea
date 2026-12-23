@@ -66,7 +66,7 @@ export interface RouterConfig {
   relayEnv: string;
 }
 
-/** 防伪造、转发规则里的私有和保留地址段。 */
+/** forward 规则里丢弃的私有和保留地址段（VM 不能访问内网）。防伪造源地址用的是 vm_addr 集合，不用它。 */
 export const PRIVATE_RANGES = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10'] as const;
 
 /** 所有 VLAN 号，2–4094。 */
