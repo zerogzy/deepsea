@@ -115,7 +115,7 @@ export async function cleanupFailedCreate(
     return;
   }
   const vmDir = path.win32.join(vmRoot, name);
-  const vmMayExist =!(runnerErr instanceof HyperVOpError && (runnerErr.code === 'exists' || runnerErr.code === 'bad_param'));
+  const vmMayExist = !(runnerErr instanceof HyperVOpError && (runnerErr.code === 'exists' || runnerErr.code === 'bad_param'));
   if (vmMayExist) {
     try {
       const vmPath = await listedVmPath(run, name);
