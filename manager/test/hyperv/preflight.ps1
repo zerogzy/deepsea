@@ -12,7 +12,9 @@ $hypervAdminSid = New-Object System.Security.Principal.SecurityIdentifier('S-1-5
 $inHyperVAdmins = $principal.IsInRole($hypervAdminSid)
 $elevated = $principal.IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
 
-$switch = @(Hyper-V\Get-VMSwitch | Where-Object { $_.Name -ceq 'Default Switch' })
+# Get-VMSwitch fails for a user outside Hyper-V Administrators: report it as a fact, do not exit.
+$hypervQueryOk = $true
+try { $switch = @(Hyper-V\Get-VMSwitch | Where-Object { $_.Name -ceq 'Default Switch' }) } catch { $switch = @(); $hypervQueryOk = $false }
 $hostAddrs = @()
 $category = ''
 $alias = 'vEthernet (Default Switch)'
@@ -28,12 +30,20 @@ foreach ($f in @(Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue)
   $expanded = [Environment]::ExpandEnvironmentVariables($p)
   if (-not [string]::Equals($expanded, $full, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
   foreach ($r in @(Get-NetFirewallRule -AssociatedNetFirewallApplicationFilter $f -ErrorAction SilentlyContinue)) {
+    $port = @(Get-NetFirewallPortFilter -AssociatedNetFirewallRule $r -ErrorAction SilentlyContinue)
+    $addr = @(Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $r -ErrorAction SilentlyContinue)
+    $protocol = ''; $localPort = ''; $remoteAddress = ''
+    if ($port.Count -gt 0) { $protocol = [string]$port[0].Protocol; $localPort = (@($port[0].LocalPort) -join ',') }
+    if ($addr.Count -gt 0) { $remoteAddress = (@($addr[0].RemoteAddress) -join ',') }
     $rules += [ordered]@{
       name = [string]$r.DisplayName
       enabled = ($r.Enabled.ToString() -eq 'True')
       direction = $r.Direction.ToString()
       action = $r.Action.ToString()
       profile = $r.Profile.ToString()
+      protocol = $protocol
+      localPort = $localPort
+      remoteAddress = $remoteAddress
     }
   }
 }
@@ -41,6 +51,7 @@ foreach ($f in @(Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue)
 $out = [ordered]@{
   inHyperVAdmins = [bool]$inHyperVAdmins
   elevated = [bool]$elevated
+  hypervQueryOk = [bool]$hypervQueryOk
   defaultSwitch = ($switch.Count -gt 0)
   hostAddresses = $hostAddrs
   networkCategory = $category
