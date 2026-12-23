@@ -167,3 +167,35 @@ test('停止 / 停止没有完成', async () => {
     expect(rpcs('session.interrupt').length).toBe(1);
   });
 });
+
+// 审查第 3 轮 G1：停止请求还没有回音时，12 秒的兜底收尾不开始计时（F2：只在停止请求成功之后计时）。
+// 上一个用例里中转端很快就回了错误，计时从点击时开始、失败时清掉的实现也能过；这里让停止请求一直卡着。
+// 故障依据：录制 interrupt 里第 13 行是 claude 对中断请求（第 12 行）的成功回应，内容不改，只在它之前等 10 分钟：
+// claude 迟迟不回中断请求，session.interrupt 一直没有返回。客户端停止请求的期限至少 40 秒（主进程里按真实时间算），
+// 用例里等不到。页面上的假时钟拨过 13 秒：没有收尾，也没有「停止没有完成」的提示。用自己的应用（chatScenario），
+// 这一轮不收尾、停止请求卡着都不留给后面的用例。
+test('停止 / 停止请求还没有回音时不兜底收尾', async () => {
+  const script = recording('interrupt', (s) => {
+    const [interrupt] = controlInputs(s, 'interrupt');
+    expect(interrupt!.fileLine).toBe(12);
+    return [{ kind: 'delay', beforeLine: 13, ms: 600_000 }];
+  });
+  await chatScenario([script], async ({ rpcs, w }) => {
+    await newChat(w);
+    await send(w, userInputText(script, 0));
+    const stop = w.getByTestId(ids.composer.stop);
+    await visible(stop);
+    await w.clock.install();
+    await stop.first().click({ timeout: UI_WAIT_MS });
+    await waitRpc(rpcs, 'session.interrupt');
+
+    await w.clock.runFor(13_000);
+    await visible(stop);
+    expect(await w.getByTestId(ids.messages.stopped).count()).toBe(0);
+    expect(await w.getByTestId(ids.messages.turnCost).count()).toBe(0);
+    const toasts = await w.getByTestId(ids.main.toast).allTextContents();
+    expect(toasts.filter((t) => t.includes('已停止'))).toEqual([]);
+    expect(toasts.filter((t) => t.includes('停止没有完成'))).toEqual([]);
+    expect(rpcs('session.interrupt').length).toBe(1);
+  });
+});
