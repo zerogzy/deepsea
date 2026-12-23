@@ -82,8 +82,14 @@ test('claude 自己开的新一轮 / 后台任务完成后 claude 自己回复',
   // 在那条 system/init 之前停住（hold，只是推迟吐出，不改内容），让这一轮先按「一轮结束」的规则（安静 3 秒）结束，
   // 测试看到停止按钮消失、确认 claude 还没开新的一轮之后才放行，再由 claude 开新的一轮，顺序不靠时间，
   // 对应规格里"一轮结束后，claude 自己开了新的一轮"。这一轮之后的结束由 chat-turn.int.test.ts 测，这里不再等它。
+  // claude 自己那一轮的 result 之前也停住：否则放行后这一轮一口气吐完，安静 3 秒就结束，测试要在这 3 秒内看到停止按钮；
+  // 看到停止按钮、新回复显示出来之后再放行。
   const gate = holdGate();
-  const script = recording('bg-after', () => [{ kind: 'hold', beforeLine: selfInit, until: gate.until }]);
+  const resultGate = holdGate();
+  const script = recording('bg-after', () => [
+    { kind: 'hold', beforeLine: selfInit, until: gate.until },
+    { kind: 'hold', beforeLine: selfResult.fileLine, until: resultGate.until },
+  ]);
   const isTasksEmpty = (o: Json): boolean => o.type === 'system' && o.subtype === 'background_tasks_changed' && Array.isArray(o.tasks) && o.tasks.length === 0;
   await chat([script], async ({ replay, w }) => {
     try {
@@ -105,8 +111,11 @@ test('claude 自己开的新一轮 / 后台任务完成后 claude 自己回复',
         .poll(async () => (await w.getByTestId(ids.messages.assistant).allTextContents()).map(norm).includes(selfShown), { timeout: UI_WAIT_MS })
         .toBe(true);
       expect(await w.getByTestId(ids.conversations.item).count()).toBe(conversations);
+      expect(allEmitted(replay, isResult).length, '前提：看到停止按钮和新回复时 claude 自己那一轮的 result 还没吐出（hold 生效）').toBe(1);
+      resultGate.release();
     } finally {
       gate.release();
+      resultGate.release();
     }
   });
 });
