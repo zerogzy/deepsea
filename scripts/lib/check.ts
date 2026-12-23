@@ -34,6 +34,8 @@ export const MAX_GIT_LINES = 8;
 /**
  * 从 `git status --porcelain=v1 -z -uall` 的输出取改过和新增的文件（含已暂存的、未跟踪的）。
  * 删掉的文件不算；改名的取新名字。
+ * 文件名原样交给 test:related；以 - 开头的未跟踪文件名不会被当成 vitest 选项，靠的是 related-args 拒绝 `--` 之前以 - 开头的参数
+ * （check 以 2 退出）。改 related-args 时要保留这一点。
  */
 export function changedFiles(porcelainZ: string): string[] {
   const entries = porcelainZ.split('\0');
@@ -116,6 +118,7 @@ export function runCheck(argv: readonly string[], deps: CheckDeps): number {
   }
 
   deps.print(`check 通过：类型检查，${testSummary}（${files.length} 个文件，日志 ${deps.logPath}）`);
+  // 这两条只是列出改动，不看退出码：失败时少打印几行，不影响检查结果。
   const status = deps.git(['status', '--short']);
   const stat = deps.git(['diff', 'HEAD', '--stat']);
   deps.appendLog(`\n$ git status --short\n${status.stdout}\n$ git diff HEAD --stat\n${stat.stdout}\n`);
