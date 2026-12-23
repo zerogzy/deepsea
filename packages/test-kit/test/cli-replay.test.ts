@@ -92,6 +92,26 @@ describe('createCliReplay', () => {
     expect(await exited).toEqual({ code: null, signal: 'SIGKILL' });
   });
 
+  test('killed 的录制 stdin 关上也不退出，只等 kill（中转端跑 auth logout 时马上关 stdin）', async () => {
+    const replay = createCliReplay([loadCliRecording('auth-logout-hang')]);
+    const proc = replay.spawn(['auth', 'logout']);
+    const { exited } = collect(proc);
+    proc.stdin.end();
+    await settle();
+    expect(proc.exitCode).toBeNull();
+    expect(proc.signalCode).toBeNull();
+    proc.kill('SIGKILL');
+    expect(await exited).toEqual({ code: null, signal: 'SIGKILL' });
+  });
+
+  test('对照：不是 killed 的录制，stdin 关上时按录制的退出码退出', async () => {
+    const replay = createCliReplay([loadCliRecording('auth-logout')]);
+    const proc = replay.spawn(['auth', 'logout']);
+    const { exited } = collect(proc);
+    proc.stdin.end();
+    expect(await exited).toEqual({ code: 0, signal: null });
+  });
+
   test('hold 住的输出由测试放行后才吐出、才退出', async () => {
     let release!: () => void;
     const until = new Promise<void>((r) => (release = r));

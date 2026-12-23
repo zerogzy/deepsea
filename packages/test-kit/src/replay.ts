@@ -41,7 +41,8 @@
 // 选录制（第一份 meta.args 和启动参数完全相同的），录制格式同上。和 SDK 回放的不同：
 // - 录制里 err 的行写到 stderr（SDK 回放不吐 err 行）；
 // - 录制里的输入都收到、输出都吐完后，录制以退出码结束的，不等 stdin 关上就按退出码退出（claude 命令行自己会退出）；
-//   录制时由录制脚本结束进程的（退出记录带 killed: true），一直等到被 kill 或 stdin 关上；
+//   录制时由录制脚本结束进程的（退出记录带 killed: true），一直等到被 kill，stdin 关上也不退出
+//   （中转端跑不需要输入的命令时会马上关上 stdin，真的 claude 照样运行，p2-manager review.md 第 69 条）；
 // - 每次启动记下参数和环境变量（ReplaySpawnRecord.env）；参数对不上任何录制时记错误，假进程以 1 退出。
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
@@ -390,7 +391,9 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
         this.script.exit.killed !== true &&
         this.received >= this.expectedInputs.length &&
         this.next >= this.outs.length;
-      if ((this.stdinEnded || selfExit) && !this.exited) this.exit(this.script.exit.code, this.script.exit.signal);
+      // 命令行回放里录制时被结束的（killed）：真的进程 stdin 关上也不退出（如 auth-logout-hang），只等 kill
+      const stdinEnds = this.stdinEnded && !(this.cli && this.script.exit.killed === true);
+      if ((stdinEnds || selfExit) && !this.exited) this.exit(this.script.exit.code, this.script.exit.signal);
     } finally {
       this.pumping = false;
     }
