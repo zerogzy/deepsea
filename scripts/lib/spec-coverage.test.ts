@@ -19,14 +19,14 @@ test('normalizeName：去掉空白和引号，全角标点换成半角', () => {
 });
 
 describe('extractTestTexts', () => {
-  test('取 describe/test/it 的名字（含 .each、.skip 和换行后的名字）和注释，按出现顺序', () => {
+  test('取 describe/test/it 的名字（含 .each 和换行后的名字）和注释，按出现顺序', () => {
     const src = [
       '// 场景测试：cap / 需求甲',
       '// 第二行',
       "import x from 'https://example.com/a';",
       "describe('cap / 需求甲', () => {",
       "  test.each(['/a', '/b'])('cap / 需求甲 / 场景（%s）', () => {});",
-      '  it.skip(',
+      '  it(',
       '    "换行后的名字",',
       '    () => {},',
       '  );',
@@ -46,6 +46,18 @@ describe('extractTestTexts', () => {
       '模板名',
     ]);
   });
+
+  test('.skip、.todo 的名字不算；RE.test(…) 这种方法调用不算测试名', () => {
+    const src = [
+      "test.todo('cap / 需求 / 待写');",
+      "it.skip('cap / 需求 / 跳过');",
+      "describe.skip('cap / 需求');",
+      "expect(RE.test('cap / 需求 / 正则')).toBe(true);",
+      "obj.it('方法');",
+      "test.concurrent('cap / 需求 / 并发', () => {});",
+    ].join('\n');
+    expect(extractTestTexts(src)).toEqual(['cap/需求/并发']);
+  });
 });
 
 describe('scenarioCovered', () => {
@@ -58,7 +70,24 @@ describe('scenarioCovered', () => {
 
   test('b. 写了 能力 / 需求 之后到下一条需求之前出现场景名', () => {
     expect(scenarioCovered(ref, texts('cap / 需求甲', '场景一：细节'))).toBe(true);
-    expect(scenarioCovered(ref, texts('场景测试：cap / 需求甲', '无关', '前面有字的场景一'))).toBe(true);
+    expect(scenarioCovered(ref, texts('场景测试：cap / 需求甲', '无关', '对应场景：别的、场景一（补充）'))).toBe(true);
+    expect(scenarioCovered(ref, texts('场景测试：cap / 需求甲 的场景：场景一'))).toBe(true);
+  });
+
+  test('名字要前后是分隔符：场景名是别的场景名、需求名的一部分时不算', () => {
+    // 场景"允许"不因为写了"本次对话总是允许"就算对上
+    const allow = { capability: 'cap', requirement: '卡片', scenario: '允许' };
+    expect(scenarioCovered(allow, texts('cap / 卡片 / 本次对话总是允许'))).toBe(false);
+    expect(scenarioCovered(allow, texts('cap / 卡片', '本次对话总是允许'))).toBe(false);
+    expect(scenarioCovered(allow, texts('cap / 卡片 / 允许：点了允许'))).toBe(true);
+    // 场景名就是需求名时，只写 describe('能力 / 需求') 不算
+    const same = { capability: 'cap', requirement: '切换模型', scenario: '切换模型' };
+    expect(scenarioCovered(same, texts('cap / 切换模型', '换成 opus'))).toBe(false);
+    expect(scenarioCovered(same, texts('cap / 切换模型', '切换模型：换成 opus'))).toBe(true);
+    // 前缀相同的名字
+    expect(scenarioCovered(ref, texts('cap / 需求甲 / 场景一二'))).toBe(false);
+    expect(scenarioCovered(ref, texts('cap / 需求甲', '场景一的设置'))).toBe(false);
+    expect(scenarioCovered(ref, texts('cap', '需求甲 / 场景一二'))).toBe(false);
   });
 
   test('b. 场景名出现在别的需求那一段里、或者在 能力 / 需求 之前，不算', () => {
@@ -68,7 +97,7 @@ describe('scenarioCovered', () => {
 
   test('c. 写了能力，另一处写了 需求 / 场景', () => {
     expect(scenarioCovered(ref, texts('场景测试：cap 里的场景：需求甲 / 场景一；需求乙 / 场景二'))).toBe(true);
-    expect(scenarioCovered(ref, texts('// cap', 'describe 需求甲 / 场景一'))).toBe(true);
+    expect(scenarioCovered(ref, texts('// cap', '需求甲 / 场景一'))).toBe(true);
   });
 
   test('能力名不对、需求名不对、只有场景名，都不算', () => {
