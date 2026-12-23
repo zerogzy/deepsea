@@ -3,7 +3,7 @@
 // - 临时目录一律命名为 `moor-test-<运行编号>-<标签>-<随机>`，里面写一个 pid 文件，记录这次运行的主进程 PID。
 // - 清理残留只动 `moor-test-` 开头的目录，并且只删 pid 文件里的进程已经不在的；
 //   进程还在（可能是另一次正在跑的测试）、或者没有可读的 pid 文件（可能刚建好还没写入）的一律不碰。
-import { lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getRunId, getRunPid } from './run.ts';
@@ -28,11 +28,19 @@ export interface MakeTempDirOptions {
   pid?: number;
 }
 
+/**
+ * 系统临时目录的规范路径。Windows 上 os.tmpdir() 可能是 8.3 短名（GitHub 的 runner 上是 C:\Users\RUNNER~1\...），
+ * 而中转端、Electron 报出来的家目录和路径是长名（runneradmin），两边拿字符串比较就对不上。
+ */
+export function canonicalTmpdir(): string {
+  return realpathSync.native(os.tmpdir());
+}
+
 /** 建一个本次运行的临时目录，并写入 pid 文件。 */
 export function makeTempDir(label = 'tmp', options: MakeTempDirOptions = {}): string {
   const safeLabel = label.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 24) || 'tmp';
   const runId = options.runId ?? getRunId();
-  const root = options.root ?? os.tmpdir();
+  const root = options.root ?? canonicalTmpdir();
   const dir = mkdtempSync(path.join(root, `${TEMP_PREFIX}${runId}-${safeLabel}-`));
   writeFileSync(path.join(dir, PID_FILE), String(options.pid ?? getRunPid()));
   return dir;
