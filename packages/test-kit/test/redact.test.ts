@@ -1044,3 +1044,32 @@ describe('findSecrets：数字后面只跟收尾括号的值不算凭据（p1c /
     expect(findSecrets(text).length).toBeGreaterThan(0);
   });
 });
+
+describe('findSecrets：auth status 的固定假值只放过完全相同的（p2-manager 任务 2.2）', () => {
+  test('固定假邮箱、全零的组织 ID、固定假组织名不报', () => {
+    const status = { loggedIn: true, authMethod: 'claude.ai', email: 'moor-test@example.invalid', orgId: '00000000-0000-0000-0000-000000000000', orgName: 'Moor Test Org' };
+    expect(findSecrets(rec('out', status))).toEqual([]);
+    // 多行的 auth status：每一行是不带 JSON 结构的文本
+    expect(findSecrets(JSON.stringify(status, null, 2).split('\n').map((l) => rec('out', l)).join('\n'))).toEqual([]);
+  });
+
+  test.each([
+    ['别的域名的同名邮箱', 'moor-test@example.com'],
+    ['前面多了字符的邮箱', 'xmoor-test@example.invalid'],
+    ['.invalid 下的别的邮箱', 'alice@example.invalid'],
+    ['最后一位不是 0 的组织 ID', '00000000-0000-0000-0000-000000000001'],
+  ])('反例：%s 仍然报出', (_name, value) => {
+    expect(findSecrets(`id ${value} here`)).toContain(value);
+  });
+
+  test('多行 auth status 里的 "authMethod": "claude.ai" 不报；值不同的 auth 赋值仍然报出', () => {
+    expect(findSecrets(rec('out', '  "authMethod": "claude.ai",'))).toEqual([]);
+    expect(findSecrets(rec('out', '  "authMethod": "claude.ai-Xq7pLm2Rt9",')).length).toBeGreaterThan(0);
+    expect(findSecrets(rec('out', '  "authToken": "claude.aiclaude.ai",')).length).toBeGreaterThan(0);
+  });
+
+  test('反例：组织名多了字符仍然报出', () => {
+    expect(findSecrets(rec('out', { orgName: 'Moor Test Org Inc' })).length).toBeGreaterThan(0);
+    expect(findSecrets(rec('out', '  "orgName": "Moor Test Orgs",')).length).toBeGreaterThan(0);
+  });
+});

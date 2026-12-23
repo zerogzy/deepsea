@@ -68,7 +68,7 @@
   - `npx tsc --noEmit -p .` 通过；
   - 在宿主机运行，以 2 退出并打印用法；
   - 在开发 VM 上以不存在的项目名运行，以 2 退出。
-- [ ] 2.2 `scripts/redact-recording.ts` 加按字段的脱敏规则（决策 18）：`email`、`orgId`、`orgName`、授权链接的查询部分。补单元测试：
+- [x] 2.2 `scripts/redact-recording.ts` 加按字段的脱敏规则（决策 18）：`email`、`orgId`、`orgName`、授权链接的查询部分。补单元测试：
   - 每条规则各一个正例；
   - 拿 JSON 原文作反例：字段名相同但不在 `auth status` 结构里的值不动（lessons「新的文本规则拿 JSON 原文作反例测」）。
 
