@@ -30,10 +30,17 @@ job（一次运行共 8 个）：
 
 ## 怎么看 CI 结果
 
+推送之后用 `pnpm ci:wait [分支]` 等结果（不带参数时取当前分支）：
+
+- 在这个分支的 `test.yml` 运行里找 headSha 等于本地最新提交的那次（同一提交有几次运行取最新的），还没出现就每 5 秒再查，最多等 2 分钟；
+- 运行结束后每个 job 打印一行（名字、结论、用时）；有失败的，完整的 `--log-failed` 日志写到 `.dev/tmp/ci-<运行编号>-failed-*.log`，输出里只有失败用例的名字、断言信息和位置；
+- 全部成功退出 0，有失败退出 1，找不到运行或 gh 出错退出 2。它不推送，推送仍按 `CLAUDE.md`「远端仓库」由调用的人做。
+
+其他时候直接用 gh：
+
 ```bash
 gh run list -R zerogzy/deepsea --branch <分支> --limit 3     # 最近几次运行
-gh run watch <运行编号> -R zerogzy/deepsea --exit-status      # 等结果，失败时退出码非 0
-gh run view <运行编号> -R zerogzy/deepsea --log-failed        # 只看失败 job 的日志
+gh run view <运行编号> -R zerogzy/deepsea --log-failed        # 失败 job 的完整日志
 gh workflow run test.yml -R zerogzy/deepsea --ref <分支>      # 手动再跑一次同一个分支
 ```
 
