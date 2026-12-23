@@ -313,3 +313,21 @@
 | P8 | notify.ui 留着自己的一份 holdGate | 可不改 | 采纳 | 改用 chat-helpers 的：c0dca98 |
 
 单项测试（返工后）：第一次跑时宿主机上另一个会话（别的项目）的 node 脚本占满 CPU，agent、cli、client 各处 6 个用例 5 秒超时，resume-conversations.ui 的 beforeAll 超时；都与本次改动无关，负载下去后重跑。子代理跑 P 组时另一个项目的 vitest（约 20 个 worker）也在跑，界面用例普遍变慢（resume-gap 从 7.5 秒变成 31 秒），有 3 次 Electron 30 秒内没起来；这期间界面用例 60 秒超时后应用没被关掉，留下 5 个 `moor-test-…-uiapp` 进程，子代理按 PID 结束了。超时后不收尾记入 16.5 报告。
+
+## 16.3 全量测试结果和后续（2bcb382 之后）
+
+- 2bcb382：`pnpm test:full` 全部通过（18:08 开始）。typecheck 通过；宿主机 177 个文件 2639 个测试（105 秒）；界面 28 个文件 115 个测试（651 秒）；VM 26 个文件 92 个测试（72 秒）。
+- 取最慢的 10 个用例：另用 json reporter 跑宿主机层和界面层（18:20 开始）。宿主机层全部通过；界面层 notify-fallback.ui 失败「expected 11 to be 12」：`expect.poll` 用默认 1 秒期限数闪烁次数。改成在主进程里按顺序发完再直接断言（2dd33ff，做过变异检查）。同一时期 Electron 偶尔卡在建窗口之前（日志里 network service 崩溃重启），launch 和 firstWindow 各 30 秒加起来等于用例期限，进程留了下来。改为共用一个 30 秒期限（39d6a9c）。两条都记了踩坑（029e67e）。这两处改动没有另派审查。
+- 之后又跑了两次全量测试，宿主机层分别失败 43 和 24 个，大多是 5 秒超时，宿主机层耗时 345 秒和 229 秒（通过那次是 105 秒）：
+  - 第一次和主代理留下的 `du` 扫 Temp 重叠，记了踩坑（另一个提交）。
+  - 第二次时 du 已结束，但 explorer 一直占一个核，Electron 启动 5 次里约 1 次卡住，宿主机整体变慢。
+  - 2bcb382 之后的改动只有上面两个测试文件和文档，不涉及失败的 agent、cli 集成测试。
+  - 报告用户决定。
+
+最慢的 10 个用例（json reporter 那一轮，界面层整体比通过时慢约 30%，数字偏大）：
+
+- 宿主机层：slow-manager.int 8.3 秒；idle.int 7.0 秒；send-buffer.int 6.8 秒；cli sessions.int 6.4 秒；turns.int 6.3 秒；dormant.int 6.2 秒；fork.int 5.4 秒；controls.int、stop-and-list.int、list-permissions.int 各约 5.3 秒。都超过集成层 2 秒的预算，文件里都没有写原因的注释。其中 turns、fork、stop-and-list 是本分支新加的文件，其余在 main 上已有。
+- 界面层：chat-connection.ui「VM 离线」21.3 秒（有注释）；crash-dialog.ui 20.4 秒；side-acct.ui 19.0 秒；chat-thinking.ui 18.3 秒；caps.ui「列出插件」18.2 秒；exec-models.ui 18.2 秒；chat-connection.ui「没连上时发消息」17.5 秒（有注释）；chat-turn.ui「停止没有完成」16.7 秒；userdata.ui「改到别的目录」16.7 秒；caps.ui「禁用后开对话」16.2 秒。
+  - 除 chat-connection 外，文件里都没有写原因的注释。
+  - 负载下单是启动应用就要十几秒，正常时这些用例在 5 到 10 秒。
+  - 记入 16.5 报告，不在本变更里改。
