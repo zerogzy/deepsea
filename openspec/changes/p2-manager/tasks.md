@@ -1,0 +1,523 @@
+# Tasks
+
+## 怎么做
+
+**每组的做法**
+
+每组是一个功能，组内按以下顺序做：
+1. 涉及安全的组，先读 `docs/review-and-testing.md`「审查循环」的安全审查必查项，按它设计和写测试；
+2. 接口还没有时，先由主代理写接口定义（类型和函数签名，不含实现）；
+3. 派子代理按规格写场景测试。子代理只看本变更的 specs、design.md、接口定义和公共测试工具，不看实现；
+4. 写实现和单元测试；
+5. 提交前主代理自查（每组最后一项），单项测试通过后一起提交，tasks.md 的勾选随这次提交。接着做下一组，不逐组审查。
+
+单项测试分两档（`docs/review-and-testing.md`「什么时候跑什么」）：
+- 改代码时：`pnpm test:related <改动的文件...> <本组的场景测试文件...>`；
+- 一组提交前：`pnpm test:related <改动的文件...> <本能力的场景测试目录...>`。
+- 每个提交前都跑 `npx tsc --noEmit -p .`，只改测试也跑。
+
+场景放在哪一层按 design.md 决策 18「场景放在哪一层」：管理端和中转端的行为写集成测试（`*.int.test.ts`），界面层每条需求只留一两个用例，依赖 Linux 的写成 `*.linux.test.ts`。规格里每个场景的去处在各组的场景测试任务里写明，不在本组测的写明放到哪一组。
+
+改代码、测试和文档一律用 Edit 或 Write，不写一次性脚本。
+
+**审查和标"需用户"的任务**
+- 全部完成后在第 19 组统一审查，审查记录写进本变更目录的 `review.md`。
+- 标"需用户"的任务，要先经用户同意或由用户完成。
+
+**用户已事先同意的事**（2026-12-23），做到时不用再问：
+- 第 2 组用开发 VM 录制 `claude auth login --claudeai`、`claude auth status --json`、`claude mcp list` 的输出和额度接口的回应：
+  - 用独立的 `CLAUDE_CONFIG_DIR`，不登录成功；
+  - 额度接口和 `auth status` 要用开发 VM 原有的登录，只读，不耗额度；
+  - 录下的 email、组织名等脱敏后再提交。
+- 第 19 组跑一次端到端测试：管理端数据库模式，开发 VM 的中转端，真 claude（haiku）。
+
+**需用户、不能事先同意的事**（做到时停下来找用户）
+- 第 19 组收尾时，请用户在后台对开发 VM 做一次真实授权，约 5 分钟：
+  - 用独立的 `CLAUDE_CONFIG_DIR` 起一个中转端实例来做；
+  - 顺带测：复制一份凭据文件，在原处退出登录，再用复制的那份跑 `claude auth status` 和一次很短的 haiku `claude -p`，看是否被拒，把结论写进 design.md 和 architecture.md 8.1；
+  - 做完删掉这个临时目录；
+  - 先提醒用户：退出登录有可能连带让开发 VM 原来的登录失效，那样要用户重新登录一次。
+
+**端到端测试同一时间只跑一个**：P3a 也在开发 VM 和宿主机上跑端到端测试，撞上就等它跑完。
+
+**开工前**
+- 在本 worktree 先 `pnpm install --frozen-lockfile`，再跑 `node scripts/dev-init.ts`。
+- 在本分支 `git merge main`（用 merge，不用 rebase）。
+
+**怎么找代码**
+- 规格在本变更的 `specs/`，做法在 `design.md`，按决策编号引用。
+- orca 的代码只从 `reference/orca` 读，不读 `C:\Users\12953\Desktop\orca`。
+- 不碰 P3a 的目录：`manager/src/hyperv/`、`manager/hyperv/`、`scripts/vm/`。
+
+## 1. 设计文档（不写场景测试：这一组只改文档）
+
+- [ ] 1.1 按 design.md 决策 19 修改 `docs/architecture.md` 的 3.1、3.3、4.1–4.4（Hyper-V 编排和 frpc 两条不动）、第 7 节 P2 那行、8.1、8.2、8.3 第 1 条、8.4、8.5，单独提交。验证：
+  - 这次提交只改了 `docs/architecture.md`，第 1 节和第 6 节的 diff 为空；
+  - 4.1 里没有"一个子账号可以分到多台 VM"，写明了"待授权"由管理员点"开始授权"发起和理由；
+  - 3.3 里有 `agent.signIn.start`、`mgr`、4001、`SIGN_IN_FAILED`；
+  - 8.1、8.2、8.5 的标题带"已定"。
+
+## 2. 录制和测试工具（不写场景测试：这一组是测试数据和工具，供第 3–18 组用）
+
+- [ ] 2.1 扩展 `scripts/record-claude-cli.ts`，加决策 18「录制」的七项：`auth-login-incomplete`、`auth-login-rejected`、`auth-status-logged-out`、`auth-logout`（临时配置目录），`auth-status`、`mcp-list-vm`、`quota`（开发 VM 的登录）。
+  - `auth-login-*` 先断言 stdout 里出现了合格的授权链接，没出现就判无效、非 0 退出（lessons「实测 claude 的探测脚本先断言进入了要测的状态」）；
+  - `quota` 的 access token 只在内存里，不写进录制、不打印；
+  - 录制前后各取一次开发 VM `~/.claude/.credentials.json` 的哈希，不同就以 1 退出。
+
+  验证：
+  - `npx tsc --noEmit -p .` 通过；
+  - 在宿主机运行，以 2 退出并打印用法；
+  - 在开发 VM 上以不存在的项目名运行，以 2 退出。
+- [ ] 2.2 `scripts/redact-recording.ts` 加按字段的脱敏规则（决策 18）：`email`、`orgId`、`orgName`、授权链接的查询部分。补单元测试：
+  - 每条规则各一个正例；
+  - 拿 JSON 原文作反例：字段名相同但不在 `auth status` 结构里的值不动（lessons「新的文本规则拿 JSON 原文作反例测」）。
+
+  验证：`pnpm test:related scripts/redact-recording.ts scripts/redact-recording.test.ts` 通过。
+- [ ] 2.3 需用户（已事先同意）：在开发 VM 上录制 2.1 的七项，脱敏后放进 `packages/test-kit/fixtures/claude-cli/`；在真实录制的基础上改出三段故障录制 `auth-login-link-localhost`、`mcp-list-connectors`、`auth-logout-hang`（决策 18「claude 命令行的回放」），文件里注明依据。更新 `packages/test-kit/recordings/README.md`。验证：
+  - `pnpm test:related packages/test-kit/test/recordings.test.ts` 通过（查不到邮箱和 token 形式的字符串）；
+  - `pnpm scan:secrets` 没有发现；
+  - `auth-status.jsonl` 里的 `email` 是 `moor-test@example.invalid`。
+- [ ] 2.4 test-kit 的回放记下启动时的环境变量（`ReplaySpawnRecord.env`），CLI 录制能按参数选用（决策 18「claude 命令行的回放」）。补单元测试：
+  - 按 `auth login --claudeai` 选中 `auth-login-rejected`，写入一行 code 后才放出后面的输出，以录制里的退出码结束；
+  - `env` 里能读到启动时传入的 `BROWSER`。
+
+  验证：`pnpm test:related packages/test-kit/src/replay.ts packages/test-kit/test/replay.test.ts packages/test-kit/test/recordings-replayable.test.ts` 通过。
+- [ ] 2.5 test-kit 加 `fake-clock.ts`、`fake-provider.ts`（决策 18）。补单元测试：
+  - 假时钟：`advance` 按到期顺序执行，同一时刻按登记顺序；`clearTimeout` 后不执行；
+  - 假接口：记下调用和截下的 `agentToken`；`failNext` 只让下一次失败；`hold` 住的调用由测试放行后才完成。
+
+  验证：`pnpm test:related packages/test-kit/src/fake-clock.ts packages/test-kit/src/fake-provider.ts packages/test-kit/test/` 通过。
+
+## 3. 协议（wire-protocol「P2 新增的错误码」「管理端专用的方法和保留的 cid」的协议部分）
+
+- [ ] 3.1 主代理写接口定义（决策 9、15、5）：
+  - `MANAGER_METHODS` 和七个方法的参数、结果类型，schema 先写成占位；
+  - 错误码 `SIGN_IN_FAILED` 和它的 `data` 类型；
+  - `RESERVED_CID = 'mgr'`；
+  - 关闭码常量 4001、4002、4003；
+  - `ControlFailedData` 的可省略字段 `step`。
+
+  验证：`pnpm typecheck` 通过。
+- [ ] 3.2 列出会受影响的旧测试：grep `ERROR_CODES`、`CONTROL_FAILED`、`ControlFailedData`、`toEqual` 和错误码列表，范围包括 `packages/protocol/test/`、`packages/client-core/test/`、`packages/cli/test/`、`agent/test/`、`manager/test/`、`client/test/`、`*.linux.test.ts` 和测试替身手写的回应。把清单写进本任务下面，作为 3.4 的输入（lessons「改协议形状时 grep 要包括……」）。验证：清单里每一项都写了文件和断言的位置。
+- [ ] 3.3 派子代理写场景测试，放在 `packages/protocol/test/scenarios/wire-protocol/p2.test.ts`：
+  - 「P2 新增的错误码」的"管理端认得 SIGN_IN_FAILED"（解码层）；"原因不在列表里"里"后台显示授权失败"那一半放第 11 组；
+  - `agent.*` 七个方法的参数、结果 schema：合法的通过，缺字段、类型不对、多余字段的不通过；
+  - 「管理端专用的方法和保留的 cid」的"cid 不对的管理端方法""管理端发来的方法"放第 9 组（中转端），"使用端连接的 cid"放第 8 组（网关）。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 3.4 实现 schema 和常量，按 3.2 的清单改旧测试，补单元测试：新数组字段用 `failFastArray`，用"帧上限内塞满非法元素"测解码耗时（lessons）。`pnpm test:vm` 当组就跑。验证：
+  - `pnpm test:related packages/protocol/src/ packages/protocol/test/scenarios/wire-protocol/` 通过；
+  - `pnpm test:vm` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 3.5 提交前自查：对照本组的规格逐条看，每个场景都有测试或写明了去处；`git diff` 里测试文件的删除行只有 3.2 清单里的形状修改。验证：查出的问题已改掉，或写明留到哪一组。
+
+## 4. 存储、数据目录、`init` 和 `serve`（admin-console「初始化数据目录」「中转端入口的证书」「后台只监听本机」）
+
+- [ ] 4.1 先读「审查循环」的安全审查必查项。这一组涉及：CA 和证书私钥的落地与权限、icacls 的调用方式（参数数组，不经 shell）、管理员密码不进日志。把要测的项写在本任务下面。验证：清单至少包括"私钥文件权限""密码不出现在数据目录和日志里""`--skip-acl` 只跳过 icacls"。
+- [ ] 4.2 主代理写接口定义：
+  - `store/` 的打开、迁移和各表的读写函数；
+  - `clock.ts`；
+  - `startManager(options)` 和它的返回值；
+  - `initDataDir(options)`；
+  - test-kit 的 `startTestManager(opts)` 和返回值（决策 18）。
+
+  验证：`pnpm typecheck` 通过。
+- [ ] 4.3 派子代理写场景测试，放在 `manager/test/scenarios/admin-console/`：
+  - `init.int.test.ts`：「初始化数据目录」三个场景，用子进程跑 `node manager/src/main.ts init`，带 `--skip-acl`，目录用 `makeTempDir`；
+  - `certs.int.test.ts`：「中转端入口的证书」的"中转端按 moor-manager 校验证书"，用 `servername: 'moor-manager'` 连中转端入口，只信任数据目录里的 CA。"改了使用端入口的主机名"要用设置接口，放第 5 组；
+  - `listen.int.test.ts`：「后台只监听本机」的"后台的监听地址"。"设置里改后台的地址"放第 5 组，"在使用端入口上访问后台路径"放第 6 组（那时使用端入口上才有 API）。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 4.4 实现存储和迁移（决策 3），补单元测试：
+  - 在空库上迁移到最新；
+  - `user_version` 比代码新时拒绝打开；
+  - 两个部分唯一索引：同名的未销毁 VM、同一子账号的两台未销毁 VM 都插不进去，已销毁的不算。
+
+  验证：`pnpm test:related manager/src/store/` 通过。
+- [ ] 4.5 实现 `init`、`serve` 和 `startManager` 的骨架（决策 2）：数据目录、CA 和两张证书、三个监听（这一组的后台和使用端入口只有 404）、`listening` 日志、退出时关闭。同时实现 test-kit 的 `startTestManager`。补单元测试：
+  - 已初始化的目录：所有文件的内容和修改时间不变；
+  - 中途失败时删掉这次写的文件；
+  - 私钥文件在 Linux 上是 0600（`*.linux.test.ts`）；
+  - Windows 上 icacls 以参数数组调用（注入一个假的 spawn 断言参数）；
+  - 证书的 SAN 和设置不一致时 `serve` 重签，CA 不变。
+
+  验证：
+  - `pnpm test:related manager/src/ packages/test-kit/src/manager.ts manager/test/scenarios/admin-console/` 通过；
+  - `pnpm test:vm` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 4.6 提交前自查：对照本组的规格逐条看；按 4.1 的清单逐条过一遍；没有改弱已有断言。验证：查出的问题已改掉，或写明留到哪一组。
+
+## 5. 管理后台的 API（admin-console「校验 Host 头」「改数据的请求校验来源」「管理员登录和会话」「管理员账号」「设置项」「下载 CA 证书」「后台凭据不进日志」）
+
+- [ ] 5.1 先读「审查循环」的安全审查必查项。这一组涉及：后台鉴权、DNS 重绑定、CSRF、会话凭据。把要测的项写在本任务下面。验证：清单至少包括"Host 不对回 421""没有 Origin、Origin 不对、缺自定义头都回 403""会话过期""锁定""`moor_as_` 不进日志"。
+- [ ] 5.2 主代理写接口定义：后台 HTTP 服务器、会话、`LoginThrottle`、管理员和设置的 API 处理函数，以及 `/admin/api` 的请求和响应类型（决策 7）。验证：`pnpm typecheck` 通过。
+- [ ] 5.3 派子代理写场景测试，放在 `manager/test/scenarios/admin-console/`，用 `startTestManager` 和假时钟：
+  - `host-origin.int.test.ts`：「校验 Host 头」「改数据的请求校验来源」；
+  - `admin-login.int.test.ts`：「管理员登录和会话」五个场景；
+  - `admins.int.test.ts`：「管理员账号」三个场景；
+  - `settings.int.test.ts`：「设置项」两个场景（"改了监听地址"用 `startTestManager` 的重启，地址 `127.0.0.1` 改 `127.0.0.2`，端口都是 0）、「后台只监听本机」的"设置里改后台的地址"、「中转端入口的证书」的"改了使用端入口的主机名"；
+  - `ca-download.int.test.ts`：「下载 CA 证书」；
+  - `admin-logs.int.test.ts`：「后台凭据不进日志」，收集 `init` 子进程的输出和 `serve` 的日志。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 5.4 实现后台服务器的 Host、Origin、自定义头检查和安全响应头（决策 7），补单元测试：Host 的大小写、带不带端口、端口不对；Origin 为 `null`、协议不对、端口不对。验证：`pnpm test:related manager/src/admin/server.ts` 通过。
+- [ ] 5.5 实现管理员的密码、锁定、会话、管理员账号和设置的 API（决策 4、7），出错的响应都带 `message`。补单元测试：
+  - scrypt 的存储格式能解析，参数不对的拒绝；
+  - `LoginThrottle` 满 10000 项时先淘汰没锁定的；
+  - 会话的空闲和最长期限用假时钟测；
+  - 设置的每个键都有一个不合规的例子。
+
+  验证：
+  - `pnpm test:related manager/src/admin/ manager/src/accounts/passwords.ts manager/src/accounts/throttle.ts manager/test/scenarios/admin-console/` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 5.6 提交前自查：对照本组的规格逐条看；按 5.1 的清单逐条过一遍；对 Host 检查和 Origin 检查各做一次变异检查（去掉检查，确认对应的测试各自失败）。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+
+## 6. 子账号和登录（sub-accounts 大部分场景；admin-console「后台只监听本机」的"在使用端入口上访问后台路径"）
+
+- [ ] 6.1 先读「审查循环」的安全审查必查项。这一组涉及：子账号密码、记住登录的凭据、票据的签发、锁定、日志。把要测的项写在本任务下面。验证：清单至少包括"用户名不存在和密码不对的响应逐字节相同""锁定""过期和已作废的凭据换不到票据""数据库里没有凭据原文"。
+- [ ] 6.2 主代理写接口定义：子账号的读写、`/client/api` 四个接口的请求和响应类型、`TicketTable`、后台子账号的 API（决策 4、6、7）。验证：`pnpm typecheck` 通过。
+- [ ] 6.3 派子代理写场景测试，放在 `manager/test/scenarios/sub-accounts/`，用 `startTestManager`、假时钟和 client-core 的 `account-api`（本组先在 client-core 里实现它，见 6.5）：
+  - `accounts.int.test.ts`：「子账号的用户名和密码」四个场景；
+  - `login.int.test.ts`：「子账号登录」五个场景（"子账号已停用"用后台的停用接口）；
+  - `lockout.int.test.ts`：「连续输错后锁定」四个场景；
+  - `refresh.int.test.ts`：「记住登录的凭据」三个场景；
+  - `ticket-api.int.test.ts`：「连接票据」的"还没有 VM"。"换到票据"要分配 VM，放第 7 组；"票据只能用一次""票据过期""管理端重启后旧票据作废"要握手，放第 8 组；
+  - `logout.int.test.ts`：「退出登录」；
+  - `password.int.test.ts`：「子账号改密码」的"旧密码不对""新密码太短"。"改密码成功"要断开连接，放第 8 组；
+  - 「管理员停用、启用、重置密码和删除子账号」：前三个要断开连接，放第 8 组；"删除"要销毁 VM，放第 9 组；
+  - 「登录凭据不进日志」要连接，放第 8 组；
+  - admin-console「后台只监听本机」的"在使用端入口上访问后台路径"，放在 `manager/test/scenarios/admin-console/listen.int.test.ts`。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 6.4 实现子账号、记住登录、票据表和后台子账号的 API（决策 4、7），补单元测试：
+  - 用户名不存在时也算一遍 scrypt（注入计数的哈希函数）；
+  - scrypt 并发上限和排队上限，满了回 503 `busy`；
+  - 票据表：过期、用过、作废子账号时一并删掉；
+  - 用户名、密码的边界：3、32、33 个字符，8、128、129 个码点。
+
+  验证：`pnpm test:related manager/src/accounts/ manager/test/scenarios/sub-accounts/` 通过。
+- [ ] 6.5 实现使用端入口上的 `/client/api/*`（决策 6）和 client-core 的 `account-api.ts`（决策 16），补单元测试：405、415、413、400 各一个；`account-api` 不关证书校验，用不受信任的证书连接时失败。验证：
+  - `pnpm test:related manager/src/accounts/ packages/client-core/src/account-api.ts manager/test/scenarios/sub-accounts/ manager/test/scenarios/admin-console/listen.int.test.ts` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 6.6 提交前自查：对照本组的规格逐条看；按 6.1 的清单逐条过一遍；对"用户名不存在时也算 scrypt""锁定期间不校验密码"各做一次变异检查。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+
+## 7. VM：新建、接入凭据和分配（vm-lifecycle「新建 VM」「每台 VM 的接入凭据」的"凭据不落盘"「分配」「重启 VM」「VM 的状态」的"不能分配还没就绪的 VM"；sub-accounts「连接票据」的"换到票据"）
+
+- [ ] 7.1 先读「审查循环」的安全审查必查项。这一组涉及：VM 接入凭据的生成和落地、分配关系。把要测的项写在本任务下面。验证：清单至少包括"接入凭据原文不在数据目录和日志里""一个子账号只有一台未销毁的 VM""已分配的不能改给别人"。
+- [ ] 7.2 主代理写接口定义：`manager/src/vm/provider.ts`（照 design.md 决策 8 的代码块）、`UnavailableProvider`、`lifecycle.ts` 的函数签名、后台 VM 的 API 类型。验证：`pnpm typecheck` 通过。
+- [ ] 7.3 派子代理写场景测试，放在 `manager/test/scenarios/vm-lifecycle/`，用 `startTestManager`、假接口和假时钟：
+  - `create.int.test.ts`：「新建 VM」的"新建成功""参数不合规""名字重复"。"建 VM 失败"的断言里有开始授权，放第 11 组；
+  - `agent-token.int.test.ts`：「每台 VM 的接入凭据」的"凭据不落盘"。"用销毁了的 VM 的凭据连接"放第 9 组；
+  - `assign.int.test.ts`：「分配」的"分配成功""子账号已经有一台""不能改给别人""停用的子账号"，以及「VM 的状态」的"不能分配还没就绪的 VM"。"旧的销毁后再分一台"放第 9 组；"状态一路前进""已销毁的 VM 不能再操作"放第 11 组；
+  - `restart.int.test.ts`：「重启 VM」；
+  - sub-accounts「连接票据」的"换到票据"放在 `manager/test/scenarios/sub-accounts/ticket-api.int.test.ts`。
+  - 需要 `ready` 的 VM 时，用 `startTestManager` 的 `markReady`。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 7.4 实现新建、分配、重启和每台 VM 的操作队列（决策 8），补单元测试：
+  - 分配的六种拒绝各一个，检查的先后顺序和决策 8 一致；
+  - 两个分配请求同时到达，只有一个成功（用 `hold` 住的 create 制造并发）；
+  - `create` 失败时日志只有错误类别；
+  - `UnavailableProvider` 时新建回 503 `no_provider`，没有建记录。
+
+  验证：
+  - `pnpm test:related manager/src/vm/ manager/test/scenarios/vm-lifecycle/ manager/test/scenarios/sub-accounts/ticket-api.int.test.ts` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 7.5 提交前自查：对照本组的规格逐条看；按 7.1 的清单逐条过一遍。验证：查出的问题已改掉，或写明留到哪一组。
+
+## 8. 网关：票据、分配关系和按身份限速（gateway-routing 全部，"管理端自己的请求和订阅不投递给使用端"除外；sub-accounts 要握手和断开的场景；vm-lifecycle「中转端第一次连上」「在线状态」；wire-protocol"使用端连接的 cid"）
+
+- [ ] 8.1 先读「审查循环」的安全审查必查项。这一组涉及：握手鉴权、每条指令的分配关系校验、断开、限速、日志。把要测的项写在本任务下面。验证：清单至少包括"子账号 A 连不上 B 的 VM""票据过期、被用过、被吊销后连不上""停用、改密码后连接被断开""使用端不能调 `agent.` 方法""日志里没有 `moor_tk_`"。
+- [ ] 8.2 主代理写接口定义：`Directory`、`ConfigDirectory`、`DbDirectory`，`startGateway` 的 `entries` 选项和 `disconnectIdentity`、`disconnectAgentClients`、`disconnectAgent`，路由的 `observer` 接口（决策 5）。验证：`pnpm typecheck` 通过；`manager/test/` 下已有的测试不改一行照样能编译。
+- [ ] 8.3 列出会受影响的旧测试：grep 断言"同一 token 的多条连接各自限速"的测试，以及直接构造 `Router`、`attachClient` 的测试，范围是 `manager/test/`、`packages/test-kit/`、`*.linux.test.ts`。把清单写进本任务下面。验证：清单里每一项都写了文件和断言的位置；没有的话写"无"。
+- [ ] 8.4 派子代理写场景测试，用 `startTestManager`、`startTestAgent`、client-core 和假时钟：
+  - `manager/test/scenarios/gateway-routing/p2-auth.int.test.ts`：「中转端连接鉴权」的"token 错误""同一台中转端重复连接"在数据库模式下各跑一遍，"已销毁的 VM 的凭据"放第 9 组；「客户端连接鉴权和绑定」的新场景"用票据连接""没有 VM 时握手""停用前换到的票据"；
+  - `p2-ownership.int.test.ts`：「客户端只能访问绑定的中转端」的"子账号 A 连不上 B 的 VM""转发前发现分配关系不在了"（用测试管理端的句柄先改掉内存里的分配关系、不触发断开，再发请求）；
+  - `p2-limits.int.test.ts`：「每条连接的接收速率有上限」的"同一子账号开两条连接""超限时的日志"；「每个使用端的并发连接数有上限」的"被 429 拒绝的票据"；
+  - `p2-logs.int.test.ts`：「日志不记录凭据」的"用票据连接的日志"；
+  - `p2-disconnect.int.test.ts`：「分配关系变化时断开」三个场景，"收回时"放第 9 组；
+  - `p2-mgr-methods.int.test.ts`：「使用端不能调管理端专用的方法」两个场景，以及 wire-protocol 的"使用端连接的 cid"；
+  - 原有场景在配置文件模式下的测试不动。
+  - `manager/test/scenarios/sub-accounts/`：「连接票据」的"票据只能用一次""票据过期""管理端重启后旧票据作废"；「子账号改密码」的"改密码成功"；「管理员停用、启用、重置密码和删除子账号」的"停用""重新启用""重置密码"；「登录凭据不进日志」。
+  - `manager/test/scenarios/vm-lifecycle/connect.int.test.ts`：「中转端第一次连上」两个场景、「在线状态」。
+
+  验证：测试能运行，并且因为还没有实现而失败；已有的 `manager/test/scenarios/gateway-routing/` 测试照常通过。
+- [ ] 8.5 实现 `Directory` 的两种实现，网关改接它，两个 HTTPS 入口（决策 5）。按 8.3 的清单处理旧测试。补单元测试：握手检查的顺序（401、409、429）；票据在 429 时也已作废。验证：`pnpm test:related manager/src/gateway.ts manager/src/router.ts manager/src/directory.ts manager/src/accounts/directory.ts manager/test/` 通过（含已有的全部网关测试）。
+- [ ] 8.6 实现转发前的 `ownsNow` 检查、关闭码、`agent.` 方法的拒绝、按身份共用的令牌桶和连接数，以及 `app.ts` 在停用、重置密码、改密码时调用断开（决策 5、6）。补单元测试：令牌桶的引用计数，最后一条连接断开时删掉；限速设置改了以后已有的积累量截到新上限。`pnpm test:vm` 当组就跑（`slow-link.linux.test.ts` 受限速影响）。验证：
+  - `pnpm test:related manager/src/ manager/test/scenarios/gateway-routing/ manager/test/scenarios/sub-accounts/ manager/test/scenarios/vm-lifecycle/` 通过；
+  - `pnpm test:vm` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 8.7 实现中转端第一次连上的状态转换和 `ejectSeed`、在线状态和 `last_seen_at`（决策 8）。验证：`pnpm test:related manager/src/vm/ manager/test/scenarios/vm-lifecycle/connect.int.test.ts` 通过。
+- [ ] 8.8 提交前自查：对照本组的规格逐条看；按 8.1 的清单逐条过一遍；对 `ownsNow` 检查、`agent.` 拒绝、票据一次性各做一次变异检查；`git diff` 里已有网关测试的删除行只有 8.3 清单里的。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+
+## 9. 管理端到中转端的通道，收回和删除（wire-protocol「管理端专用的方法和保留的 cid」的中转端部分；gateway-routing「管理端自己的请求和订阅不投递给使用端」；vm-lifecycle「收回和删除」和剩下的场景；sub-accounts"删除"）
+
+- [ ] 9.1 先读「审查循环」的安全审查必查项。这一组涉及：`mgr` 通道的隔离、中转端对 cid 的检查、收回时凭据作废和断开的顺序。把要测的项写在本任务下面。验证：清单至少包括"cid 不是 `mgr` 的 `agent.*` 不执行""`mgr` 的帧不投递给使用端""VM 收回后连不上""收回后用接入凭据握手回 401"。
+- [ ] 9.2 主代理写接口定义：路由的 `requestAgent`、中转端的 `mgr-methods.ts` 分发、`claude-cli.ts`、`agent.logout` 的处理函数、`AgentOptions.spawnClaudeCli`（决策 9、15）。验证：`pnpm typecheck` 通过。
+- [ ] 9.3 派子代理写场景测试：
+  - `agent/test/scenarios/agent-connection/mgr-methods.int.test.ts`：wire-protocol「管理端专用的方法和保留的 cid」的"cid 不对的管理端方法""管理端发来的方法"，用回放的 `auth-status`；
+  - `manager/test/scenarios/gateway-routing/p2-mgr-isolation.int.test.ts`：「管理端自己的请求和订阅不投递给使用端」，管理端用 `requestAgent` 以 `mgr` 订阅；
+  - `manager/test/scenarios/vm-lifecycle/destroy.int.test.ts`：「收回和删除」六个场景（中转端的 `claude auth logout` 用录制 `auth-logout`；"退出登录超时"用 `auth-logout-hang`，假时钟走 30 秒）；「每台 VM 的接入凭据」的"用销毁了的 VM 的凭据连接"；「分配」的"旧的销毁后再分一台"；gateway-routing「中转端连接鉴权」的"已销毁的 VM 的凭据"和「分配关系变化时断开」的"收回时"；
+  - `manager/test/scenarios/sub-accounts/delete.int.test.ts`：「管理员停用、启用、重置密码和删除子账号」的"删除"。
+  - 已登录时退出登录的真实行为在第 19 组端到端测。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 9.4 实现路由的 `mgr` 通道和中转端的分发（决策 9），补单元测试：`m<n>` 和转发请求的 ID 不冲突；中转端断开时未完成的请求以 `agent_offline` 失败；cid 为 `mgr` 的流帧被丢弃。验证：`pnpm test:related manager/src/router.ts agent/src/mgr-methods.ts agent/test/scenarios/agent-connection/mgr-methods.int.test.ts manager/test/scenarios/gateway-routing/p2-mgr-isolation.int.test.ts` 通过。
+- [ ] 9.5 实现 `claude-cli.ts`、`agent.logout`（决策 15），以及收回、删除和删除子账号的流程（决策 7、8）。补单元测试：
+  - `claude-cli` 以参数数组启动，不经 shell；超时时结束进程并报 `timedOut`；
+  - 收回每一步失败时的处理：中转端不在线、`agent.logout` 回错误、超时、`destroy` 失败后重试跳过前几步。
+
+  验证：
+  - `pnpm test:related agent/src/ manager/src/ manager/test/scenarios/vm-lifecycle/ manager/test/scenarios/sub-accounts/ agent/test/scenarios/agent-connection/` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 9.6 提交前自查：对照本组的规格逐条看；按 9.1 的清单逐条过一遍；对中转端的 cid 检查、收回时"先作废凭据再销毁"各做一次变异检查。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+
+## 10. 回收时长由管理端下发（session-idle-reclaim「只在等回答时的等待上限」「回收时长可以配置」的新场景；admin-console「设置项」里回收时长立即生效的部分）
+
+- [ ] 10.1 主代理写接口定义：中转端 `agent.setReclaim` 的处理函数、会话管理里替换回收时长的方法，管理端在连上和改设置时下发的函数（决策 9、15）。验证：`pnpm typecheck` 通过。
+- [ ] 10.2 派子代理写场景测试，放在 `agent/test/scenarios/session-idle-reclaim/`：
+  - `mgr-subscriber.int.test.ts`：「只在等回答时的等待上限」的"只有审计订阅时照样计时"；
+  - `set-reclaim.int.test.ts`：「回收时长可以配置」的"下发更短的空闲时长""下发的值不合法"；
+  - "连上时下发 idleMs 300000"放在 `manager/test/scenarios/session-idle-reclaim/push.int.test.ts`，用 `startTestManager` 和 `startTestAgent`。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 10.3 实现 `subscriberCount` 不算 `mgr`、`agent.setReclaim`，管理端在中转端连上时和改设置时下发（决策 15、7）。验证：
+  - `pnpm test:related agent/src/events.ts agent/src/sessions.ts agent/src/mgr-methods.ts manager/src/agent-ops/ agent/test/scenarios/session-idle-reclaim/ manager/test/scenarios/session-idle-reclaim/` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 10.4 提交前自查：对照本组的规格逐条看；"只有审计订阅时照样计时"做一次变异检查（把 `mgr` 算回订阅者，确认测试失败）。验证：查出的问题已改掉，或写明留到哪一组。
+
+## 11. Claude 授权（claude-sign-in 全部，"重复账号的警告"除外；wire-protocol"原因不在列表里"；vm-lifecycle 用到开始授权的场景）
+
+- [ ] 11.1 先读「审查循环」的安全审查必查项。这一组涉及：授权的 code 和链接不落地、链接的校验（中转端一份、管理端一份）、写进 claude stdin 的内容、BROWSER 脚本的权限、结束进程只按 PID 和进程组。把要测的项写在本任务下面。验证：清单至少包括"code 不在日志、审计、数据库和错误信息里""不合格的链接不显示""code 里的换行不会多写出一行""BROWSER 脚本的目录是 0700、用完删掉"。
+- [ ] 11.2 主代理写接口定义：中转端的 `SignInManager` 和三个 `agent.signIn.*` 处理函数，管理端的 `agent-ops/sign-in.ts`、`link-check.ts` 和三个后台接口（决策 12）。验证：`pnpm typecheck` 通过。
+- [ ] 11.3 派子代理写场景测试：
+  - `agent/test/scenarios/claude-sign-in/sign-in.int.test.ts`：中转端这一侧，用回放的 `auth-login-incomplete`、`auth-login-rejected`、`auth-login-link-localhost`，授权期限和找链接的期限用配置的短时长；
+  - `manager/test/scenarios/claude-sign-in/`：「开始授权」「识别授权链接」「提交 code」「授权的超时和取消」「code 和链接不落地」「重新授权时的提醒」的接口部分（`warning` 为 `assigned_vm`）；网页上显示提示的那一半放第 16 组；"重复账号的警告"放第 12 组；
+  - wire-protocol"原因不在列表里"放在 `manager/test/scenarios/claude-sign-in/unknown-reason.int.test.ts`：断言 409 `sign_in_failed` 和 `message` 为"授权失败"；
+  - `manager/test/scenarios/vm-lifecycle/sign-in-states.int.test.ts`：「VM 的状态」的"状态一路前进""已销毁的 VM 不能再操作"；「新建 VM」的"建 VM 失败"；「创建超时」。
+  - Linux 专有的放在 `agent/test/sign-in.linux.test.ts`：结束授权时整个进程组都结束；BROWSER 脚本的目录权限和清理。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 11.4 从 orca 摘 `claude-pasted-code-login.ts`、`claude-command-process.ts`（只要 Linux 分支）、`claude-sign-in-browser.ts` 到 `agent/src/sign-in/`，文件头写来源和改动，`THIRD_PARTY_NOTICES` 补上文件清单。先原样摘进来作为一个提交，再在后续提交里改（CLAUDE.md「参考代码」）。验证：
+  - 摘入的提交只加这三个文件和 `THIRD_PARTY_NOTICES` 的修改；
+  - 每个文件头有 `摘自 orca … @ cb8c17e9（MIT）`；
+  - `npx tsc --noEmit -p .` 通过（摘入的提交里，文件不被 import 也要能编译；编译不过的先在同一个提交里排除出 tsconfig，下一个提交改好再加回）。
+- [ ] 11.5 实现中转端的授权（决策 12），补单元测试：
+  - 链接识别：主机、路径、协议、本机回调的每一种不合格的情况各一个；
+  - stdout 一行里有 ANSI 控制序列时照样识别；
+  - code 含换行、控制字符、超过 4096 个字符时回 `BAD_REQUEST`，没有写进 stdin；
+  - 上一次提交还在等时再提交回 `BAD_REQUEST`。
+
+  验证：
+  - `pnpm test:related agent/src/sign-in/ agent/test/scenarios/claude-sign-in/` 通过；
+  - `pnpm test:vm` 通过。
+- [ ] 11.6 实现管理端的授权接口和 `link-check.ts`（决策 12）。`link-check.ts` 独立写，不 import 中转端的识别代码。补单元测试：带用户名密码、非默认端口、主机名大小写、`claude.ai.example.invalid` 这类后缀的链接都不合格。验证：
+  - `pnpm test:related manager/src/agent-ops/sign-in.ts manager/src/agent-ops/link-check.ts manager/test/scenarios/claude-sign-in/ manager/test/scenarios/vm-lifecycle/sign-in-states.int.test.ts` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 11.7 提交前自查：对照本组的规格逐条看；按 11.1 的清单逐条过一遍；对管理端的 `link-check`、"不含 `#` 不发给中转端"各做一次变异检查。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+
+## 12. 健康、额度和连接器（vm-health 全部；claude-sign-in「重复账号的警告」）
+
+- [ ] 12.1 先读「审查循环」的安全审查必查项。这一组涉及：读 `.credentials.json` 里的 access token、健康信息只给管理员看。把要测的项写在本任务下面。验证：清单至少包括"access token 不在日志和错误信息里""健康信息不经任何路径到使用端"。
+- [ ] 12.2 主代理写接口定义：`agent.health` 的结果类型（照决策 13 的代码块），中转端的 `health.ts`、`quota.ts`、`connectors.ts`，管理端的 `agent-ops/health.ts`。验证：`pnpm typecheck` 通过。
+- [ ] 12.3 派子代理写场景测试：
+  - `agent/test/scenarios/vm-health/`：「健康信息」的"取健康信息""claude 命令失败"；「额度」两个场景（额度请求函数注入录制的回应和 401）；「关掉 claude.ai 连接器」（断言回放记下的 `env` 和 exec 的输出）；「检测 claude.ai 连接器」三个场景（`mcp-list-connectors`、`mcp-list-vm`、hold 住不结束的回放）；
+  - `manager/test/scenarios/vm-health/`：「健康信息」的"每 60 秒取一次"（假时钟）；「登录失效时提示」两个场景（`auth-status-logged-out`）；「健康信息只给管理员看」；
+  - `manager/test/scenarios/claude-sign-in/duplicate.int.test.ts`：「重复账号的警告」。
+  - Linux 专有的放在 `agent/test/health.linux.test.ts`：`/proc/meminfo` 和 `statfs` 的数字是正整数、不大于总量。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 12.4 从 orca 摘 `claude-oauth-credentials.ts`、`claude-oauth-usage-request.ts` 的需要部分到 `agent/src/quota.ts`，文件头写来源和改动，`THIRD_PARTY_NOTICES` 补上。验证：文件头有 `摘自 orca … @ cb8c17e9（MIT）`；`npx tsc --noEmit -p .` 通过。
+- [ ] 12.5 实现中转端的健康、额度、连接器和子进程环境 `childEnv`（决策 13、15）。补单元测试：
+  - `claude mcp list` 输出的解析：`claude.ai ` 开头的行、名字里有冒号、空输出；
+  - 额度失败的四种原因各一个；
+  - 错误信息和日志里没有注入的假 token `moor-test-oauth-token`。
+
+  验证：
+  - `pnpm test:related agent/src/health.ts agent/src/quota.ts agent/src/connectors.ts agent/src/agent.ts agent/test/scenarios/vm-health/` 通过；
+  - `pnpm test:vm` 通过。
+- [ ] 12.6 实现管理端的健康轮询、三个标记和告警（决策 13）。验证：
+  - `pnpm test:related manager/src/agent-ops/health.ts manager/test/scenarios/vm-health/ manager/test/scenarios/claude-sign-in/duplicate.int.test.ts` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 12.7 提交前自查：对照本组的规格逐条看；按 12.1 的清单逐条过一遍。验证：查出的问题已改掉，或写明留到哪一组。
+
+## 13. 审计（audit-log 全部）
+
+- [ ] 13.1 先读「审查循环」的安全审查必查项。这一组涉及：审计里的凭据、外泄检测、审计只给管理员看。把要测的项写在本任务下面。验证：清单至少包括"走完全部流程后审计文件和数据库里没有任何凭据""使用端入口上查不到审计""下载流跨分片也能查到"。
+- [ ] 13.2 主代理写接口定义：审计订阅、记录的类型（照决策 10 的 JSON）、写入、打码、外泄检测、`StreamScanner`、查询接口（决策 10、11）。验证：`pnpm typecheck` 通过。
+- [ ] 13.3 派子代理写场景测试，放在 `manager/test/scenarios/audit-log/`，用 `startTestManager`、`startTestAgent`、client-core 和回放：
+  - `subscription.int.test.ts`：「审计订阅」三个场景；
+  - `commands.int.test.ts`：「记录会话指令」四个场景；
+  - `messages.int.test.ts`：「记录完整消息」两个场景；
+  - `exec.int.test.ts`：「记录 exec」三个场景；
+  - `files.int.test.ts`：「记录文件操作」两个场景；
+  - `admin-login.int.test.ts`：「记录管理操作和登录」两个场景；
+  - `redact.int.test.ts`：「凭据打码」两个场景；
+  - `leak.int.test.ts`：「订阅凭据外泄告警」三个场景；
+  - `storage.int.test.ts`：「审计的存储和保留」两个场景（假时钟）；
+  - `query.int.test.ts`：「查看审计」两个场景；
+  - `no-secrets.int.test.ts`：「审计里没有凭据」。
+  - 网页上的显示放第 16 组。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 13.4 实现打码和外泄检测（决策 11），补单元测试：
+  - 每条格式规则的正例和形似的反例；
+  - 给规则加的任何例外，都要有一个"不该被放过"的真格式反例（lessons「给检测规则加豁免时……」）；
+  - `mcp add-json` 的 stdin：合法 JSON、解析不了的、`env` 里的值本身是 `sk-ant-` 格式；
+  - `StreamScanner`：凭据在分片边界的每一个位置切开都能查到；一个流只告警一次。
+
+  验证：`pnpm test:related manager/src/audit/redact.ts manager/src/audit/leak-detect.ts` 通过。
+- [ ] 13.5 实现写入、启动时恢复和每日清理（决策 10），补单元测试：
+  - 跨 UTC 日期时写进新文件；
+  - 末尾半截行：追加换行后原有内容不变，半截行之后的新记录照常可读；
+  - 清理的边界：保留 30 天时第 30 天的留下。
+
+  验证：`pnpm test:related manager/src/audit/writer.ts manager/src/audit/retention.ts` 通过。
+- [ ] 13.6 实现审计订阅、各类记录和查询（决策 10），补单元测试：
+  - 游标：重复的序号跳过；`stream_event` 推进游标但不记；
+  - 缺口记录的范围；
+  - 背压：待写超过 8 MiB 时发 `client_flow` 暂停，降到 2 MiB 以下恢复。
+
+  验证：
+  - `pnpm test:related manager/src/audit/ manager/src/router.ts manager/test/scenarios/audit-log/` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 13.7 提交前自查：对照本组的规格逐条看；按 13.1 的清单逐条过一遍；对两条打码规则、`StreamScanner` 的拼接各做一次变异检查。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+
+## 14. 用量（usage-report 全部）
+
+- [ ] 14.1 主代理写接口定义：管理端的统计和报表接口，中转端的 `agent/src/usage/` 和 `agent.usage` 的处理函数（决策 14）。验证：`pnpm typecheck` 通过。
+- [ ] 14.2 派子代理写场景测试：
+  - `manager/test/scenarios/usage-report/manager-usage.int.test.ts`：「管理端自己统计用量」三个场景；
+  - `agent/test/scenarios/usage-report/agent-usage.int.test.ts`：「中转端上报的用量」的中转端部分，会话记录用 `packages/test-kit/fixtures/transcripts/` 里的；
+  - `manager/test/scenarios/usage-report/report.int.test.ts`：「中转端上报的用量」的管理端部分和「用量报表」（假时钟走一小时）。网页上的那一栏标题放第 16 组。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 14.3 从 orca 摘 `transcript-record-parser.ts`、`claude-usage-dedupe-key.ts`、`claude-model-pricing.ts` 到 `agent/src/usage/`，先原样摘入作为一个提交，文件头写来源，`THIRD_PARTY_NOTICES` 补上。验证：摘入的提交只加这三个文件和 `THIRD_PARTY_NOTICES` 的修改；`npx tsc --noEmit -p .` 通过。
+- [ ] 14.4 实现中转端的扫描和 `agent.usage`（决策 14），补单元测试：符号链接不跟；同一条记录在两个文件里只算一次；按（大小、修改时间）的缓存，文件没变时不重新解析；价格表里没有的模型 `costUsd` 为 `null`。验证：`pnpm test:related agent/src/usage/ agent/test/scenarios/usage-report/` 通过。
+- [ ] 14.5 实现管理端的统计、轮询和报表接口（决策 14）。验证：
+  - `pnpm test:related manager/src/usage/ manager/src/agent-ops/ manager/test/scenarios/usage-report/` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 14.6 提交前自查：对照本组的规格逐条看。验证：查出的问题已改掉，或写明留到哪一组。
+
+## 15. 中转端：停止时中断失败也停任务（agent-session「停止时一并停掉后台任务」）
+
+- [ ] 15.1 列出会受影响的旧测试：grep `CONTROL_FAILED` 和 `reason:` 的 `toEqual`，以及断言"中断失败时不发停止任务指令"的测试，范围是 `agent/test/`、`packages/client-core/test/`、`packages/cli/test/`、`client/test/`、`*.linux.test.ts`。把清单写进本任务下面。验证：清单里每一项都写了文件和断言的位置。
+- [ ] 15.2 派子代理写场景测试，放在 `agent/test/scenarios/agent-session/stop-steps.int.test.ts`：新加的"中断被拒绝""中断超时""不带 stopTasks 时中断失败"，以及"停止指令被拒绝"新加的 `step` 断言。用录制 `stop-tasks`、`controls-reject` 和故障脚本 `control-rejected`、`stop-task-rejected`，中断超时用 hold 住中断回应的回放。验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 15.3 实现决策 15「停止」，按 15.1 的清单改旧测试。`pnpm test:vm` 当组就跑。验证：
+  - `pnpm test:related agent/src/sessions.ts packages/protocol/src/ agent/test/scenarios/agent-session/` 通过；
+  - `pnpm test:vm` 通过；
+  - 本组的场景测试全部通过。
+- [ ] 15.4 提交前自查：对照本组的规格逐条看；`git diff` 里测试文件的删除行只有 15.1 清单里的。验证：查出的问题已改掉，或写明留到哪一组。
+
+## 16. 后台网页（admin-console「后台网页」；claude-sign-in「重新授权时的提醒」的网页部分；审计和用量的显示）
+
+- [ ] 16.1 先读「审查循环」的安全审查必查项。这一组涉及：后台页面显示来自子账号的内容（XSS 会拿到管理员的会话）。把要测的项写在本任务下面。验证：清单至少包括"审计正文按纯文本显示""授权链接校验通过才设 href""页面 CSP 不允许内联脚本"。
+- [ ] 16.2 manager 加 devDependency `playwright` 1.66.1，用 `chromium.launch({ channel: 'msedge' })`；写 `manager/test/ui/ids.ts`（每个要断言的元素的 `data-testid`）和启动后台、登录的脚手架（决策 18「界面测试」）。不写场景测试：这一项是脚手架。补一个冒烟测试 `manager/test/ui/smoke.ui.test.ts`：打开后台首页，出现登录表单，没有页面错误。验证：`pnpm install --frozen-lockfile` 通过；`pnpm test:ui` 里冒烟测试通过；没有下载浏览器。
+- [ ] 16.3 派子代理写场景测试，放在 `manager/test/scenarios/admin-console/web.ui.test.ts`，按 `ids.ts` 找元素：
+  - 「后台网页」的"用浏览器登录后台""在网页上建子账号并分配 VM""审计里的 HTML 按原文显示"；
+  - claude-sign-in「重新授权时的提醒」的"后台网页在链接旁显示这句提示"；
+  - usage-report「用量报表」里那一栏的标题文字。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 16.4 实现后台网页（决策 7「网页」）：各页面、授权表单、审计的对话视图、用量表、告警、设置。所有数据用 `textContent` 放进页面。验证：
+  - `pnpm test:ui` 里 `manager/test/` 下的界面测试全部通过；
+  - `grep -n "innerHTML" manager/src/admin/ui/` 的结果只有不含数据的静态模板，每处都有注释说明。
+- [ ] 16.5 提交前自查：对照本组的规格逐条看；按 16.1 的清单逐条过一遍；"审计里的 HTML 按原文显示"做一次变异检查（把一处 `textContent` 换成 `innerHTML`，确认测试失败）。验证：查出的问题已改掉，或写明留到哪一组。
+
+## 17. client-core：取票据和关闭码（desktop-client「每次连接换新的票据」的连接部分）
+
+- [ ] 17.1 主代理写接口定义：`ClientOptions.token` 的函数形式、`TokenError`、新的状态 `token_unavailable`、`closed_by_manager`（决策 16）。验证：`pnpm typecheck` 通过；`packages/cli` 和 `client` 不改照样能编译。
+- [ ] 17.2 写 client-core 的测试，放在 `packages/client-core/test/token-fn.int.test.ts`（不写场景测试：这是 client-core 的内部接口，对外的场景在第 18 组）：
+  - 每次连接前调一次取票据的函数；
+  - `network` 照常退避重连，`auth`、`no_vm` 停止；
+  - 握手 409 时停止，发出 `no_vm`；
+  - 4001 停止；4002、4003 立即重连一次。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 17.3 实现决策 16。验证：
+  - `pnpm test:related packages/client-core/src/ packages/client-core/test/ packages/cli/test/` 通过；
+  - 字符串 token 的已有测试一行没改。
+
+## 18. 桌面使用端（desktop-client 全部）
+
+- [ ] 18.1 先读「审查循环」的安全审查必查项。这一组涉及：密码和记住登录的凭据的保存、日志、CSP、远程图片。把要测的项写在本任务下面。验证：清单至少包括"数据目录和日志里没有密码、`moor_rt_`、`moor_tk_`""主窗口不向网关以外的地址发起连接""远程图片不加载"。
+- [ ] 18.2 主代理写接口定义：`auth-store.ts` 的新形状（地址、CA、用户名、`expiresAt`、加密的凭据），主进程的登录、改密码、退出、取票据函数，停止错误到中文提示的映射函数（决策 17）。更新 `client/test/ui/ids.ts`。验证：`pnpm typecheck` 通过。
+- [ ] 18.3 列出会受影响的旧测试：grep `token`、`auth.json`、"token 不对"、`connect-src`、`img-src`，范围是 `client/test/`。把清单写进本任务下面：哪些要按 REMOVED 的需求删掉或改写（「必须先登录」「登录信息加密保存」），哪些只是形状变了。验证：清单里每一项都写了文件、用例名和处理方式。
+- [ ] 18.4 派子代理写场景测试，放在 `client/test/scenarios/desktop-client/`；`ui-kit` 的 `startUiBackend` 改用 `startTestManager`，另给它加"给子账号分配一台就绪的 VM"的准备函数：
+  - 集成层（`*.int.test.ts`）：「每次连接换新的票据」；「被管理端断开」四个场景的状态处理；「停止」的五个提示（用 `SessionBridge` 直接测，故障脚本 `controls-reject`、hold 住的回放、断开的 `via` 代理）；
+  - 界面层（`*.ui.test.ts`）：「必须用子账号登录」七个场景；「记住登录的凭据加密保存」五个场景；「没有分配 VM」两个场景；「改密码」三个场景；「被管理端断开」每种关闭码各一个用例；「标题栏显示 VM 名」；「渲染进程隔离」的"主窗口的 CSP""回复里的远程图片"；「凭据不进日志和数据文件」；
+  - 按 18.3 的清单，REMOVED 的两条需求对应的旧测试由子代理按新需求改写，提交说明写明对应哪条需求。
+
+  验证：测试能运行，并且因为还没有实现而失败。
+- [ ] 18.5 实现登录页、`auth-store`、取票据、改密码、退出、没有 VM 的页面、被断开的处理、标题（决策 17），补单元测试：旧格式的 `auth.json` 读到时当作没登录，删掉 token 字段；423 的分钟数向上取整。验证：`pnpm test:related client/src/main/ client/test/scenarios/desktop-client/` 通过（集成层）。
+- [ ] 18.6 实现停止的中文提示和 `step` 为 `stop_task` 时按已停止收尾（决策 17）。验证：`pnpm test:related client/src/main/session-bridge.ts client/test/scenarios/desktop-client/` 通过。
+- [ ] 18.7 实现 CSP 和远程图片显示成链接（决策 17「CSP」），`crpage://` 的 CSP 不改。补单元测试：Markdown 图片、HTML `<img>`、`data:` 图片（保留）、`file:` 图片（保留）。验证：
+  - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
+  - `pnpm test:ui` 里 `client/test/` 下的界面测试全部通过；
+  - 本组的场景测试全部通过。
+- [ ] 18.8 提交前自查：对照本组的规格逐条看；按 18.1 的清单逐条过一遍；`git diff` 里测试文件的删除行只有 18.3 清单里的。验证：查出的问题已改掉，或写明留到哪一组。
+
+## 19. 收尾
+
+- [ ] 19.1 派子代理写端到端测试，放在 `manager/test/e2e/p2.e2e.test.ts`，做法照决策 18「端到端」：
+  - test-kit 加 `createDevVmProvider()`；
+  - **授权失败路径**（独立配置目录的中转端，真 claude）：拿到真链接，`url` 合格；提交不含 `#` 的 code 回 400 `incomplete_code`；提交 `moor-test-AbCd#EfGh` 回 409 `code_rejected`；重新开始后取消，再提交回 `not_started`；授权期限配置成 30 秒，等满后提交回 `not_started`；
+  - **收回**：收回这台 VM，中转端收到 `agent.logout` 并以 0 结束，之后用它的接入凭据握手回 401，provider 的 destroy 结束了这个中转端；
+  - **健康**：`claudeVersion` 是开发 VM 上的版本，`connectors` 不为 `null`；
+  - **对话**（开发 VM 原有登录的中转端，`markReady`，不收回）：用 client-core 发一轮 haiku 消息，审计里有这一轮的消息和 `result`，`usage_manager` 有一行；VM 里 exec `printenv ENABLE_CLAUDEAI_MCP_SERVERS` 输出 `false`。
+  - 测完按 PID 结束自己启动的中转端，删掉 `/tmp/moor-test-<运行编号>-*`。
+
+  验证：在 `MOOR_E2E=1` 下能运行；不设时不收集。
+- [ ] 19.2 统一审查：按 `docs/review-and-testing.md`「审查循环」做功能审查和安全审查。送审前主代理先做场景对照：列出本变更十二份规格的全部场景，逐个写上对应的测试文件和测试名，缺的先补上测试，对照表写进 `review.md` 开头。改动从提案提交算起（`git diff <提案提交>..HEAD`），按模块拆给多个审查子代理：
+  - `manager/src/accounts`、`manager/src/admin`、`manager/src/gateway.ts`、`router.ts`、`directory.ts`；
+  - `manager/src/vm`、`manager/src/agent-ops`、`manager/src/audit`、`manager/src/usage`、`manager/src/store`、`main.ts`、`app.ts`；
+  - `agent/src`、`packages/protocol`、`packages/client-core`；
+  - `client/src`；
+  - 测试、测试工具和录制。
+
+  安全审查还要查本变更特有的几项：
+  - 每个使用端请求转发前都查了 `ownsNow`，没有绕过的路径（流帧、取消、订阅）；
+  - 四种 `moor_` 凭据、密码、授权 code 和链接、`sk-ant-` 有没有落进日志、审计、数据库、错误信息；
+  - 后台的 Host、Origin、自定义头和 cookie 属性；页面有没有把来自子账号的内容当 HTML；
+  - icacls、claude 命令行、`claude auth login` 的 stdin 有没有注入；
+  - `account-api`、中转端的额度请求有没有关掉证书校验；
+  - `mgr` 的帧有没有可能到使用端；
+  - 收回时凭据作废和断开的顺序。
+
+  验证：本轮没有采纳的意见；或者是第 4 次审查，采纳的都不改行为，已经做完。`review.md` 记了每一轮。
+- [ ] 19.3 用 merge 把最新的 main 合进分支（architecture.md 和 P3a 冲突时两边的修改都保留），推送前跑 `pnpm scan:secrets`，推送，等 CI。看一次最慢的 10 个用例，超预算又没有注释原因的记进 `review.md`。验证：这次推送的提交上 workflow 的所有 job 都成功。
+- [ ] 19.4 需用户（已事先同意）：跑 `MOOR_E2E=1 pnpm test:e2e`。同一时间只跑一个端到端测试：开发 VM 上有 P3a 或别的变更在跑，就等它跑完。验证：全部通过。
+
+  发现问题要改代码的，按下面的顺序做：
+  1. 改行为前先在 `review.md` 把各种情况列全；
+  2. 改代码，单项测试按"改代码时"那一档跑；
+  3. 派只读子代理审查这次的改动；
+  4. 合回 main 的结果要测过，所以再推送一次等 CI，再跑一次端到端测试。
+- [ ] 19.5 需用户：真实授权和"退出登录后复制走的凭据还能不能用"的测试，做法照本文件开头「需用户、不能事先同意的事」：
+  1. 先提醒用户退出登录可能让开发 VM 原来的登录失效，用户同意后再做；
+  2. 在开发 VM 上用 `/tmp/moor-test-<运行编号>-signin` 作为 `claudeConfigDir` 起一个中转端，连到 `startTestManager`；
+  3. 用户在后台点"开始授权"，在自己的浏览器里授权，把 code 粘回后台；
+  4. 成功后：VM 转为 `ready`，健康信息里 `auth.loggedIn` 为 `true`；
+  5. 复制 `.credentials.json` 到另一个临时配置目录，在原处收回这台 VM（会发 `agent.logout`）；
+  6. 用复制的那份跑 `claude auth status --json` 和一次 `claude -p --model haiku "reply OK"`，记下结果；
+  7. 删掉这两个临时目录。
+
+  验证：
+  - 结论写进 design.md 的 Open Questions（改成已回答）和 architecture.md 8.1，单独提交；
+  - 两个临时目录都已不存在（`ls` 的输出贴在本任务下面）；
+  - 开发 VM 原来的登录：`claude auth status --json` 的 `loggedIn` 仍为 `true`；为 `false` 时请用户重新登录，并记在本任务下面。
+- [ ] 19.6 收尾说明：向用户报告，内容包括：
+  - 完成了哪些功能；
+  - 全量测试和端到端测试的结果；
+  - 19.5 的结论；
+  - 审查记录的位置，`review.md` 里写着"记入收尾报告""待用户决定"的全部条目；
+  - 范围外发现的问题；
+  - 写提案时自己定下的细节（见 proposal 提交的说明）里，实施中改过的。
+
+  验证：报告已发出，等用户确认。
+
+## Workflow follow-up
+
+- 用户确认后，在分支上归档变更（`/openspec-archive-change`）。
+- 用 `git merge --no-ff` 合回 main。合并提交写明：变更名、包含的功能、全量测试和端到端测试的结果、审查记录的位置。
+- 合并后删除分支和 worktree，推 main，删掉远端分支。
