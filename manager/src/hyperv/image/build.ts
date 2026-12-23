@@ -241,9 +241,10 @@ export async function buildImages(options: BuildImagesOptions): Promise<Record<I
   const iso = options.items?.ubuntuIso ?? UBUNTU_ISO;
   const node = options.items?.node ?? NODE_TARBALL;
   const hypervDir = options.hypervDir ?? HYPERV_DIR;
-  const runner = options.stageRunner ?? hypervStageRunner();
-  const vmName = options.buildVmName ?? ((kind, hash) => `moor-build-${hash}-${kind}`);
   const log = options.log ?? (() => {});
+  // 默认的阶段执行器用同一个日志，构建 VM 的开机、串口标记、关机、导出也记下来
+  const runner = options.stageRunner ?? hypervStageRunner({ log });
+  const vmName = options.buildVmName ?? ((kind, hash) => `moor-build-${hash}-${kind}`);
   const downloadsDir = path.join(cacheDir, 'downloads');
   mkdirSync(cacheDir, { recursive: true });
 
