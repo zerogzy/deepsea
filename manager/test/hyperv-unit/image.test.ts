@@ -547,6 +547,27 @@ describe('hypervStageRunner', () => {
     expect(calls.map((c) => c.op)).toEqual(['createBuildVm', 'startVm', 'getVmState', 'removeVm']);
   });
 
+  // review.md 第 49 条：实测串口丢过 manifest 行尾的 \n，done 跟在 \r 后面
+  test('前一行的换行丢了（只剩 \\r）：下一条标记照样认出来', async () => {
+    const dir = makeTempDir('image-stage');
+    const { runner } = fakeOps();
+    const serial = new PassThrough();
+    const run = hypervStageRunner({
+      runner,
+      pollMs: 5,
+      openSerial: async () => {
+        // 分两块送，\r 和后面的标记不在同一块
+        setTimeout(() => {
+          serial.write('MOOR-BUILD manifest {"a":1}\r');
+          setTimeout(() => serial.write('MOOR-BUILD done\r\n'), 10);
+        }, 10);
+        return serial;
+      },
+    });
+    const r = await run(stageSpec(dir));
+    expect(r.markers).toEqual(['manifest {"a":1}', 'done']);
+  });
+
   // 审查 R2-I-1：断开时 Hyper-V 还报 Running、随后才变 Off，管道也不在了
   test('串口断开时还是 Running、重连连不上、随后变 Off：按重连期限再查状态，远早于阶段期限失败', async () => {
     const dir = makeTempDir('image-stage');

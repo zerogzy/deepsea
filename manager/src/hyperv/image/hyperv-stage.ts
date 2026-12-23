@@ -72,7 +72,7 @@ export function serialPipeName(vmName: string): string {
   return `moor-build-${vmName}`;
 }
 
-/** 收串口：按行切分，带前缀的行收进 markers，原文追加到日志。 */
+/** 收串口：按行切分（\n 或 \r），带前缀的行收进 markers，原文追加到日志。 */
 class SerialWatch {
   readonly markers: string[] = [];
   private buf = '';
@@ -101,9 +101,11 @@ class SerialWatch {
   push(chunk: Buffer): void {
     appendFileSync(this.logFile, chunk);
     this.buf += chunk.toString('utf8');
+    // \n 和单独的 \r 都算行尾：串口会丢字节，前一行的 \n 丢了时，下一条标记仍从新的一行开始（review.md 第 49 条）。
+    // \r\n 切出一个空行，没有前缀，不影响
     let i: number;
-    while ((i = this.buf.indexOf('\n')) >= 0) {
-      const line = this.buf.slice(0, i).replace(/\r$/, '');
+    while ((i = this.buf.search(/[\r\n]/)) >= 0) {
+      const line = this.buf.slice(0, i);
       this.buf = this.buf.slice(i + 1);
       const at = line.indexOf(PREFIX);
       if (at >= 0) this.markers.push(line.slice(at + PREFIX.length).trimEnd());
