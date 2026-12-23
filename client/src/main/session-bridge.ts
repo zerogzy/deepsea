@@ -173,6 +173,17 @@ export class EventTranslator {
   claudeSessionId: string | null = null;
   /** 用户点了停止：这一轮以错误结束时不当成出错展示。 */
   stopped = false;
+
+  /**
+   * 换了会话（旧会话已结束、开了新会话）：丢掉旧会话待回答的请求和在跑的任务。
+   * 中转端重启、claude 退出时不会补发 settled 和空的任务列表，留着的话新会话的每一轮都结束不了（p1c 审查第 2 轮 F1）
+   */
+  resetSession(): void {
+    this.requests.clear();
+    this.runningTasks.clear();
+    this.tasks.clear();
+    this.stopped = false;
+  }
   /** 这一轮输出了多少 token（思考用 claude 报的估算，文字和工具参数按字符数 ÷ 4，一条写完换成真实数）。 */
   private tok = { kept: 0, cur: 0, est: false };
   private draft: { name: string; json: string; tail: string; len: number; sent: number; hint: string } | null = null;
@@ -639,7 +650,7 @@ export class SessionBridge extends EventEmitter {
           return;
         }
         const conv = this.conv(rc.sessionId);
-        conv.sid = info.sid;
+        this.bindSid(conv, info.sid);
         conv.claudeSessionId = info.claudeSessionId;
         conv.cwd = info.cwd;
         conv.ended = false;
@@ -791,6 +802,16 @@ export class SessionBridge extends EventEmitter {
     conv.tracker.endNow();
   }
 
+  /** 对话接到会话 sid 上。换了会话时，旧会话的请求、任务、提示值都不算数（p1c 审查第 2 轮 F1）。 */
+  private bindSid(conv: Conv, sid: string): void {
+    if (conv.sid !== sid) {
+      conv.translator.resetSession();
+      conv.tasksHint = null;
+      conv.settled.clear();
+    }
+    conv.sid = sid;
+  }
+
   /** 订阅会话的事件，等到第一次订阅成功。 */
   private async subscribe(conv: Conv, sid: string, afterSeq: number): Promise<void> {
     if (sameSid(conv.sub, sid)) return;
@@ -861,7 +882,7 @@ export class SessionBridge extends EventEmitter {
       const known = conv.sid !== null && !conv.ended ? conv.sid : (args.moorSid ?? null);
       const info = known !== null ? await this.liveSession(known) : null;
       if (info !== null) {
-        conv.sid = info.sid;
+        this.bindSid(conv, info.sid);
         conv.claudeSessionId = info.claudeSessionId;
         conv.cwd = info.cwd;
         conv.ended = false;
@@ -896,7 +917,7 @@ export class SessionBridge extends EventEmitter {
     if (args.disabledSkills?.length) params.disabledSkills = args.disabledSkills;
     if (args.disabledMcpServers?.length) params.disabledMcpServers = args.disabledMcpServers;
     const r = await client.call('session.open', params as never);
-    conv.sid = r.sid;
+    this.bindSid(conv, r.sid);
     conv.claudeSessionId = r.claudeSessionId;
     conv.cwd = args.cwd;
     conv.ended = false;

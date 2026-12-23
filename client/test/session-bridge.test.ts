@@ -377,6 +377,34 @@ describe('SessionBridge', () => {
     expect(fake.calls.at(-1)!.params.sid).toBe('s2');
   });
 
+  it('中转端重启时还有没回答的请求和在跑的任务：新会话的一轮照常结束', async () => {
+    const { fake, b, types } = bridge();
+    await b.run(RUN);
+    fake.push(INIT, { type: 'control_request', request_id: 'r1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'ls' }, tool_use_id: 't1' } });
+    fake.push({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1' }] });
+    fake.subs[0]!.handlers.onError?.(Object.assign(new Error('没有这个会话'), { code: 'NO_SUCH_SESSION' }));
+    expect(types().filter((t) => t === 'end')).toHaveLength(1);
+    await b.run({ ...RUN, prompt: 'again' });
+    fake.push(INIT, TEXT, RESULT);
+    vi.advanceTimersByTime(TURN_QUIET_MS);
+    expect(types().filter((t) => t === 'end')).toHaveLength(2);
+    expect(b.alive()).toEqual([]);
+  });
+
+  it('接回时报了后台任务数的会话没了之后：新会话的一轮照常结束', async () => {
+    const { fake, b, types } = bridge();
+    fake.sessions = [{ sid: 'bg', state: 'idle', lastSeq: 2, claudeSessionId: 'c2', backgroundTasks: 1 }];
+    await b.resume([{ sessionId: 'b', sid: 'bg', lastSeq: 2, perm: 'auto' }]);
+    fake.subs[0]!.handlers.onError?.(Object.assign(new Error('没有这个会话'), { code: 'NO_SUCH_SESSION' }));
+    expect(types().filter((t) => t === 'end')).toHaveLength(1);
+    fake.sessions = [];
+    await b.run({ ...RUN, sessionId: 'b', prompt: 'again' });
+    fake.push(INIT, TEXT, RESULT);
+    vi.advanceTimersByTime(TURN_QUIET_MS);
+    expect(types().filter((t) => t === 'end')).toHaveLength(2);
+    expect(b.alive()).toEqual([]);
+  });
+
   it('订阅的其他错误（断线、VM 离线）不复位：订阅保持，下次发消息仍发到原会话', async () => {
     const { fake, b } = bridge();
     await b.run(RUN);
