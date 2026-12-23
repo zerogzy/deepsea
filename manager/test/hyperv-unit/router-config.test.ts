@@ -4,6 +4,8 @@
 import { describe, expect, test } from 'vitest';
 import { readIso } from '../scenarios/vm-provisioning/iso-reader.ts';
 import { dnsmasqConf, macColons, nftRuleset, PRIVATE_RANGES, routerConfig, routerMacs, routerSeed, vlanBatch } from '../../src/hyperv/router-config.ts';
+import { VLAN_MAX, VLAN_MIN } from '../../src/hyperv/validate.ts';
+import { vlanAddresses } from '../../src/hyperv/vlan.ts';
 
 const rules = nftRuleset(8443);
 
@@ -35,6 +37,24 @@ describe('nftRuleset', () => {
   test('vm_addr 和 gw_addr 各正好 4093 项', () => {
     expect(set('vm_addr').match(/"vl\d+" \. /g)).toHaveLength(4093);
     expect(set('gw_addr').match(/"vl\d+" \. /g)).toHaveLength(4093);
+  });
+
+  test('vm_addr、gw_addr 逐个 VLAN 核对：vlN 配的正是 vlanAddresses(N) 的 VM 地址和网关地址，没有重复项', () => {
+    // input 放行 53、中转端口的 DNAT 都靠 iifname . ip daddr @gw_addr 配对，错一项那个 VLAN 就不通或串到别的 VLAN
+    const items = (name: string): string[] => [...set(name).matchAll(/"vl\d+" \. [\d.]+/g)].map((m) => m[0]);
+    const vm = items('vm_addr');
+    const gw = items('gw_addr');
+    const wantVm: string[] = [];
+    const wantGw: string[] = [];
+    for (let v = VLAN_MIN; v <= VLAN_MAX; v++) {
+      const a = vlanAddresses(v);
+      wantVm.push(`"vl${v}" . ${a.vm}`);
+      wantGw.push(`"vl${v}" . ${a.gateway}`);
+    }
+    expect(new Set(vm)).toEqual(new Set(wantVm));
+    expect(new Set(gw)).toEqual(new Set(wantGw));
+    expect(new Set(vm).size).toBe(vm.length);
+    expect(new Set(gw).size).toBe(gw.length);
   });
 
   test('DNAT 只匹配网关地址集合加中转端口', () => {
