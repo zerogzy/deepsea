@@ -17,7 +17,7 @@ function main(): void {
   }
   try {
     const result = runCoverage(REPO_ROOT, rest[0]!, rest[1] ?? null);
-    for (const line of formatCoverage(result)) console.log(line);
+    for (const line of formatCoverage(result, rest[1] !== undefined)) console.log(line);
     process.exitCode = strict && result.missing.length > 0 ? 1 : 0;
   } catch (err) {
     if (!(err instanceof SpecToolError)) throw err;

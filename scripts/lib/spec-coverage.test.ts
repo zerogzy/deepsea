@@ -140,6 +140,15 @@ test('checkCoverage 和 formatCoverage：没对上的一行一个，最后一行
   expect(formatCoverage(result)).toEqual(['没对上：cap / 需求甲 / 场景二', '合计：3 个场景，对上 2 个，没对上 1 个']);
 });
 
+test('formatCoverage：带组号而组里没引到需求时多一行提示，合计仍在最后', () => {
+  const empty = { scenarios: [], missing: [] };
+  expect(formatCoverage(empty, true)).toEqual([
+    '这一组没有用「需求名」引到变更规格里 ADDED、MODIFIED 的需求，没有可对照的场景',
+    '合计：0 个场景，对上 0 个，没对上 0 个',
+  ]);
+  expect(formatCoverage(empty)).toEqual(['合计：0 个场景，对上 0 个，没对上 0 个']);
+});
+
 function write(root: string, rel: string, text: string): void {
   mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
   writeFileSync(path.join(root, rel), text);

@@ -184,8 +184,12 @@ export function checkCoverage(reqs: Requirement[], files: ReadonlyMap<string, re
   return { scenarios, missing };
 }
 
-export function formatCoverage(result: CoverageResult): string[] {
+/** group 为 true 表示带了组号：这时 0 个场景多半是组里没用「需求名」引用，提示一句，免得当成全对上。 */
+export function formatCoverage(result: CoverageResult, group = false): string[] {
   const out = result.missing.map((m) => `没对上：${m.capability} / ${m.requirement} / ${m.scenario}`);
+  if (group && result.scenarios.length === 0) {
+    out.push('这一组没有用「需求名」引到变更规格里 ADDED、MODIFIED 的需求，没有可对照的场景');
+  }
   const total = result.scenarios.length;
   out.push(`合计：${total} 个场景，对上 ${total - result.missing.length} 个，没对上 ${result.missing.length} 个`);
   return out;
