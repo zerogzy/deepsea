@@ -107,18 +107,49 @@ export function splitFailedLog(log: string): Map<string, string> {
   return new Map([...out].map(([k, v]) => [k, v.join('\n')]));
 }
 
-/** 一个失败 job 的日志里挑出要打印的行：先找 vitest 的失败用例，再找 tsc 的错误，都没有就取 GitHub 标出的错误行。 */
-export function summarizeJobLog(text: string): string[] {
+/**
+ * 一个失败 job 的日志里挑出要打印的条目，每条是要连着打印的几行：先找 vitest 的失败用例、tsc 的错误（每个两行），
+ * 都没有就取 GitHub 标出的错误行或日志末尾（每行一条）。
+ */
+export function summarizeJobLog(text: string): string[][] {
   const failures = [...parseVitestFailures(text), ...parseTscErrors(text)];
-  if (failures.length > 0) return formatFailures(failures, MAX_FAILURES_PER_JOB, '  ');
+  if (failures.length > 0) return failures.map((f) => formatFailures([f], 1, '  '));
   // "Process completed with exit code 1." 每个失败的 job 都有，不带信息，去掉。
   const useful = stripAnsi(text)
     .split('\n')
     .filter((l) => !l.includes('Process completed with exit code'));
   const errors = useful.filter((l) => l.startsWith('##[error]')).map((l) => l.slice('##[error]'.length).trim());
   const lines = errors.length > 0 ? errors.slice(0, 3) : tailLines(useful.join('\n').replace(/##\[\w+\]/g, ''), 3);
-  return lines.map((l) => `  ${l.length > 160 ? `${l.slice(0, 160)}…` : l}`);
+  return lines.map((l) => [`  ${l.length > 160 ? `${l.slice(0, 160)}…` : l}`]);
 }
+
+/**
+ * 按行数上限排出各失败 job 的条目：每个 job 先打印 `<job>：`，再放它的条目，每个 job 最多 MAX_FAILURES_PER_JOB 条；
+ * 放不下的只计数，最后一行写"另有 N 条没列出"。至少放下第一个 job 的第一条。
+ */
+export function layoutFailures(jobs: readonly { name: string; entries: string[][] }[], budget: number): string[] {
+  const out: string[] = [];
+  let omitted = 0;
+  for (const job of jobs) {
+    let headerShown = false;
+    job.entries.forEach((entry, i) => {
+      const need = entry.length + (headerShown ? 0 : 1);
+      const reserve = 1; // 留给"另有 N 条"那一行
+      if (i >= MAX_FAILURES_PER_JOB || (out.length > 0 && out.length + need + reserve > budget)) {
+        omitted++;
+        return;
+      }
+      if (!headerShown) out.push(`${job.name}：`);
+      headerShown = true;
+      out.push(...entry);
+    });
+  }
+  if (omitted > 0) out.push(`…另有 ${omitted} 条没列出，见完整日志`);
+  return out;
+}
+
+/** 正常时总输出不超过这么多行。 */
+export const MAX_OUTPUT_LINES = 20;
 
 async function findRun(deps: CiDeps, branch: string, sha: string): Promise<number> {
   const deadline = deps.now() + FIND_TIMEOUT_MS;
@@ -191,12 +222,13 @@ export async function ciWait(argv: readonly string[], deps: CiDeps): Promise<num
     }
     const path = deps.writeLog(`ci-${id}-failed.log`, log);
     const byJob = splitFailedLog(log);
-    for (const job of failedJobs) {
+    const jobs = failedJobs.flatMap((job) => {
       const text = byJob.get(job.name);
-      if (text === undefined) continue;
-      deps.print(`${job.name}：`);
-      for (const l of summarizeJobLog(text)) deps.print(l);
-    }
+      return text === undefined ? [] : [{ name: job.name, entries: summarizeJobLog(text) }];
+    });
+    // 已经打印了：开头一行、每个 job 一行、"没通过"一行；最后还有"完整日志"一行。
+    const budget = MAX_OUTPUT_LINES - (view.jobs.length + 3);
+    for (const l of layoutFailures(jobs, budget)) deps.print(l);
     deps.print(`完整日志 ${path}`);
     return 1;
   } catch (err) {

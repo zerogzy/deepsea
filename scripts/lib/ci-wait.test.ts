@@ -4,6 +4,7 @@ import {
   FIND_TIMEOUT_MS,
   formatDuration,
   formatJobs,
+  layoutFailures,
   splitFailedLog,
   summarizeJobLog,
   type CiDeps,
@@ -213,6 +214,45 @@ test('splitFailedLog：按 job 分开，去掉时间戳，续行原样保留', (
   ]);
 });
 
-test('summarizeJobLog：解析不出用例也没有错误行时取末尾几行', () => {
-  expect(summarizeJobLog('a\nb\nc\nd\n')).toEqual(['  b', '  c', '  d']);
+test('summarizeJobLog：解析不出用例也没有错误行时取末尾几行，每行一条', () => {
+  expect(summarizeJobLog('a\nb\nc\nd\n')).toEqual([['  b'], ['  c'], ['  d']]);
+});
+
+describe('layoutFailures', () => {
+  const entry = (n: number): string[] => [`  ✗ t${n}`, `    msg${n}`];
+  test('每个 job 最多 3 条，放不下的计数；至少放下第一条', () => {
+    const jobs = [
+      { name: 'a', entries: [1, 2, 3, 4].map(entry) },
+      { name: 'b', entries: [5].map(entry) },
+    ];
+    expect(layoutFailures(jobs, 100)).toEqual(['a：', ...entry(1), ...entry(2), ...entry(3), 'b：', ...entry(5), '…另有 1 条没列出，见完整日志']);
+    expect(layoutFailures(jobs, 6)).toEqual(['a：', ...entry(1), ...entry(2), '…另有 3 条没列出，见完整日志']);
+    expect(layoutFailures(jobs, 0)).toEqual(['a：', ...entry(1), '…另有 4 条没列出，见完整日志']);
+    expect(layoutFailures([], 10)).toEqual([]);
+  });
+});
+
+test('ciWait：8 个 job 全挂、每个好几个失败时，总输出仍不超过 20 行；^[ 形式的彩色日志照样解析', async () => {
+  const names = ['secrets', 'typecheck', 'host (1)', 'host (2)', 'host (3)', 'ui (1)', 'ui (2)', 'linux'];
+  const log = names
+    .flatMap((n) =>
+      [1, 2, 3, 4].flatMap((i) => [
+        `${n}\tRun\t2026-12-24T01:00:00.0Z ^[[41m^[[1m FAIL ^[[22m^[[49m ^[[30m^[[45m unit ^[[49m^[[39m a${i}.test.ts^[[2m > ^[[22m用例${i}`,
+        `${n}\tRun\t2026-12-24T01:00:00.0Z ^[[31m^[[1mAssertionError^[[22m: 坏了${i}^[[39m`,
+        `${n}\tRun\t2026-12-24T01:00:00.0Z ^[[36m ^[[2m❯^[[22m a${i}.test.ts:^[[2m${i}:1^[[22m^[[39m`,
+        `${n}\tRun\t2026-12-24T01:00:00.0Z ^[[31m^[[2m⎯⎯⎯⎯⎯⎯^[[22m^[[39m`,
+      ]),
+    )
+    .join('\n');
+  const f = fake({
+    lists: [[{ databaseId: 7, headSha: SHA, status: 'completed' }]],
+    views: [{ status: 'completed', conclusion: 'failure', url: URL, jobs: names.map((n) => job(n, 'failure')) }],
+    failedLog: [ok(log)],
+  });
+  expect(await ciWait([], f.deps)).toBe(1);
+  expect(f.printed.length).toBeLessThanOrEqual(20);
+  expect(f.printed).toContain('  ✗ a1.test.ts > 用例1');
+  expect(f.printed).toContain('    AssertionError: 坏了1（a1.test.ts:1:1）');
+  expect(f.printed.at(-2)).toMatch(/^…另有 \d+ 条没列出，见完整日志$/);
+  expect(f.printed.at(-1)).toBe('完整日志 .dev/tmp/ci-7-failed.log');
 });
