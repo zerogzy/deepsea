@@ -71,6 +71,15 @@ install -d -o root -g root -m 0755 /etc/moor
 systemctl daemon-reload
 systemctl enable moor-agent.service moor-claude-update.timer
 
+# DNS 不经 resolved 的 stub，glibc 直接问网关（review.md 第 51 条）。nsswitch 里有 resolve 的话 glibc 仍会经 resolved，构建失败
+install -d -m 0755 /etc/systemd/resolved.conf.d
+install -m 0644 "$GUEST/resolved-no-stub.conf" /etc/systemd/resolved.conf.d/moor.conf
+ln -sfn ../run/systemd/resolve/resolv.conf /etc/resolv.conf
+if grep -Eq '^hosts:.*\bresolve\b' /etc/nsswitch.conf; then
+  on_error "$LINENO" "nsswitch hosts uses resolve"
+  exit 1
+fi
+
 # 不能有 sshd
 if command -v sshd >/dev/null 2>&1 || [[ -e /usr/sbin/sshd ]]; then
   on_error "$LINENO" "sshd is installed"

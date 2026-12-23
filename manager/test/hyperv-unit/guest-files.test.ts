@@ -138,6 +138,19 @@ describe('provisioning 脚本和镜像里的文件', () => {
     expect(read('guest/agent/moor.sh')).toContain(path.posix.dirname(CLAUDE_PATH));
   });
 
+  // review.md 第 51 条：resolved 降级成 TCP 后整台 VM 解析不了；端到端只在上游慢的时候才暴露，这里守着配置
+  test('agent 的 DNS 不经 resolved 的 stub，glibc 直接问网关', () => {
+    const conf = read('guest/agent/resolved-no-stub.conf').split('\n');
+    expect(conf).toContain('[Resolve]');
+    expect(conf).toContain('DNSStubListener=no');
+    const script = read('provision/agent/provision.sh');
+    expect(script).toContain('install -m 0644 "$GUEST/resolved-no-stub.conf" /etc/systemd/resolved.conf.d/moor.conf\n');
+    expect(script).toContain('ln -sfn ../run/systemd/resolve/resolv.conf /etc/resolv.conf\n');
+    expect(script).toContain(`grep -Eq '^hosts:.*\\bresolve\\b' /etc/nsswitch.conf`);
+    // 清单和收尾之前做完：失败时还能经 on_error 报出来
+    expect(script.indexOf('/etc/resolv.conf')).toBeLessThan(script.indexOf('serial "manifest '));
+  });
+
   // 审查 B2、B3、B11（R2-I-3）：路由 VM 没有 exec 入口，关机那几秒和 nftables 重启后的行为端到端看不到，只能在这里守着
   test('路由：drop-in、单元和 sysctl 装到对的位置，转发开关和服务依赖都在', () => {
     const script = read('provision/router/provision.sh');
