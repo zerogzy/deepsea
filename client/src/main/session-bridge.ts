@@ -158,6 +158,13 @@ export function previewOf(content: unknown): string {
 }
 
 /** 后台任务结束的状态（暂停的任务之后还会接着跑，不算结束）。 */
+/** 中转端每条控制指令等 claude 回应的期限（agent 的 interruptTimeoutMs、DEFAULT_CONTROL_TIMEOUT_MS 默认值）。 */
+const AGENT_CONTROL_TIMEOUT_MS = 30_000;
+/** 停止请求的期限：中断一条加每个后台任务一条，再留 10 秒网络余量。 */
+export function stopTimeoutMs(tasks: number): number {
+  return AGENT_CONTROL_TIMEOUT_MS * (1 + Math.max(0, tasks)) + 10_000;
+}
+
 const TASK_DONE_RE = /^(completed|failed|stopped|killed|cancelled|canceled|error|done)$/i;
 const DRAFT_HINT_RE = /"(?:file_path|notebook_path|description|command|pattern|url|query)"\s*:\s*"((?:[^"\\]|\\.){1,160})/;
 
@@ -974,7 +981,10 @@ export class SessionBridge extends EventEmitter {
     }
     s.conv.translator.stopped = true;
     try {
-      await s.client.call('session.interrupt', { sid: s.sid, stopTasks: true });
+      // 中转端先中断、再逐个停后台任务，每条控制指令最多等 claude 30 秒：按任务数放宽这次请求的期限，
+      // 免得中转端还在停、这边先超时报「停止没有完成」（p1c 审查第 3 轮 G2）
+      const tasks = s.conv.tasksHint ?? s.conv.translator.runningTasks.size;
+      await s.client.call('session.interrupt', { sid: s.sid, stopTasks: true }, { timeoutMs: stopTimeoutMs(tasks) });
     } catch (err) {
       // 会话在中转端已经没了：这一轮也随之结束，按已停止收尾（p1c 审查第 2 轮 F2）
       if (isSessionGone(err)) {

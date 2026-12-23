@@ -9,6 +9,7 @@ import {
   permissionModeOf,
   planAnswer,
   SessionBridge,
+  stopTimeoutMs,
   TURN_QUIET_MS,
   TurnTracker,
 } from '../src/main/session-bridge.ts';
@@ -252,9 +253,12 @@ class FakeClient {
   fail: Record<string, Error> = {};
   /** 只失败一次。 */
   failOnce: Record<string, Error> = {};
+  /** 每次调用带的选项（期限），和 calls 一一对应。 */
+  callOptions: Array<{ timeoutMs?: number } | undefined> = [];
   private n = 0;
-  async call(method: string, params: Record<string, unknown>): Promise<unknown> {
+  async call(method: string, params: Record<string, unknown>, options?: { timeoutMs?: number }): Promise<unknown> {
     this.calls.push({ method, params });
+    this.callOptions.push(options);
     if (this.fail[method]) throw this.fail[method];
     const once = this.failOnce[method];
     if (once) {
@@ -536,6 +540,17 @@ describe('SessionBridge', () => {
     vi.advanceTimersByTime(TURN_QUIET_MS);
     expect(out.map((x) => x.ev).find((e) => e.type === 'result')).toMatchObject({ isError: true });
     expect(types().at(-1)).toBe('end');
+  });
+
+  it('停止请求的期限按在跑的后台任务数放宽：中转端逐条等 claude 回应，不先在这边超时', async () => {
+    const { fake, b } = bridge();
+    await b.run(RUN);
+    fake.push(INIT, { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'b1' }, { task_id: 'b2' }] });
+    await b.stop('local1');
+    expect(fake.calls.at(-1)!.method).toBe('session.interrupt');
+    expect(fake.callOptions.at(-1)).toEqual({ timeoutMs: stopTimeoutMs(2) });
+    expect(stopTimeoutMs(2)).toBe(100_000);
+    expect(stopTimeoutMs(0)).toBe(40_000);
   });
 
   it('停止时会话已经没了（SESSION_ENDED）：按已停止收尾，不报错', async () => {
