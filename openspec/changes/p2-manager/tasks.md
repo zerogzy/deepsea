@@ -77,7 +77,7 @@
   - `pnpm test:related packages/test-kit/test/recordings.test.ts` 通过（查不到邮箱和 token 形式的字符串）；
   - `pnpm scan:secrets` 没有发现；
   - `auth-status.jsonl` 里的 `email` 是 `moor-test@example.invalid`。
-- [ ] 2.4 test-kit 的回放记下启动时的环境变量（`ReplaySpawnRecord.env`），CLI 录制能按参数选用（决策 18「claude 命令行的回放」）。补单元测试：
+- [x] 2.4 test-kit 的回放记下启动时的环境变量（`ReplaySpawnRecord.env`），CLI 录制能按参数选用（决策 18「claude 命令行的回放」）。补单元测试：
   - 按 `auth login --claudeai` 选中 `auth-login-rejected`，写入一行 code 后才放出后面的输出，以录制里的退出码结束；
   - `env` 里能读到启动时传入的 `BROWSER`。
 

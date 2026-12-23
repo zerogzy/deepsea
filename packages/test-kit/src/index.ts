@@ -23,8 +23,22 @@ export { testShell } from './shell.ts';
 export type { TestShell } from './shell.ts';
 export { PLACEHOLDER_CLAUDE, sandboxShell, toPosixPath } from './sandbox.ts';
 export type { SandboxShell } from './sandbox.ts';
-export { argValue, createReplaySpawn, createReplaySpawnSequence, sessionIdArg, loadFaultScript, loadRecording, parseRecording, RECORDINGS_DIR, ReplayProcess, withFaults } from './replay.ts';
-export type { RecordLine, ReplayFault, ReplayOptions, ReplayScript, ReplaySpawnRecord, ReplaySpawnSequence } from './replay.ts';
+export {
+  argValue,
+  MANAGER_CLI_FIXTURES_DIR,
+  createCliReplay,
+  createReplaySpawn,
+  createReplaySpawnSequence,
+  sessionIdArg,
+  loadCliRecording,
+  loadFaultScript,
+  loadRecording,
+  parseRecording,
+  RECORDINGS_DIR,
+  ReplayProcess,
+  withFaults,
+} from './replay.ts';
+export type { CliReplay, RecordLine, ReplayFault, ReplayOptions, ReplayScript, ReplaySpawnRecord, ReplaySpawnSequence } from './replay.ts';
 export { startTestAgent } from './agent.ts';
 export type { LogEntry, TestAgent, TestAgentOptions } from './agent.ts';
 export { E2E_VM_WORK, isLoopbackOnlyListen, startVmAgent, syncToVm, vmAgentCommand, vmExec } from './vm.ts';
