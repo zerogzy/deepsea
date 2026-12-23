@@ -146,6 +146,9 @@
     - 镜像构建和等锁中途打断不了：收尾开始后 5 分钟（`SETUP_DRAIN_MS`）准备还没停下，就照常删资源、放锁，记一条错误；之后准备才建出的资源留给下一次的残留清理；
     - `cloud-init status --long` 的退出码 2（只有可恢复的警告）算通过，只要 `errors` 为空。**记入报告。**
 49. **串口丢字节**（2026-12-24 第 2 轮返工后重建镜像，vm-image 端到端）。agent 第二阶段两次失败：第一次 manifest 行中间丢了 `de)","no` 和行尾的 `\n`，`MOOR-BUILD done` 并进了 manifest 那一行，没认出来，VM 关机后按 R2-I-1 立即失败；第二次丢了 `,"no`，manifest 不是合法 JSON。前面约 30 字节的短行都完整，首次构建（第 43 条）同样的行也完整：丢不丢跟时机有关，一次写得越长越容易丢。原因判断是 Hyper-V 的串口转命名管道在客户机连续写时丢数据（宿主机这边一直在读，没有重连）。改法见 design 决策 7「串口」：客户机每次写 8 字节、`tcdrain` 后再写；宿主机把单独的 `\r` 也当行尾。第一版直接执行 `/run/moor-build-serial`，重建时 manifest 完整了，却没收到 done：/run 挂载带 noexec，小脚本根本没跑；provision.sh 里的行靠 echo 退路照样送到，掩盖了这一点，收尾单元没有退路，done 就没了。改成 `python3 /run/moor-build-serial`，收尾单元也加退路。改完重建两次确认。**记入报告（端到端发现的问题）。**
+50. **vm-image 端到端里两条写错的断言**（2026-12-24，镜像重建成功后，13 条里 2 条失败；第 1 轮返工时 69d07c9 加的，第一次对真镜像跑）。镜像符合规格，断言改了（8be1fc2，子代理改）：
+    - "没有 sshd"：`dpkg-query -W openssh-server` 对 dpkg 知道、但没装的包也退出 0（输出 `openssh-server\t`，版本为空），不能证明没装。改为看 `${db:Status-Status}`，只接受 `not-installed`、`config-files`，或包完全未知（退出 1、无输出）。
+    - "没有关闭自动更新"（C2-T12 加的 `~/.claude.json` 检查）：开发 VM 上用临时 HOME 跑官方安装脚本（claude 2.1.357）实测，原生安装自己就写 `installMethod: native`、`autoUpdates: false`、`autoUpdatesProtectedForNative: true`；去掉 `DISABLE_AUTOUPDATER` 环境变量后 `claude doctor` 报 `Auto-updates: enabled`。所以这组值是原生安装开着自动更新的状态。断言改为：autoUpdates 不是 false，或者是原生安装且 autoUpdatesProtectedForNative 为 true。规格要求的 settings.json 检查不变。另外发现开发 VM 的环境里设了 `DISABLE_AUTOUPDATER`，在开发 VM 上看 claude 的更新行为时要先去掉它。
 
 ## 审查记录
 
