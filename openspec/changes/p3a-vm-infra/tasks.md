@@ -62,25 +62,25 @@
 
 ## 2. 参数校验和 VLAN 换算（vm-provisioning「建 VM 的参数先校验」；vm-network-isolation「按 VLAN 号分配地址」）
 
-- [ ] 2.1 先读 `docs/review-and-testing.md`「审查循环」的安全审查必查项（这一组挡住注入的第一道）。主代理写接口定义，不含实现：
+- [x] 2.1 先读 `docs/review-and-testing.md`「审查循环」的安全审查必查项（这一组挡住注入的第一道）。主代理写接口定义，不含实现：
   - `manager/src/hyperv/validate.ts`：参数类型、规则常量、校验函数；
   - `manager/src/hyperv/vlan.ts`：`vlanAddresses(v)`；
   - `manager/src/hyperv/vms.ts`：对外 API 的签名，可以注入 runner，测试时换成记录调用的假 runner。
 
   验证：`pnpm typecheck` 通过。
-- [ ] 2.2 派子代理写场景测试：
+- [x] 2.2 派子代理写场景测试：
   - 「建 VM 的参数先校验」的三个场景：`manager/test/scenarios/vm-provisioning/params.test.ts`，用注入的假 runner 断言"没有启动任何 PowerShell 进程"；
   - 「按 VLAN 号分配地址」的"换算"和"越界"：`manager/test/scenarios/vm-network-isolation/vlan.test.ts`；
   - "VM 拿到的地址"放第 10 组端到端。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 2.3 实现 `validate.ts`、`vlan.ts`，以及 `vms.ts` 里调 runner 之前的校验。补单元测试：
+- [x] 2.3 实现 `validate.ts`、`vlan.ts`，以及 `vms.ts` 里调 runner 之前的校验。补单元测试：
   - 每条规则的边界值：名字 63 个字符、CPU 64、VLAN 2 和 4094；
   - token 含空白时，错误信息里没有 token；
   - 把规则导出成 JSON 文件（给 runner.ps1 用，决策 2），并测导出的 JSON 和 TS 常量一致。
 
   验证：`pnpm test:related manager/src/hyperv/ manager/test/scenarios/vm-provisioning/params.test.ts manager/test/scenarios/vm-network-isolation/vlan.test.ts` 通过。
-- [ ] 2.4 提交前自查（主代理）：
+- [x] 2.4 提交前自查（主代理）：
   - 对照这两条需求逐个场景看：都有测试，或者写明放在第 10 组；测试名按「能力 / 需求 / 场景名」写；
   - `git diff` 里测试文件没有删掉的断言；
   - 按安全审查必查项过一遍"拼 PowerShell 命令"那一项。
