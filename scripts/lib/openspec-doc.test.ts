@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { makeTempDir } from '../../packages/test-kit/src/index.ts';
@@ -12,6 +12,7 @@ import {
   parseSpec,
   parseTaskGroups,
   readChange,
+  readSpecsDir,
   SpecToolError,
   type Requirement,
 } from './openspec-doc.ts';
@@ -193,6 +194,17 @@ describe('findChangeDir 和 readChange', () => {
     expect(findGroup(change, '01').number).toBe('1');
     expect(() => findGroup(change, '3')).toThrow(/没有第 3 组/);
     expect(() => findGroup(change, 'x')).toThrow(/组号要是数字/);
+  });
+
+  test('变更目录、能力目录是链接（junction）时不跟过去', () => {
+    const root = repo();
+    const outside = makeTempDir('openspec-outside');
+    mkdirSync(path.join(outside, 'cap'), { recursive: true });
+    writeFileSync(path.join(outside, 'cap/spec.md'), CHANGE_SPEC);
+    symlinkSync(outside, path.join(root, 'openspec/changes/linked'), 'junction');
+    expect(() => findChangeDir(root, 'linked')).toThrow(/找不到变更/);
+    symlinkSync(path.join(outside, 'cap'), path.join(root, 'openspec/changes/live-one/specs/linked-cap'), 'junction');
+    expect(readSpecsDir(path.join(root, 'openspec/changes/live-one/specs')).map((r) => r.capability)).toEqual(['cap', 'cap', 'cap']);
   });
 
   test('没有 tasks.md 时 findGroup 报错', () => {
