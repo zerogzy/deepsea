@@ -6,7 +6,8 @@
 // - 共用一套后端和一个已登录的应用（sharedChat），每个用例换回放、新建对话；应用用默认的安静期（3 秒）；
 // - claude 用回放：single、bg-after（后台任务完成后 claude 自己开一轮）、stop-tasks（前台等待时另有两个后台任务）；
 // - "不早于 3 秒"按时间量：从回放吐出 result 的时刻（写给 SDK 之前记下，不晚于界面收到的时刻）到停止按钮消失的时刻；
-// - bg-after 回放时注入延迟（依据见用例里的注释），只改时间，不改内容；
+// - bg-after 回放在 claude 自己那一轮的 system/init 之前停住（hold 故障，依据见用例里的注释），测试确认第一轮已结束后放行，
+//   只改时间，不改内容；用例中途失败时 finally 里也放行；
 // - 「停止没有完成」用 interrupt 录制加故障（中断被拒绝，依据见用例里的注释），自己起一套后端和应用（chatScenario）；
 // - 后台任务 ID、claude 自己那一轮的回复文本，都从录制里读。
 import { expect, test } from 'vitest';
@@ -24,6 +25,7 @@ import {
   expectText,
   expectToast,
   hidden,
+  holdGate,
   ids,
   isInit,
   isResult,
@@ -77,28 +79,35 @@ test('claude 自己开的新一轮 / 后台任务完成后 claude 自己回复',
   expect(selfText.replace(/`[^`\n]+`/g, '')).not.toMatch(/[`*_#\[]/);
   const selfShown = norm(selfText.replace(/`([^`\n]+)`/g, '$1'));
   // 故障依据：录制 bg-after 里任务完成（空的 background_tasks_changed）后约 70 毫秒 claude 就自己开了一轮。
-  // 在那条 system/init 之前等 5 秒（比 3 秒的安静期多 2 秒），让这一轮先按「一轮结束」的规则结束，再由 claude 开新的一轮，
+  // 在那条 system/init 之前停住（hold，只是推迟吐出，不改内容），让这一轮先按「一轮结束」的规则（安静 3 秒）结束，
+  // 测试看到停止按钮消失、确认 claude 还没开新的一轮之后才放行，再由 claude 开新的一轮，顺序不靠时间，
   // 对应规格里"一轮结束后，claude 自己开了新的一轮"。这一轮之后的结束由 chat-turn.int.test.ts 测，这里不再等它。
-  const script = recording('bg-after', () => [{ kind: 'delay', beforeLine: selfInit, ms: 5_000 }]);
+  const gate = holdGate();
+  const script = recording('bg-after', () => [{ kind: 'hold', beforeLine: selfInit, until: gate.until }]);
   const isTasksEmpty = (o: Json): boolean => o.type === 'system' && o.subtype === 'background_tasks_changed' && Array.isArray(o.tasks) && o.tasks.length === 0;
   await chat([script], async ({ replay, w }) => {
-    await newChat(w);
-    await send(w, userInputText(script));
-    const stop = w.getByTestId(ids.composer.stop);
-    await visible(stop);
-    const conversations = await w.getByTestId(ids.conversations.item).count();
-    // 任务完成后安静 3 秒，第一轮结束
-    await waitEmitted(replay, isTasksEmpty, '空的 background_tasks_changed');
-    await hidden(stop);
-    expect(allEmitted(replay, isInit).length, '第一轮结束时 claude 还没开新的一轮').toBe(1);
+    try {
+      await newChat(w);
+      await send(w, userInputText(script));
+      const stop = w.getByTestId(ids.composer.stop);
+      await visible(stop);
+      const conversations = await w.getByTestId(ids.conversations.item).count();
+      // 任务完成后安静 3 秒，第一轮结束
+      await waitEmitted(replay, isTasksEmpty, '空的 background_tasks_changed');
+      await hidden(stop);
+      expect(allEmitted(replay, isInit).length, '前提：第一轮结束时 claude 还没开新的一轮（hold 生效）').toBe(1);
 
-    // claude 自己开新的一轮：重新显示停止按钮，新的输出接着显示在这个对话里
-    await waitEmittedNth(replay, 2, isInit, ' system/init');
-    await visible(stop);
-    await expect
-      .poll(async () => (await w.getByTestId(ids.messages.assistant).allTextContents()).map(norm).includes(selfShown), { timeout: UI_WAIT_MS })
-      .toBe(true);
-    expect(await w.getByTestId(ids.conversations.item).count()).toBe(conversations);
+      // 放行：claude 自己开新的一轮，重新显示停止按钮，新的输出接着显示在这个对话里
+      gate.release();
+      await waitEmittedNth(replay, 2, isInit, ' system/init');
+      await visible(stop);
+      await expect
+        .poll(async () => (await w.getByTestId(ids.messages.assistant).allTextContents()).map(norm).includes(selfShown), { timeout: UI_WAIT_MS })
+        .toBe(true);
+      expect(await w.getByTestId(ids.conversations.item).count()).toBe(conversations);
+    } finally {
+      gate.release();
+    }
   });
 });
 
