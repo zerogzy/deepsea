@@ -31,8 +31,9 @@ function io(opts: { stdin?: string; respond?: (op: OpName, params: Record<string
     validateOpParams(op, params);
     calls.push({ op, params });
     const r = (opts.respond ?? (() => null))(op, params);
-    // 真模块找不到 VM 时 inspectVm 抛 not_found，不回 null
+    // 真模块找不到 VM 时 inspectVm 抛 not_found，不回 null；listVms 回数组
     if (op === 'inspectVm' && r === null) throw new HyperVOpError('inspectVm', 'not_found', 'vm not found');
+    if (op === 'listVms' && r === null) return [];
     return r;
   };
   const value: CliIo = {
@@ -155,7 +156,7 @@ describe('其他命令', () => {
       await runCli(['install-network', '--switch', 'moor-sw', '--router', 'moor-router', '--router-image', image, '--vm-root', root, '--relay-port', '7443'], t.value),
     ).toBe(0);
     expect(await runCli(['remove-network', '--switch', 'moor-sw', '--router', 'moor-router', '--vm-root', root, '--keep-switch'], t.value)).toBe(0);
-    expect(t.calls.map((c) => c.op)).toEqual(['inspectVm', 'removeVm', 'getSwitch', 'createRouterVm', 'inspectVm', 'removeVm']);
+    expect(t.calls.map((c) => c.op)).toEqual(['listVms', 'removeVm', 'getSwitch', 'createRouterVm', 'listVms', 'removeVm']);
   });
 
   test('build-images：把缓存目录和 kinds 交给 buildImages，输出产物路径', async () => {
