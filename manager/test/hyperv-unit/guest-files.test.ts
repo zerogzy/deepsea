@@ -139,6 +139,10 @@ describe('provisioning 脚本和镜像里的文件', () => {
     expect(keep).toContain('[Service]');
     expect(keep).toContain('ExecStop=');
     expect(keep).toContain('ExecReload=');
+    // PartOf 不传播启动：nftables 分成 stop、start 两步时也要把 moor-router 拉起来（R2-I-2）
+    expect(keep).toContain('[Unit]');
+    expect(keep).toContain('Wants=moor-router.service');
+    expect(keep.indexOf('Wants=moor-router.service')).toBeLessThan(keep.indexOf('[Service]'));
 
     // nftables 重启时跟着重新加载 seed 的规则集（B11）；停止时关转发（B2）
     const unit = lines('guest/router/moor-router.service');
