@@ -24,6 +24,27 @@ describe('vm-network-isolation / 按 VLAN 号分配地址 / 换算', () => {
   }
 });
 
+describe('vm-network-isolation / 按 VLAN 号分配地址 / 全部子网', () => {
+  // 需求：所有 VM 的子网都在 10.64.0.0/18 里，互不重叠（审查 C1-5）
+  test('VLAN 号 2–4094 的子网都在 10.64.0.0/18 里，网络地址两两不同', () => {
+    const toInt = (a: string): number => a.split('.').reduce((n, p) => n * 256 + Number(p), 0);
+    const base = toInt('10.64.0.0');
+    const size = 2 ** (32 - 18);
+    const seen = new Set<number>();
+    for (let v = 2; v <= 4094; v++) {
+      const a = vlanAddresses(v);
+      const net = toInt(a.network);
+      expect(a.prefixLength).toBe(30);
+      expect(net % 4, `VLAN ${v}: ${a.subnet} 不是 /30 的边界`).toBe(0);
+      // 整个 /30（网络地址到广播地址）都在 /18 里
+      expect(net >= base && net + 3 < base + size, `VLAN ${v}: ${a.subnet} 不在 10.64.0.0/18 里`).toBe(true);
+      expect(seen.has(net), `VLAN ${v}: ${a.subnet} 和别的 VLAN 重复`).toBe(false);
+      seen.add(net);
+    }
+    expect(seen.size).toBe(4093);
+  });
+});
+
 describe('vm-network-isolation / 按 VLAN 号分配地址 / 越界', () => {
   // 规格：1 和 4095 越界；VLAN 号是 2–4094 的整数，所以 0、负数、小数、NaN、无穷也不合格
   for (const v of [1, 4095, 0, -1, 2.5, Number.NaN, Number.POSITIVE_INFINITY]) {
