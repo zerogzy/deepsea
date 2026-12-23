@@ -39,6 +39,20 @@ function inspect(file: string): Inspection {
   };
 }
 
+describe('install-network-admin.ps1 的退出码', () => {
+  // 名字不合格时在查管理员身份和碰 Hyper-V 之前就退出：这条在非管理员、没有 Hyper-V 的机器上也一样
+  test('交换机名不合格：退出码 2，stderr 写明原因', () => {
+    const r = spawnSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(HYPERV, 'install-network-admin.ps1'), '-SwitchName', 'Bad_Name'],
+      { encoding: 'utf8', timeout: 60_000 },
+    );
+    expect(r.status, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(2);
+    expect(r.stderr).toContain('SwitchName must be');
+    expect(r.stdout).not.toContain('Created');
+  });
+});
+
 // 集成层只在 Windows 上跑，不按平台跳过：不在 Windows 上跑到这里就该失败
 describe('manager/hyperv 的 PowerShell 文件', () => {
   for (const name of FILES) {
