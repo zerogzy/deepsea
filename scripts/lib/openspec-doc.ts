@@ -183,13 +183,14 @@ export interface DecisionRef {
 }
 
 /**
- * 组里写到的"决策 N"，按出现顺序去重。`决策 6、7`、`决策 1、2 和 3` 连写的几个号都算。
+ * 组里写到的"决策 N"，按出现顺序去重。`决策 6、7`、`决策 1、2 和 3` 连写的几个号都算，逗号隔开的不算。
  * `p1c-desktop-client 决策 14` 这种指别的变更的单独标出。
  */
 export function extractDecisionRefs(text: string, changeName: string): DecisionRef[] {
   const out: DecisionRef[] = [];
   const seen = new Set<string>();
-  for (const m of text.matchAll(/(?:([a-z0-9]+(?:-[a-z0-9]+)+)\s*)?决策\s*(\d+(?:\s*[、，,和及与]\s*\d+)*)/g)) {
+  // 逗号不算连写：「决策 2，3 个场景都要测」里的 3 不是决策号。
+  for (const m of text.matchAll(/(?:([a-z0-9]+(?:-[a-z0-9]+)+)\s*)?决策\s*(\d+(?:\s*[、和及与]\s*\d+)*)/g)) {
     const prefix = m[1];
     const otherChange = prefix !== undefined && prefix !== changeName ? prefix : null;
     for (const n of m[2]!.match(/\d+/g)!) {
