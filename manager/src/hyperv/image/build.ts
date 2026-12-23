@@ -126,6 +126,16 @@ export const MANIFEST_MARKER = 'manifest ';
 
 /** 构建盘的大小。第二阶段是差分盘，大小跟父盘。 */
 export const BUILD_DISK_GIB = 16;
+/**
+ * 构建器版本号，和 BUILD_DISK_GIB 一起作为输入 `generated:build-params` 进哈希（design.md 决策 7「输入和缓存」）。
+ * 改了不在 autoinstall、provision、guest 文件里的构建步骤（阶段执行器、导出参数、打包规则等）就加一，三个产物都换文件名。
+ */
+export const IMAGE_BUILDER_VERSION = 1;
+
+/** 输入 `generated:build-params` 的内容。 */
+export function buildParamsText(): string {
+  return `${JSON.stringify({ builderVersion: IMAGE_BUILDER_VERSION, diskGiB: BUILD_DISK_GIB })}\n`;
+}
 /** 第一阶段：40 分钟内回答 autoinstall（tasks.md 会停下来的情况），安装本身再留 30 分钟。 */
 export const STAGE1_TIMEOUT_MS = 70 * 60_000;
 export const STAGE2_TIMEOUT_MS = 45 * 60_000;
@@ -252,6 +262,7 @@ export async function buildImages(options: BuildImagesOptions): Promise<Record<I
   const autoinstall = listFlat(path.join(hypervDir, 'autoinstall'));
   const baseInputs: HashInput[] = [
     { name: `iso:${iso.name}`, sha256: iso.sha256 },
+    { name: 'generated:build-params', sha256: sha256Hex(buildParamsText()) },
     ...fileInputs('autoinstall', autoinstall.map((f) => ({ path: f.name, data: f.data }))),
   ];
   const baseHash = inputHash(baseInputs);

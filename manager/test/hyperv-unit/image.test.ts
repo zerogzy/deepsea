@@ -11,7 +11,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { makeTempDir } from '../../../packages/test-kit/src/index.ts';
 import { HyperVOpError } from '../../src/hyperv/errors.ts';
 import { agentPackageEntries, agentPackageFiles } from '../../src/hyperv/image/agent-package.ts';
-import { buildImages, ImageBuildError, parseManifestMarker, STAGE1_DONE, STAGE2_DONE } from '../../src/hyperv/image/build.ts';
+import { BUILD_DISK_GIB, buildImages, buildParamsText, IMAGE_BUILDER_VERSION, ImageBuildError, parseManifestMarker, STAGE1_DONE, STAGE2_DONE } from '../../src/hyperv/image/build.ts';
 import type { BuildImagesOptions, StageRunner, StageSpec } from '../../src/hyperv/image/build.ts';
 import { createHttpDownload, ensureDownloaded, ImageInputError } from '../../src/hyperv/image/download.ts';
 import { inputHash } from '../../src/hyperv/image/hash.ts';
@@ -363,6 +363,10 @@ describe('buildImages', () => {
     for (const s of seen) expect(existsSync(s.workDir)).toBe(false);
     expect(readFileSync(result.agent!.path, 'utf8')).toBe('disk agent');
     expect(result.agent!.manifest.inputs.some((i) => i.name === 'agent-package')).toBe(true);
+    // 构建参数（盘大小、构建器版本号）是三个产物共同的输入
+    const params = { name: 'generated:build-params', sha256: sha(Buffer.from(buildParamsText())) };
+    for (const kind of ['base', 'agent', 'router'] as const) expect(result[kind]!.manifest.inputs, kind).toContainEqual(params);
+    expect(JSON.parse(buildParamsText())).toEqual({ builderVersion: IMAGE_BUILDER_VERSION, diskGiB: BUILD_DISK_GIB });
   });
 
   test('第一阶段挂 ISO 和 autoinstall seed 并回答 autoinstall；第二阶段以 base 为父盘', async () => {
