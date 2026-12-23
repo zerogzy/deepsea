@@ -119,7 +119,8 @@ afterAll(async () => {
     }
     // 重名的交换机 runner 也删不了
     ps(`Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ceq '${DUP_SW}' } | Hyper-V\\Remove-VMSwitch -Force -Confirm:$false`);
-    // 大写名字的交换机 runner 同样删不了（不分大小写比较只删这一个名字）
+    // 大写名字的交换机 runner 同样删不了（不分大小写比较只删这一个名字）。它和大写名字的 VM（CASE）一样只靠这里删：
+    // 残留清理按区分大小写的 `moor-test-` 前缀列资源，列不出它们，进程在这之前被杀就要手动删（审查 R4-F-3、R4-S-2）
     ps(`Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ieq '${CASE_SW}' } | Hyper-V\\Remove-VMSwitch -Force -Confirm:$false`);
     await teardownRun(run);
   } finally {
