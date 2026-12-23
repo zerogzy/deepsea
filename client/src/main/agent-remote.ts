@@ -394,6 +394,9 @@ export class AgentRemote extends EventEmitter {
     const client = this.need();
     const total = statSync(localPath).size;
     const stream = createReadStream(localPath);
+    // 流马上开始异步打开本地文件，client-core 要等 VM 那边打开成功才读它：这期间本地打开失败（被别的程序独占、刚被删）
+    // 没有监听会变成未捕获的异常。错误仍会由 client-core 读流时拿到（流记着错误），上传照常报失败
+    stream.on('error', () => {});
     const handle = client.upload(remotePath, stream, {
       overwrite,
       ...(onProgress === undefined ? {} : { onProgress: (bytes: number) => onProgress(bytes, total) }),
@@ -402,9 +405,8 @@ export class AgentRemote extends EventEmitter {
       await handle.result;
     } finally {
       // 打开失败（已存在、FS_FAILED、断线）时 client-core 不读这个流：不关掉的话本地文件句柄一直开着。
-      // 等它真正关掉再返回（文件可能还在异步打开）；放弃之后的读错误不再有意义
+      // 等它真正关掉再返回（文件可能还在异步打开）
       if (!stream.closed) {
-        stream.on('error', () => {});
         const closed = new Promise<void>((resolve) => stream.once('close', () => resolve()));
         stream.destroy();
         await closed;

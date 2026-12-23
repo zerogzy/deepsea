@@ -329,6 +329,21 @@ describe('上传', () => {
     expect((fake.uploadSources[0] as Readable).destroyed).toBe(true);
   });
 
+  it('VM 那边还在打开时本地文件打不开：上传报失败，不变成未捕获的异常', async () => {
+    const { fake, remote } = make();
+    const local = path.join(dir, 'gone.txt');
+    writeFileSync(local, 'x');
+    fake.handlers['fs.upload.open'] = async () => {
+      // 替身在 put 同步调用 upload 时就走到这里，本地流还没开始打开：此时删掉文件，等流报出打开失败再让 VM 那边"打开成功"。
+      // 只看 errored，不挂 error 监听：挂了就替被测代码挡住了未捕获的异常
+      const src = fake.uploadSources[0] as Readable;
+      rmSync(local);
+      while (src.errored === null) await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    await expect(remote.uploadFile(local, '/up/gone.txt')).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(fake.uploads).toHaveLength(0);
+  });
+
   it('上传成功后本地文件的流也已关掉', async () => {
     const { fake, remote } = make();
     const local = path.join(dir, 'r.txt');
