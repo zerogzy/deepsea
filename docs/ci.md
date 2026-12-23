@@ -52,7 +52,7 @@ gh workflow run test.yml -R zerogzy/deepsea --ref <分支>      # 手动再跑�
 
 ## .gitleaksignore 怎么维护
 
-`pnpm scan:secrets` 用固定版本的 gitleaks（版本和两个平台包的 SHA-256 写在 `scripts/lib/scan-secrets.ts`；包下载到 `.dev/tools/gitleaks-<版本>/`，核对不上就不解压、不运行）扫所有分支的全部历史，输出里不带秘密原文。有发现就非 0 退出，CI 的 `secrets` job 也会失败。
+`pnpm scan:secrets` 用固定版本的 gitleaks（版本和两个平台包的 SHA-256 写在 `scripts/lib/scan-secrets.ts`；包下载到 `.dev/tools/gitleaks-<版本>/`，下载后核对不上就不解压、不运行；目录里已经有可执行文件时直接用，不再核对，所以 `.dev/tools/` 只能自己可写）扫所有分支的全部历史，输出里不带秘密原文。有发现就非 0 退出，CI 的 `secrets` job 也会失败。
 
 - 每次推送前本地跑一遍。有发现时逐条看（输出里有文件、行号、提交和指纹，没有秘密原文）：
   - 是测试里手写的假值、录制脱敏后的占位、第三方库的压缩产物：把输出里的 `Fingerprint` 整行加进 `.gitleaksignore`，上面用注释写明为什么不是真凭据。不按路径或规则整片放行。单独提交。
