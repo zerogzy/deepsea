@@ -1,5 +1,5 @@
 // 单元测试：Hyper-V 命令行入口（manager/src/hyperv/cli.ts，tasks 8.4）。用假 runner，不启动 PowerShell。
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { beforeAll, describe, expect, test } from 'vitest';
 import { makeTempDir } from '../../../packages/test-kit/src/index.ts';
@@ -10,6 +10,7 @@ import type { OpName } from '../../src/hyperv/validate.ts';
 import { validateOpParams } from '../../src/hyperv/validate.ts';
 import type { OpRunner } from '../../src/hyperv/vms.ts';
 import { generateCa } from '../../src/tls.ts';
+import { readIso } from '../scenarios/vm-provisioning/iso-reader.ts';
 
 const TOKEN = 'moor_at_cli-unit-token-0123456789';
 let caFile = '';
@@ -103,15 +104,22 @@ describe('token 只从 stdin 读', () => {
     expect(t.calls.map((c) => c.op)).toEqual(['createVm']);
     expect(JSON.stringify(t.calls)).not.toContain(TOKEN);
     expect(JSON.parse(t.out[0]!)).toMatchObject({ name: 'vm-a', addresses: { vm: '10.64.1.146' } });
+    // seed 里的 token 文件正是去掉 \r\n 的 token 加一个 \n
+    const iso = readIso(readFileSync(path.join(root, 'vm-a', 'seed.iso')));
+    const ud = iso.files.find((f) => f.name === 'user-data')!.data.toString('utf8');
+    const parsed = JSON.parse(ud.slice(ud.indexOf('\n') + 1)) as { write_files: { path: string; content: string }[] };
+    const tokenFile = parsed.write_files.find((f) => f.path === '/etc/moor/agent.token');
+    expect(tokenFile?.content).toBe(`${TOKEN}\n`);
   });
 
-  test('stdin 的 token 不合格：退出 1，错误指出 token，不回显', async () => {
+  test('stdin 的 token 不合格：退出 1，错误指出 token，不回显它的任何片段', async () => {
     const { root, image } = vmSetup();
-    const bad = 'moor_at_has space';
+    const bad = 'moor_at_secretpart has-space-tail';
     const t = io({ stdin: bad });
     expect(await runCli(vmArgs(root, image), t.value)).toBe(1);
+    const all = [...t.out, ...t.err].join('\n');
     expect(t.err.join('\n')).toContain('token');
-    expect(t.err.join('\n')).not.toContain(bad);
+    for (const piece of ['moor_at_secretpart', 'secretpart', 'has-space-tail']) expect(all).not.toContain(piece);
     expect(t.calls).toEqual([]);
   });
 });
