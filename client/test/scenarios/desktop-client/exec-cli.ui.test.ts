@@ -138,16 +138,25 @@ test('本轮改过的文件 / 一轮里新建了文件', async () => {
 });
 
 // 审查第 1 轮 M7：claude 自己开的一轮（后台任务完成后，不是这个窗口发消息开始的）结束后，也报这一轮改过的文件。
-// 回放 bg-after，在 claude 自己那一轮的 system/init 之前停住（hold 故障，只是推迟吐出，不改内容；同 chat-turn.ui 的
-// 「claude 自己开了新的一轮」）：第一轮先按「一轮结束」的规则（安静 3 秒）结束，测试确认之后才放行，顺序不靠时间。
-// 第一轮里不建文件；claude 自己那一轮开始后（停止按钮重新出现）在工作目录里新建文件，这一轮结束后「改过的文件」里有它。
-// 用例中途失败时 finally 里也放行。耗时：两轮各自的 3 秒安静期。
+// 回放 bg-after，两处停住（hold 故障，只是推迟吐出，不改内容），顺序不靠时间：
+// - claude 自己那一轮的 system/init 之前（同 chat-turn.ui 的「claude 自己开了新的一轮」）：第一轮先按「一轮结束」的规则
+//   （安静 3 秒）结束，测试确认之后才放行；
+// - claude 自己那一轮的 result 之前：放行后这一轮从 init 到 result 会一口气吐完，result 后安静 3 秒应用就按
+//   mtime ≥ 这一轮开始时间查改过的文件。所以测试看到停止按钮重新出现、在工作目录里新建文件（必须在第一次放行之后，
+//   否则早于这一轮的开始时间）、确认 result 还没吐出之后，才放行 result。这一轮结束后「改过的文件」里有它。
+// 第一轮里不建文件。用例中途失败时 finally 里两处都放行。
+// 耗时可能超过 10 秒预算：两轮各有 3 秒安静期，加上共用应用里的新建对话和两轮的输出。
 test('本轮改过的文件 / claude 自己开的一轮', async () => {
   const base = recording('bg-after');
   const firstResult = results(base)[0]!.fileLine;
   const selfInit = lineOf(base, isInit, firstResult);
+  const selfResult = results(base).find((r) => r.fileLine > selfInit)!.fileLine;
   const gate = holdGate();
-  const script = recording('bg-after', () => [{ kind: 'hold', beforeLine: selfInit, until: gate.until }]);
+  const resultGate = holdGate();
+  const script = recording('bg-after', () => [
+    { kind: 'hold', beforeLine: selfInit, until: gate.until },
+    { kind: 'hold', beforeLine: selfResult, until: resultGate.until },
+  ]);
   const isTasksEmpty = (o: Json): boolean => o.type === 'system' && o.subtype === 'background_tasks_changed' && Array.isArray(o.tasks) && o.tasks.length === 0;
   await chat([script], async ({ be, replay, w }) => {
     try {
@@ -163,11 +172,14 @@ test('本轮改过的文件 / claude 自己开的一轮', async () => {
       expect(allEmitted(replay, isInit).length, '前提：第一轮结束时 claude 还没开新的一轮（hold 生效）').toBe(1);
       expect(await w.getByTestId(ids.messages.changedFiles).count()).toBe(0);
 
-      // 放行：claude 自己开新的一轮，停止按钮重新出现后新建文件，等这一轮结束
+      // 放行：claude 自己开新的一轮，停止按钮重新出现后新建文件
       gate.release();
       await waitEmittedNth(replay, 2, isInit, ' system/init', 20_000);
       await visible(stop);
       writeFileSync(path.join(d, 'moor-self-turn.txt'), 'moor file from the self-started turn\n');
+      expect(allEmitted(replay, isResult).length, '前提：新建文件时 claude 自己那一轮的 result 还没吐出（hold 生效）').toBe(1);
+      // 放行 result，等这一轮结束
+      resultGate.release();
       await waitEmittedNth(replay, 2, isResult, ' result', 20_000);
       await hidden(stop);
 
@@ -176,6 +188,7 @@ test('本轮改过的文件 / claude 自己开的一轮', async () => {
       await visible(byAttr(list, ids.messages.changedFile, ATTRS.name, 'moor-self-turn.txt'));
     } finally {
       gate.release();
+      resultGate.release();
     }
   });
 });
