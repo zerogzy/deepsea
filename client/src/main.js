@@ -438,7 +438,8 @@ async function stopClaude(sessionId) {
     return { ok: true };
   } catch (e) {
     logError('stop', e);
-    return { ok: false, message: e.message };
+    // 没连上时 client-core 的错误只是 disconnected 之类的类型名：换成说得明白的话（审查第 3 轮 G2）
+    return { ok: false, message: connected() ? e.message : '没连上 VM' };
   }
 }
 

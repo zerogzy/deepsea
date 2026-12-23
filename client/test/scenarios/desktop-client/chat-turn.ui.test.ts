@@ -17,8 +17,10 @@ import {
   backgroundTasks,
   byAttr,
   chatScenario,
+  CONNECTION_STATE_TEXT,
   controlInputs,
   expectAttr,
+  expectConnectionState,
   expectText,
   expectToast,
   hidden,
@@ -197,5 +199,35 @@ test('停止 / 停止请求还没有回音时不兜底收尾', async () => {
     expect(toasts.filter((t) => t.includes('已停止'))).toEqual([]);
     expect(toasts.filter((t) => t.includes('停止没有完成'))).toEqual([]);
     expect(rpcs('session.interrupt').length).toBe(1);
+  });
+});
+
+// 审查第 3 轮 G2：没连上时点停止，提示的原因是「没连上 VM」，不是 client-core 的英文错误类型名（disconnected 之类）。
+// 录制 interrupt 不加故障：claude 的输出停在中断请求之前，等不到 interrupt 这一轮就一直在进行。
+// 断开应用和网关后点停止：session.interrupt 发不出去，停止按钮还在。用自己的应用（chatScenario），用完恢复连接。
+test('停止 / 没连上时停止：提示没连上 VM', async () => {
+  const script = recording('interrupt');
+  await chatScenario([script], async ({ be, rpcs, w }) => {
+    await newChat(w);
+    await send(w, userInputText(script, 0));
+    const stop = w.getByTestId(ids.composer.stop);
+    await visible(stop);
+
+    be.appLink.blackhole();
+    be.appLink.dropAll();
+    try {
+      await expectConnectionState(w, CONNECTION_STATE_TEXT.reconnecting);
+      await stop.first().click({ timeout: UI_WAIT_MS });
+      await expectToast(w, '停止没有完成：', '应提示停止没有完成');
+      const notice = (await w.getByTestId(ids.main.toast).allTextContents()).filter((t) => t.includes('停止没有完成：'));
+      expect(notice.map(norm)).toEqual(['停止没有完成：没连上 VM。可以再点一次停止']);
+      await visible(stop);
+      expect(await w.getByTestId(ids.messages.stopped).count()).toBe(0);
+      expect(rpcs('session.interrupt')).toEqual([]);
+    } finally {
+      be.appLink.restore();
+      be.appLink.dropAll();
+    }
+    await expectConnectionState(w, CONNECTION_STATE_TEXT.connected);
   });
 });
