@@ -188,10 +188,14 @@ export async function ejectSeed(name: string, vmRoot: string, options: HyperVOpt
 /** 查状态。找不到返回 'missing'，不报错。 */
 export async function getVmState(name: string, options: HyperVOptions = {}): Promise<VmState> {
   const n = validateName(name);
-  const result = (await runnerOf(options)('getVmState', { name: n })) as { state?: unknown } | null;
-  const raw = result?.state;
-  if (raw !== null && raw !== undefined && typeof raw !== 'string') throw new HyperVOpError('getVmState', 'hyperv', 'state is not a string');
-  return classifyVmState(raw ?? null, options.log);
+  const result: unknown = await runnerOf(options)('getVmState', { name: n });
+  // 模块总是回 { state: <状态名> | null }。别的形状不能当成 missing：调用方可能据此重建 VM 或回收 VLAN
+  if (typeof result !== 'object' || result === null || Array.isArray(result) || !Object.hasOwn(result, 'state')) {
+    throw new HyperVOpError('getVmState', 'hyperv', 'unexpected result shape');
+  }
+  const raw = (result as { state: unknown }).state;
+  if (raw !== null && typeof raw !== 'string') throw new HyperVOpError('getVmState', 'hyperv', 'state is not a string or null');
+  return classifyVmState(raw, options.log);
 }
 
 const RUNNING_STATES = new Set(['Running', 'Starting', 'Saving', 'Pausing', 'Resuming']);

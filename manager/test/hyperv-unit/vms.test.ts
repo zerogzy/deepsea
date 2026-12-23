@@ -179,6 +179,12 @@ describe('getVmState、startVm、stopVm、restartVm', () => {
       expect(calls).toEqual([{ op: 'getVmState', params: { name: 'vm-a' }, seedExisted: false }]);
     }
   });
+  test('getVmState：runner 回的形状不对时以 hyperv 错误失败，不当成 missing', async () => {
+    for (const bad of [null, {}, [], 'Running', { state: 5 }, { status: 'Running' }]) {
+      const { run } = fakeRunner(() => bad);
+      await expect(getVmState('vm-a', { runner: run })).rejects.toMatchObject({ code: 'hyperv' });
+    }
+  });
   test('stopVm、restartVm 默认给 60 秒正常关机', async () => {
     const { run, calls } = fakeRunner();
     await stopVm('vm-a', { runner: run });
