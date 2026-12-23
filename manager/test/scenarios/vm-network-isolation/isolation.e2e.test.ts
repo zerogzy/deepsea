@@ -27,6 +27,7 @@ import { spawnSync } from 'node:child_process';
 import net from 'node:net';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import type { ExecResult } from '../../../../packages/protocol/src/index.ts';
+import { defaultPowerShellPath } from '../../../src/hyperv/powershell.ts';
 import { DEFAULT_UPLINK_SWITCH, getVmState } from '../../../src/hyperv/vms.ts';
 import { vlanAddresses } from '../../../src/hyperv/vlan.ts';
 import { resourceName } from '../../hyperv/resources.ts';
@@ -87,7 +88,7 @@ afterAll(async () => {
 
 /** 宿主机上跑一条固定的只读 PowerShell 命令（不拼接任何值），返回 stdout。 */
 function hostQuery(command: string): string {
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: HOST_QUERY_MS });
+  const r = spawnSync(defaultPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', command], { encoding: 'utf8', timeout: HOST_QUERY_MS });
   if (r.status !== 0) throw new Error(`host query failed (exit ${String(r.status)}): ${command}`);
   return r.stdout;
 }
