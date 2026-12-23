@@ -21,10 +21,21 @@
 - 变更可以并行，最多同时 3 个，每个在自己的 git worktree 里做；新 worktree 先跑一次 `node scripts/dev-init.ts` 生成 `.dev/`。修改同一份能力规格（`openspec/specs/` 下同一个目录）的变更不并行：归档时 MODIFIED 会整条替换需求，后归档的会用旧文本盖掉先归档的修改，而且不报错。
 - 端到端测试同一时间只跑一个：几个变更共用开发 VM 上的 `~/moor-e2e` 和订阅额度，撞上了就等另一个跑完再跑。
 - 和变更相关的设计修改（architecture.md、design.md、specs）留在变更分支上，不直接提交到 main。
-- 最后一次跑全量测试之前，先用 merge（不用 rebase）把最新的 main 合进分支，保证合回 main 的结果是测过的。一次只合一个变更回 main：跑完全量测试后 main 又有了新提交，就再 merge 一次 main、重跑全量测试，再合回。
+- 最后一次推送跑 CI 之前，先用 merge（不用 rebase）把最新的 main 合进分支，保证合回 main 的结果是测过的。一次只合一个变更回 main：CI 跑完后 main 又有了新提交，就再 merge 一次 main、推送，等 CI 通过后再合回。
 - 全量测试通过、用户确认后才合回 main（main 本身有失败时的例外，见 `docs/review-and-testing.md`「什么时候跑什么」里拿 main 对照的规定）。合并用 `git merge --no-ff`，保留分支上的小步提交；整个变更要撤掉时，回退这一个合并提交即可。合并后删除分支。
 - 变更做砸了就整个丢弃分支，不合回 main。
 - 不属于 OpenSpec 变更的改动：纯文档的可以直接提交到 main（改本文件要先经用户同意）；要改代码的（比如修端到端测试发现的 bug），开 `fix/<名称>` 分支，同样要过单项测试、审查和全量测试，用户确认后再合回 main。
+
+### 远端仓库
+
+依据：用户 2026-12-23 的决定。
+
+- 远端是公开仓库 github.com/zerogzy/deepsea（`origin`），推上去的内容任何人都能看到。全量测试由它的 GitHub Actions 跑，细节见 `docs/ci.md`。
+- 实施会话可以推自己的 `change/` 或 `fix/` 分支跑 CI；用户确认合回后推 main，并删掉远端分支。
+- 强推、推标签、推别的会话的分支、改仓库设置、加 secret，都要先经用户同意。
+- 每次推送前跑 `pnpm scan:secrets`，有发现就不推送：
+  - 确认是测试用的假凭据：把指纹加进 `.gitleaksignore`（每条上面写明为什么是假的），单独提交；
+  - 是真凭据或拿不准：停下报告用户。
 
 ### 提交说明
 

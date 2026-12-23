@@ -509,7 +509,7 @@ describe('gateway-routing / 发送积压在减少的连接不按心跳判超时 
     return { A, c1, cid, framesAtPause, lastClientData, backlog };
   }
 
-  test('积压不动时照常超时：使用端完全停止读取、也不发数据，积压从没减少过，心跳超时后管理端断开它', async () => {
+  test('积压不动时照常超时：使用端完全停止读取、也不发数据，管理端按规格的时间断开它', async () => {
     const { A, c1, cid, framesAtPause, lastClientData, backlog } = await prepare();
 
     // 从这里起 c1 不读也不发
@@ -520,19 +520,33 @@ describe('gateway-routing / 发送积压在减少的连接不按心跳判超时 
     // 前提：断开之前 c1 一帧也没读到
     expect(c1.frames.length).toBe(framesAtPause);
 
-    // 用例里实际是哪种情况：c1 暂停之后积压只涨不减（Windows 本机实测每次都是这样），属于规格 THEN 的
-    // "从来没有积压减少过"——心跳超时后就断开。先断言这个前提，再断言断开的时间。
-    // （"减少过之后不动、最迟 4 倍心跳超时断开"这一支在本机造不出来：c1 一读，管理端的积压就整个进了内核，归零。）
+    // 用例里实际是哪种情况取决于内核：Windows 本机实测每次都是 c1 暂停之后积压只涨不减，属于规格 THEN 的
+    // "从来没有积压减少过"——心跳超时后就断开；GitHub 的 Windows Server runner 上每次都在 c1 最后发数据之后
+    // 1.2 到 1.4 秒出现一次积压减少（内核接收缓冲自动调大，多收了一些），属于"减少过之后不动"——
+    // 最迟在最后一次减少之后 4 倍心跳超时断开。两种情况都按规格断言各自的时间，哪种都不是前提。
     const s = backlog.samples;
     expect(s.length).toBeGreaterThan(10);
-    const decreases = s.filter((x, i) => i > 0 && x[1] < s[i - 1]![1]).map(([t]) => Math.round(t - lastClientData));
-    expect(decreases, '管理端的积压减少过（相对 c1 最后发数据的毫秒数）').toEqual([]);
+    const decreases = s.filter((x, i) => i > 0 && x[1] < s[i - 1]![1]).map(([t]) => t);
     // 前提：积压确实积着——c1 最后发数据之后一直不为 0
     expect(s.filter(([t]) => t > lastClientData).every(([, b]) => b > 0)).toBe(true);
 
-    // 心跳超时后断开：不早于心跳超时，也不晚于心跳超时加上检查间隔带来的延迟
+    // 任何情况下都不早于心跳超时
     expect(goneAt - lastClientData).toBeGreaterThanOrEqual(heartbeat.timeoutMs - TIMER_SLACK_MS);
-    expect(goneAt - lastClientData).toBeLessThanOrEqual(heartbeat.timeoutMs + CHECK_LAG_MS + TIMER_SLACK_MS);
+    if (decreases.length === 0) {
+      // 从来没有减少过：心跳超时后就断开，不晚于心跳超时加上检查间隔带来的延迟
+      expect(goneAt - lastClientData).toBeLessThanOrEqual(heartbeat.timeoutMs + CHECK_LAG_MS + TIMER_SLACK_MS);
+    } else {
+      // 减少过：最迟在最后一次减少之后 4 倍心跳超时断开（采样和管理端的检查各可能差一个检查间隔）。
+      // 这里的采样是 20 ms 一次，比管理端的检查细，管理端记下的最后一次减少不会比采样看到的晚多少。
+      const lastDecrease = decreases[decreases.length - 1]!;
+      // 规格：心跳超时到了、且最近 4 倍心跳超时内积压减少过才不断开，所以上界是两者中较晚的那个；
+      // 减少发生在 c1 最后发数据之前（准备阶段）时，上界仍是心跳超时加检查间隔。
+      const bound = Math.max(
+        lastClientData + heartbeat.timeoutMs + CHECK_LAG_MS + TIMER_SLACK_MS,
+        lastDecrease + STALLED_BACKLOG_TIMEOUT_FACTOR * heartbeat.timeoutMs + CHECK_LAG_MS + TIMER_SLACK_MS,
+      );
+      expect(goneAt).toBeLessThanOrEqual(bound);
+    }
 
     // c1 恢复读取后看到连接已断开
     underlyingSocket(c1).resume();

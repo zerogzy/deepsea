@@ -1,6 +1,6 @@
 // AgentRemote 的单元测试（tasks 9.4）：用假的 MoorClient 记下每个方法发出的 RPC。
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { canonicalTmpdir } from '../../packages/test-kit/src/index.ts';
 import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -111,7 +111,7 @@ function make(): { fake: FakeClient; remote: AgentRemote } {
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(path.join(tmpdir(), 'moor-test-agent-remote-'));
+  dir = mkdtempSync(path.join(canonicalTmpdir(), 'moor-test-agent-remote-'));
 });
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });

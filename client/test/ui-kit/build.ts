@@ -7,10 +7,9 @@
 // 界面层串行跑（scripts/lib/test-layers.ts），不会有两个测试文件同时打包；先打包到另一个临时目录，
 // 写好之后再改名成最终目录，读的一方看到目录就是完整的（lessons：写方先写临时文件再改名）。
 import { cpSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { bundleClient, CLIENT_ROOT } from '../../scripts/bundle.mts';
-import { getRunId, makeTempDir } from '../../../packages/test-kit/src/index.ts';
+import { canonicalTmpdir, getRunId, makeTempDir } from '../../../packages/test-kit/src/index.ts';
 
 export { CLIENT_ROOT };
 
@@ -22,7 +21,7 @@ let built: string | undefined;
 /** 打包一次，返回应用目录（传给 Electron 的路径）。 */
 export async function buildOnce(): Promise<string> {
   if (built !== undefined && existsSync(path.join(built, 'out', 'main.js'))) return built;
-  const target = path.join(os.tmpdir(), `moor-test-${getRunId()}-uiapp`);
+  const target = path.join(canonicalTmpdir(), `moor-test-${getRunId()}-uiapp`);
   if (!existsSync(path.join(target, 'package.json'))) {
     const staging = makeTempDir('uiappstaging');
     await bundleClient(path.join(staging, 'out'));

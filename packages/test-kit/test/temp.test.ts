@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { getRunId } from '../src/run.ts';
-import { cleanupStaleTempDirs, isProcessAlive, makeTempDir, PID_FILE, removeRunTempDirs } from '../src/temp.ts';
+import { canonicalTmpdir, cleanupStaleTempDirs, isProcessAlive, makeTempDir, PID_FILE, removeRunTempDirs } from '../src/temp.ts';
 
 /** 启动一个立即退出的子进程，返回一个已经不存在的 PID。 */
 async function deadPid(): Promise<number> {
@@ -43,6 +43,12 @@ describe('makeTempDir', () => {
     const pid = Number(readFileSync(path.join(dir, PID_FILE), 'utf8'));
     expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
     expect(isProcessAlive(pid)).toBe(true);
+  });
+
+  test('默认放在规范路径下：realpath 之后不变（Windows 上不是 8.3 短名）', () => {
+    const dir = makeTempDir('canon');
+    expect(realpathSync.native(dir)).toBe(dir);
+    expect(path.dirname(dir)).toBe(canonicalTmpdir());
   });
 });
 

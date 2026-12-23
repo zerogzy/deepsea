@@ -7,12 +7,11 @@
 // 临时目录一律 `moor-test-<运行编号>-<标签>-<随机>`，不写 pid 文件（免得多出一个条目影响 fs.list 的断言），
 // 测试结束时删除；万一没删掉，本次运行结束时 removeRunTempDirs 按运行编号前缀清掉。
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { expect } from 'vitest';
 import { STREAM_MAX_DATA_BYTES, STREAM_WINDOW_BYTES, parseFsFailedData } from '@moor/protocol';
 import type { FsFailReason, Method, ParamsOf, ResultOf, RpcError } from '@moor/protocol';
-import { getRunId } from '../../../packages/test-kit/src/index.ts';
+import { canonicalTmpdir, getRunId } from '../../../packages/test-kit/src/index.ts';
 import type { TestConnection, TestGatewayOptions } from '../../../packages/test-kit/src/index.ts';
 import { isResponse, sendRpc } from '../../../manager/test/scenarios/helpers.ts';
 // 只取常量（接口定义），不依赖实现。
@@ -26,7 +25,7 @@ export { UPLOAD_TEMP_PATTERN };
 
 /** 建一个本测试的临时目录，登记到清理列表（测试结束时删除）。 */
 export function makeTestDir(cleanups: Cleanups, label: string): string {
-  const dir = mkdtempSync(path.join(os.tmpdir(), `moor-test-${getRunId()}-${label}-`));
+  const dir = mkdtempSync(path.join(canonicalTmpdir(), `moor-test-${getRunId()}-${label}-`));
   cleanups.add(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
   return dir;
 }

@@ -1,0 +1,19 @@
+# gitleaks 的放行清单：每条是一个指纹（提交:文件:规则:行号），上面的注释写明为什么不是真凭据。
+# 不按路径、不按规则整片放行。维护办法见 docs/ci.md。
+
+# 第三方库 xterm.js 的压缩产物（原样导入 claude-remote 9a6ab65 的 vendor 文件），第 1 行是整个压缩后的库，
+# generic-api-key 把其中形似键值的代码片段当成了密钥。同一指纹在这一行命中 3 处，只需一条。
+0e696fa1ebec41e00f16a4699aa9b860f0be7f94:client/src/renderer/vendor/xterm.js:generic-api-key:1
+
+# 脱敏测试的输入：第 173 行 token 是手写的假值 AbCdEf0123456789GhIjKl，用来测"每片都短于 16 个字符的分片拼起来能被识别"。
+60d73e88bc853f640613bead52035b7e454f2baf:scripts/redact-recording.test.ts:generic-api-key:173
+
+# 脱敏测试的输入：第 740 行是构造的 curl 命令字符串（Authorization: Token abcdefgh12、code=AbCdEf123456），
+# 用来测中断时没写完的 partial_json 照常过脱敏规则；值都是占位。
+fd6ea913e7214ffb86ba25b3a873f70a7e8f2b29:packages/test-kit/test/redact.test.ts:curl-auth-header:740
+
+# 脱敏测试的输入：第 11 行 SECRET_SESSION 是 3f2b9c1e-7a4d-4e8b-9c0f-1a2b3c4d5e6f，明显递增构造的假会话 ID。
+9b0af06a59424f2d203eca0a1291cd1eab2a4f3b:scripts/redact-recording.test.ts:generic-api-key:11
+
+# 脱敏测试的输入：第 43 行是一组手写的假值（AbCdEf0123456789GhIjKlMnOp、msg_01AbCdEfGhIjKlMnOpQrStUv12 等字母表式的占位），用来测脱敏。
+9b0af06a59424f2d203eca0a1291cd1eab2a4f3b:packages/test-kit/test/redact.test.ts:generic-api-key:43

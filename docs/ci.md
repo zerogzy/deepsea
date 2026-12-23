@@ -1,0 +1,70 @@
+# CI（GitHub Actions）
+
+全量测试在公开仓库 github.com/zerogzy/deepsea（`origin`）的 GitHub Actions 上跑。合回 main 的条件见 `docs/review-and-testing.md`「什么时候跑什么」；推送的规矩见 `CLAUDE.md`「远端仓库」。
+
+## workflow
+
+`.github/workflows/test.yml`，只在 `push`（所有分支）和 `workflow_dispatch` 时触发。不用 `pull_request`、`pull_request_target`，外人 fork 的 PR 不会触发它。
+
+约束：
+
+- 顶层 `permissions: contents: read`，不用 secret，不上传 artifact。
+- 只用 GitHub 官方的 action（checkout、setup-node、cache），按完整 commit SHA 固定，后面注释写版本号。升级时换 SHA 和注释，不要改成 tag。
+- runner 固定 `windows-2025`、`ubuntu-24.04`，不用 latest。
+- Node：Windows 上 26.14.0（和宿主机一致），Ubuntu 上 24.24.0（和开发 VM 一致）。pnpm 用 `npm install -g pnpm@11.5.2`。
+- 依赖 `pnpm install --frozen-lockfile`，pnpm store 用 actions/cache 缓存，key 是操作系统加 `pnpm-lock.yaml` 的哈希。不需要 Electron 的 job 设 `ELECTRON_SKIP_BINARY_DOWNLOAD=1`。
+- 每个 job 设 `MOOR_CI=1`，不设 `MOOR_E2E`。
+- 同一分支有新推送时取消旧的运行，main 除外；每个 job 都有 `timeout-minutes`。
+
+job（一次运行共 8 个）：
+
+| job | runner | 跑什么 | 分片 | 试跑耗时 |
+|---|---|---|---|---|
+| `secrets` | ubuntu | `pnpm scan:secrets`，`fetch-depth: 0` 扫全部历史 | 无 | 约 20 秒 |
+| `typecheck` | ubuntu | `pnpm typecheck` | 无 | 约 20 秒 |
+| `host` | windows | `pnpm test:host --shard=<i>/3` | 3 片 | 约 2 分钟 |
+| `ui` | windows | `pnpm test:ui --shard=<i>/2` | 2 片 | 约 4.5 分钟 |
+| `linux` | ubuntu | `pnpm test:linux` | 无 | 约 1 分钟 |
+
+分片用 vitest 的 `--shard`，按文件数平均分。调分片数的原则：最慢的 job 不超过 10 分钟，一次运行的 job 总数不超过 8 个（几个变更同时推送时免得排队太久）；改分片数要同时改 `matrix.shard` 和命令里的分母。
+
+## 怎么看 CI 结果
+
+```bash
+gh run list -R zerogzy/deepsea --branch <分支> --limit 3     # 最近几次运行
+gh run watch <运行编号> -R zerogzy/deepsea --exit-status      # 等结果，失败时退出码非 0
+gh run view <运行编号> -R zerogzy/deepsea --log-failed        # 只看失败 job 的日志
+gh workflow run test.yml -R zerogzy/deepsea --ref <分支>      # 手动再跑一次同一个分支
+```
+
+"通过"指这次推送的提交上 workflow 的所有 job 都成功。重跑的限制见 `docs/review-and-testing.md`。日志里不应出现秘密：scan 用 `--redact`，测试用的都是假凭据。
+
+## 仓库设置
+
+2026-12-23 用 `gh api` 改过（用户同意），再改要先经用户同意：
+
+- Actions：只允许 GitHub 官方的 action（`allowed_actions: selected`，`github_owned_allowed: true`，不允许 verified creator 和自定义模式）。
+- `GITHUB_TOKEN` 默认只读（`default_workflow_permissions: read`），不允许 Actions 创建或批准 PR。
+- 所有外部贡献者的 fork PR 都要批准才能跑（`approval_policy: all_external_contributors`）。
+- main 上一条 ruleset `main-protect`：禁止强推（`non_fast_forward`）和删除（`deletion`）。不要求状态检查，因为合回 main 是在本地 merge 后直接推送。
+- 打开 secret scanning 和推送保护。
+- 关闭 wiki。没有 LICENSE、README，不推标签、不开 release。
+
+## .gitleaksignore 怎么维护
+
+`pnpm scan:secrets` 用固定版本的 gitleaks（版本和两个平台包的 SHA-256 写在 `scripts/lib/scan-secrets.ts`；包下载到 `.dev/tools/gitleaks-<版本>/`，下载后核对不上就不解压、不运行；目录里已经有可执行文件时直接用，不再核对，所以 `.dev/tools/` 只能自己可写）扫所有分支的全部历史，输出里不带秘密原文。有发现就非 0 退出，CI 的 `secrets` job 也会失败。
+
+- 每次推送前本地跑一遍。有发现时逐条看（输出里有文件、行号、提交和指纹，没有秘密原文）：
+  - 是测试里手写的假值、录制脱敏后的占位、第三方库的压缩产物：把输出里的 `Fingerprint` 整行加进 `.gitleaksignore`，上面用注释写明为什么不是真凭据。不按路径或规则整片放行。单独提交。
+  - 是真凭据，或者拿不准：不推送，停下报告用户（报告里不贴秘密原文）。真凭据已经进了历史，要先由用户决定怎么处理（吊销凭据、是否改写历史），不要自己 rebase 或强推。
+- 指纹是 `提交:文件:规则:行号`，同一处代码以后被别的提交改动位置，会产生新的指纹，要另外加。
+- 升级 gitleaks：改 `GITLEAKS_VERSION` 和两个 SHA-256（取自官方 release 的 `gitleaks_<版本>_checksums.txt`），重跑单元测试和 `pnpm scan:secrets`。
+
+## 只在本地跑的测试
+
+目前没有：CI 上跑全部单元、集成、界面和 Linux 专有测试，没有因为 CI 环境缺条件而排除的测试文件。以后如果有，在 `scripts/lib/test-layers.ts` 里按 `MOOR_CI=1` 排除，在这里列出文件和原因，并加 `pnpm test:local-only` 只跑这些文件；合回之前在本地跑它。
+
+## CI 和本机不同的地方（已经踩过的）
+
+- Windows runner 上 `os.tmpdir()` 是 8.3 短名（`C:\Users\RUNNER~1\...`），而中转端、Electron 报出来的路径是长名。测试里的临时目录一律用 `makeTempDir` 或 `canonicalTmpdir()`，不直接拿 `os.tmpdir()` 做字符串比较。
+- Windows Server 上管理端到暂停读取的使用端的发送积压会减少一次，本机上不会。依赖内核缓冲行为的断言按规格分情况写，不把本机现象当前提（见 flow-control.int.test.ts）。
