@@ -43,6 +43,8 @@ export { createFakeClock, FAKE_CLOCK_START } from './fake-clock.ts';
 export type { FakeClock } from './fake-clock.ts';
 export { createFakeProvider, FakeProviderError } from './fake-provider.ts';
 export type { FakeProvider, FakeProviderCall, FakeProviderHold, FakeProviderMethod } from './fake-provider.ts';
+export { startTestManager, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './manager.ts';
+export type { TestManager, TestManagerOptions } from './manager.ts';
 export { startTestAgent } from './agent.ts';
 export type { LogEntry, TestAgent, TestAgentOptions } from './agent.ts';
 export { E2E_VM_WORK, isLoopbackOnlyListen, startVmAgent, syncToVm, vmAgentCommand, vmExec } from './vm.ts';

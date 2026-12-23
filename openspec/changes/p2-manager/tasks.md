@@ -120,8 +120,19 @@
 
 ## 4. 存储、数据目录、`init` 和 `serve`（admin-console「初始化数据目录」「中转端入口的证书」「后台只监听本机」）
 
-- [ ] 4.1 先读「审查循环」的安全审查必查项。这一组涉及：CA 和证书私钥的落地与权限、icacls 的调用方式（参数数组，不经 shell）、管理员密码不进日志。把要测的项写在本任务下面。验证：清单至少包括"私钥文件权限""密码不出现在数据目录和日志里""`--skip-acl` 只跳过 icacls"。
-- [ ] 4.2 主代理写接口定义：
+- [x] 4.1 先读「审查循环」的安全审查必查项。这一组涉及：CA 和证书私钥的落地与权限、icacls 的调用方式（参数数组，不经 shell）、管理员密码不进日志。把要测的项写在本任务下面。验证：清单至少包括"私钥文件权限""密码不出现在数据目录和日志里""`--skip-acl` 只跳过 icacls"。
+
+  要测的项（按必查项「凭据有没有落地」「拼命令的地方有没有注入」「TLS 证书校验有没有被关掉」）：
+  - 私钥文件权限：`ca.key`、`agent-entry.key`、`client-entry.key` 写完是 0600（Linux，`*.linux.test.ts`）；`serve` 重签证书时写的新私钥同样是 0600；
+  - icacls 以参数数组调用、不经 shell：注入假的 spawn，断言命令是 `icacls`、参数是 `[<目录>, '/inheritance:r', '/grant:r', '<USERDOMAIN>\\<USERNAME>:(OI)(CI)F']`、没有 `shell: true`；用户名里带空格、`&`、`"` 时原样作为一个参数；icacls 失败时 init 失败并删掉这次写的文件；
+  - `--skip-acl` 只跳过 icacls：带它时私钥照样是 0600、文件照样先写临时文件再 rename；
+  - 密码不出现在数据目录和日志里：init 和 serve 之后，数据目录下每个文件（含 `-wal`）都找不到密码原文；init 的 stdout、stderr 和 serve 的日志里也没有；数据库里存的是 `scrypt$15$8$1$` 开头的哈希；
+  - 私钥不出现在日志和 init 的输出里（找不到 `PRIVATE KEY`）；
+  - 中途失败不留半截：注入在写某个文件之后失败，目录里不留这次写的任何文件（含临时文件）；
+  - 已初始化的目录不改动：再跑 init 以 2 退出，所有文件的内容和修改时间不变，没有读 stdin 就退出；
+  - 后台只监听 127.0.0.1；两个 HTTPS 入口上请求后台路径回 404；
+  - TLS 不关校验：场景测试只信任数据目录里的 CA，`rejectUnauthorized` 保持默认（true），用 `servername: 'moor-manager'` 校验主机名；入口证书由这个 CA 签发，重签后 CA 不变。
+- [x] 4.2 主代理写接口定义：
   - `store/` 的打开、迁移和各表的读写函数；
   - `clock.ts`；
   - `startManager(options)` 和它的返回值；
@@ -129,19 +140,19 @@
   - test-kit 的 `startTestManager(opts)` 和返回值（决策 18）。
 
   验证：`pnpm typecheck` 通过。
-- [ ] 4.3 派子代理写场景测试，放在 `manager/test/scenarios/admin-console/`：
+- [x] 4.3 派子代理写场景测试，放在 `manager/test/scenarios/admin-console/`：
   - `init.int.test.ts`：「初始化数据目录」三个场景，用子进程跑 `node manager/src/main.ts init`，带 `--skip-acl`，目录用 `makeTempDir`；
   - `certs.int.test.ts`：「中转端入口的证书」的"中转端按 moor-manager 校验证书"，用 `servername: 'moor-manager'` 连中转端入口，只信任数据目录里的 CA。"改了使用端入口的主机名"要用设置接口，放第 5 组；
   - `listen.int.test.ts`：「后台只监听本机」的"后台的监听地址"。"设置里改后台的地址"放第 5 组，"在使用端入口上访问后台路径"放第 6 组（那时使用端入口上才有 API）。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 4.4 实现存储和迁移（决策 3），补单元测试：
+- [x] 4.4 实现存储和迁移（决策 3），补单元测试：
   - 在空库上迁移到最新；
   - `user_version` 比代码新时拒绝打开；
   - 两个部分唯一索引：同名的未销毁 VM、同一子账号的两台未销毁 VM 都插不进去，已销毁的不算。
 
   验证：`pnpm test:related manager/src/store/` 通过。
-- [ ] 4.5 实现 `init`、`serve` 和 `startManager` 的骨架（决策 2）：数据目录、CA 和两张证书、三个监听（这一组的后台和使用端入口只有 404）、`listening` 日志、退出时关闭。同时实现 test-kit 的 `startTestManager`。补单元测试：
+- [x] 4.5 实现 `init`、`serve` 和 `startManager` 的骨架（决策 2）：数据目录、CA 和两张证书、三个监听（这一组的后台和使用端入口只有 404）、`listening` 日志、退出时关闭。同时实现 test-kit 的 `startTestManager`。补单元测试：
   - 已初始化的目录：所有文件的内容和修改时间不变；
   - 中途失败时删掉这次写的文件；
   - 私钥文件在 Linux 上是 0600（`*.linux.test.ts`）；
@@ -152,7 +163,9 @@
   - `pnpm test:related manager/src/ packages/test-kit/src/manager.ts manager/test/scenarios/admin-console/` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
-- [ ] 4.6 提交前自查：对照本组的规格逐条看；按 4.1 的清单逐条过一遍；没有改弱已有断言。验证：查出的问题已改掉，或写明留到哪一组。
+- [x] 4.6 提交前自查：对照本组的规格逐条看；按 4.1 的清单逐条过一遍；没有改弱已有断言。验证：查出的问题已改掉，或写明留到哪一组。
+
+  自查结果（2026-12-24）：4.1 的每一项都有测试（私钥 0600 在 `data-dir.linux.test.ts`，icacls 的参数和失败清理、skip-acl、中途失败、已初始化不改动在 `data-dir.int.test.ts`，密码和私钥不落地、只信任数据目录的 CA、后台只在 127.0.0.1、HTTPS 入口上没有后台路径在场景测试里）。本组没有改已有测试。留到第 5 组：`init.int.test.ts` 的"初始化一个空目录"后半句用 HTTP 登录后台（这一组先用数据库里的哈希验证）；「中转端入口的证书」"改了使用端入口的主机名"；「后台只监听本机」"设置里改后台的地址"。留到第 6 组："在使用端入口上访问后台路径"。
 
 ## 5. 管理后台的 API（admin-console「校验 Host 头」「改数据的请求校验来源」「管理员登录和会话」「管理员账号」「设置项」「下载 CA 证书」「后台凭据不进日志」）
 

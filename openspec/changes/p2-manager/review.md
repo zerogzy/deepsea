@@ -11,6 +11,13 @@
 7. **故障录制 `auth-logout-hang`**（任务 2.3）：去掉输出行，退出记录标成 `killed`，回放时一直不结束直到被结束进程，不用 hold。
 8. **`Clock`、`VmProvider` 接口在第 2 组先写出**（任务 2.5）：假时钟和假接口要实现它们，按 design.md 决策 1、8 的签名写在 `manager/src/clock.ts`、`manager/src/vm/provider.ts`，第 4、7 组照用。
 9. **P2 的命令行录制放进 `fixtures/claude-cli/manager/`**（任务 2.3）：tasks.md 写的是放进 `fixtures/claude-cli/`。放在一起时第 2 组的单项测试有一个失败：使用端的假 claude 按参数取排序后第一个匹配的录制，同参数的 `mcp-list-connectors`、`mcp-list-vm` 顶掉了 `mcp-list`（`caps-cli.int.test.ts` 的 MCP 状态断言）。改放子目录，不动使用端的测试工具；加了一条测试检查上一层没有参数相同的录制。
+10. **心跳关闭码的常量叫 `WS_CLOSE_CODES`**（任务 3.1）：protocol 里的关闭码常量没有叫 `CLOSE_CODES`，免得和 `manager/src/gateway.ts` 已有的 `CLOSE_CODES` 同名；网关的常量改为取它的值。
+11. **`agent.*` 的参数和结果多余字段不通过**（任务 3.3、3.4）：照 tasks.md 3.3 的要求用 `strictObject`，和 `METHODS` 去掉多余字段的做法不同；这些帧只在管理端和中转端之间走，两边同一版本发布。`SIGN_IN_FAILED` 的 data 多带字段时照常认出原因（data 是错误的附带信息，宽松读）。
+12. **init 在 Windows 上先跑 icacls 再写私钥**（任务 4.5）：design.md 决策 2 把 icacls 写在第 5 步。改成建好目录后先收权限，之后写的私钥直接继承收紧后的权限，不会有一段时间留在原来的权限下；icacls 失败时还没写任何文件。
+13. **init 的输入**（任务 4.5）：管道输入按前两行读，读到第三行开头或 EOF 就停；终端上密码用 raw 模式读、退格可删、Ctrl-C/Ctrl-D 放弃。已初始化的目录先查、不读 stdin。不合规的设置值（`InitOptions.settings`，只给测试用）也以退出码 2 拒绝。
+14. **上次 init 被强行结束留下的临时文件**（任务 4.3 子代理的提问）：init 只看有没有 `moor.db`，不清理别的进程留下的 `*.tmp-*`；临时文件名带随机后缀，不会和新的冲突。
+15. **数据目录和密码的两个测试放集成层**（任务 4.5）：`data-dir.int.test.ts`、`password-settings.int.test.ts` 每个用例要跑 scrypt 或生成证书，100 到 400 毫秒，超过单元测试 0.1 秒的预算。
+16. **init 场景的"admin 用这个密码能登录后台"**（任务 4.3）：第 4 组还没有后台登录 API，场景测试先用数据库里的哈希验证密码；HTTP 登录那一半在第 5 组补到 `init.int.test.ts`。
 
 ## 范围外发现的问题（告诉用户）
 
@@ -18,3 +25,4 @@
 - `client/test/scenarios/desktop-client/caps-cli.int.test.ts` 的"删除一个 MCP 服务器"有一次超过 5 秒超时（2026-12-24，23 个测试文件一起跑时）；单独跑这个文件两次、同一批再跑一次都通过。这个测试不读 P2 的录制，先记下，全量测试时再看。
 - `client/test/scenarios/desktop-client/chat-turn.int.test.ts:48`「一轮结束 / 回复结束」有一次报 `expected 2999 to be greater than or equal to 3000`（2026-12-24，第 3 组的单项测试，179 个文件一起跑）；单独跑通过。被测代码按 `setTimeout(3000)` 发 end，测试用 `Date.now()` 量间隔：计时器按单调时钟走，`Date.now()` 取整到毫秒，量出来可能差 1 毫秒。是 P1c 测试本身的问题，和本变更无关，没有改。
 - `manager/test/scenarios/gateway-routing/slow-link.linux.test.ts`（`pnpm test:vm`）在第 3 组跑了 5 次，前 2 次各失败一个用例，失败点不同：一次是慢读途中连接以 1006 断开（26/42 条），一次是前提"停读时收到的帧比暂停时多"不成立；后 3 次连续通过。main（e784be2）同期跑 3 次都通过。本组对这段代码只改了常量（心跳超时的关闭码 4001 → 4004，`ws.close` 的第一个参数），判断是否断开的逻辑没动；第一次失败时 P3a 的 test:vm 可能还在同一台 VM 上跑（它的锁文件是 16:57，我这次在 17:00 左右开始）。先记下，全量测试和 CI 上再看；再出现就按 docs/review-and-testing.md 拿 main 对照。
+- `client/test/scenarios/desktop-client/chat-thinking.ui.test.ts:34`「显示思考摘要 / 思考摘要」有一次报 `expected null not to be null`（思考块的 `boundingBox()` 为 null，2026-12-24，第 4 组的单项测试，161 个文件一起跑）；单独跑通过。它进了这次的范围只是因为 test-kit 的 index 导出了新的 `manager.ts`，本组没有改使用端的代码。先记下，全量测试时再看。
