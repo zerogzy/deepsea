@@ -1030,12 +1030,12 @@ export class SessionBridge extends EventEmitter {
     return [...this.convs.values()].filter((c) => c.tracker.inTurn).map((c) => c.sessionId);
   }
 
-  /** 这个对话的会话 sid 和 claude 的对话 ID（没有会话时为 null）。 */
   /** 对话所在会话的工作目录；还没有会话时为 null。 */
   cwdOf(sessionId: string): string | null {
     return this.convs.get(sessionId)?.cwd ?? null;
   }
 
+  /** 这个对话的会话 sid 和 claude 的对话 ID（没有会话时为 null）。 */
   sessionOf(sessionId: string): { sid: string; claudeSessionId: string | null } | null {
     const conv = this.convs.get(sessionId);
     if (conv === undefined || conv.sid === null) return null;
