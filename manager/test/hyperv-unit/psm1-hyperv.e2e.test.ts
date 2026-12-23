@@ -2,6 +2,7 @@
 // - 同名的 VM 有两台：按名字的操作一律以 exists 失败，两台都不动；
 // - 有一台只差大小写的 VM：建 VM 以 exists 失败，什么都不建；
 // - 建到一半失败（审查 A10）：删掉的是 New-VM 建出的那台；
+// - 同名的交换机有两台（审查 R2-S-4）：按名字的操作和建 VM 以 exists 失败，两台都不动；
 // - 交换机上还接着 VM 的网卡：removeSwitch 以 exists 失败，交换机还在；先删 VM 再删就成功。
 // 重名和大写名字的 VM 只能绕开 runner 直接用 PowerShell 建（runner 的名字规则不收大写，也不会建出重名），
 // 不带磁盘（-NoVHD），不开机。名字都带 `moor-test-<运行编号>-` 前缀；收尾按名字（不分大小写）把它们删掉。
@@ -23,6 +24,8 @@ const CASE = resourceName('case');
 const SW = resourceName('sw');
 const ON_SW = resourceName('onsw');
 const HALF = resourceName('half');
+const DUP_SW = resourceName('dupsw');
+const ON_DUP_SW = resourceName('ondupsw');
 /** runner 一次调用的余量（冷启动 PowerShell 加 Hyper-V 操作）。 */
 const OP_MS = 120_000;
 
@@ -63,6 +66,8 @@ afterAll(async () => {
     for (const name of [DUP, CASE]) {
       ps(`Hyper-V\\Get-VM | Where-Object { $_.Name -ieq '${name}' } | Hyper-V\\Remove-VM -Force -Confirm:$false`);
     }
+    // 重名的交换机 runner 也删不了
+    ps(`Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ceq '${DUP_SW}' } | Hyper-V\\Remove-VMSwitch -Force -Confirm:$false`);
     await teardownRun(run);
   } finally {
     lock?.release();
@@ -133,6 +138,41 @@ describe('MoorHyperV.psm1：建到一半失败', () => {
     expect((err as HyperVOpError).code).toBe('hyperv');
     expect(countVms(HALF)).toBe(0);
   }, 3 * OP_MS);
+});
+
+// 审查 R2-S-4：交换机按 Id 区分，名字也可以重复
+describe('MoorHyperV.psm1：同名的交换机有不止一台', () => {
+  test('getSwitch、removeSwitch、建 VM 以 exists 失败，两台交换机都还在，没有建出 VM', async () => {
+    ps(`Hyper-V\\New-VMSwitch -Name '${DUP_SW}' -SwitchType Private | Out-Null`);
+    ps(`Hyper-V\\New-VMSwitch -Name '${DUP_SW}' -SwitchType Private | Out-Null`);
+    const countSwitches = (): number => Number(ps(`@(Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ceq '${DUP_SW}' }).Count`));
+    expect(countSwitches(), '前提：两台同名的交换机').toBe(2);
+    for (const op of ['getSwitch', 'removeSwitch'] as const) {
+      const err = await rejection(run(op, { switchName: DUP_SW }));
+      expect(err, op).toBeInstanceOf(HyperVOpError);
+      expect((err as HyperVOpError).code, op).toBe('exists');
+    }
+    const work = path.join(root, 'ondupsw');
+    const err = await rejection(
+      run('createBuildVm', {
+        name: ON_DUP_SW,
+        vmRoot: work,
+        diskPath: path.join(work, 'disk.vhdx'),
+        parentDisk: '',
+        diskGiB: 16,
+        dvdPaths: [path.join(work, 'seed.iso')],
+        pipeName: `moor-build-${ON_DUP_SW}`,
+        cpus: 1,
+        memoryMiB: 1024,
+        switchName: DUP_SW,
+      }),
+    );
+    expect(err).toBeInstanceOf(HyperVOpError);
+    expect((err as HyperVOpError).code).toBe('exists');
+    expect(countVms(ON_DUP_SW)).toBe(0);
+    expect(existsSync(path.join(work, 'disk.vhdx'))).toBe(false);
+    expect(countSwitches()).toBe(2);
+  }, 6 * OP_MS);
 });
 
 describe('MoorHyperV.psm1：交换机上还接着网卡', () => {

@@ -33,10 +33,17 @@ function Get-MoorVm([string]$Name) {
   return $vm
 }
 
+# Switch names are not unique either (switches are told apart by Id): same rule as Find-MoorVm.
 function Find-MoorSwitch([string]$Name) {
   $found = @(Hyper-V\Get-VMSwitch | Where-Object { $_.Name -ceq $Name })
   if ($found.Count -eq 0) { return $null }
+  if ($found.Count -gt 1) { throw (New-MoorError 'exists' 'more than one switch has this name') }
   return $found[0]
+}
+
+# New-VM and Add-VMNetworkAdapter only take a switch name: check first that the name is not shared.
+function Assert-MoorSwitchUnique([string]$Name) {
+  $null = Find-MoorSwitch $Name
 }
 
 # Case-insensitive: a VM whose name differs only in case also counts, so we never end up with two
@@ -73,6 +80,7 @@ function Invoke-MoorBuild([hashtable]$Built, [scriptblock]$Body) {
 # name (Hyper-V allows it) must not be changed.
 function New-MoorVm([object]$P) {
   Assert-MoorVmAbsent $P.name
+  Assert-MoorSwitchUnique $P.switchName
   $vmDir = Join-Path $P.vmRoot $P.name
   $disk = Join-Path $vmDir 'disk.vhdx'
   $built = @{ vm = $null }
@@ -94,6 +102,8 @@ function New-MoorVm([object]$P) {
 
 function New-MoorRouterVm([object]$P) {
   Assert-MoorVmAbsent $P.name
+  Assert-MoorSwitchUnique $P.switchName
+  Assert-MoorSwitchUnique $P.uplinkSwitch
   $vmDir = Join-Path $P.vmRoot $P.name
   $disk = Join-Path $vmDir 'disk.vhdx'
   $built = @{ vm = $null }
@@ -116,6 +126,7 @@ function New-MoorRouterVm([object]$P) {
 
 function New-MoorBuildVm([object]$P) {
   Assert-MoorVmAbsent $P.name
+  Assert-MoorSwitchUnique $P.switchName
   $built = @{ vm = $null }
   Invoke-MoorBuild $built {
     if ($P.parentDisk -eq '') {
