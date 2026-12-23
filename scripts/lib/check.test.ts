@@ -30,6 +30,10 @@ describe('changedFiles', () => {
     ]);
   });
 
+  test('工作区里的改名（Y 为 R）也跳过后面的原名项', () => {
+    expect(changedFiles(' R a/new.ts\0a/old.ts\0 M a/next.ts\0')).toEqual(['a/new.ts', 'a/next.ts']);
+  });
+
   test('路径里有空格和中文时原样保留；没有改动时为空', () => {
     expect(changedFiles(' M docs/有 空格.md\0')).toEqual(['docs/有 空格.md']);
     expect(changedFiles('')).toEqual([]);

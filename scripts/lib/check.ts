@@ -44,8 +44,8 @@ export function changedFiles(porcelainZ: string): string[] {
     const x = e[0]!;
     const y = e[1]!;
     const file = e.slice(3);
-    // 改名、复制后面跟着一项原名，跳过它。
-    if (x === 'R' || x === 'C') i++;
+    // 改名、复制后面跟着一项原名，跳过它。工作区里的改名（git add -N 之后，Y 为 R）也一样。
+    if (x === 'R' || x === 'C' || y === 'R' || y === 'C') i++;
     if (x === '!' || x === 'D' || y === 'D') continue;
     if (!out.includes(file)) out.push(file);
   }
