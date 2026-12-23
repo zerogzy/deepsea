@@ -260,7 +260,16 @@ function Remove-MoorSwitch([object]$P) {
   return [ordered]@{ removed = $true }
 }
 
-# Types text on the VM's virtual keyboard (Msvm_Keyboard): CR and LF are sent as the Enter key.
+# Types text on the VM's virtual keyboard (Msvm_Keyboard), one TypeKey per character.
+# TypeText is not used: on the Ubuntu 24.04.5 installer it returned 0 but no letters arrived
+# (only TypeKey reached the console). The keyboardText rule allows only a-z, CR and LF:
+# a-z are sent as the virtual-key code of the upper-case letter (no Shift gives lower case),
+# CR and LF as the Enter key (13). A non-zero return value fails the op.
+function Send-MoorKey([object]$Kb, [uint32]$Code) {
+  $r = Invoke-CimMethod -InputObject $Kb -MethodName 'TypeKey' -Arguments @{ keyCode = $Code }
+  if ($r.ReturnValue -ne 0) { throw (New-MoorError 'hyperv' ('TypeKey returned ' + [string]$r.ReturnValue)) }
+}
+
 function Send-MoorKeys([object]$P) {
   $vm = Get-MoorVm $P.name
   # Msvm_ComputerSystem.Name is the VM id (a GUID); compare as text, case-insensitively.
@@ -270,16 +279,16 @@ function Send-MoorKeys([object]$P) {
   if ($cs.Count -eq 0) { throw (New-MoorError 'not_found' 'vm computer system not found') }
   $kb = @(Get-CimAssociatedInstance -InputObject $cs[0] -ResultClassName 'Msvm_Keyboard')
   if ($kb.Count -eq 0) { throw (New-MoorError 'not_found' 'vm keyboard not found') }
-  $pending = ''
   foreach ($ch in $P.text.ToCharArray()) {
-    if ($ch -eq "`r" -or $ch -eq "`n") {
-      if ($pending -ne '') { Invoke-CimMethod -InputObject $kb[0] -MethodName 'TypeText' -Arguments @{ asciiText = $pending } | Out-Null; $pending = '' }
-      Invoke-CimMethod -InputObject $kb[0] -MethodName 'TypeKey' -Arguments @{ keyCode = [uint32]13 } | Out-Null
+    $c = [int]$ch
+    if ($c -eq 13 -or $c -eq 10) {
+      Send-MoorKey $kb[0] 13
+    } elseif ($c -ge 97 -and $c -le 122) {
+      Send-MoorKey $kb[0] ([uint32]($c - 32))
     } else {
-      $pending += $ch
+      throw (New-MoorError 'bad_param' 'text')
     }
   }
-  if ($pending -ne '') { Invoke-CimMethod -InputObject $kb[0] -MethodName 'TypeText' -Arguments @{ asciiText = $pending } | Out-Null }
   return $null
 }
 

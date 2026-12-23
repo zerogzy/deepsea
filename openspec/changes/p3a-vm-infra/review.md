@@ -128,3 +128,9 @@
     - 测试文件里另有两处固定字符串的 `powershell -Command`（`Get-NetIPAddress`、`Get-VMNetworkAdapter -ManagementOS`），只读、不带外部输入，和第 33 条一样。
 40. **"路由 VM 从开机到中转端口可用"只记上限**（10.1）。路由 VM 没有 exec 入口，记的是 installNetwork 返回到第一台中转端上线的时间，含测试 VM 自己的开机时间。上限不超过 3 分钟就满足 design 风险一节的要求；超过时再单独量。**记入报告。**
 41. **待端到端确认：宿主机有公网 IPv4 地址时的隔离**（10.1 写测试时发现）。路由 VM 的 forward 只丢弃私有地址段和 host_target。如果宿主机在某张网卡上有公网地址，VM 连这个地址会被放行出 Default Switch，可能到达宿主机的其他端口。"连宿主机上的其他端口"会探测宿主机的全部非回环 IPv4 地址，本机目前没有公网地址，测不出这种情况。**记入报告，待用户决定是否要补规则。**
+42. **虚拟键盘改成逐键输入**（实测，2026-12-24 首次构建）。`Msvm_Keyboard.TypeText("yes")` 返回 0，但 Ubuntu 24.04.5 安装器的 tty1 上什么也没收到，只有 `TypeKey 13` 的回车到了，安装器每 15 秒重问一次 `Continue with autoinstall?`。用 WMI 取屏幕缩略图看到的；同一台构建 VM 上逐个 `TypeKey`（虚拟键码 Y、E、S）能回显 `yes`，下一次回车后安装继续。改法和各种情况：
+    - 字符：rules.json 的 keyboardText 只允许 `a`–`z`、CR、LF（1–16 个），TS 和 runner 都先校验，其他字符到不了模块；
+    - `a`–`z` 发 `TypeKey`，键码是对应大写字母的 ASCII（Windows 虚拟键码，不带 Shift 就是小写）；CR、LF 发 `TypeKey 13`；
+    - 每次 `TypeKey` 的返回值不为 0 时以 `hyperv` 错误失败，不再静默丢掉（原来连 TypeText 的返回值都没看）；第一阶段的回答循环遇到这个错误整个阶段失败，删构建 VM，保留串口日志；
+    - VM 不存在、找不到键盘：和原来一样以 `not_found` 失败。
+    design 决策 7 写的"经虚拟键盘输入 yes"不变，只换调用的方法。**记入报告（实测中改动过的做法）。**
