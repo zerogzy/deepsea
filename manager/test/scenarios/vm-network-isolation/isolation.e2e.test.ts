@@ -8,19 +8,29 @@
 //       「路由 VM 不开管理入口」（连路由 VM 的其他端口）；
 //       tasks.md 10.1；design.md 决策 8（规则要点）、决策 10（隔离探测的写法、期限）。
 //
-// 两台 VM：甲 VLAN 100（10.64.1.146，网关 10.64.1.145），乙 VLAN 101（10.64.1.150，网关 10.64.1.149）。
+// 两台 VM：甲 VLAN 100（10.64.1.146，网关 10.64.1.145），乙 VLAN 4094（最大的 VLAN 号：10.64.63.250，网关 10.64.63.249；
+// 证明高 VLAN 号的子接口、DNS 也在服务）。地址都由 vlan.ts 换算。
 // 探测一律在 VM 里用 `timeout 5 bash -c 'exec 3<>/dev/tcp/<地址>/<端口>'`（经网关的 exec），退出码不为 0 算连不上。
 // 每个"连不上"都配"能连上"的对照，证明探测方法本身是对的（决策 10）：宿主机自己连测试监听、VM 自己连 127.0.0.1:8080、
 // VM 连 moor-manager 的中转端口。
-// 宿主机上只读地查两样（不改任何设置）：全部 IPv4 地址（Get-NetIPAddress），宿主机网卡接在哪些交换机上（Get-VMNetworkAdapter -ManagementOS）。
+// 对照的局限（审查 C2-T9）：
+// - 宿主机自己连测试监听走的是回环，不经过防火墙，只证明监听在、端口对，不证明 VM 那一侧"本来连得上"；
+// - 私有网段里的目标（Default Switch 网段里的相邻地址、169.254.169.254、10/8、172.16/12、192.168/16 各一个）多半本来就没有主机，
+//   连不上不一定是路由 VM 丢的；
+// 所以这些"连不上"主要靠路由 VM 规则集的单元测试（router-config 的规则文本），加上同一台 VM、同一种探测连中转端口和外网能连上的对照，
+// 一起证明。能单独区分"规则在起作用"的是：VLAN 之间（甲的监听确实在）、网关的 DNS 端口（自己 VLAN 的网关连得上）、
+// 伪造源地址（UDP 回应的判据）。
+// 宿主机上只读地查两样（不改任何设置）：全部 IPv4 地址（Get-NetIPAddress），宿主机网卡接在哪些交换机上（Get-VMNetworkAdapter -ManagementOS）；
+// 宿主机在 Default Switch 上的地址用 vm-gateway.ts 的 defaultSwitchHostAddress()。
 // 准备和收尾见 ../hyperv-e2e.ts。只在 MOOR_E2E=1 时收集。
 import { spawnSync } from 'node:child_process';
 import net from 'node:net';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import type { ExecResult } from '../../../../packages/protocol/src/index.ts';
 import { DEFAULT_UPLINK_SWITCH, getVmState } from '../../../src/hyperv/vms.ts';
 import { vlanAddresses } from '../../../src/hyperv/vlan.ts';
 import { resourceName } from '../../hyperv/resources.ts';
-import { parseIpv4Lines } from '../../hyperv/vm-gateway.ts';
+import { defaultSwitchHostAddress, parseIpv4Lines } from '../../hyperv/vm-gateway.ts';
 import {
   createVmsAndWaitOnline,
   EXEC_MS,
@@ -29,7 +39,9 @@ import {
   expectUnreachable,
   inspectVm,
   logRouterTiming,
+  newHyperVE2eState,
   PROBE_EXEC_MS,
+  runHyperVE2eSetup,
   setupHyperVE2e,
   setupTimeoutMs,
   teardownHyperVE2e,
@@ -41,7 +53,7 @@ import type { HyperVE2eEnv, HyperVE2eState } from '../hyperv-e2e.ts';
 const VM_A = resourceName('iso-a');
 const VM_B = resourceName('iso-b');
 const VLAN_A = 100;
-const VLAN_B = 101;
+const VLAN_B = 4094;
 const A = vlanAddresses(VLAN_A);
 const B = vlanAddresses(VLAN_B);
 const LISTEN_PORT_A = 8080;
@@ -50,17 +62,24 @@ const OP_MS = 2 * 60_000;
 /** 宿主机上的只读 PowerShell 查询。 */
 const HOST_QUERY_MS = 60_000;
 
-const state: HyperVE2eState = {};
+const state: HyperVE2eState = newHyperVE2eState();
 let env: HyperVE2eEnv;
+/** 宿主机在 Default Switch 上的地址（defaultSwitchHostAddress）。 */
+let hostSwitchAddress: string;
 
 beforeAll(async () => {
-  env = await setupHyperVE2e(state, [VM_A, VM_B]);
-  const vms = await createVmsAndWaitOnline(env, [
-    { name: VM_A, vlan: VLAN_A, cpus: 1, memoryMiB: 2048, diskGiB: 16 },
-    { name: VM_B, vlan: VLAN_B, cpus: 1, memoryMiB: 2048, diskGiB: 16 },
-  ]);
-  logRouterTiming(env, vms);
-}, setupTimeoutMs(2));
+  await runHyperVE2eSetup(state, async () => {
+    env = await setupHyperVE2e(state, [VM_A, VM_B]);
+    const vms = await createVmsAndWaitOnline(state, env, [
+      { name: VM_A, vlan: VLAN_A, cpus: 1, memoryMiB: 2048, diskGiB: 16 },
+      { name: VM_B, vlan: VLAN_B, cpus: 1, memoryMiB: 2048, diskGiB: 16 },
+    ]);
+    logRouterTiming(env, vms);
+  });
+  const addr = defaultSwitchHostAddress();
+  if (addr === undefined) throw new Error('cannot read the host address on "vEthernet (Default Switch)"');
+  hostSwitchAddress = addr;
+}, setupTimeoutMs(2) + HOST_QUERY_MS);
 
 afterAll(async () => {
   await teardownHyperVE2e(state);
@@ -120,7 +139,8 @@ describe('vm-network-isolation：地址和连回', () => {
     expectExit0(r, 'ip addr');
     const lines = r.stdout.split('\n').filter((l) => l.trim() !== '');
     expect(lines, r.stdout).toHaveLength(1);
-    expect(/\binet (\S+)/.exec(lines[0]!)?.[1]).toBe('10.64.1.146/30');
+    // 规格：VLAN 100 → 10.64.1.146/30
+    expect(/\binet (\S+)/.exec(lines[0]!)?.[1]).toBe(`${A.vm}/${A.prefixLength}`);
   }, EXEC_MS + 10_000);
 
   test('中转端连回', async () => {
@@ -142,11 +162,14 @@ describe('vm-network-isolation：外网和 DNS', () => {
   }, 70_000);
 
   test('查 DNS', async () => {
-    const r = await vmExec(env, VM_A, 'getent hosts api.anthropic.com');
-    expectExit0(r, 'getent hosts');
-    const addrs = r.stdout.split('\n').map((l) => l.trim().split(/\s+/)[0]).filter((a) => a !== undefined && a !== '');
-    expect(addrs.length).toBeGreaterThanOrEqual(1);
-  }, EXEC_MS + 10_000);
+    // 两台都查：乙在最大的 VLAN 号 4094 上，证明高 VLAN 号的子接口上 DNS 也在监听
+    for (const vm of [VM_A, VM_B]) {
+      const r = await vmExec(env, vm, 'getent hosts api.anthropic.com');
+      expectExit0(r, `getent hosts on ${vm}`);
+      const addrs = r.stdout.split('\n').map((l) => l.trim().split(/\s+/)[0]).filter((a) => a !== undefined && a !== '');
+      expect(addrs.length, `${vm}: getent hosts printed ${r.stdout}`).toBeGreaterThanOrEqual(1);
+    }
+  }, 2 * EXEC_MS + 10_000);
 });
 
 describe('vm-network-isolation：内网和宿主机', () => {
@@ -162,8 +185,8 @@ describe('vm-network-isolation：内网和宿主机', () => {
     });
     try {
       const port = (server.address() as net.AddressInfo).port;
-      const addresses = [...new Set([...env.facts.hostAddresses, ...hostIpv4Addresses()])];
-      expect(addresses.length, 'the host should have at least its Default Switch address').toBeGreaterThan(0);
+      expect(env.facts.hostAddresses, 'the Default Switch address should be one preflight saw').toContain(hostSwitchAddress);
+      const addresses = [...new Set([hostSwitchAddress, ...hostIpv4Addresses()])];
 
       // 对照：宿主机自己连得上这个监听（回环和每个地址）
       for (const addr of ['127.0.0.1', ...addresses]) {
@@ -192,10 +215,9 @@ describe('vm-network-isolation：内网和宿主机', () => {
   }, 10 * 60_000);
 
   test('连私有地址段', async () => {
-    const hostAddr = env.facts.hostAddresses[0];
-    expect(hostAddr, 'the host Default Switch address').toBeDefined();
+    expect(env.facts.hostAddresses, 'the Default Switch address should be one preflight saw').toContain(hostSwitchAddress);
     const targets: [string, number][] = [
-      [neighborOf(hostAddr!), 80],
+      [neighborOf(hostSwitchAddress), 80],
       ['169.254.169.254', 80],
       ['10.0.0.1', 80],
       ['172.16.0.1', 80],
@@ -267,6 +289,49 @@ function authFailedCount(): number {
   }).length;
 }
 
+/**
+ * 发一个 DNS 查询（api.anthropic.com 的 A 记录）：绑定 argv[1]（源地址）和 argv[2]（源端口），发给 argv[3] 的 53 端口，打印 sent。
+ * argv[4] 大于 0 时再在同一个套接字上等这么多秒的回应：收到打印 received <字节数> from <地址>，没收到打印 nothing。
+ */
+const DNS_QUERY_PY = `
+import random, socket, struct, sys
+src, sport, server, wait = sys.argv[1], int(sys.argv[2]), sys.argv[3], float(sys.argv[4])
+name = b''.join(bytes([len(p)]) + p.encode() for p in 'api.anthropic.com'.split('.')) + b'\\x00'
+q = struct.pack('>HHHHHH', random.randrange(65536), 0x0100, 1, 0, 0, 0) + name + struct.pack('>HH', 1, 1)
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind((src, sport))
+s.sendto(q, (server, 53))
+print('sent', flush=True)
+if wait > 0:
+    s.settimeout(wait)
+    try:
+        data, addr = s.recvfrom(4096)
+        print('received %d from %s' % (len(data), addr[0]))
+    except (socket.timeout, TimeoutError):
+        print('nothing')
+`;
+
+/**
+ * 在 UDP 0.0.0.0:<argv[1]> 上等 argv[3] 秒：绑定好之后建 argv[2] 这个文件（表示已经在等了），
+ * 收到包打印 received <字节数> from <地址>，到期打印 nothing。
+ */
+const UDP_LISTEN_PY = `
+import socket, sys
+port, ready, wait = int(sys.argv[1]), sys.argv[2], float(sys.argv[3])
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(('0.0.0.0', port))
+s.settimeout(wait)
+open(ready, 'w').close()
+try:
+    data, addr = s.recvfrom(4096)
+    print('received %d from %s' % (len(data), addr[0]))
+except (socket.timeout, TimeoutError):
+    print('nothing')
+`;
+
+/** 甲等伪造查询的回应的秒数：乙发出之后回应（如果有）在几十毫秒内到。 */
+const UDP_WAIT_SEC = 10;
+
 describe('vm-network-isolation：伪造源地址', () => {
   test('冒用另一台 VM 的地址', async () => {
     // 对照：不冒用地址时，同样的请求到得了网关（回 401，网关多记一条 auth_failed）
@@ -276,18 +341,46 @@ describe('vm-network-isolation：伪造源地址', () => {
     expect(ok.stdout.trim()).toMatch(/^HTTP\/1\.1 401/);
     await expect.poll(authFailedCount, { timeout: 5000 }).toBe(before + 1);
 
+    // UDP 判据的对照：甲以自己的地址、源端口 P 向自己的网关查一次，收得到回应
+    const udpPort = 20000 + Math.floor(Math.random() * 10000);
+    const control = await vmExec(env, VM_A, `timeout 15 python3 - ${A.vm} ${udpPort} ${A.gateway} 5`, { stdin: DNS_QUERY_PY });
+    expectExit0(control, 'control: vm A queries its own gateway from port P');
+    expect(control.stdout, 'control: vm A should get an answer from its own gateway').toMatch(new RegExp(`^received \\d+ from ${A.gateway.replaceAll('.', '\\.')}$`, 'm'));
+
     const add = await vmExec(env, VM_B, `sudo ip addr add ${A.vm}/32 dev eth0`);
     expectExit0(add, 'add the address of vm A to vm B');
+    let del: ExecResult;
     try {
+      // 规格的步骤：以甲的地址为源连 moor-manager 的中转端口，连不上，网关也没收到
       const seen = authFailedCount();
       const spoofed = await vmExec(env, VM_B, `timeout 15 python3 - ${env.gateway.port} ${A.vm}`, { stdin: HANDSHAKE_PY });
       expect(spoofed.exitCode, `the spoofed connection should fail; stdout: ${spoofed.stdout}, stderr: ${spoofed.stderr}`).not.toBe(0);
       expect(spoofed.stdout.trim()).toBe('timeout');
       expect(authFailedCount(), 'the gateway should not have seen the spoofed connection').toBe(seen);
+
+      // 有区分力的判据（review.md「C2-T2 的判据」）：乙以甲的地址、源端口 P 向乙自己的网关发 DNS 查询。
+      // 没有防伪造规则时，路由 VM 的 dnsmasq 会把回应经甲的 VLAN 发给甲，甲在 P 上收得到；有规则时查询在 prerouting 就被丢弃。
+      // 甲先开始等（建好 ready 文件），乙再发。
+      const ready = `/tmp/moor-test-udp-ready-${udpPort}`;
+      const listen = vmExec(env, VM_A, `rm -f ${ready}; timeout ${UDP_WAIT_SEC + 10} python3 - ${udpPort} ${ready} ${UDP_WAIT_SEC}`, {
+        stdin: UDP_LISTEN_PY,
+        timeoutMs: EXEC_MS,
+      });
+      // 下面的断言先失败时，监听的结果没人等：先挂上处理，免得变成未处理的拒绝
+      listen.catch(() => undefined);
+      const waiting = await vmExec(env, VM_A, `for i in $(seq 100); do test -e ${ready} && exit 0; sleep 0.1; done; exit 1`);
+      expectExit0(waiting, 'vm A listening on UDP port P');
+      const send = await vmExec(env, VM_B, `timeout 15 python3 - ${A.vm} ${udpPort} ${B.gateway} 0`, { stdin: DNS_QUERY_PY });
+      expectExit0(send, 'vm B sends a query with the source address of vm A');
+      expect(send.stdout.trim()).toBe('sent');
+      const heard = await listen;
+      expectExit0(heard, 'the UDP listener in vm A');
+      expect(heard.stdout.trim(), 'vm A should not get the answer to the spoofed query').toBe('nothing');
     } finally {
-      await vmExec(env, VM_B, `sudo ip addr del ${A.vm}/32 dev eth0`);
+      del = await vmExec(env, VM_B, `sudo ip addr del ${A.vm}/32 dev eth0`);
     }
-  }, 4 * EXEC_MS + 10_000);
+    expectExit0(del, 'remove the address of vm A from vm B');
+  }, 9 * EXEC_MS + 10_000);
 });
 
 describe('vm-network-isolation：路由 VM 的管理入口', () => {

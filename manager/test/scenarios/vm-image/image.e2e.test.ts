@@ -16,11 +16,14 @@ import { BUILD_DISK_GIB } from '../../../src/hyperv/image/build.ts';
 import type { ImageManifest } from '../../../src/hyperv/image/build.ts';
 import { NODE_VERSION, UBUNTU_ISO } from '../../../src/hyperv/image/inputs.ts';
 import { resourceName } from '../../hyperv/resources.ts';
+import { EXEC_REPLY_MARGIN_MS } from '../../hyperv/vm-gateway.ts';
 import {
   createVmsAndWaitOnline,
   EXEC_MS,
   expectExit0,
   logRouterTiming,
+  newHyperVE2eState,
+  runHyperVE2eSetup,
   setupHyperVE2e,
   setupTimeoutMs,
   teardownHyperVE2e,
@@ -37,15 +40,30 @@ const AGENT_OFFLINE_MS = 60_000;
 const AGENT_RESTART_MS = 2 * 60_000;
 /** claude update 的期限（规格：5 分钟）。 */
 const CLAUDE_UPDATE_MS = 5 * 60_000;
+/** 测试网关的 exec 从总期限里扣掉的部分：等使用端连上（最多 10 秒）和等回应的余量（EXEC_REPLY_MARGIN_MS）。 */
+const EXEC_OVERHEAD_MS = 10_000 + EXEC_REPLY_MARGIN_MS;
 
-const state: HyperVE2eState = {};
+/** 打印 ~/.claude.json 里 autoUpdates 的 JSON 值（没有这一项时打印 null），文件不在时打印 MOOR-TEST-ABSENT。不打印别的内容。 */
+const CLAUDE_JSON_AUTO_UPDATES_PY = `
+import json, os
+p = os.path.expanduser('~/.claude.json')
+if not os.path.exists(p):
+    print('MOOR-TEST-ABSENT')
+else:
+    with open(p) as f:
+        print(json.dumps(json.load(f).get('autoUpdates')))
+`;
+
+const state: HyperVE2eState = newHyperVE2eState();
 let env: HyperVE2eEnv;
 let vm: TestVm;
 
 beforeAll(async () => {
-  env = await setupHyperVE2e(state, [VM]);
-  vm = (await createVmsAndWaitOnline(env, [{ name: VM, vlan: VLAN, cpus: 2, memoryMiB: 2048, diskGiB: BUILD_DISK_GIB }]))[0]!;
-  logRouterTiming(env, [vm]);
+  await runHyperVE2eSetup(state, async () => {
+    env = await setupHyperVE2e(state, [VM]);
+    vm = (await createVmsAndWaitOnline(state, env, [{ name: VM, vlan: VLAN, cpus: 2, memoryMiB: 2048, diskGiB: BUILD_DISK_GIB }]))[0]!;
+    logRouterTiming(env, [vm]);
+  });
 }, setupTimeoutMs(1));
 
 afterAll(async () => {
@@ -73,13 +91,25 @@ describe('vm-image：镜像（真实 Hyper-V）', () => {
 });
 
 describe('vm-image：中转端作为系统服务运行', () => {
-  test('起机后自动连回管理端', () => {
+  test('起机后自动连回管理端', async () => {
     // beforeAll 里没有任何人工操作：createVm 之后只等网关记下上线
     expect(env.gateway.isOnline(VM)).toBe(true);
     const online = env.gateway.events.find((e) => e.agentId === VM && e.event === 'agent_online' && e.at >= vm.startedAt);
     expect(online, 'the gateway should have logged agent_online after the vm started').toBeDefined();
     expect(online!.at - vm.startedAt).toBeLessThanOrEqual(VM_ONLINE_MS);
-  }, 10_000);
+    // 中转端是在 cloud-init 处理完这份 seed 之后起来的：这次开机的 instance 已经建好，cloud-init 做完、没有报错
+    const link = await vmExec(env, VM, 'test -L /var/lib/cloud/instance');
+    expectExit0(link, 'test -L /var/lib/cloud/instance');
+    const st = await vmExec(env, VM, 'cloud-init status --long');
+    expect(st.exitCode, `cloud-init status --long exited ${String(st.exitCode)}\nstdout: ${st.stdout}\nstderr: ${st.stderr}`).not.toBeNull();
+    const status = /^status:\s*(\S+)/m.exec(st.stdout)?.[1];
+    expect(status, `cloud-init status --long:\n${st.stdout}`).toBe('done');
+    // errors 一项：没有，或者是空列表
+    const errors = /^errors:\s*(.*)$/m.exec(st.stdout)?.[1]?.trim();
+    expect(errors === undefined || errors === '[]', `cloud-init reported errors:\n${st.stdout}`).toBe(true);
+    // 退出码 1 是 cloud-init 出错（2 是只有可恢复的警告，不算 errors）
+    expect(st.exitCode, `cloud-init status --long:\n${st.stdout}`).not.toBe(1);
+  }, 2 * EXEC_MS + 10_000);
 
   test('以 moor 运行', async () => {
     const r = await vmExec(env, VM, 'id -un');
@@ -127,10 +157,24 @@ describe('vm-image：moor 用户和登录方式', () => {
   }, EXEC_MS + 10_000);
 
   test('没有 sshd', async () => {
+    // 规格的步骤：登录 shell 的 PATH 里找不到
     const r = await vmExec(env, VM, 'command -v sshd');
     expect(r.exitCode, `command -v sshd printed ${r.stdout}`).not.toBe(0);
     expect(r.exitCode).not.toBeNull();
-  }, EXEC_MS + 10_000);
+    // moor 的 PATH 可能不含 sbin：对照证明加上 sbin 后找得到 sbin 里的程序，再用同样的 PATH 查 sshd
+    const sbinPath = 'PATH=$PATH:/usr/sbin:/sbin';
+    const control = await vmExec(env, VM, `${sbinPath} command -v useradd`);
+    expectExit0(control, 'control: command -v useradd with sbin in PATH');
+    const withSbin = await vmExec(env, VM, `${sbinPath} command -v sshd`);
+    expect(withSbin.exitCode, `sshd found with sbin in PATH: ${withSbin.stdout}`).not.toBe(0);
+    expect(withSbin.exitCode).not.toBeNull();
+    // 文件不在，包也没装
+    const file = await vmExec(env, VM, 'test ! -e /usr/sbin/sshd');
+    expectExit0(file, 'test ! -e /usr/sbin/sshd');
+    const pkg = await vmExec(env, VM, 'dpkg-query -W openssh-server');
+    expect(pkg.exitCode, `dpkg-query found openssh-server: ${pkg.stdout}`).not.toBe(0);
+    expect(pkg.exitCode).not.toBeNull();
+  }, 5 * EXEC_MS + 10_000);
 
   test('密码锁定、免密 sudo', async () => {
     const p = await vmExec(env, VM, 'passwd -S moor');
@@ -160,13 +204,19 @@ describe('vm-image：claude 自动更新', () => {
       const settings = JSON.parse(text) as Record<string, unknown>;
       expect(settings.autoUpdates).not.toBe(false);
     }
-  }, 2 * EXEC_MS + 10_000);
+    // autoUpdates 也可能在 ~/.claude.json（全局配置）。它里面可能有账号信息，只在 VM 里取出 autoUpdates 这一项
+    const g = await vmExec(env, VM, 'python3 -', { stdin: CLAUDE_JSON_AUTO_UPDATES_PY });
+    expectExit0(g, 'read autoUpdates from ~/.claude.json');
+    const out = g.stdout.trim();
+    if (out !== 'MOOR-TEST-ABSENT') expect(out, '~/.claude.json autoUpdates').not.toBe('false');
+  }, 3 * EXEC_MS + 10_000);
 
   test('claude update 不用交互', async () => {
-    const r = await vmExec(env, VM, 'claude update', { stdin: '', timeoutMs: CLAUDE_UPDATE_MS });
+    // exec 的 timeoutMs 是总期限（含等连上和等回应的余量），命令本身至少要有规格的 5 分钟
+    const r = await vmExec(env, VM, 'claude update', { stdin: '', timeoutMs: CLAUDE_UPDATE_MS + EXEC_OVERHEAD_MS });
     expect(r.timedOut, `claude update did not finish within ${CLAUDE_UPDATE_MS} ms\nstdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(false);
     expectExit0(r, 'claude update');
-  }, CLAUDE_UPDATE_MS + 30_000);
+  }, CLAUDE_UPDATE_MS + EXEC_OVERHEAD_MS + 10_000);
 });
 
 /** systemd 记的中转端主进程号。 */

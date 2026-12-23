@@ -7,9 +7,12 @@
 //   4. buildImages：缓存在 `<仓库根>/.dev/vm-images`，构建 VM 叫 `moor-test-<运行编号>-build-<阶段>`；
 //   5. startVmGateway，再 installNetwork（中转端口是网关的端口，交换机和路由 VM 的名字由 resourceName 生成，
 //      VM 根目录是 makeTempDir('hyperv')）。
-// 建 VM 由各文件调 createVmAndWaitOnline。
-// afterAll 调 teardownHyperVE2e：关网关、teardownRun、removeNetwork、释放锁；每一步都尝试，前一步失败不跳过后一步，
+// 建 VM 由各文件调 createVmsAndWaitOnline。beforeAll 的主体整个放进 runHyperVE2eSetup，登记成进行中的准备。
+// afterAll 调 teardownHyperVE2e：先设取消标志、等进行中的准备结束（最多 SETUP_DRAIN_MS；beforeAll 超时后 afterAll
+// 会和还在跑的准备并发），再关网关、teardownRun、removeNetwork、释放锁；每一步都尝试，前一步失败不跳过后一步，
 // 最后把所有错误一起抛出。还没拿到锁（前提检查没过、锁超时）时不碰任何 Hyper-V 资源。
+// 准备的每一步之间查取消标志，设了就抛错停下；等上线这种长等待在取消时立刻结束。镜像构建和等锁中途打断不了，
+// 等不到它们结束时照常收尾，记一条错误。
 //
 // 共用交换机：tasks.md「会停下来找用户的情况」——建 Private 交换机没有权限时，由用户以管理员身份建 `moor-test-shared-sw`，
 // 之后端到端测试改用它（docs/hyperv.md「网络安装」）。所以这里先查它在不在：在、并且是 Private 的，就用它，收尾时留下；
@@ -60,9 +63,12 @@ export function setupTimeoutMs(vmCount: number): number {
   return LOCK_WAIT_MS + IMAGE_BUILD_MS + NETWORK_INSTALL_MS + vmCount * (CREATE_VM_OP_MS + VM_ONLINE_MS) + MISC_SETUP_MS;
 }
 
-/** afterAll 的期限：关网关，每台 VM 一次 removeVm（5 分钟），删路由 VM 和交换机，加余量。 */
+/** 收尾时等还在跑的准备停下的期限（beforeAll 超时后 afterAll 会和它并发）。 */
+export const SETUP_DRAIN_MS = 5 * 60_000;
+
+/** afterAll 的期限：等准备停下，关网关，每台 VM 一次 removeVm（5 分钟），删路由 VM 和交换机，加余量。 */
 export function teardownTimeoutMs(vmCount: number): number {
-  return (vmCount + 2) * 5 * 60_000 + 5 * 60_000;
+  return SETUP_DRAIN_MS + (vmCount + 2) * 5 * 60_000 + 5 * 60_000;
 }
 
 // ---- 准备和收尾 ----
@@ -81,12 +87,55 @@ export interface HyperVE2eEnv {
   routerStartedAt: number;
 }
 
-/** 准备过程中逐步填上；收尾按填了哪些来做。 */
+/** 准备过程中逐步填上；收尾按填了哪些来做。用 newHyperVE2eState() 建。 */
 export interface HyperVE2eState {
+  /** 收尾开始时设上；准备的每一步之间查它，设了就抛错停下。 */
+  readonly cancel: AbortController;
+  /** 进行中的准备（runHyperVE2eSetup 登记），收尾先等它结束。 */
+  setup?: Promise<void>;
   lock?: HyperVLock;
   gateway?: VmGateway;
   network?: { switchName: string; routerName: string; vmRoot: string; keepSwitch: boolean };
   env?: HyperVE2eEnv;
+}
+
+export function newHyperVE2eState(): HyperVE2eState {
+  return { cancel: new AbortController() };
+}
+
+/** 收尾已经开始时抛错，让准备停在这一步。 */
+export function checkNotCancelled(state: HyperVE2eState): void {
+  if (state.cancel.signal.aborted) throw new Error('hyper-v e2e setup cancelled: teardown has started');
+}
+
+/** 等 p，但收尾开始时立刻以错误结束（p 自己的结果之后被忽略）。用在要等很久的步骤上（等上线）。 */
+export function unlessCancelled<T>(state: HyperVE2eState, p: Promise<T>): Promise<T> {
+  checkNotCancelled(state);
+  const signal = state.cancel.signal;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(new Error('hyper-v e2e setup cancelled: teardown has started'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(v);
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+/** beforeAll 的主体都放进这里跑：登记成进行中的准备，收尾会先等它结束。 */
+export function runHyperVE2eSetup<T>(state: HyperVE2eState, fn: () => Promise<T>): Promise<T> {
+  const p = fn();
+  state.setup = p.then(
+    () => undefined,
+    () => undefined,
+  );
+  return p;
 }
 
 export function e2eLog(line: string): void {
@@ -100,10 +149,18 @@ export function logTiming(what: string, ms: number, extra: Record<string, unknow
 
 export async function setupHyperVE2e(state: HyperVE2eState, vms: readonly string[]): Promise<HyperVE2eEnv> {
   const facts = assertPreflight();
-  state.lock = await acquireHyperVLock({ timeoutMs: LOCK_WAIT_MS });
+  checkNotCancelled(state);
+  const lock = await acquireHyperVLock({ timeoutMs: LOCK_WAIT_MS });
+  // 等锁期间收尾可能已经做完（那时它看不到锁）：这里拿到了也要放掉
+  if (state.cancel.signal.aborted) {
+    lock.release();
+    checkNotCancelled(state);
+  }
+  state.lock = lock;
   const run = runnerOf({});
   const stale = await cleanupStaleResources(run, e2eLog);
   if (stale.length > 0) e2eLog(`removed ${stale.length} stale resources`);
+  checkNotCancelled(state);
 
   const cacheDir = path.join(REPO_ROOT, '.dev', 'vm-images');
   mkdirSync(cacheDir, { recursive: true });
@@ -113,9 +170,15 @@ export async function setupHyperVE2e(state: HyperVE2eState, vms: readonly string
   const routerImage = images.router;
   if (agentImage === undefined || routerImage === undefined) throw new Error('buildImages did not return both the agent and the router image');
   logTiming('build-images', Date.now() - buildStarted, { agentCached: agentImage.cached, routerCached: routerImage.cached });
+  checkNotCancelled(state);
 
-  state.gateway = await startVmGateway({ vms });
-  const gateway = state.gateway;
+  const gateway = await startVmGateway({ vms });
+  if (state.cancel.signal.aborted) {
+    // 收尾可能已经关过网关（那时还没有这个）：自己关掉
+    await gateway.close();
+    checkNotCancelled(state);
+  }
+  state.gateway = gateway;
 
   const shared = (await run('getSwitch', { switchName: SHARED_SWITCH })) as { switchType?: unknown } | null;
   const sharedSwitch = shared !== null && shared !== undefined && shared.switchType === 'Private';
@@ -123,10 +186,12 @@ export async function setupHyperVE2e(state: HyperVE2eState, vms: readonly string
   const routerName = resourceName('router');
   const vmRoot = makeTempDir('hyperv');
   if (sharedSwitch) e2eLog(`using the shared switch ${SHARED_SWITCH}`);
+  checkNotCancelled(state);
   // 先登记，installNetwork 中途失败（例如超时）时收尾也会去删
   state.network = { switchName, routerName, vmRoot, keepSwitch: sharedSwitch };
   const network = await installNetwork({ switchName, routerName, routerImage: routerImage.path, vmRoot, relayPort: gateway.port }, { log: e2eLog });
   const routerStartedAt = Date.now();
+  checkNotCancelled(state);
 
   state.env = { run, facts, gateway, vmRoot, agentImage, routerImage, network, sharedSwitch, routerStartedAt };
   return state.env;
@@ -142,6 +207,25 @@ export async function teardownHyperVE2e(state: HyperVE2eState): Promise<void> {
       errors.push(err);
     }
   };
+  // 先让还在跑的准备停下（beforeAll 超时后 afterAll 和它并发），等它结束再删资源、放锁
+  state.cancel.abort();
+  if (state.setup !== undefined) {
+    const setup = state.setup;
+    let timer: NodeJS.Timeout | undefined;
+    const finished = await Promise.race([
+      setup.then(() => true),
+      new Promise<false>((resolve) => {
+        timer = setTimeout(() => resolve(false), SETUP_DRAIN_MS);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!finished) {
+      // 还在跑的多半是镜像构建或等锁，这两步不能中途打断；照常收尾，它之后在下一个检查点停下
+      const err = new Error(`hyper-v e2e setup still running ${SETUP_DRAIN_MS} ms after teardown started`);
+      e2eLog(err.message);
+      errors.push(err);
+    }
+  }
   if (state.gateway !== undefined) {
     const gw = state.gateway;
     await attempt('close gateway', () => gw.close());
@@ -177,9 +261,10 @@ export interface TestVm extends CreatedVm {
 }
 
 /** 依次建 VM（token 用网关给的假 token），再一起等上线（每台 10 分钟），输出"测试 VM 从开机到中转端上线"的耗时。 */
-export async function createVmsAndWaitOnline(env: HyperVE2eEnv, specs: readonly TestVmSpec[]): Promise<TestVm[]> {
+export async function createVmsAndWaitOnline(state: HyperVE2eState, env: HyperVE2eEnv, specs: readonly TestVmSpec[]): Promise<TestVm[]> {
   const created: { vm: CreatedVm; startedAt: number }[] = [];
   for (const s of specs) {
+    checkNotCancelled(state);
     const vm = await createVm(
       {
         name: s.name,
@@ -200,7 +285,7 @@ export async function createVmsAndWaitOnline(env: HyperVE2eEnv, specs: readonly 
   }
   return Promise.all(
     created.map(async ({ vm, startedAt }) => {
-      const onlineAt = await env.gateway.waitOnline(vm.name, VM_ONLINE_MS, startedAt);
+      const onlineAt = await unlessCancelled(state, env.gateway.waitOnline(vm.name, VM_ONLINE_MS, startedAt));
       logTiming('test-vm-boot-to-agent-online', onlineAt - startedAt, { vm: vm.name });
       return { ...vm, startedAt, onlineAt };
     }),

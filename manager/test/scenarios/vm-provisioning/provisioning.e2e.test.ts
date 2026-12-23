@@ -27,6 +27,8 @@ import {
   expectExit0,
   inspectVm,
   logRouterTiming,
+  newHyperVE2eState,
+  runHyperVE2eSetup,
   samePath,
   setupHyperVE2e,
   setupTimeoutMs,
@@ -51,18 +53,29 @@ const GOING_OFFLINE_MS = STOP_MS;
 /** runner 的一次普通调用（DEFAULT_OP_TIMEOUT_MS）。 */
 const OP_MS = 2 * 60_000;
 
-const state: HyperVE2eState = {};
+const state: HyperVE2eState = newHyperVE2eState();
 let env: HyperVE2eEnv;
 let vm: TestVm;
 let imageMtimeMs: number;
 
 beforeAll(async () => {
-  env = await setupHyperVE2e(state, [VM]);
-  // 建 VM 之前记下黄金镜像的修改时间（"删除后什么都不剩"：黄金镜像不变）
-  imageMtimeMs = statSync(env.agentImage.path).mtimeMs;
-  vm = (await createVmsAndWaitOnline(env, [{ name: VM, vlan: VLAN, cpus: CPUS, memoryMiB: MEMORY_MIB, diskGiB: DISK_GIB }]))[0]!;
-  logRouterTiming(env, [vm]);
+  await runHyperVE2eSetup(state, async () => {
+    env = await setupHyperVE2e(state, [VM]);
+    // 建 VM 之前记下黄金镜像的修改时间（"删除后什么都不剩"：黄金镜像不变）
+    imageMtimeMs = statSync(env.agentImage.path).mtimeMs;
+    vm = (await createVmsAndWaitOnline(state, env, [{ name: VM, vlan: VLAN, cpus: CPUS, memoryMiB: MEMORY_MIB, diskGiB: DISK_GIB }]))[0]!;
+    logRouterTiming(env, [vm]);
+  });
 }, setupTimeoutMs(1));
+
+/**
+ * 后面几个用例按顺序用同一台 VM：先断言前提（VM 在运行、网关显示中转端在线），前一个用例失败时这里就报"前提"不满足，
+ * 不会把后面的失败误认为是这个场景本身的问题。
+ */
+async function expectRunningAndOnline(scenario: string): Promise<void> {
+  expect(await getVmState(VM), `前提（${scenario}）：VM 应在运行`).toBe('running');
+  expect(env.gateway.isOnline(VM), `前提（${scenario}）：网关应显示中转端在线`).toBe(true);
+}
 
 afterAll(async () => {
   await teardownHyperVE2e(state);
@@ -169,6 +182,8 @@ describe('vm-provisioning：同名的 VM', () => {
 
 describe('vm-provisioning：弹出 seed', () => {
   test('弹出后文件没了', async () => {
+    await expectRunningAndOnline('弹出后文件没了');
+    expect(existsSync(vm.seedPath), '前提（弹出后文件没了）：seed.iso 应还在').toBe(true);
     await ejectSeed(VM, env.vmRoot, { log: e2eLog });
     const info = await inspectVm(env, VM);
     expect(info.dvds.length, 'the dvd drive should still be there').toBeGreaterThan(0);
@@ -176,30 +191,35 @@ describe('vm-provisioning：弹出 seed', () => {
     expect(existsSync(path.join(vm.vmDir, 'seed.iso'))).toBe(false);
     expect(readdirSync(vm.vmDir).filter((f) => f.toLowerCase().endsWith('.iso'))).toEqual([]);
     expect(await getVmState(VM)).toBe('running');
-  }, 3 * OP_MS + 10_000);
+  }, 4 * OP_MS + 10_000);
 
   test('重复弹出', async () => {
+    await expectRunningAndOnline('重复弹出');
+    expect(existsSync(vm.seedPath), '前提（重复弹出）：seed 应已经弹出过').toBe(false);
     await expect(ejectSeed(VM, env.vmRoot, { log: e2eLog })).resolves.toBeUndefined();
-  }, OP_MS + 10_000);
+  }, 2 * OP_MS + 10_000);
 
   test('弹出后重启照常连回', async () => {
+    await expectRunningAndOnline('弹出后重启照常连回');
+    expect(existsSync(vm.seedPath), '前提（弹出后重启照常连回）：seed 应已经弹出').toBe(false);
     const since = Date.now();
     await restartVm(VM, { log: e2eLog });
     const offlineAt = await env.gateway.waitOffline(VM, GOING_OFFLINE_MS, since);
     await env.gateway.waitOnline(VM, VM_ONLINE_MS, offlineAt);
     expect(env.gateway.isOnline(VM)).toBe(true);
-  }, STOP_MS + OP_MS + GOING_OFFLINE_MS + VM_ONLINE_MS + 10_000);
+  }, 2 * OP_MS + STOP_MS + GOING_OFFLINE_MS + VM_ONLINE_MS + 10_000);
 });
 
 describe('vm-provisioning：开机、关机、重启和查状态', () => {
   test('关机再开机', async () => {
+    await expectRunningAndOnline('关机再开机');
     await stopVm(VM, { log: e2eLog });
     expect(await getVmState(VM)).toBe('stopped');
     const since = Date.now();
     await startVm(VM, { log: e2eLog });
     expect(await getVmState(VM)).toBe('running');
     await env.gateway.waitOnline(VM, VM_ONLINE_MS, since);
-  }, STOP_MS + 3 * OP_MS + VM_ONLINE_MS + 10_000);
+  }, STOP_MS + 4 * OP_MS + VM_ONLINE_MS + 10_000);
 
   test('查一台不存在的 VM', async () => {
     expect(await getVmState(MISSING)).toBe('missing');
@@ -209,7 +229,7 @@ describe('vm-provisioning：开机、关机、重启和查状态', () => {
 describe('vm-provisioning：删除 VM', () => {
   test('删除后什么都不剩', async () => {
     // 删的是一台运行中的 VM
-    expect(await getVmState(VM)).toBe('running');
+    await expectRunningAndOnline('删除后什么都不剩');
     await removeVm(VM, env.vmRoot, { log: e2eLog });
     expect(await getVmState(VM)).toBe('missing');
     expect(existsSync(vm.vmDir)).toBe(false);
