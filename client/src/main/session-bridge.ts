@@ -157,7 +157,6 @@ export function previewOf(content: unknown): string {
   return text.length > 1500 ? text.slice(0, 1500) + '\n…' : text;
 }
 
-/** 后台任务结束的状态（暂停的任务之后还会接着跑，不算结束）。 */
 /** 中转端每条控制指令等 claude 回应的期限（agent 的 interruptTimeoutMs、DEFAULT_CONTROL_TIMEOUT_MS 默认值）。 */
 const AGENT_CONTROL_TIMEOUT_MS = 30_000;
 /** 停止请求的期限：中断一条加每个后台任务一条，再留 10 秒网络余量。 */
@@ -165,6 +164,7 @@ export function stopTimeoutMs(tasks: number): number {
   return AGENT_CONTROL_TIMEOUT_MS * (1 + Math.max(0, tasks)) + 10_000;
 }
 
+/** 后台任务结束的状态（暂停的任务之后还会接着跑，不算结束）。 */
 const TASK_DONE_RE = /^(completed|failed|stopped|killed|cancelled|canceled|error|done)$/i;
 const DRAFT_HINT_RE = /"(?:file_path|notebook_path|description|command|pattern|url|query)"\s*:\s*"((?:[^"\\]|\\.){1,160})/;
 
