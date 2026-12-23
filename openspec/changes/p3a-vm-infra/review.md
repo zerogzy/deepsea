@@ -315,3 +315,5 @@ A：`manager/src/hyperv/`（不含 image）和 runner、模块、rules.json、in
   - 找不到（不分大小写也没有）：以 `not_found` 失败，不调 New-VM。原来交给 New-VM 自己报错，而只有大小写不同的那台在时 New-VM 会接到它上面（第 52 条），这正是要堵的情况。
   - 失败时什么都没建（检查在 New-VHD 之前），TS 层照"建 VM 失败后收拾的各种情况（第 2 轮）"里"runner 回其他错误"处理：listVms 查不到这台，删目录。
 - checkSwitchFree：交换机只差大小写时同样 `exists`，removeNetwork 什么都不动。
+
+**第 3 轮的返工提交**：意见表和设计 15b2b35、919f8cd；R3-H-3 cd6e91e；R3-H-5 90816ea；R3-I-1、R3-I-2 26868dd；R3-I-3 c129a9e；R3-H-1、R3-S-1、R3-H-2 a79d0e5（docs/hyperv.md d06446d）；踩坑记录 4be13cb。变异检查都写在各提交说明里。26868dd 改了两份 provision.sh，agent、router 镜像要重建，由下一次三文件端到端确认。
