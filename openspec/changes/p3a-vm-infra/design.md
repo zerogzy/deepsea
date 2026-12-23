@@ -96,7 +96,15 @@ docs/hyperv.md         用法
 
 **目录**
 - VM 目录是 `<VM 根目录>/<名字>/`，里面放 `disk.vhdx`（差分盘）、`seed.iso`，以及 Hyper-V 的配置文件（`New-VM -Path`）。
-- 删除之前对 VM 根目录和 VM 目录都做 `realpath`，确认 VM 目录的父目录等于 VM 根目录，并且最后一段等于 VM 名，否则拒绝。
+- 删除之前对 VM 根目录和 VM 目录都做 `realpath`，确认 VM 目录的父目录等于 VM 根目录，并且最后一段等于 VM 名，否则拒绝。runner 跑完之后、删目录之前再定位一次，两次结果一致才删（runner 可能跑几分钟，这期间路径段可能被换成联接）。
+
+**同名和归属**（审查 A2、A6、A7、R2-S-2、R2-S-4）：Hyper-V 不保证 VM 名、交换机名唯一。
+- 模块按名字找 VM 或交换机，找到不止一个就以 `exists` 失败，什么都不动；建 VM 时只差大小写的已有 VM 也算已存在。
+- 建出 VM 之后一律对 New-VM 返回的对象操作，不再按名字找。
+- removeVm、ejectSeed 先用 listVms 核对：同名的 VM 不在 `<VM 根目录>\<名字>` 就以 `exists` 失败。只读 Get-VM 的路径，不碰盘：盘文件不在的 VM 也要删得掉。
+- removeSwitch 时交换机上还接着网卡，就以 `exists` 失败，不用 `-Force` 断开别人的 VM。
+
+**建 VM 失败后的收拾**（审查 A1、R2-S-1、R2-F-2）：runner 超时等失败时 VM 可能已经建出来。用 listVms 查：没有就删目录；有且路径就是这次的目录就 removeVm，成功才删目录；在别处就不动它、删目录；查不清或 removeVm 失败就保留目录、记日志，调用方之后 removeVm 一次清掉。删目录前同样再定位一次。最后抛出原来的错误。各种情况的完整列表在 review.md 第 2 轮。
 
 **状态归类**：
 - Running、Starting、Saving、Pausing、Resuming 归 `running`；
@@ -205,11 +213,13 @@ docs/hyperv.md         用法
   - cloud-init 的 `datasource_list: [ NoCloud, None ]`；
   - `shutdown: poweroff`。
 - 回答 `Continue with autoinstall?`：
-  - 用 WMI `Msvm_Keyboard.TypeText`，每 15 秒输入一次 `yes` 加回车；
+  - 用 WMI `Msvm_Keyboard.TypeKey` 逐键输入（`TypeText` 在 24.04.5 安装器上返回 0 却收不到字母，review.md 第 42 条），每 15 秒输入一次 `yes` 加回车，每次检查返回值；
   - 直到串口出现 late-commands 写出的标记 `MOOR-BUILD stage1-late`，或者满 40 分钟；
   - 这个办法开发 VM 用过；
   - 多余的回车只会在安装进度页上切换日志视图，无害。
 - **串口**：构建 VM 的 COM1 接到命名管道 `\\.\pipe\moor-build-<VM 名>`，TS 用 `net.connect` 读取。autoinstall 的 late-commands 和第二阶段的脚本都往 `/dev/ttyS0` 写带 `MOOR-BUILD` 前缀的行。这是唯一的进度和结果通道：宿主机读不了 ext4。
+- **串口断开**（审查 B4、R2-I-1）：VM 重启时管道会断。断开时先看标记有没有已经到了；没有就查状态，Off 或 OffCritical 说明 VM 没写标记就关机了，立即失败，不等阶段期限；还在运行就重连，每次最多连 30 秒，连不上再查状态，直到阶段期限。
+- **下载**（审查 B5）：ISO 和 Node 包下载时 60 秒没收到数据就中止，删掉 `.part`。
 - **结束**：VM 关机后，摘掉 ISO，留下的系统盘就是 base。
 
 **第二阶段：provisioning**
@@ -227,7 +237,7 @@ docs/hyperv.md         用法
   - 确认没有 sshd；
   - 往串口写清单，内容有 claude 版本、node 版本，标记为 `MOOR-BUILD manifest <json>`；
   - 清理：`apt clean`，删 shell 历史和 journal；
-  - 最后用 `systemd-run --no-block` 起一个排在 `cloud-final.service` 之后的临时单元，在里面 `cloud-init clean --logs --machine-id`，成功才往串口写 `MOOR-BUILD done`，然后关机。provisioning 是在 cloud-final 的 runcmd 里跑的，这时就 clean，cloud-final 结束时还会写状态，可能把 `/var/lib/cloud/instance` 建成真目录（审查 B1）。
+  - 最后用 `systemd-run --no-block` 起一个排在 `cloud-final.service` 之后的临时单元，在里面 `cloud-init clean --logs --machine-id`，成功才往串口写 `MOOR-BUILD done`，失败写 `MOOR-BUILD failed cloud-init clean`，然后关机。provisioning 是在 cloud-final 的 runcmd 里跑的，这时就 clean，cloud-final 结束时还会写状态，可能把 `/var/lib/cloud/instance` 建成真目录（审查 B1）。
 - **路由镜像的 provisioning**：
   - 用 apt 装 nftables 和 dnsmasq；
   - 装 `guest/router/` 下的脚本和单元，启用 nftables 和 dnsmasq，dnsmasq 用路由 seed 里的配置，只在 VLAN 一侧服务；
@@ -260,7 +270,16 @@ docs/hyperv.md         用法
   - nftables 规则集，中转端口在生成时写进去；
   - dnsmasq 配置；
   - 网关跟踪脚本的配置。
-- **改了中转端口**：重建路由 VM（`removeNetwork` 再 `installNetwork`），镜像不变。
+- **开机建子接口**（审查 B12）：查最后一个子接口 vl4094 在不在，不在就先删掉已有的 vl* 子接口，再用 `ip -batch` 整批重建，建了一半的情况也能重来。
+- **改了中转端口**：重建路由 VM（`removeNetwork({ keepSwitch: true })` 再 `installNetwork`），镜像不变。中转端 VM 都接在交换机上，不带 keepSwitch 的 removeNetwork 会失败。
+- **删除网络（`removeNetwork`）**（审查 A7、R2-F-3）：不带 keepSwitch 时，先用 checkSwitchFree 查交换机上除路由 VM 外还有没有网卡，有就以 `exists` 失败，什么都不动；通过后删路由 VM，再删交换机。各种情况见 review.md 第 2 轮。
+
+**转发的开关**（审查 B2、B11、R2-I-2、R2-S-3）：规则集不在时（开机早期、关机时 nftables 停了以后）不能转发。
+- 转发靠内核默认值在开机时关着，sysctl.d 里不设置 `net.ipv4.ip_forward`：运行中重新应用 sysctl 不会把它关掉。
+- `moor-router-up` 在 `nft -f` 加载 seed 的规则集成功后才打开转发；`moor-router.service` 的 ExecStop 关掉转发。
+- nftables.service 的 drop-in（`/etc/systemd/system/nftables.service.d/moor.conf`）清空 ExecStop 和 ExecReload：关机时不先清空规则集。
+- `moor-router.service` 设 `PartOf=nftables.service`，nftables 重启（比如自动升级）时跟着重新加载规则集；drop-in 里 `Wants=moor-router.service`，nftables 分成 stop、start 两步时 moor-router 也会再起。
+- dnsmasq 在约 4093 个子接口上各开 UDP、TCP 监听，超过默认的 fd 软上限 1024，drop-in 设 `LimitNOFILE=16384`（审查 B3）。
 
 **nftables 规则（要点）**
 - **prerouting（filter，优先级 raw 之前）**：从 `vl*` 进来的包，`(iifname . ip saddr)` 不在"每个 VLAN 的 VM 地址"集合里就丢弃。这条是防伪造源地址。
@@ -336,7 +355,8 @@ docs/hyperv.md         用法
   - 不能用 `makeTempDir`：它用 mkdtemp，每次得到的目录名都不同，起不到锁的作用。
   - 做法：端到端文件开始时，用 `mkdirSync`（不带 recursive）建固定路径 `<canonicalTmpdir()>/moor-test-hyperv-lock`。
     - 建成功就算拿到锁，往里写 pid 文件，格式和 test-kit 的一样。
-    - 返回 EEXIST 时读里面的 pid：进程还在就等（有期限，超时就失败，写明锁被谁占着）；进程不在了就删掉这个目录再试。
+    - 返回 EEXIST 时读里面的 pid：进程还在就等（有期限，超时就失败，写明锁被谁占着）；进程不在了，或者没有 pid 文件且目录建出超过 60 秒（建了锁目录、还没写 pid 就崩溃），就打破这个锁再试。
+    - 打破之前先拿次级锁 `moor-test-hyperv-lock.break`（同样用 `mkdirSync`），拿到后重读一次 pid 再决定，免得两个进程同时打破、各自以为拿到了锁（审查 C2-T4）。
   - 结束时删掉锁目录。
   - 选锁的逻辑写成纯函数，有单元测试。
   - P2 的端到端测试跑之前查这个目录在不在，在就等。
