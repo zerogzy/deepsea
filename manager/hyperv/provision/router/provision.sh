@@ -1,0 +1,66 @@
+#!/bin/bash
+# 路由镜像的 provisioning（p3a-vm-infra design.md 决策 7「路由镜像的 provisioning」、决策 8）。
+# 在构建 VM 里以 root 跑，seed 挂在 /mnt/moor-seed。进度和结果只经串口（/dev/ttyS0）带 `MOOR-BUILD ` 前缀的行回报：
+#   MOOR-BUILD done            做完了，随后关机
+#   MOOR-BUILD failed <原因>   出错了，随后关机
+# 不装 Node、claude 和中转端。
+set -euo pipefail
+
+SEED=/mnt/moor-seed
+GUEST=/tmp/moor-guest
+
+serial() { echo "MOOR-BUILD $*" > /dev/ttyS0 || true; }
+on_error() {
+  serial "failed line $1: $2"
+  systemctl poweroff --no-block || true
+}
+trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
+
+serial "provision router start"
+export DEBIAN_FRONTEND=noninteractive
+
+mkdir -p "$GUEST"
+tar -xf "$SEED/guest.tar" -C "$GUEST" --no-same-owner
+
+# dnsmasq 只在 vl* 上服务；路由 VM 的 seed 会再写一遍同样的文件。先放好再装包：
+# 默认配置会监听所有网卡的 53 端口，和 systemd-resolved 冲突。装包时也不让服务启动（policy-rc.d）。
+install -d -m 0755 /etc/dnsmasq.d /etc/moor-router
+install -m 0644 "$SEED/dnsmasq.conf" /etc/dnsmasq.d/moor.conf
+printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d
+chmod 0755 /usr/sbin/policy-rc.d
+apt-get update
+apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confold nftables dnsmasq
+rm -f /usr/sbin/policy-rc.d
+serial "nftables and dnsmasq installed"
+
+# 开机最早加载的"全部丢弃"规则集；seed 里的规则集由 moor-router.service 加载
+install -m 0644 "$GUEST/nftables.conf" /etc/nftables.conf
+install -m 0755 "$GUEST/moor-router-up" /usr/local/sbin/moor-router-up
+install -m 0755 "$GUEST/moor-router-gateway" /usr/local/sbin/moor-router-gateway
+install -m 0644 "$GUEST/moor-router.service" /etc/systemd/system/moor-router.service
+install -m 0644 "$GUEST/moor-router-gateway.service" /etc/systemd/system/moor-router-gateway.service
+install -m 0644 "$GUEST/moor-router-gateway.timer" /etc/systemd/system/moor-router-gateway.timer
+install -d -m 0755 /etc/systemd/system/dnsmasq.service.d
+install -m 0644 "$GUEST/dnsmasq-after-moor-router.conf" /etc/systemd/system/dnsmasq.service.d/moor.conf
+install -m 0644 "$GUEST/99-moor-router.conf" /etc/sysctl.d/99-moor-router.conf
+systemctl daemon-reload
+systemctl enable nftables.service dnsmasq.service moor-router.service moor-router-gateway.timer
+
+# 不能有 sshd
+if command -v sshd >/dev/null 2>&1 || [[ -e /usr/sbin/sshd ]]; then
+  on_error "$LINENO" "sshd is installed"
+  exit 1
+fi
+
+# 清理：下次开机按新的 seed 当作新实例
+rm -rf "$GUEST" /root/.cache
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+rm -f /etc/netplan/50-cloud-init.yaml
+rm -f /root/.bash_history /home/moor/.bash_history
+journalctl --rotate || true
+journalctl --vacuum-time=1s || true
+cloud-init clean --logs --machine-id
+
+serial "done"
+systemctl poweroff --no-block

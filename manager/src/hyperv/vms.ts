@@ -92,7 +92,8 @@ export const OP_TIMEOUTS_MS: Partial<Record<OpName, number>> = {
 };
 export const DEFAULT_OP_TIMEOUT_MS = 2 * 60_000;
 
-function runnerOf(options: HyperVOptions): OpRunner {
+/** options.runner，没给时用按操作定期限的 runOp。 */
+export function runnerOf(options: HyperVOptions): OpRunner {
   if (options.runner !== undefined) return options.runner;
   return (op, params) => {
     // stopVm、restartVm 的期限要比正常关机的期限长

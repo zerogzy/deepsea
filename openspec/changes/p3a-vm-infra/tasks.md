@@ -175,21 +175,21 @@
 
 ## 7. 镜像构建（vm-image「下载的安装介质和运行时先校验哈希」「镜像按构建输入的内容哈希命名和缓存」）
 
-- [ ] 7.1 主代理写 `manager/src/hyperv/image/` 的接口：
+- [x] 7.1 主代理写 `manager/src/hyperv/image/` 的接口：
   - 输入清单（`inputs.ts`）；
   - 下载和校验（可以注入下载函数）；
   - 输入哈希；
   - `buildImages({ cacheDir, ... })`：分阶段，每个阶段的 Hyper-V 操作经可注入的 `stageRunner`，测试时换成假的，假的只写出一个占位磁盘文件和串口行。
 
   验证：`pnpm typecheck` 通过。
-- [ ] 7.2 派子代理写场景测试 `manager/test/scenarios/vm-image/build.test.ts`：
+- [x] 7.2 派子代理写场景测试 `manager/test/scenarios/vm-image/build.test.ts`：
   - 「下载的安装介质和运行时先校验哈希」的三个场景；
   - 「镜像按构建输入的内容哈希命名和缓存」的三个场景；
   - 都用假的下载函数和假的 `stageRunner`。断言"没有启动任何 Hyper-V VM"和"没有发起下载请求"，靠检查它们收到的调用；
   - 本能力其余的需求（镜像里的软件、moor 用户、中转端服务、claude 自动更新）放第 10 组端到端。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 7.3 实现下载、校验、输入哈希、缓存和编排（决策 7）。
+- [x] 7.3 实现下载、校验、输入哈希、缓存和编排（决策 7）。
   - 实施时取最新的 Ubuntu 24.04 点版本，文件名和 SHA-256 写死在 `inputs.ts`。注释写明来源 URL 和取值日期；Node 24.24.0 的也一样。
   - 补单元测试：
     - 中转端包的文件清单和排序（同样的内容得到同样的哈希，排除 `*.test.ts`）；
@@ -197,12 +197,12 @@
     - 构建失败时删掉构建 VM，错误里有串口日志的位置。
 
   验证：`pnpm test:related manager/src/hyperv/image/ manager/test/scenarios/vm-image/build.test.ts` 通过。
-- [ ] 7.4 写 `manager/hyperv/autoinstall/`、`manager/hyperv/provision/`（agent 和 router 两份）和 `manager/hyperv/guest/` 下的文件（决策 7、9）：systemd 单元、profile.d、sudoers、路由 VM 的脚本。
+- [x] 7.4 写 `manager/hyperv/autoinstall/`、`manager/hyperv/provision/`（agent 和 router 两份）和 `manager/hyperv/guest/` 下的文件（决策 7、9）：systemd 单元、profile.d、sudoers、路由 VM 的脚本。
   - 补单元测试：生成的 autoinstall user-data 里没有 openssh-server，有 `shutdown: poweroff`，有 `datasource_list`；provisioning 脚本里没有 `DISABLE_AUTOUPDATER`。
   - 在 `docs/hyperv.md` 补"构建镜像"的用法。
 
   验证：`pnpm test:related manager/src/hyperv/image/` 通过；`docs/hyperv.md` 有构建镜像的命令。
-- [ ] 7.5 提交前自查（主代理），同 2.4。验证：同 2.4。
+- [x] 7.5 提交前自查（主代理），同 2.4。验证：同 2.4。
 
 ## 8. Hyper-V 薄层和对外 API（vm-network-isolation「网络安装」的"没有权限建交换机"；vm-provisioning、vm-network-isolation 的其余场景都要真实 Hyper-V，放第 10 组）
 

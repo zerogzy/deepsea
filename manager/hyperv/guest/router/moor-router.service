@@ -1,0 +1,14 @@
+# 路由 VM 开机配置（p3a-vm-infra design.md 决策 8）：cloud-init.service 写完 seed 里的文件之后跑 moor-router-up。
+[Unit]
+Description=Moor router: VLAN subinterfaces and nftables rules
+After=cloud-init.service nftables.service
+Wants=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/moor-router-up
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target

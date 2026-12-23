@@ -1,0 +1,34 @@
+#!/bin/bash
+# 路由 VM 开机时把 seed 里的配置用起来（p3a-vm-infra design.md 决策 8）：由 moor-router.service 在 cloud-init 写完文件后跑。
+# 1. 打开 IPv4 转发；2. 等 trunk0、uplink0 出现；3. 加载 seed 里的 nftables 规则集（替换镜像自带的"全部丢弃"）；
+# 4. 用 ip -batch 建 4093 个 VLAN 子接口（vl2 已经在就跳过，服务重启时不重复建）；5. 跑一次网关跟踪。
+set -euo pipefail
+
+dir="${MOOR_ROUTER_DIR:-/etc/moor-router}"
+for f in vlans.batch nftables.conf relay.env; do
+  if [[ ! -f "$dir/$f" ]]; then
+    echo "moor-router-up: missing $dir/$f" >&2
+    exit 2
+  fi
+done
+
+sysctl -q -w net.ipv4.ip_forward=1
+
+for _ in $(seq 1 120); do
+  if ip link show trunk0 >/dev/null 2>&1 && ip link show uplink0 >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+ip link show trunk0 >/dev/null
+ip link show uplink0 >/dev/null
+ip link set trunk0 up
+
+nft -f "$dir/nftables.conf"
+
+if ! ip link show vl2 >/dev/null 2>&1; then
+  ip -batch "$dir/vlans.batch"
+fi
+
+"${MOOR_ROUTER_GATEWAY:-/usr/local/sbin/moor-router-gateway}" || echo "moor-router-up: gateway not set yet, the timer will retry" >&2
+echo "moor-router-up: ready"

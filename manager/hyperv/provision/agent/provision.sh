@@ -1,0 +1,79 @@
+#!/bin/bash
+# agent 镜像的 provisioning（p3a-vm-infra design.md 决策 7「agent 镜像的 provisioning」、决策 9）。
+# 在构建 VM 里以 root 跑，seed 挂在 /mnt/moor-seed。进度和结果只经串口（/dev/ttyS0）带 `MOOR-BUILD ` 前缀的行回报：
+#   MOOR-BUILD manifest {"claudeVersion":...,"nodeVersion":...}
+#   MOOR-BUILD done            做完了，随后关机
+#   MOOR-BUILD failed <原因>   出错了，随后关机
+set -euo pipefail
+
+SEED=/mnt/moor-seed
+GUEST=/tmp/moor-guest
+
+serial() { echo "MOOR-BUILD $*" > /dev/ttyS0 || true; }
+on_error() {
+  serial "failed line $1: $2"
+  systemctl poweroff --no-block || true
+}
+trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
+
+serial "provision agent start"
+# shellcheck source=/dev/null
+. "$SEED/build.env" # NODE_TARBALL、NODE_VERSION、PNPM_VERSION
+export DEBIAN_FRONTEND=noninteractive
+
+mkdir -p "$GUEST"
+tar -xf "$SEED/guest.tar" -C "$GUEST" --no-same-owner
+
+# Node：解到 /usr/local（bin、include、lib、share）
+tar -xJf "$SEED/$NODE_TARBALL" -C /usr/local --strip-components=1 --no-same-owner \
+  --exclude='*/CHANGELOG.md' --exclude='*/LICENSE' --exclude='*/README.md'
+test "$(/usr/local/bin/node --version)" = "$NODE_VERSION"
+serial "node $NODE_VERSION installed"
+
+/usr/local/bin/npm install -g "pnpm@$PNPM_VERSION"
+
+# 中转端：属主 root，只装 Linux 版的生产依赖
+install -d -o root -g root -m 0755 /opt/moor /opt/moor/agent
+tar -xf "$SEED/agent.tar" -C /opt/moor/agent --no-same-owner
+(cd /opt/moor/agent && CI=true /usr/local/bin/pnpm install --prod --frozen-lockfile --filter "@moor/agent...")
+chown -R root:root /opt/moor
+chmod -R go-w /opt/moor
+serial "agent installed"
+
+# claude：以 moor 跑官方原生安装脚本，装到 /home/moor/.local/bin/claude
+sudo -u moor -H bash -c 'cd ~ && curl -fsSL https://claude.ai/install.sh | bash'
+test -x /home/moor/.local/bin/claude
+serial "claude installed"
+
+# 服务和登录 shell 的 PATH
+install -m 0644 "$GUEST/moor-agent.service" /etc/systemd/system/moor-agent.service
+install -m 0644 "$GUEST/moor-claude-update.service" /etc/systemd/system/moor-claude-update.service
+install -m 0644 "$GUEST/moor-claude-update.timer" /etc/systemd/system/moor-claude-update.timer
+install -m 0644 "$GUEST/moor.sh" /etc/profile.d/moor.sh
+install -d -o root -g root -m 0755 /etc/moor
+systemctl daemon-reload
+systemctl enable moor-agent.service moor-claude-update.timer
+
+# 不能有 sshd
+if command -v sshd >/dev/null 2>&1 || [[ -e /usr/sbin/sshd ]]; then
+  on_error "$LINENO" "sshd is installed"
+  exit 1
+fi
+
+# 清单
+claude_version="$(sudo -u moor -H bash -lc 'claude --version' | head -n 1)"
+node_version="$(bash -lc 'node --version')"
+serial "manifest $(python3 -c 'import json, sys; print(json.dumps({"claudeVersion": sys.argv[1], "nodeVersion": sys.argv[2]}, separators=(",", ":")))' "$claude_version" "$node_version")"
+
+# 清理：下次开机按新的 seed 当作新实例
+rm -rf "$GUEST" /root/.cache /root/.npm /root/.local/share/pnpm /home/moor/.cache/claude-cli-nodejs
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+rm -f /etc/netplan/50-cloud-init.yaml
+rm -f /root/.bash_history /home/moor/.bash_history
+journalctl --rotate || true
+journalctl --vacuum-time=1s || true
+cloud-init clean --logs --machine-id
+
+serial "done"
+systemctl poweroff --no-block
