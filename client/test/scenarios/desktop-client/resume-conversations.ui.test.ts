@@ -242,12 +242,9 @@ test('分叉 / 从一条回复分叉', async () => {
 // 用户消息上的「回退到这里」「编辑」和确认框、编辑框的按钮在 ids.ts 里没有 testid：在 message-user 元素里按按钮文字找。
 
 /**
- * 对话 sid 里第 i 条用户消息上的操作按钮（按文字）。
- * 先在列表里点一下这个对话：现在的实现里，一轮结束后用户消息下面的「复制」「编辑」「回退到这里」不会出现，
- * 要等消息区重画（切换对话）才有（已报告，见提交说明）。这里重画一次，测的是回退、编辑本身。
+ * 当前对话里第 i 条用户消息上的操作按钮（按文字）。不切换对话、不重画消息区：一轮结束时这些按钮就该补画出来（632dcbb）。
  */
-async function userMessageAction(w: Page, sid: string, i: number, label: string): Promise<Locator> {
-  await byAttr(w, ids.conversations.item, ATTRS.sid, sid).first().click({ timeout: UI_WAIT_MS });
+async function userMessageAction(w: Page, i: number, label: string): Promise<Locator> {
   const msg = w.getByTestId(ids.messages.user).nth(i);
   await visible(msg);
   await msg.hover({ timeout: UI_WAIT_MS });
@@ -271,13 +268,17 @@ test('回退和编辑 / 回退后下一条消息从分叉点开新会话，不�
     await waitTurns(w, 1);
     await send(w, users[1]!);
     await waitTurns(w, 2);
+    // 一轮结束后不切换对话：刚结束这一轮的用户消息下就有可用的「回退到这里」（632dcbb 的回归测试）
+    const rewindButton = await userMessageAction(w, 1, '回退到这里');
+    await visible(rewindButton);
+    expect(await rewindButton.isEnabled()).toBe(true);
     const sid = await sessionSid(rpcs);
     const original = await sessionInfo(await ctx.other(), sid);
     expect(original).toBeDefined();
     const sendsBefore = rpcs('session.send').length;
 
     // 回退到第二条用户消息，确认
-    await (await userMessageAction(w, sid, 1, '回退到这里')).click({ timeout: UI_WAIT_MS });
+    await rewindButton.click({ timeout: UI_WAIT_MS });
     await w.getByRole('button', { name: '回退', exact: true }).click({ timeout: UI_WAIT_MS });
     // 原来的会话被关掉；那条消息放回输入框
     const close = await waitRpc(rpcs, 'session.close');
@@ -312,7 +313,7 @@ test('回退和编辑 / 编辑第一条消息后开全新的会话，不再发�
     expect(original).toBeDefined();
 
     // 编辑第一条用户消息，保存并重新发送
-    await (await userMessageAction(w, sid, 0, '编辑')).click({ timeout: UI_WAIT_MS });
+    await (await userMessageAction(w, 0, '编辑')).click({ timeout: UI_WAIT_MS });
     const box = w.getByTestId(ids.messages.user).first().getByRole('textbox');
     await box.fill(edited, { timeout: UI_WAIT_MS });
     await w.getByRole('button', { name: '保存并重新发送', exact: true }).click({ timeout: UI_WAIT_MS });
@@ -347,7 +348,7 @@ test('回退和编辑 / 关不掉原来的会话时不回退，并提示', async
     be.appLink.dropAll();
     try {
       await expectConnectionState(w, CONNECTION_STATE_TEXT.reconnecting);
-      await (await userMessageAction(w, sid, 0, '回退到这里')).click({ timeout: UI_WAIT_MS });
+      await (await userMessageAction(w, 0, '回退到这里')).click({ timeout: UI_WAIT_MS });
       await w.getByRole('button', { name: '回退', exact: true }).click({ timeout: UI_WAIT_MS });
       await expectToast(w, '现在不能回退', '关不掉原来的会话时应提示');
       // 没有回退：消息都还在，输入框是空的，没有另存的对话
