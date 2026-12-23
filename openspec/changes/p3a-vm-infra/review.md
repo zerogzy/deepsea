@@ -134,6 +134,17 @@
     - 每次 `TypeKey` 的返回值不为 0 时以 `hyperv` 错误失败，不再静默丢掉（原来连 TypeText 的返回值都没看）；第一阶段的回答循环遇到这个错误整个阶段失败，删构建 VM，保留串口日志；
     - VM 不存在、找不到键盘：和原来一样以 `not_found` 失败。
     design 决策 7 写的"经虚拟键盘输入 yes"不变，只换调用的方法。**记入报告（实测中改动过的做法）。**
+43. **首次构建的结果**（2026-12-24，本机）。总共 21.3 分钟：下载约 9.5 分钟（ISO 在 2.2 GB 处网络中断过一次，"terminated"，重跑成功；下载没有自动重试，只在 B5 加了空闲超时），base 第一阶段约 10.2 分钟（含自动回答 autoinstall），agent 第二阶段 0.9 分钟，router 0.7 分钟。claude 2.1.357，Node v24.24.0。产物 base 4.97 GB、agent 6.1 GB、router 5.0 GB（都是动态盘的文件大小），work 目录清空，构建 VM 已删。测试 VM 从开机到中转端上线 10–23 秒；路由 VM 从开机到中转端口可用的上限 18–31 秒（第 40 条的算法）。**记入报告。**
+44. **弹出 seed 后重启连不回来**（2026-12-24 vm-provisioning 端到端，运行编号 my0flygr5bd36fff）。"弹出后重启照常连回""关机再开机"两条失败（10 过 2 败）：VM 到了登录提示，但中转端 10 分钟没上线。读开发 VM 上 cloud-init 26.2 的源码确认原因（design.md 决策 5「弹出 seed 之后的开机」）：`datasource_list: [ NoCloud, None ]` 让 ds-identify 不检查就启用；NoCloud 判断缓存实例是否有效只读 `/var/lib/cloud/seed/nocloud{,-net}/meta-data`，不读光驱；读不到就落到 None，当成新实例，按回退配置把 eth0 改成 DHCP。改法：seed 的 write_files 把同一份 meta-data（不含 token）写到 `/var/lib/cloud/seed/nocloud/meta-data`。修复后重跑 12 条全过（209 秒）。**记入报告（端到端发现的问题）。**
+45. **A9 的实测**。vm-image 端到端用 `diskGiB` 16，正好等于镜像大小，`Resize-VHD` 没有报错，VM 正常建出、开机、上线。所以 A9 不改代码（审查表里改成"实测不需要改"）。
+46. **Get-VM 读回的 VM 路径**（A6 要用）。vm-provisioning 端到端"VM 的设置"断言 inspectVm 的 `path` 和 `<vmRoot>\<name>` 不分大小写相等，通过：New-VM `-Path <vmRoot>` 建的 VM，Path 就是 `<vmRoot>\<name>`，和传入的 vmRoot 写法一致。A6 的核对按不分大小写、忽略结尾反斜杠比较，另外也认 realpath 后的写法。
+47. **6.4 的变异检查**（补记，审查 C1-15）。第 6 组提交（0811226）时做过：去掉防伪造源地址的规则，router-config 的单元测试失败；把网关跟踪脚本的地址校验 `valid_ipv4` 改成恒为真，7 条 Linux 用例失败（第 14 条）；恢复后都通过。
+48. **第 1 轮返工时写测试的子代理提出、按这样定的几处**：
+    - "没有 sshd"里 `test ! -e /usr/sbin/sshd` 断言退出码 0（文件不在）；
+    - 重启服务的用例仍用 `setsid -f` 脱离 exec 执行 `sudo systemctl restart`，端到端跑出问题再换 `--no-block`；
+    - UDP 判据要求路由 VM 的 `rp_filter` 不是严格模式（1）：严格模式下内核在 nft 之前就丢掉伪造的包，去掉防伪造规则的变异检查就看不出差别。10.4 做变异检查时查一次；
+    - 镜像构建和等锁中途打断不了：收尾开始后 5 分钟（`SETUP_DRAIN_MS`）准备还没停下，就照常删资源、放锁，记一条错误；之后准备才建出的资源留给下一次的残留清理；
+    - `cloud-init status --long` 的退出码 2（只有可恢复的警告）算通过，只要 `errors` 为空。**记入报告。**
 
 ## 审查记录
 
@@ -153,7 +164,7 @@ A：`manager/src/hyperv/`（不含 image）和 runner、模块、rules.json、in
 | A6 | 模块的 removeVm 按名字删第一台，不核对路径；Hyper-V 允许重名 | 采纳：TS 的 removeVm、ejectSeed 先 inspectVm，VM 的路径不在 `<vmRoot>\<name>` 下就以 `exists` 失败，什么都不删；模块按名字找到不止一台时以 `exists` 失败。路径的实际形式等端到端实测（第 43 条后补） |
 | A7 | removeNetwork 用 `Remove-VMSwitch -Force`，会把还接着的中转端 VM 断网 | 采纳：模块的 removeSwitch 先查有没有网卡接在这个交换机上，有就以 `exists` 失败；docs/hyperv.md 写明先删 VM |
 | A8 | createVm 时不检查 vmRoot 经不经过联接 | 不采纳：删除时 resolveVmDir 已拒绝越界；createVm 只在调用方给的、已校验存在的目录下新建子目录，不删别处的东西。subst 盘的情形记入报告给 P3b |
-| A9 | diskGiB 等于镜像大小时 Resize-VHD 可能报错 | 采纳：先 Get-VHD，比要的小才 Resize（vm-image 的端到端用 16 GiB，正好等于镜像大小） |
+| A9 | diskGiB 等于镜像大小时 Resize-VHD 可能报错 | 原定采纳（先 Get-VHD，比要的小才 Resize）；实测不报错（第 45 条），不需要改 |
 | A10 | Invoke-MoorBuild 失败后按名字重找再删 | 采纳：删 New-VM 返回的那个对象 |
 | A11 | spawn('powershell.exe') 会先找当前目录 | 采纳：默认用 `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe` |
 | A12 | New-VMSwitch 没权限时的异常类别没实测 | 不采纳：本机用户在组里，复现不了；tasks 已规定遇到就停下找用户。记入报告 |
@@ -168,7 +179,7 @@ A：`manager/src/hyperv/`（不含 image）和 runner、模块、rules.json、in
 | B6 | 盘大小、打包规则不在输入哈希里 | 采纳：加 `generated:build-params`（盘大小和构建器版本号常量） |
 | B7 | forward 只丢五个私有网段，198.18.0.0/15、0.0.0.0/8、组播等没丢 | 不采纳：改隔离规则要用户定。和第 41 条一起**待用户决定** |
 | B8 | pnpm 只固定版本，没有完整性哈希 | 不采纳：符合 design（npm 依赖按 lockfile、claude 不固定哈希）；记入报告 |
-| B9 | 弹出 seed 后 cloud-init 可能退到 DataSourceNone、改写网络配置 | 待端到端确认（"弹出后重启照常连回"），确认有问题再加 `manual_cache_clean: true` |
+| B9 | 弹出 seed 后 cloud-init 可能退到 DataSourceNone、改写网络配置 | 端到端确认有这个问题（第 44 条），已修。没用 `manual_cache_clean: true`，改为 seed 里把 meta-data 写到 `/var/lib/cloud/seed/nocloud/`：效果一样（之后开机沿用缓存的实例），但只改每台 VM 的 seed，镜像不用为它重建，构建 VM 的两个阶段也不受影响 |
 | B10 | netplan 按 MAC 匹配 trunk0，vl* 子接口继承 MAC 可能被误匹配 | 待端到端确认（路由 VM 能转发就说明没被误管） |
 | B11 | 自动升级 nftables 时 postinst 重启服务，会换回全部丢弃的规则集，中转断到下次重启 | 采纳：moor-router.service 加 `PartOf=nftables.service`，nftables 重启时跟着重新加载 |
 | B12 | `ip -batch` 中途失败后重跑按 vl2 存在就跳过 | 采纳：改查 vl4094 |
@@ -206,11 +217,18 @@ A：`manager/src/hyperv/`（不含 image）和 runner、模块、rules.json、in
 - runner 回 `exists`：同名 VM 本来就在，不是这次建的。只删这次建的目录，不调 removeVm。
 - runner 回 `bad_param`：脚本侧校验没过，没调 Hyper-V。只删目录。
 - runner 回 `timeout`、`hyperv`、`permission` 或进程异常退出：VM 可能已经建出来（超时时 PowerShell 被结束，vmms 可能已做完 New-VM 甚至 Start-VM）。先 inspectVm：
-  - 读回 null：没有这台 VM，只删目录；
+  - 读回 not_found（模块找不到 VM 时抛它，不回 null）：没有这台 VM，只删目录；读回的形状不对：不当成没有，也不当成是这次的，记日志；
   - 读回的 VM 路径就是这次的 `<vmRoot>\<name>`：调 removeVm（强制关机并删除），再删目录；
   - 路径对不上：不是这次建的，不动它，只删目录；
   - inspectVm 或 removeVm 自己失败：记一行日志，继续删目录。
 - 删目录失败（文件还被运行中的 VM 锁着）：记一行日志，不抛这个错误。
 - 不论哪种，最后抛出 runner 原来的错误。
+
+**第 1 轮的返工提交**（每条采纳意见一个提交，改同一处代码的合在一起，提交说明里写了编号）：
+- A：A3 3117f1f；A4 21e717e；A5 5d5e360；A11 e7f402a；A13 5ea5987；A2、A6（模块）、A7、A10 f5483b1（模块定位 VM 和交换机）；A1、A6（TS）57dc3c8（同一个"按名字找到的 VM 是不是这次的"判断）；C1-3 和 A2 的静态检查 1755e8c。A9 不改（第 45 条）。
+- B：B2、B11、B12 28ceef7；B3 555308b；B14 b421311；B5 3ded4e8；B6 8d85fc4（design）、470d55f；B4 04fa6a7；B1 0ee4d8d（design）、17fe586。B9 见第 44 条；B10 待第 2 轮的隔离端到端再看。
+- C1：C1-4 42b8d0e；C1-10 92fa730；C1-11 2448f24；C1-12 88e5977；C1-7、C1-8 f9043fb；C1-6 a6894bb；C1-5 4984ff5；C1-1、C1-2、C1-9 a810e80；C1-15 第 47 条。C1-13、C1-14 在 10.3。
+- C2：C2-T4 2d9a949；C2-T5、T6 efc84e9；C2-T7 c4b29fe；C2-T8 7198b5b；C2-T1、T2、T3、T9、T10、T11、T12 和 B1、B3 的测试部分 69d07c9（同一组端到端用例和共用的准备）。
+- 返工中端到端另外发现、修掉的：第 44 条（67923df design、f835a45）。
 
 **C2-T2 的判据**：规格的步骤照做（乙加上甲的地址，以它为源连 moor-manager 的中转端口，连接失败、网关的 `auth_failed` 不增加）。另加 UDP 的判据：乙以甲的地址为源、源端口 P，向乙自己的网关 53 端口发一次 DNS 查询；甲在 UDP 端口 P 上等。没有防伪造规则时，路由 VM 的 dnsmasq 会把回应经 vl100 发给甲，甲收得到；有规则时查询在 prerouting 就被丢弃，甲收不到。对照：甲以自己的地址、源端口 P 向自己的网关查一次，收得到回应。
