@@ -7,6 +7,7 @@
 // 造数据：
 // - 共用一套后端和一个已登录的应用（sharedChat），每个用例换回放、新建对话；
 // - claude 用回放：single（回复 pong，带一条 allowed 的 rate_limit_event）、故障脚本 quota-rejected；
+//   「claude 自己开的一轮」用 bg-after，在 claude 自己那一轮的 system/init 之前停住（hold 故障），测试确认第一轮结束后放行；
 // - VM 上的 claude 命令行是假 claude（packages/test-kit/fixtures/claude-cli/ 的录制），期望值从录制里读；
 // - 面板没有关闭按钮的 testid：用例最后按 Esc 收起，不影响下一个用例新建对话（假定 Esc 关闭面板，见报告）；
 //   /status 弹窗按底部「关闭」按钮的文字找到它点掉，并断言弹窗消失。
@@ -22,6 +23,7 @@ import {
   expectCommandsNotSent,
   expectText,
   hidden,
+  holdGate,
   ids,
   newChat,
   norm,
@@ -136,39 +138,45 @@ test('本轮改过的文件 / 一轮里新建了文件', async () => {
 });
 
 // 审查第 1 轮 M7：claude 自己开的一轮（后台任务完成后，不是这个窗口发消息开始的）结束后，也报这一轮改过的文件。
-// 回放 bg-after，在 claude 自己那一轮的 system/init 之前等 5 秒（同 chat-turn.ui 的「claude 自己开了新的一轮」：
-// 比 3 秒的安静期长，第一轮先按「一轮结束」的规则结束）。第一轮里不建文件；claude 自己那一轮开始后（停止按钮重新出现）
-// 在工作目录里新建文件，这一轮结束后「改过的文件」里有它。
-// 耗时接近 10 秒预算（本机约 9 秒）：注入的 5 秒等待，加上两轮各自的 3 秒安静期。
+// 回放 bg-after，在 claude 自己那一轮的 system/init 之前停住（hold 故障，只是推迟吐出，不改内容；同 chat-turn.ui 的
+// 「claude 自己开了新的一轮」）：第一轮先按「一轮结束」的规则（安静 3 秒）结束，测试确认之后才放行，顺序不靠时间。
+// 第一轮里不建文件；claude 自己那一轮开始后（停止按钮重新出现）在工作目录里新建文件，这一轮结束后「改过的文件」里有它。
+// 用例中途失败时 finally 里也放行。耗时：两轮各自的 3 秒安静期。
 test('本轮改过的文件 / claude 自己开的一轮', async () => {
   const base = recording('bg-after');
   const firstResult = results(base)[0]!.fileLine;
   const selfInit = lineOf(base, isInit, firstResult);
-  const script = recording('bg-after', () => [{ kind: 'delay', beforeLine: selfInit, ms: 5_000 }]);
+  const gate = holdGate();
+  const script = recording('bg-after', () => [{ kind: 'hold', beforeLine: selfInit, until: gate.until }]);
   const isTasksEmpty = (o: Json): boolean => o.type === 'system' && o.subtype === 'background_tasks_changed' && Array.isArray(o.tasks) && o.tasks.length === 0;
   await chat([script], async ({ be, replay, w }) => {
-    const d = path.join(be.sandbox.home, 'moor-changed-self-ui');
-    mkdirSync(d, { recursive: true });
-    await newChat(w, { cwd: d });
-    await send(w, userInputText(script));
-    const stop = w.getByTestId(ids.composer.stop);
-    await visible(stop);
-    // 第一轮结束（任务完成后安静 3 秒）；这一轮没有改过的文件
-    await waitEmitted(replay, isTasksEmpty, '空的 background_tasks_changed', 20_000);
-    await hidden(stop);
-    expect(allEmitted(replay, isInit).length, '第一轮结束时 claude 还没开新的一轮').toBe(1);
-    expect(await w.getByTestId(ids.messages.changedFiles).count()).toBe(0);
+    try {
+      const d = path.join(be.sandbox.home, 'moor-changed-self-ui');
+      mkdirSync(d, { recursive: true });
+      await newChat(w, { cwd: d });
+      await send(w, userInputText(script));
+      const stop = w.getByTestId(ids.composer.stop);
+      await visible(stop);
+      // 第一轮结束（任务完成后安静 3 秒）；这一轮没有改过的文件
+      await waitEmitted(replay, isTasksEmpty, '空的 background_tasks_changed', 20_000);
+      await hidden(stop);
+      expect(allEmitted(replay, isInit).length, '前提：第一轮结束时 claude 还没开新的一轮（hold 生效）').toBe(1);
+      expect(await w.getByTestId(ids.messages.changedFiles).count()).toBe(0);
 
-    // claude 自己开新的一轮：停止按钮重新出现后新建文件，等这一轮结束
-    await waitEmittedNth(replay, 2, isInit, ' system/init', 20_000);
-    await visible(stop);
-    writeFileSync(path.join(d, 'moor-self-turn.txt'), 'moor file from the self-started turn\n');
-    await waitEmittedNth(replay, 2, isResult, ' result', 20_000);
-    await hidden(stop);
+      // 放行：claude 自己开新的一轮，停止按钮重新出现后新建文件，等这一轮结束
+      gate.release();
+      await waitEmittedNth(replay, 2, isInit, ' system/init', 20_000);
+      await visible(stop);
+      writeFileSync(path.join(d, 'moor-self-turn.txt'), 'moor file from the self-started turn\n');
+      await waitEmittedNth(replay, 2, isResult, ' result', 20_000);
+      await hidden(stop);
 
-    const list = w.getByTestId(ids.messages.changedFiles);
-    await visible(list);
-    await visible(byAttr(list, ids.messages.changedFile, ATTRS.name, 'moor-self-turn.txt'));
+      const list = w.getByTestId(ids.messages.changedFiles);
+      await visible(list);
+      await visible(byAttr(list, ids.messages.changedFile, ATTRS.name, 'moor-self-turn.txt'));
+    } finally {
+      gate.release();
+    }
   });
 });
 
