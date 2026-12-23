@@ -15,7 +15,8 @@
     "test:ui": "node scripts/lib/vitest-cli.ts run --project ui",
     "test:vm": "node scripts/test-vm.ts",
     "test:full": "pnpm typecheck && pnpm test:host && pnpm test:ui && pnpm test:vm",
-    "test:e2e": "node scripts/test-e2e.ts"
+    "test:e2e": "node scripts/test-e2e.ts",
+    "scan:secrets": "node scripts/scan-secrets.ts"
   },
   "devDependencies": {
     "@anthropic-ai/claude-agent-sdk": "0.3.330",
