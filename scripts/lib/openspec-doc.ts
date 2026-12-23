@@ -141,8 +141,9 @@ export function parseDecisions(text: string): Map<string, string> {
   for (const line of lines(text)) {
     if (/^#{1,3}\s/.test(line)) {
       flush();
-      const m = /^###\s+(\d+)\.\s/.exec(line);
-      if (m !== null) cur = { number: m[1]!, buf: [line] };
+      // `### 6. 标题`，也认 p1b-followups 那种 `### 决策 1：标题`。
+      const m = /^###\s+(?:(\d+)\.\s|决策\s*(\d+)\s*[：:.．、\s])/.exec(line);
+      if (m !== null) cur = { number: (m[1] ?? m[2])!, buf: [line] };
       continue;
     }
     cur?.buf.push(line);

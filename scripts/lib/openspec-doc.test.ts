@@ -99,6 +99,12 @@ test('parseDecisions：### N. 一节到下一个 ### 或 ## 为止', () => {
   expect(d.get('2')).toBe('### 2. 乙\n\n乙');
 });
 
+test('parseDecisions：也认 ### 决策 N：标题；### 12 个文件 这种不算', () => {
+  const d = parseDecisions('### 决策 1：甲\n\n一\n\n### 决策2. 乙\n\n二\n\n### 12 个文件\n\n不算\n');
+  expect([...d.keys()]).toEqual(['1', '2']);
+  expect(d.get('1')).toBe('### 决策 1：甲\n\n一');
+});
+
 describe('extractNameRefs', () => {
   test('连写的几个「」共用前面的能力名；去重；前面不是能力名的为 null', () => {
     const text = '（agent-session「开会话」「分叉对话」；session-approval「列出待回答的请求」）按决策 14「场景放在哪一层」，见 `docs/x.md`「什么时候跑什么」，再提「开会话」';
