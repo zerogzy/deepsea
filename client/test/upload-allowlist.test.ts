@@ -1,12 +1,12 @@
 // upload-allowlist.ts 的单元测试（p1c tasks 13.2、13.0 的 S1）。
 // 用真实的临时目录（moor-test- 前缀）；目录链接用 junction（Windows 上不要管理员权限，Linux 上就是普通符号链接）。
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, lstatSync } from 'node:fs';
-import os from 'node:os';
+import { canonicalTmpdir } from '../../packages/test-kit/src/index.ts';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { UploadAllowlist } from '../src/main/upload-allowlist.ts';
 
-const root = mkdtempSync(path.join(os.tmpdir(), 'moor-test-allow-'));
+const root = mkdtempSync(path.join(canonicalTmpdir(), 'moor-test-allow-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 function file(rel: string, text = 'x'): string {

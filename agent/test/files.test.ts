@@ -3,7 +3,7 @@
 // - 上传在失败、取消、断开（使用端断开、和管理端断开）时不留下临时文件。
 // 上传直接驱动真实的 StreamManager（假的发送函数），文件写在 moor-test- 前缀的临时目录。
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { canonicalTmpdir } from '../../packages/test-kit/src/index.ts';
 import path from 'node:path';
 import { STREAM_WINDOW_BYTES, parseStreamEndPayload, parseStreamErrorPayload } from '@moor/protocol';
 import type { AgentStreamFrame, RpcError } from '@moor/protocol';
@@ -14,7 +14,7 @@ import { StreamManager } from '../src/streams.ts';
 
 let dir: string;
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(os.tmpdir(), 'moor-test-files-'));
+  dir = await mkdtemp(path.join(canonicalTmpdir(), 'moor-test-files-'));
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
