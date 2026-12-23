@@ -2,7 +2,8 @@
 // - 同名的 VM 有两台：按名字的操作一律以 exists 失败，两台都不动；
 // - 有一台只差大小写的 VM：建 VM 以 exists 失败，什么都不建；
 // - 建到一半失败（审查 A10）：删掉的是 New-VM 建出的那台；
-// - 同名的交换机有两台（审查 R2-S-4）：按名字的操作和建 VM 以 exists 失败，两台都不动；
+// - 同名的交换机有两台（审查 R2-S-4、R3-H-2）：按名字的操作、建交换机和三种建 VM 以 exists 失败，两台都不动；
+// - 有一台只差大小写的交换机（审查 R3-H-1）：同样以 exists 失败，没有网卡接到它上面；要接的交换机不存在时建 VM 以 not_found 失败；
 // - 交换机上还接着 VM 的网卡：removeSwitch 以 exists 失败，交换机还在；先删 VM 再删就成功；
 // - checkSwitchFree（审查 R2-F-3）：除了 exceptVm 还有别的 VM 的网卡就以 exists 失败，只剩 exceptVm 的就通过。
 // 重名和大写名字的 VM 只能绕开 runner 直接用 PowerShell 建（runner 的名字规则不收大写，也不会建出重名），
@@ -30,6 +31,9 @@ const ON_DUP_SW = resourceName('ondupsw');
 const FREE_SW = resourceName('freesw');
 const FREE_ROUTER = resourceName('freer');
 const FREE_OTHER = resourceName('freeo');
+const CASE_SW = resourceName('casesw');
+const TRUNK_SW = resourceName('trunksw');
+const ON_CASE_SW = resourceName('oncasesw');
 /** runner 一次调用的余量（冷启动 PowerShell 加 Hyper-V 操作）。 */
 const OP_MS = 120_000;
 
@@ -49,6 +53,49 @@ function ps(script: string): string {
 /** 名字（不分大小写）等于 name 的 VM 有几台。 */
 function countVms(name: string): number {
   return Number(ps(`@(Hyper-V\\Get-VM | Where-Object { $_.Name -ieq '${name}' }).Count`));
+}
+
+// 下面三组参数里的盘、ISO 都不存在：交换机的检查在 New-VHD 之前，检查漏了就会在 New-VHD 处以 hyperv 失败
+function vmParams(name: string, switchName: string, work: string): Record<string, unknown> {
+  return {
+    name,
+    cpus: 1,
+    memoryMiB: 1024,
+    diskGiB: 16,
+    vlan: 100,
+    switchName,
+    baseImage: path.join(work, 'base.vhdx'),
+    vmRoot: work,
+    seedPath: path.join(work, 'seed.iso'),
+  };
+}
+
+function routerParams(name: string, switchName: string, uplinkSwitch: string, work: string): Record<string, unknown> {
+  return {
+    name,
+    switchName,
+    uplinkSwitch,
+    baseImage: path.join(work, 'base.vhdx'),
+    vmRoot: work,
+    seedPath: path.join(work, 'seed.iso'),
+    trunkMac: '02AABBCCDD01',
+    uplinkMac: '02AABBCCDD02',
+  };
+}
+
+function buildParams(name: string, switchName: string, work: string): Record<string, unknown> {
+  return {
+    name,
+    vmRoot: work,
+    diskPath: path.join(work, 'disk.vhdx'),
+    parentDisk: '',
+    diskGiB: 16,
+    dvdPaths: [path.join(work, 'seed.iso')],
+    pipeName: `moor-build-${name}`,
+    cpus: 1,
+    memoryMiB: 1024,
+    switchName,
+  };
 }
 
 async function rejection(p: Promise<unknown>): Promise<unknown> {
@@ -72,6 +119,8 @@ afterAll(async () => {
     }
     // 重名的交换机 runner 也删不了
     ps(`Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ceq '${DUP_SW}' } | Hyper-V\\Remove-VMSwitch -Force -Confirm:$false`);
+    // 大写名字的交换机 runner 同样删不了（不分大小写比较只删这一个名字）
+    ps(`Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ieq '${CASE_SW}' } | Hyper-V\\Remove-VMSwitch -Force -Confirm:$false`);
     await teardownRun(run);
   } finally {
     lock?.release();
@@ -175,8 +224,71 @@ describe('MoorHyperV.psm1：同名的交换机有不止一台', () => {
     expect((err as HyperVOpError).code).toBe('exists');
     expect(countVms(ON_DUP_SW)).toBe(0);
     expect(existsSync(path.join(work, 'disk.vhdx'))).toBe(false);
+
+    // 审查 R3-H-2：建 VM 的另外两个操作（路由 VM 的 trunk、上行各一次）、建交换机、checkSwitchFree 也查重名。
+    // 测上行那次 trunk 要接一台正常的交换机，否则先在 trunk 上以 not_found 失败
+    await run('createSwitch', { switchName: TRUNK_SW });
+    for (const [label, op, params] of [
+      ['createVm', 'createVm', vmParams(ON_DUP_SW, DUP_SW, work)],
+      ['createRouterVm trunk', 'createRouterVm', routerParams(ON_DUP_SW, DUP_SW, 'Default Switch', work)],
+      ['createRouterVm uplink', 'createRouterVm', routerParams(ON_DUP_SW, TRUNK_SW, DUP_SW, work)],
+      ['createSwitch', 'createSwitch', { switchName: DUP_SW }],
+      ['checkSwitchFree', 'checkSwitchFree', { switchName: DUP_SW, exceptVm: resourceName('nosuchvm') }],
+    ] as const) {
+      const e = await rejection(run(op, params));
+      expect(e, label).toBeInstanceOf(HyperVOpError);
+      expect((e as HyperVOpError).code, label).toBe('exists');
+    }
+    expect(countVms(ON_DUP_SW)).toBe(0);
+    expect(existsSync(path.join(work, 'disk.vhdx'))).toBe(false);
     expect(countSwitches()).toBe(2);
-  }, 6 * OP_MS);
+    expect(await run('removeSwitch', { switchName: TRUNK_SW })).toEqual({ removed: true });
+  }, 14 * OP_MS);
+});
+
+// 审查 R3-H-1：Hyper-V 的 -SwitchName 不分大小写（review.md 第 52 条），只差大小写的另一台交换机在时，
+// 建 VM 不能接到它上面（它可能是 External 交换机，绕开路由 VM）
+describe('MoorHyperV.psm1：有一台只差大小写的交换机', () => {
+  test('按名字的操作、建交换机、建 VM 以 exists 失败，没有建出 VM，交换机还在且没有网卡', async () => {
+    ps(`Hyper-V\\New-VMSwitch -Name '${CASE_SW.toUpperCase()}' -SwitchType Private | Out-Null`);
+    const upper = (): number => Number(ps(`@(Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ceq '${CASE_SW.toUpperCase()}' }).Count`));
+    expect(upper(), '前提：一台大写名字的交换机').toBe(1);
+    const work = path.join(root, 'oncasesw');
+    for (const [label, op, params] of [
+      ['getSwitch', 'getSwitch', { switchName: CASE_SW }],
+      ['removeSwitch', 'removeSwitch', { switchName: CASE_SW }],
+      ['createSwitch', 'createSwitch', { switchName: CASE_SW }],
+      ['checkSwitchFree', 'checkSwitchFree', { switchName: CASE_SW, exceptVm: resourceName('nosuchvm') }],
+      ['createVm', 'createVm', vmParams(ON_CASE_SW, CASE_SW, work)],
+      ['createRouterVm trunk', 'createRouterVm', routerParams(ON_CASE_SW, CASE_SW, 'Default Switch', work)],
+      ['createBuildVm', 'createBuildVm', buildParams(ON_CASE_SW, CASE_SW, work)],
+    ] as const) {
+      const e = await rejection(run(op, params));
+      expect(e, label).toBeInstanceOf(HyperVOpError);
+      expect((e as HyperVOpError).code, label).toBe('exists');
+    }
+    expect(countVms(ON_CASE_SW)).toBe(0);
+    expect(existsSync(path.join(work, 'disk.vhdx'))).toBe(false);
+    expect(ps(`@(Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ceq '${CASE_SW}' }).Count`)).toBe('0');
+    expect(upper()).toBe(1);
+    expect(ps(`$sw = Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ceq '${CASE_SW.toUpperCase()}' }; @(Hyper-V\\Get-VMNetworkAdapter -All | Where-Object { $_.SwitchId -eq $sw.Id }).Count`)).toBe('0');
+  }, 10 * OP_MS);
+
+  test('要接的交换机不存在：建 VM 以 not_found 失败，什么都没建', async () => {
+    const missing = resourceName('nosuchsw');
+    const work = path.join(root, 'onmissingsw');
+    for (const [label, op, params] of [
+      ['createVm', 'createVm', vmParams(ON_CASE_SW, missing, work)],
+      ['createRouterVm trunk', 'createRouterVm', routerParams(ON_CASE_SW, missing, 'Default Switch', work)],
+      ['createBuildVm', 'createBuildVm', buildParams(ON_CASE_SW, missing, work)],
+    ] as const) {
+      const e = await rejection(run(op, params));
+      expect(e, label).toBeInstanceOf(HyperVOpError);
+      expect((e as HyperVOpError).code, label).toBe('not_found');
+    }
+    expect(countVms(ON_CASE_SW)).toBe(0);
+    expect(existsSync(path.join(work, 'disk.vhdx'))).toBe(false);
+  }, 5 * OP_MS);
 });
 
 describe('MoorHyperV.psm1：交换机上还接着网卡', () => {

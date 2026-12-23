@@ -33,17 +33,22 @@ function Get-MoorVm([string]$Name) {
   return $vm
 }
 
-# Switch names are not unique either (switches are told apart by Id): same rule as Find-MoorVm.
+# Switch names are not unique either (switches are told apart by Id). Compared case-insensitively, because
+# Hyper-V resolves -SwitchName case-insensitively (review.md item 52): a switch whose name differs only in case
+# counts as a clash, never as "this one" or "absent".
 function Find-MoorSwitch([string]$Name) {
-  $found = @(Hyper-V\Get-VMSwitch | Where-Object { $_.Name -ceq $Name })
+  $found = @(Hyper-V\Get-VMSwitch | Where-Object { $_.Name -ieq $Name })
   if ($found.Count -eq 0) { return $null }
-  if ($found.Count -gt 1) { throw (New-MoorError 'exists' 'more than one switch has this name') }
+  if ($found.Count -gt 1) { throw (New-MoorError 'exists' 'more than one switch has this name (ignoring case)') }
+  if ($found[0].Name -cne $Name) { throw (New-MoorError 'exists' 'a switch whose name differs only in case exists') }
   return $found[0]
 }
 
-# New-VM and Add-VMNetworkAdapter only take a switch name: check first that the name is not shared.
+# New-VM and Add-VMNetworkAdapter only take a switch name and resolve it case-insensitively: check first that
+# exactly one switch has this name, spelled the same. A missing switch must fail here: New-VM would otherwise
+# attach to a switch whose name differs only in case (possibly an External one, bypassing the router VM).
 function Assert-MoorSwitchUnique([string]$Name) {
-  $null = Find-MoorSwitch $Name
+  if ($null -eq (Find-MoorSwitch $Name)) { throw (New-MoorError 'not_found' 'switch not found') }
 }
 
 # Case-insensitive: a VM whose name differs only in case also counts, so we never end up with two
