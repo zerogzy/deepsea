@@ -3,6 +3,8 @@
 // 构建失败时删构建 VM 并在错误里给出串口日志的位置。全部注入，不碰网络和 Hyper-V。
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo, Socket } from 'node:net';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -11,7 +13,7 @@ import { HyperVOpError } from '../../src/hyperv/errors.ts';
 import { agentPackageEntries, agentPackageFiles } from '../../src/hyperv/image/agent-package.ts';
 import { buildImages, ImageBuildError, parseManifestMarker, STAGE1_DONE, STAGE2_DONE } from '../../src/hyperv/image/build.ts';
 import type { BuildImagesOptions, StageRunner, StageSpec } from '../../src/hyperv/image/build.ts';
-import { ensureDownloaded, ImageInputError } from '../../src/hyperv/image/download.ts';
+import { createHttpDownload, ensureDownloaded, ImageInputError } from '../../src/hyperv/image/download.ts';
 import { inputHash } from '../../src/hyperv/image/hash.ts';
 import { hypervStageRunner, serialPipeName } from '../../src/hyperv/image/hyperv-stage.ts';
 import { buildTar } from '../../src/hyperv/image/tar.ts';
@@ -211,6 +213,76 @@ describe('ensureDownloaded', () => {
     for (const name of ['../x', 'a/b', '..', '']) {
       await expect(ensureDownloaded({ ...item, name }, dir, async () => {})).rejects.toBeInstanceOf(ImageInputError);
     }
+  });
+});
+
+describe('createHttpDownload 的空闲超时', () => {
+  const IDLE_MS = 300;
+  let server: http.Server | undefined;
+  const sockets = new Set<Socket>();
+  afterEach(async () => {
+    for (const s of sockets) s.destroy();
+    sockets.clear();
+    if (server !== undefined) await new Promise<void>((r) => server!.close(() => r()));
+    server = undefined;
+  });
+  /** 起一个只监听 127.0.0.1:0 的 HTTP 服务，返回 URL。 */
+  async function serve(handler: http.RequestListener): Promise<string> {
+    server = http.createServer(handler);
+    server.on('connection', (s) => {
+      sockets.add(s);
+      s.on('close', () => sockets.delete(s));
+    });
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', () => r()));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}/x.bin`;
+  }
+  const dest = () => path.join(makeTempDir('image-http'), 'x.bin.part');
+
+  test('发了响应头和一段数据后不动了：空闲期限到就以"stalled"失败', async () => {
+    const url = await serve((_req, res) => {
+      res.writeHead(200, { 'content-length': '1000' });
+      res.write('first');
+    });
+    const t0 = Date.now();
+    const err = await createHttpDownload({ idleMs: IDLE_MS })(url, dest()).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(/stalled: no data for 300 ms/);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(IDLE_MS - 10);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+
+  test('一直不发响应头：同样以"stalled"失败', async () => {
+    const url = await serve(() => {});
+    const err = await createHttpDownload({ idleMs: IDLE_MS })(url, dest()).catch((e: unknown) => e);
+    expect((err as Error).message).toMatch(/stalled/);
+  });
+
+  test('数据一直在来、总时长超过空闲期限：照常下完（期限按空闲算，不按总时长算）', async () => {
+    const chunks = 8;
+    const url = await serve((_req, res) => {
+      res.writeHead(200, { 'content-length': String(chunks) });
+      let i = 0;
+      const tick = setInterval(() => {
+        res.write('a');
+        if (++i === chunks) {
+          clearInterval(tick);
+          res.end();
+        }
+      }, 100);
+    });
+    const file = dest();
+    const t0 = Date.now();
+    await createHttpDownload({ idleMs: IDLE_MS })(url, file);
+    expect(Date.now() - t0).toBeGreaterThan(IDLE_MS);
+    expect(readFileSync(file, 'utf8')).toBe('a'.repeat(chunks));
+  });
+
+  test('HTTP 404：以带状态码的错误失败', async () => {
+    const url = await serve((_req, res) => {
+      res.writeHead(404);
+      res.end('no');
+    });
+    await expect(createHttpDownload({ idleMs: IDLE_MS })(url, dest())).rejects.toThrow(/HTTP 404/);
   });
 });
 

@@ -24,15 +24,44 @@ export async function sha256File(file: string): Promise<string> {
   return hash.digest('hex');
 }
 
-/** 默认的下载函数：用 fetch 流式写到文件，HTTP 状态不是 2xx 时抛错。 */
-export const httpDownload: Downloader = async (url, dest) => {
-  const res = await fetch(url, { redirect: 'follow' });
-  if (!res.ok || res.body === null) {
-    await res.body?.cancel();
-    throw new Error(`download failed: HTTP ${res.status} for ${url}`);
-  }
-  await pipeline(Readable.fromWeb(res.body), createWriteStream(dest));
-};
+/** 连续这么久没收到数据（含等响应头）就中止下载。 */
+export const DOWNLOAD_IDLE_MS = 60_000;
+
+/**
+ * 用 fetch 流式写到文件的下载函数，HTTP 状态不是 2xx 时抛错。
+ * 连续 idleMs 没收到数据（等响应头也算）就中止并抛错：连接卡住时不会一直挂着，交给 ensureDownloaded 删 .part。
+ */
+export function createHttpDownload(options: { idleMs?: number } = {}): Downloader {
+  const idleMs = options.idleMs ?? DOWNLOAD_IDLE_MS;
+  return async (url, dest) => {
+    const ac = new AbortController();
+    let timer: NodeJS.Timeout | undefined;
+    const arm = (): void => {
+      clearTimeout(timer);
+      timer = setTimeout(() => ac.abort(new Error(`download stalled: no data for ${idleMs} ms from ${url}`)), idleMs);
+    };
+    arm();
+    try {
+      const res = await fetch(url, { redirect: 'follow', signal: ac.signal });
+      if (!res.ok || res.body === null) {
+        await res.body?.cancel();
+        throw new Error(`download failed: HTTP ${res.status} for ${url}`);
+      }
+      const body = Readable.fromWeb(res.body);
+      body.on('data', arm);
+      await pipeline(body, createWriteStream(dest), { signal: ac.signal });
+    } catch (err) {
+      // 中止时 fetch 和 pipeline 抛的是 AbortError，换成说明卡住了的那个错误
+      if (ac.signal.aborted) throw ac.signal.reason as Error;
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+/** 默认的下载函数：createHttpDownload()，空闲超时 DOWNLOAD_IDLE_MS。 */
+export const httpDownload: Downloader = createHttpDownload();
 
 /**
  * 确保 `<downloadsDir>/<item.name>` 存在且哈希正确，返回它的路径。
