@@ -7,6 +7,7 @@
 // - claude 用回放：single、bg-after（后台任务完成后 claude 自己开一轮）、stop-tasks（前台等待时另有两个后台任务）；
 // - "不早于 3 秒"按时间量：从回放吐出 result 的时刻（写给 SDK 之前记下，不晚于界面收到的时刻）到停止按钮消失的时刻；
 // - bg-after 回放时注入延迟（依据见用例里的注释），只改时间，不改内容；
+// - 「停止没有发出去」用 interrupt 录制加故障（中断被拒绝，依据见用例里的注释），自己起一套后端和应用（chatScenario）；
 // - 后台任务 ID、claude 自己那一轮的回复文本，都从录制里读。
 import { expect, test } from 'vitest';
 import {
@@ -15,9 +16,11 @@ import {
   ATTRS,
   backgroundTasks,
   byAttr,
+  chatScenario,
   controlInputs,
   expectAttr,
   expectText,
+  expectToast,
   hidden,
   ids,
   isInit,
@@ -119,5 +122,44 @@ test('停止 / 回复进行中停止', async () => {
     await expectText(w.getByTestId(ids.messages.stopped), (t) => t.includes('已停止'), '回复区应显示已停止');
     for (const t of tasks) await expectAttr(byAttr(w, ids.tasks.item, ATTRS.taskId, t.task_id), ATTRS.taskState, 'done');
     await hidden(stop);
+  });
+});
+
+// 审查第 1 轮 R7：中转端对 session.interrupt 回了错误，停止没成：提示「停止没有发出去」，停止按钮留着，不显示「已停止」，
+// 原来 12 秒后的强制收尾也不做。
+// 故障依据：录制 interrupt 里第 13 行是 claude 对中断请求（第 12 行）的成功回应。真实的 claude 不拒绝中断，
+// 这里把它换成 claude 拒绝控制请求的格式（同 faults/control-rejected.json，取自 controls-reject 录制），
+// error 的文字是编的；中转端收到 SDK 的报错，session.interrupt 回错误。再在第 14 行（中断后的输出）之前等 10 分钟：
+// 这一轮在用例里一直没有结束。用例用自己的应用（chatScenario）：这一轮不收尾，回放也一直停着，不留给后面的用例；
+// 「12 秒后」用 Playwright 的假时钟拨过去，不真等（时钟装在这个应用的页面上，用完随应用关掉）。
+test('停止 / 停止没有发出去', async () => {
+  const script = recording('interrupt', (s) => {
+    const [interrupt] = controlInputs(s, 'interrupt');
+    expect(interrupt!.fileLine).toBe(12);
+    return [
+      { kind: 'replace', line: 13, with: 'control_error', error: 'moor-test interrupt rejected', error_code: 'rejected' },
+      { kind: 'delay', beforeLine: 14, ms: 600_000 },
+    ];
+  });
+  await chatScenario([script], async ({ rpcs, w }) => {
+    await newChat(w);
+    await send(w, userInputText(script, 0));
+    const stop = w.getByTestId(ids.composer.stop);
+    await visible(stop);
+    await w.clock.install();
+    await stop.first().click({ timeout: UI_WAIT_MS });
+
+    await waitRpc(rpcs, 'session.interrupt');
+    await expectToast(w, '停止没有发出去', '应提示停止没有发出去');
+    await visible(stop);
+    expect(await w.getByTestId(ids.messages.stopped).count()).toBe(0);
+    expect((await w.getByTestId(ids.main.toast).allTextContents()).filter((t) => t.includes('已停止'))).toEqual([]);
+
+    // 原来点停止 12 秒后会强制收尾：拨过 13 秒，这一轮仍在进行
+    await w.clock.runFor(13_000);
+    await visible(stop);
+    expect(await w.getByTestId(ids.messages.stopped).count()).toBe(0);
+    expect(await w.getByTestId(ids.messages.turnCost).count()).toBe(0);
+    expect(rpcs('session.interrupt').length).toBe(1);
   });
 });
