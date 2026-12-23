@@ -236,6 +236,7 @@ docs/hyperv.md         用法
   - 中转端包解压到 `/opt/moor/agent`（属主 root），在里面执行 `pnpm install --prod --frozen-lockfile --filter @moor/agent...`：装的是 Linux 版的依赖；
   - 以 moor 跑官方原生安装脚本 `curl -fsSL https://claude.ai/install.sh | bash`，装到 `/home/moor/.local/bin/claude`，不设 `DISABLE_AUTOUPDATER`；
   - 装 systemd 单元，加 `/etc/profile.d/moor.sh`，把 `/home/moor/.local/bin` 加进 PATH，保证 `bash -lc` 找得到 claude；
+  - DNS 不经 systemd-resolved 的 stub（review.md 第 51 条）：drop-in `/etc/systemd/resolved.conf.d/moor.conf` 设 `DNSStubListener=no`，`/etc/resolv.conf` 改成指向 `../run/systemd/resolve/resolv.conf` 的符号链接（resolved 按网络配置写出，里面只有本 VLAN 的网关）。镜像的 nsswitch 是 `hosts: files dns`、没有 libnss-resolve，glibc 就直接问网关。原因：resolved 遇到 UDP 超时会把这台服务器降级成 TCP，而路由 VM 上的 TCP 查询转到宿主机 ICS 不通（ICS 只听 UDP 53），降级后这台 VM 的解析全部失败，直到 resolved 的宽限期过去；glibc 每次查询各自重试 UDP，不留降级状态；
   - 确认没有 sshd；
   - 往串口写清单，内容有 claude 版本、node 版本，标记为 `MOOR-BUILD manifest <json>`；
   - 清理：`apt clean`，删 shell 历史和 journal；
@@ -309,6 +310,7 @@ docs/hyperv.md         用法
 - 它用 `*.linux.test.ts` 测，PATH 里放假的 `ip` 和 `nft`，它们只记录调用。
 
 **DNS**：dnsmasq 用 `interface=vl*`、`bind-dynamic`、`no-dhcp-interface=`，不对 `uplink0` 服务；上游用 systemd-resolved 从上行 DHCP 拿到的服务器（`resolv-file=/run/systemd/resolve/resolv.conf`）。
+- dnsmasq 把 TCP 查询照样用 TCP 转给上游。上行是 Default Switch 时上游是宿主机的 ICS，只听 UDP 53，所以 VLAN 一侧的 TCP 查询连得上、但拿不到回答（2026-12-24 实测，review.md 第 51 条）。规格要求的是 TCP 53 可达，VM 的解析走 UDP（见决策 7 agent 镜像的 DNS），回答超过 512 字节需要改走 TCP 的查询会失败。
 
 **VM 一侧的网卡**：DHCP 防护、路由器防护打开，MAC 地址欺骗关闭（vm-provisioning「建出的 VM 的设置」），防止 VM 冒充路由 VM 或者在 VLAN 里发 DHCP。
 

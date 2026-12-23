@@ -149,6 +149,12 @@
 50. **vm-image 端到端里两条写错的断言**（2026-12-24，镜像重建成功后，13 条里 2 条失败；第 1 轮返工时 69d07c9 加的，第一次对真镜像跑）。镜像符合规格，断言改了（8be1fc2，子代理改）：
     - "没有 sshd"：`dpkg-query -W openssh-server` 对 dpkg 知道、但没装的包也退出 0（输出 `openssh-server\t`，版本为空），不能证明没装。改为看 `${db:Status-Status}`，只接受 `not-installed`、`config-files`，或包完全未知（退出 1、无输出）。
     - "没有关闭自动更新"（C2-T12 加的 `~/.claude.json` 检查）：开发 VM 上用临时 HOME 跑官方安装脚本（claude 2.1.357）实测，原生安装自己就写 `installMethod: native`、`autoUpdates: false`、`autoUpdatesProtectedForNative: true`；去掉 `DISABLE_AUTOUPDATER` 环境变量后 `claude doctor` 报 `Auto-updates: enabled`。所以这组值是原生安装开着自动更新的状态。断言改为：autoUpdates 不是 false，或者是原生安装且 autoUpdatesProtectedForNative 为 true。规格要求的 settings.json 检查不变。另外发现开发 VM 的环境里设了 `DISABLE_AUTOUPDATER`，在开发 VM 上看 claude 的更新行为时要先去掉它。
+51. **VM 里的 DNS 时好时坏**（2026-12-24，第 2 轮返工后的三文件端到端）。隔离端到端 4 条失败（外网 curl 退出 6、getent 超时、连 api.anthropic.com、起 http.server），vm-image 的 claude update 报 `EAI_AGAIN`；前几次同样的镜像都通过。用临时诊断用例（两台 VM，VLAN 100 和 4094，不提交）查到：
+    - 从 VM 直接向网关发 UDP 查询（含 EDNS0、DO 位）一直正常，0.05–0.3 秒回来；向本机 127.0.0.53 查询超时；
+    - 失败那台的 resolved 日志：开机第 10 秒 `Using degraded feature set UDP instead of UDP+EDNS0`，5 秒后 `Using degraded feature set TCP instead of UDP`；`resolvectl show-server-state` 显示 feature level 为 TCP、TCP 失败 2 次。另一台只降到 UDP，正常；
+    - VLAN 一侧 TCP 53 能连上，但发查询后 4 秒没有回答：dnsmasq 把 TCP 查询照样用 TCP 转给上游，宿主机 ICS（192.168.192.1）只听 UDP 53（`Get-NetTCPConnection` 查不到 53 的监听，`Resolve-DnsName -TcpOnly` 失败）；宿主机自己用 UDP 问 ICS 也有一次用了 8.8 秒；
+    - 在卡住的那台上用 sudo 把 `/etc/resolv.conf` 指到 `/run/systemd/resolve/resolv.conf`（glibc 直接问网关），getent 和 curl 立即成功。
+    所以原因是：开机时上游慢，几次 UDP 超时让 resolved 把网关降级成 TCP，而 TCP 查询不通，之后这台 VM 一直解析不了。生产环境的上行同样是 Default Switch，不只是测试的问题。改法见 design 决策 7「agent 镜像的 provisioning」：agent 镜像关掉 stub，`/etc/resolv.conf` 指向 resolved 写出的上游文件，由 glibc 直接问网关。路由一侧 TCP 查询拿不到回答的限制写进决策 8「DNS」，规格只要求 TCP 53 可达，不改。**记入报告（端到端发现的问题；路由一侧 TCP 查询的限制待用户知悉）。**
 
 ## 审查记录
 
