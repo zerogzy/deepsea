@@ -301,7 +301,10 @@ export function checkRule(rule: Rule, value: unknown): boolean {
   }
 }
 
-/** rules.json 的内容：`{ rules: RULES, ops: OPS }`，格式化成两个空格缩进、末尾换行的 JSON 文本。 */
+/**
+ * rules.json 的内容：`{ rules: RULES, ops: OPS, path: { pattern, dotSegment } }`，格式化成两个空格缩进、末尾换行的 JSON 文本。
+ * path 是 path 类规则用的两个正则（ABS_PATH_PATTERN、ABS_PATH_DOT_SEGMENT）。
+ */
 export function rulesJson(): string {
-  return `${JSON.stringify({ rules: RULES, ops: OPS }, null, 2)}\n`;
+  return `${JSON.stringify({ rules: RULES, ops: OPS, path: { pattern: ABS_PATH_PATTERN, dotSegment: ABS_PATH_DOT_SEGMENT } }, null, 2)}\n`;
 }

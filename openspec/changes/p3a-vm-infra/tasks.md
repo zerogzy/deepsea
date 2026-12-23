@@ -127,19 +127,19 @@
 
 ## 5. PowerShell 调用层（vm-provisioning「参数经结构化数据传给 PowerShell」「凭据不进命令行和日志」）
 
-- [ ] 5.1 先读安全审查必查项（注入、凭据）。主代理写接口定义：
+- [x] 5.1 先读安全审查必查项（注入、凭据）。主代理写接口定义：
   - `manager/src/hyperv/powershell.ts`：`runOp(op, params, { runnerPath?, timeoutMs })`；
   - 错误类和错误码（决策 2）。
 
   验证：`pnpm typecheck` 通过。
-- [ ] 5.2 派子代理写场景测试 `manager/test/scenarios/vm-provisioning/powershell.int.test.ts`：
+- [x] 5.2 派子代理写场景测试 `manager/test/scenarios/vm-provisioning/powershell.int.test.ts`：
   - 「参数经结构化数据传给 PowerShell」的三个场景、「凭据不进命令行和日志」的两个场景；
   - 用一个只回显参数的测试脚本（子代理写在测试目录里）作为 `runnerPath`。回显的内容包括收到的参数、`[Environment]::CommandLine`、自己进程的环境变量；
   - "脚本侧再校验一次"用真的 `manager/hyperv/runner.ps1`，配一个只记录调用的测试模块，断言没调到；
   - "失败时的错误和日志"让 createVm 在写完 seed 后由测试脚本返回失败，捕获错误和日志。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 5.3 实现 `powershell.ts` 和 `manager/hyperv/runner.ps1`：
+- [x] 5.3 实现 `powershell.ts` 和 `manager/hyperv/runner.ps1`：
   - runner.ps1 能接受 `-ModulePath` 覆盖，测试用；
   - 校验规则从第 2 组导出的 JSON 读。
 
@@ -148,7 +148,7 @@
   - 超时后按 PID 结束进程树。
 
   验证：`pnpm test:related manager/src/hyperv/powershell.ts manager/test/scenarios/vm-provisioning/powershell.int.test.ts` 通过。
-- [ ] 5.4 提交前自查（主代理），同 2.4；另做变异检查：去掉 runner.ps1 里的二次校验，"脚本侧再校验一次"失败；把参数改成经命令行传，"建 VM 时的命令行"失败。验证：两次变异各自让对应测试失败，恢复后通过。
+- [x] 5.4 提交前自查（主代理），同 2.4；另做变异检查（第二个变异按 review.md「实施中自定的事项」第 10 条改成"token 进 runner 参数"）：去掉 runner.ps1 里的二次校验，"脚本侧再校验一次"失败；把参数改成经命令行传，"建 VM 时的命令行"失败。验证：两次变异各自让对应测试失败，恢复后通过。
 
 ## 6. 路由 VM 的配置和网关跟踪（vm-network-isolation「VM 能连管理端的中转端口」"上行网关变化"）
 

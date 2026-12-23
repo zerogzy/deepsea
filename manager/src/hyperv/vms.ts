@@ -3,6 +3,11 @@
 // 每个函数先在 TS 里校验参数、算好要传的值，再经 runner 调一次或几次 runner.ps1 的操作。
 // runner 可以注入：测试换成记录调用的假 runner，不启动任何 PowerShell 进程。
 // token 只写进 seed ISO（TS 自己写文件），不交给 runner。
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { HyperVOpError } from './errors.ts';
+import { runOp } from './powershell.ts';
+import { buildSeed } from './seed.ts';
 import { validateCreateVmParams } from './validate.ts';
 import type { CreateVmParams, OpName, ValidateOptions } from './validate.ts';
 import type { VlanAddresses } from './vlan.ts';
@@ -37,9 +42,64 @@ export interface CreatedVm {
  * 参数不合格抛 HyperVParamError，这时没有调用 runner，也没有写任何文件。
  */
 export async function createVm(params: CreateVmParams, options: HyperVOptions = {}): Promise<CreatedVm> {
-  const valid = validateCreateVmParams(params, options);
-  void valid;
-  throw new Error('not implemented');
+  const v = validateCreateVmParams(params, options);
+  const run = runnerOf(options);
+  const vmDir = path.win32.join(v.vmRoot, v.name);
+  const seedPath = path.win32.join(vmDir, SEED_FILE);
+  const diskPath = path.win32.join(vmDir, DISK_FILE);
+  try {
+    mkdirSync(vmDir);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') throw new HyperVOpError('createVm', 'exists', 'vm directory already exists');
+    throw new HyperVOpError('createVm', 'hyperv', 'cannot create vm directory');
+  }
+  // 从这里起目录是本次建的，失败时整个删掉
+  try {
+    const seed = buildSeed({ name: v.name, vlan: v.vlan, relayPort: v.relayPort, caPem: v.caPem, token: v.token });
+    writeFileSync(seedPath, seed.iso, { flag: 'wx' });
+    options.log?.(`createVm ${v.name}: seed written`);
+    await run('createVm', {
+      name: v.name,
+      cpus: v.cpus,
+      memoryMiB: v.memoryMiB,
+      diskGiB: v.diskGiB,
+      vlan: v.vlan,
+      switchName: v.switchName,
+      baseImage: v.baseImage,
+      vmRoot: v.vmRoot,
+      seedPath,
+    });
+    options.log?.(`createVm ${v.name}: created and started`);
+    return { name: v.name, vmDir, seedPath, diskPath, addresses: seed.addresses };
+  } catch (err) {
+    options.log?.(`createVm ${v.name}: failed, removing the vm directory`);
+    rmSync(vmDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    throw err;
+  }
+}
+
+/** VM 目录里的文件名。 */
+export const SEED_FILE = 'seed.iso';
+export const DISK_FILE = 'disk.vhdx';
+
+/** 各操作的期限，毫秒。没列出的用 DEFAULT_OP_TIMEOUT_MS。 */
+export const OP_TIMEOUTS_MS: Partial<Record<OpName, number>> = {
+  createVm: 5 * 60_000,
+  createRouterVm: 5 * 60_000,
+  createBuildVm: 5 * 60_000,
+  removeVm: 5 * 60_000,
+  convertVhd: 60 * 60_000,
+};
+export const DEFAULT_OP_TIMEOUT_MS = 2 * 60_000;
+
+function runnerOf(options: HyperVOptions): OpRunner {
+  if (options.runner !== undefined) return options.runner;
+  return (op, params) => {
+    // stopVm、restartVm 的期限要比正常关机的期限长
+    const grace = typeof params.graceSec === 'number' ? params.graceSec * 1000 : 0;
+    const timeoutMs = (OP_TIMEOUTS_MS[op] ?? DEFAULT_OP_TIMEOUT_MS) + grace;
+    return runOp(op, params, options.log === undefined ? { timeoutMs } : { timeoutMs, log: options.log });
+  };
 }
 
 /** 开机。VM 已经在运行算成功。 */

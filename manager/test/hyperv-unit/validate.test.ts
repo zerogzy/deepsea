@@ -8,6 +8,8 @@ import { HyperVParamError } from '../../src/hyperv/errors.ts';
 import { generateCa } from '../../src/tls.ts';
 import type { CreateVmParams } from '../../src/hyperv/validate.ts';
 import {
+  ABS_PATH_DOT_SEGMENT,
+  ABS_PATH_PATTERN,
   checkRule,
   OPS,
   RULES,
@@ -228,9 +230,10 @@ describe('rules.json', () => {
   });
 
   test('rules.json 里有全部操作和规则', () => {
-    const parsed = JSON.parse(rulesJson()) as { rules: unknown; ops: unknown };
+    const parsed = JSON.parse(rulesJson()) as { rules: unknown; ops: unknown; path: unknown };
     expect(parsed.rules).toEqual(RULES);
     expect(parsed.ops).toEqual(OPS);
+    expect(parsed.path).toEqual({ pattern: ABS_PATH_PATTERN, dotSegment: ABS_PATH_DOT_SEGMENT });
   });
 
   test('每个操作的参数都引用存在的规则', () => {
