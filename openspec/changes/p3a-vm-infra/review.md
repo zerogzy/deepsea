@@ -317,3 +317,14 @@ A：`manager/src/hyperv/`（不含 image）和 runner、模块、rules.json、in
 - checkSwitchFree：交换机只差大小写时同样 `exists`，removeNetwork 什么都不动。
 
 **第 3 轮的返工提交**：意见表和设计 15b2b35、919f8cd；R3-H-3 cd6e91e；R3-H-5 90816ea；R3-I-1、R3-I-2 26868dd；R3-I-3 c129a9e；R3-H-1、R3-S-1、R3-H-2 a79d0e5（docs/hyperv.md d06446d）；踩坑记录 4be13cb。变异检查都写在各提交说明里。26868dd 改了两份 provision.sh，agent、router 镜像要重建，由下一次三文件端到端确认。
+
+### 第 4 轮（2026-12-24，范围 67291ad..b5f962d，2 个审查子代理：功能、安全）
+
+两个子代理都确认没有被削弱的测试、没有必须改的意见、没有要改行为的意见。按 `docs/review-and-testing.md`，第 4 次审查采纳的都不改行为，做完即可往下走。
+
+| 编号 | 意见 | 处理 |
+|---|---|---|
+| R4-F-1 | cd6e91e 把 `vmMayExist = !(` 改成了 `=!(`（Edit 原文以空格结尾被吞掉） | 采纳：9886e4a，只改格式 |
+| R4-F-2 | uplinkSwitch、构建 VM 的 switchName 走 switchRef 规则、可以带大写；`--uplink "default switch"` 原来能装上，现在以 `exists` 失败，文档没写 | 采纳：docs/hyperv.md 和上面"交换机名的各种情况"补上，25818c3；行为符合设计，不改代码 |
+| R4-F-3、R4-S-2 | 大写名字的测试交换机（和原有的大写 VM 一样）列不进残留清理，进程中途被杀会残留 | 采纳只加注释的做法：b1730a3。改残留清理要加逻辑，不做 |
+| R4-S-1 | 检查交换机和 New-VM 按名字接上之间有竞态：其间有人把交换机改名成正好一台同名的 External 交换机，VM 会接上去；另外 createVm 从第一版起就不查交换机是不是 Private（只有 installNetwork 查） | 不采纳：要在宿主机上有 Hyper-V 管理员权限才做得到，超出威胁模型；改成按对象接（New-VM 不带交换机，再 Connect-VMNetworkAdapter -VMSwitch）要改建 VM 的流程。**记入报告，待用户决定是否改成按对象接、createVm 是否也查 Private** |
