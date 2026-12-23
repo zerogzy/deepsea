@@ -14,13 +14,17 @@ import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
+import { CLIENT_API_PREFIX, createClientApi } from './accounts/client-api.ts';
+import { SubAccountService } from './accounts/sub-accounts.ts';
 import { LoginThrottle, ScryptGate } from './accounts/throttle.ts';
+import { TicketTable } from './accounts/tickets.ts';
 import { adminAccountRoutes } from './admin/api-admins.ts';
+import { subAccountRoutes } from './admin/api-sub-accounts.ts';
 import { settingsRoutes } from './admin/api-settings.ts';
 import { createAdminServer } from './admin/server.ts';
 import { AdminSessions } from './admin/session.ts';
 import { systemClock } from './clock.ts';
-import type { Clock } from './clock.ts';
+import type { Clock, TimerHandle } from './clock.ts';
 import { DB_FILE, ensureEntryCerts, isInitialized } from './data-dir.ts';
 import { createLogger } from './log.ts';
 import type { Logger } from './log.ts';
@@ -66,6 +70,9 @@ export class StartError extends Error {
 
 /** 后台固定只监听这个地址（规格 admin-console「后台只监听本机」），不看设置里的值。 */
 export const ADMIN_HOST = '127.0.0.1';
+
+/** 清理过期的记住登录凭据的间隔。 */
+const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 function notFound(res: ServerResponse): void {
   res.writeHead(404, { 'content-length': '0', connection: 'close' });
@@ -120,16 +127,24 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     const certs = await ensureEntryCerts(dataDir, settings, () => clock.now());
     if (certs.reissued.length > 0) log.info('entry_certs_reissued', { files: certs.reissued });
 
+    // scrypt 的并发上限是整个管理端的（决策 4），后台和子账号共用一个队列；锁定各一份
+    const gate = new ScryptGate();
+    const tickets = new TicketTable(clock);
+    const accounts = new SubAccountService({ store, clock, logger: log, throttle: new LoginThrottle(clock), gate, tickets });
+    const clientApi = createClientApi({ accounts, logger: log });
+    const sessions = new AdminSessions(store, clock);
+    const adminApi = createAdminServer({ logger: log, authenticate: (cookie) => sessions.authenticate(cookie) });
+    adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate }));
+    adminApi.register(subAccountRoutes({ accounts, logger: log }));
+    adminApi.register(settingsRoutes({ store, running: settings, caPem: certs.ca }));
+
     const tls = { minVersion: 'TLSv1.2' as const };
     const agentServer = https.createServer({ ...tls, cert: certs.agentEntry.cert, key: certs.agentEntry.key }, (_req, res) => notFound(res));
-    const clientServer = https.createServer({ ...tls, cert: certs.clientEntry.cert, key: certs.clientEntry.key }, (_req, res) => notFound(res));
-    const sessions = new AdminSessions(store, clock);
-    const admin_ = createAdminServer({ logger: log, authenticate: (cookie) => sessions.authenticate(cookie) });
-    admin_.register(
-      adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate: new ScryptGate() }),
-    );
-    admin_.register(settingsRoutes({ store, running: settings, caPem: certs.ca }));
-    const adminServer = admin_.server;
+    const clientServer = https.createServer({ ...tls, cert: certs.clientEntry.cert, key: certs.clientEntry.key }, (req, res) => {
+      if ((req.url ?? '').startsWith(CLIENT_API_PREFIX)) clientApi(req, res);
+      else notFound(res);
+    });
+    const adminServer = adminApi.server;
     for (const s of [agentServer, clientServer]) {
       // 握手阶段的 TLS 错误只断开那条 socket
       s.on('tlsClientError', (_err, socket) => socket.destroy());
@@ -141,8 +156,21 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     const agentEntry = await listen(agentServer, settings['agentEntry.host'], settings['agentEntry.port']);
     const clientEntry = await listen(clientServer, settings['clientEntry.host'], settings['clientEntry.port']);
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
-    admin_.setPort(admin.port);
+    adminApi.setPort(admin.port);
     log.info('listening', { agentEntry, clientEntry, admin });
+
+    // 过期超过 7 天的记住登录凭据，启动时和之后每天清理一次（决策 6）
+    let pruneTimer: TimerHandle | undefined;
+    const prune = (): void => {
+      try {
+        const n = accounts.pruneRefreshTokens();
+        if (n > 0) log.info('refresh_tokens_pruned', { count: n });
+      } catch (err) {
+        log.error('refresh_tokens_prune_failed', { errorName: err instanceof Error ? err.name : typeof err });
+      }
+      pruneTimer = clock.setTimeout(prune, PRUNE_INTERVAL_MS);
+    };
+    prune();
 
     let closing: Promise<void> | undefined;
     return {
@@ -153,6 +181,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       store,
       close() {
         closing ??= (async () => {
+          if (pruneTimer !== undefined) clock.clearTimeout(pruneTimer);
           await Promise.all(servers.map(closeServer));
           store.close();
           log.info('stopped');

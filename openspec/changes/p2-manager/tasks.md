@@ -211,9 +211,22 @@
 
 ## 6. 子账号和登录（sub-accounts 大部分场景；admin-console「后台只监听本机」的"在使用端入口上访问后台路径"）
 
-- [ ] 6.1 先读「审查循环」的安全审查必查项。这一组涉及：子账号密码、记住登录的凭据、票据的签发、锁定、日志。把要测的项写在本任务下面。验证：清单至少包括"用户名不存在和密码不对的响应逐字节相同""锁定""过期和已作废的凭据换不到票据""数据库里没有凭据原文"。
-- [ ] 6.2 主代理写接口定义：子账号的读写、`/client/api` 四个接口的请求和响应类型、`TicketTable`、后台子账号的 API（决策 4、6、7）。验证：`pnpm typecheck` 通过。
-- [ ] 6.3 派子代理写场景测试，放在 `manager/test/scenarios/sub-accounts/`，用 `startTestManager`、假时钟和 client-core 的 `account-api`（本组先在 client-core 里实现它，见 6.5）：
+- [x] 6.1 先读「审查循环」的安全审查必查项。这一组涉及：子账号密码、记住登录的凭据、票据的签发、锁定、日志。把要测的项写在本任务下面。验证：清单至少包括"用户名不存在和密码不对的响应逐字节相同""锁定""过期和已作废的凭据换不到票据""数据库里没有凭据原文"。
+
+  要测的项（按必查项「凭据有没有落地」，以及子账号鉴权）：
+  - 用户名不存在和密码不对：状态码、响应头里除日期外的部分、响应体逐字节相同；用户名不存在时照样算一遍 scrypt；
+  - 锁定：连续 5 次失败锁 15 分钟，锁定期间密码对也 423、不校验密码；不存在的用户名同样计数；成功清零；改密码时旧密码不对也计数；和管理员的锁定互不影响（同名的管理员和子账号各算各的）；
+  - 停用的子账号密码对也不签发凭据（403 `disabled`）；停用后已有的凭据换票据回 401 `revoked`，没用的票据作废；
+  - 记住登录的凭据：30 天不滑动，过期回 `expired`、作废回 `revoked`、格式不对或查不到回 `bad_credentials`；改密码、重置密码后旧凭据全部 `revoked`；退出只作废这一个；
+  - 数据目录下任何文件（含 WAL）里都没有密码、`moor_rt_`、`moor_tk_` 原文；票据只在内存里；
+  - 票据：`moor_tk_` 加 43 个字符，60 秒；作废子账号的全部登录时一并删掉；
+  - `/client/api/*` 只接受 POST（405）、`application/json`（415）、16 KiB（413）、坏 JSON（400）；响应带 `Cache-Control: no-store`；Bearer 缺失、方案不对都回 401 `bad_credentials`；
+  - 管理员建子账号、重置密码的密码不进日志和错误响应；登录、换票据、改密码、退出之后，日志里找不到密码、`moor_rt_`、`moor_tk_`（握手和连接部分在第 8 组）；
+  - scrypt 排队满时 503 `busy`；
+  - `account-api` 只信任传入的 CA：用别的 CA 签的证书连接失败，不关证书校验；
+  - 后台路径在使用端入口上回 404。
+- [x] 6.2 主代理写接口定义：子账号的读写、`/client/api` 四个接口的请求和响应类型、`TicketTable`、后台子账号的 API（决策 4、6、7）。验证：`pnpm typecheck` 通过。
+- [x] 6.3 派子代理写场景测试，放在 `manager/test/scenarios/sub-accounts/`，用 `startTestManager`、假时钟和 client-core 的 `account-api`（本组先在 client-core 里实现它，见 6.5）：
   - `accounts.int.test.ts`：「子账号的用户名和密码」四个场景；
   - `login.int.test.ts`：「子账号登录」五个场景（"子账号已停用"用后台的停用接口）；
   - `lockout.int.test.ts`：「连续输错后锁定」四个场景；
@@ -226,17 +239,23 @@
   - admin-console「后台只监听本机」的"在使用端入口上访问后台路径"，放在 `manager/test/scenarios/admin-console/listen.int.test.ts`。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 6.4 实现子账号、记住登录、票据表和后台子账号的 API（决策 4、7），补单元测试：
+- [x] 6.4 实现子账号、记住登录、票据表和后台子账号的 API（决策 4、7），补单元测试：
   - 用户名不存在时也算一遍 scrypt（注入计数的哈希函数）；
   - scrypt 并发上限和排队上限，满了回 503 `busy`；
   - 票据表：过期、用过、作废子账号时一并删掉；
   - 用户名、密码的边界：3、32、33 个字符，8、128、129 个码点。
 
   验证：`pnpm test:related manager/src/accounts/ manager/test/scenarios/sub-accounts/` 通过。
-- [ ] 6.5 实现使用端入口上的 `/client/api/*`（决策 6）和 client-core 的 `account-api.ts`（决策 16），补单元测试：405、415、413、400 各一个；`account-api` 不关证书校验，用不受信任的证书连接时失败。验证：
+- [x] 6.5 实现使用端入口上的 `/client/api/*`（决策 6）和 client-core 的 `account-api.ts`（决策 16），补单元测试：405、415、413、400 各一个；`account-api` 不关证书校验，用不受信任的证书连接时失败。验证：
   - `pnpm test:related manager/src/accounts/ packages/client-core/src/account-api.ts manager/test/scenarios/sub-accounts/ manager/test/scenarios/admin-console/listen.int.test.ts` 通过；
   - 本组的场景测试全部通过。
-- [ ] 6.6 提交前自查：对照本组的规格逐条看；按 6.1 的清单逐条过一遍；对"用户名不存在时也算 scrypt""锁定期间不校验密码"各做一次变异检查。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+- [x] 6.6 提交前自查：对照本组的规格逐条看；按 6.1 的清单逐条过一遍；对"用户名不存在时也算 scrypt""锁定期间不校验密码"各做一次变异检查。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+
+  自查结果：
+  - 6.1 的清单逐条都有测试：场景测试在 `manager/test/scenarios/sub-accounts/`（8 个文件 42 个用例）和 `admin-console/listen.int.test.ts`；边界在 `manager/test/sub-accounts.test.ts`、`manager/test/client-api.int.test.ts`、`packages/client-core/test/account-api.int.test.ts`。
+  - 查出并改掉：ScryptGate 在 `.finally` 里才让出位置，调用方拿到结果马上再排队会被误判为 busy（提交 042ca49）。
+  - 留到后面的组：停用、重置密码、改密码时断开连接（`onLoginsRevoked` 已留好，第 8 组接到网关）；票据在握手时的一次性、过期、重启作废（第 8 组）；删除子账号（第 9 组）；登录审计（`onLoginAttempt` 已留好，审计那一组接上）；「登录凭据不进日志」的完整流程（第 8 组）。
+  - 变异检查：让不存在的用户名跳过 scrypt，`sub-accounts.test.ts` 的"用户名不存在时拿假哈希照样算一遍"失败；去掉登录时的锁定检查，"锁定期间不校验密码"和 4 个场景测试（"第 5 次输错后锁定""锁定期满后可以登录"、改密码"计入连续失败次数"、"子账号 admin 被锁不影响管理员"）失败。两处都已还原。
 
 ## 7. VM：新建、接入凭据和分配（vm-lifecycle「新建 VM」「每台 VM 的接入凭据」的"凭据不落盘"「分配」「重启 VM」「VM 的状态」的"不能分配还没就绪的 VM"；sub-accounts「连接票据」的"换到票据"）
 

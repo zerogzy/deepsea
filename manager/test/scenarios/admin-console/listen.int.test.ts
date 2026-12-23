@@ -2,8 +2,8 @@
 // 依据：openspec/changes/p2-manager/specs/admin-console/spec.md「后台只监听本机」，design.md 决策 2（三个入口，
 // 不在表里的路径一律回 404）、决策 7，tasks.md 4.1 的安全项（后台只监听 127.0.0.1；两个 HTTPS 入口上请求后台路径回 404）。
 //
-// "设置里改后台的地址"要经后台的设置接口改，在 settings.int.test.ts；"在使用端入口上访问后台路径"的正式场景放第 6 组
-// （这里先按决策 2 测两个 HTTPS 入口上的后台路径都回 404）。
+// "设置里改后台的地址"要经后台的设置接口改，在 settings.int.test.ts。"两个 HTTPS 入口上没有后台的路径"是第 5 组按决策 2
+// 先测的；"在使用端入口上访问后台路径"是规格的正式场景（第 6 组加，tasks.md 6.3），另加对照：同一入口上 /client/api/login 能用。
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
@@ -105,4 +105,60 @@ test('admin-console / 后台只监听本机 / 两个 HTTPS 入口上没有后台
       expect(await httpsGet(e.port, e.servername, mgr.ca, p), `${e.name} GET ${p}`).toBe(404);
     }
   }
+});
+
+/** 向使用端入口发一个 HTTPS 请求（连 localhost，只信任给定的 CA），返回状态码和响应体。 */
+function clientEntryRequest(
+  m: TestManager,
+  method: string,
+  urlPath: string,
+  headers: Record<string, string> = {},
+  body?: string,
+): Promise<{ status: number; text: string }> {
+  const payload = body === undefined ? undefined : Buffer.from(body, 'utf8');
+  const all = payload === undefined ? headers : { ...headers, 'content-type': 'application/json', 'content-length': String(payload.length) };
+  return new Promise((resolve, reject) => {
+    const req = https.request(
+      { host: 'localhost', port: m.app.clientEntry.port, servername: 'localhost', ca: m.ca, method, path: urlPath, headers: all, agent: false },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          clearTimeout(timer);
+          resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') });
+        });
+      },
+    );
+    const timer = setTimeout(() => req.destroy(new Error('请求超时')), REQUEST_DEADLINE_MS);
+    req.once('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    req.end(payload);
+  });
+}
+
+test('admin-console / 后台只监听本机 / 在使用端入口上访问后台路径', async () => {
+  mgr = await startTestManager();
+  const res = await clientEntryRequest(mgr, 'GET', '/admin/api/sub-accounts');
+  expect(res.status).toBe(404);
+
+  // 带着有效的后台会话 cookie 和后台要求的请求头也一样回 404，响应里没有子账号的信息
+  const s = await mgr.adminSession();
+  const withCookie = await clientEntryRequest(mgr, 'GET', '/admin/api/sub-accounts', {
+    cookie: s.cookie,
+    'x-moor-admin': '1',
+    origin: mgr.adminUrl,
+  });
+  expect(withCookie.status).toBe(404);
+  expect(withCookie.text).not.toContain('subAccounts');
+});
+
+test('admin-console / 后台只监听本机 / 在使用端入口上访问后台路径（对照：同一入口上 /client/api/login 能用）', async () => {
+  mgr = await startTestManager();
+  const password = 'moor-test-pass-1';
+  await mgr.createSubAccount('alice', password);
+  const res = await clientEntryRequest(mgr, 'POST', '/client/api/login', {}, JSON.stringify({ username: 'alice', password }));
+  expect(res.status).toBe(200);
+  expect(JSON.parse(res.text).refreshToken).toMatch(/^moor_rt_[A-Za-z0-9_-]{43}$/);
 });

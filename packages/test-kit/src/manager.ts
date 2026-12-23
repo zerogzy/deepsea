@@ -70,6 +70,8 @@ export interface TestManager {
   adminRequest(method: string, path: string, opts?: AdminRequestOptions): Promise<AdminHttpResponse>;
   /** 登录后台（默认用 admin 的用户名和密码），登录失败时抛错。 */
   adminSession(creds?: { username: string; password: string }): Promise<AdminClient>;
+  /** 经后台 API 建一个子账号，返回它的 ID；不是 201 时抛错。 */
+  createSubAccount(username: string, password: string): Promise<number>;
   /** 数据目录（moor-test-* 临时目录）。 */
   readonly dir: string;
   /** 数据目录里 CA 证书的 PEM，连两个 HTTPS 入口时作为 ca 传入。 */
@@ -80,6 +82,8 @@ export interface TestManager {
   readonly clientUrl: string;
   /** https://localhost:<端口>（使用端入口，子账号 API 在 /client/api/ 下） */
   readonly clientBaseUrl: string;
+  /** https://localhost:<端口>/client/api/（client-core account-api 的 base） */
+  readonly clientApiBase: string;
   /** http://127.0.0.1:<端口> */
   readonly adminUrl: string;
   readonly admin: { username: string; password: string };
@@ -183,6 +187,15 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
     adminHttp(app.admin.port, method, urlPath, o);
   const tm: TestManager = {
     adminRequest,
+    async createSubAccount(username, password) {
+      const s = await tm.adminSession();
+      const res = await s.post('/admin/api/sub-accounts', { username, password });
+      if (res.status !== 201) throw new Error(`create sub account failed: ${res.status} ${String(res.body?.error)}`);
+      return res.body.id as number;
+    },
+    get clientApiBase() {
+      return `https://localhost:${app.clientEntry.port}/client/api/`;
+    },
     async adminSession(creds = admin) {
       const res = await adminRequest('POST', '/admin/api/login', { body: creds });
       const set = [res.headers['set-cookie'] ?? []].flat().find((c) => c.startsWith('moor_admin='));

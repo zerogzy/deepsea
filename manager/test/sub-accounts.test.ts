@@ -1,0 +1,274 @@
+// 单元测试：子账号服务和票据表（p2-manager 任务 6.4，design.md 决策 4、6）。
+// 密码哈希换成注入的假函数（不跑 scrypt），数据库用临时目录里的文件。
+import path from 'node:path';
+import { afterEach, describe, expect, test } from 'vitest';
+import { createFakeClock, makeTempDir } from '../../packages/test-kit/src/index.ts';
+import type { FakeClock } from '../../packages/test-kit/src/index.ts';
+import { DUMMY_PASSWORD_HASH, isValidPassword, isValidUsername } from '../src/accounts/password.ts';
+import { REFRESH_PRUNE_AFTER_MS, REFRESH_TTL_MS, SubAccountService } from '../src/accounts/sub-accounts.ts';
+import type { LoginAttempt } from '../src/accounts/sub-accounts.ts';
+import { LoginThrottle, ScryptGate } from '../src/accounts/throttle.ts';
+import { MAX_TICKETS_PER_ACCOUNT, TICKET_TTL_MS, TicketTable } from '../src/accounts/tickets.ts';
+import { createLogger } from '../src/log.ts';
+import { openStore } from '../src/store/index.ts';
+import type { Store } from '../src/store/index.ts';
+
+const opened: Store[] = [];
+afterEach(() => {
+  for (const s of opened.splice(0)) s.close();
+});
+
+interface Harness {
+  store: Store;
+  clock: FakeClock;
+  tickets: TicketTable;
+  svc: SubAccountService;
+  verifyCalls: string[];
+  revoked: Array<[number, string]>;
+  attempts: LoginAttempt[];
+}
+
+/** 假哈希：`fake:<密码>`。verify 记下每次比的是哪个哈希。 */
+function harness(gate = new ScryptGate()): Harness {
+  const store = openStore(path.join(makeTempDir('sub-unit'), 'moor.db'));
+  opened.push(store);
+  const clock = createFakeClock();
+  const tickets = new TicketTable(clock);
+  const verifyCalls: string[] = [];
+  const revoked: Array<[number, string]> = [];
+  const attempts: LoginAttempt[] = [];
+  const svc = new SubAccountService({
+    store,
+    clock,
+    logger: createLogger(() => {}),
+    throttle: new LoginThrottle(clock),
+    gate,
+    tickets,
+    events: { onLoginsRevoked: (id, reason) => revoked.push([id, reason]), onLoginAttempt: (a) => attempts.push(a) },
+    passwords: {
+      hash: async (p) => `fake:${p}`,
+      verify: async (stored, p) => {
+        verifyCalls.push(stored);
+        return stored === `fake:${p}`;
+      },
+    },
+  });
+  return { store, clock, tickets, svc, verifyCalls, revoked, attempts };
+}
+
+async function withAlice(h: Harness): Promise<number> {
+  const r = await h.svc.create('alice', 'moor-test-pass-1');
+  if (!r.ok) throw new Error(r.error);
+  return r.account.id;
+}
+
+describe('用户名和密码的边界', () => {
+  test('用户名 3、32 个字符合规，2、33 个不合规', () => {
+    expect(isValidUsername('abc')).toBe(true);
+    expect(isValidUsername('a'.repeat(32))).toBe(true);
+    expect(isValidUsername('ab')).toBe(false);
+    expect(isValidUsername('a'.repeat(33))).toBe(false);
+  });
+
+  test('密码按码点 8、128 个合规，7、129 个不合规', () => {
+    const emoji = '😀'; // 一个码点，两个 UTF-16 单元
+    expect(isValidPassword(emoji.repeat(8))).toBe(true);
+    expect(isValidPassword(emoji.repeat(128))).toBe(true);
+    expect(isValidPassword(emoji.repeat(7))).toBe(false);
+    expect(isValidPassword(emoji.repeat(129))).toBe(false);
+    expect(isValidPassword('a'.repeat(8))).toBe(true);
+    expect(isValidPassword('a'.repeat(129))).toBe(false);
+  });
+});
+
+describe('SubAccountService.login', () => {
+  test('用户名不存在时拿假哈希照样算一遍', async () => {
+    const h = harness();
+    await withAlice(h);
+    h.verifyCalls.length = 0;
+    expect(await h.svc.login('nobody', 'moor-test-pass-1')).toEqual({ ok: false, error: 'bad_credentials' });
+    expect(h.verifyCalls).toEqual([DUMMY_PASSWORD_HASH]);
+    // 不合规的用户名也算一遍，但不计入锁定
+    expect(await h.svc.login('a b', 'moor-test-pass-1')).toEqual({ ok: false, error: 'bad_credentials' });
+    expect(h.verifyCalls).toEqual([DUMMY_PASSWORD_HASH, DUMMY_PASSWORD_HASH]);
+  });
+
+  test('锁定期间不校验密码', async () => {
+    const h = harness();
+    await withAlice(h);
+    for (let i = 0; i < 5; i++) await h.svc.login('alice', `moor-test-wrong-${i}`);
+    h.verifyCalls.length = 0;
+    const r = await h.svc.login('alice', 'moor-test-pass-1');
+    expect(r).toMatchObject({ ok: false, error: 'locked' });
+    expect(h.verifyCalls).toEqual([]);
+  });
+
+  test('停用的子账号密码对回 disabled，不签发、不清零失败次数', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    for (let i = 0; i < 4; i++) await h.svc.login('alice', `moor-test-wrong-${i}`);
+    h.svc.disable(id);
+    expect(await h.svc.login('alice', 'moor-test-pass-1')).toEqual({ ok: false, error: 'disabled' });
+    expect(h.store.db.prepare('SELECT COUNT(*) AS n FROM refresh_tokens').get()).toEqual({ n: 0 });
+    h.svc.enable(id);
+    // 失败次数还在：再错一次就锁
+    expect(await h.svc.login('alice', 'moor-test-wrong-x')).toMatchObject({ error: 'locked' });
+  });
+
+  test('scrypt 排队满时回 busy', async () => {
+    let release!: () => void;
+    const blocker = new Promise<void>((r) => (release = r));
+    const gate = new ScryptGate({ maxConcurrent: 1, maxQueue: 0 });
+    const h = harness(gate);
+    await withAlice(h);
+    const held = gate.run(() => blocker);
+    expect(await h.svc.login('alice', 'moor-test-pass-1')).toEqual({ ok: false, error: 'busy' });
+    expect(await h.svc.create('bob', 'moor-test-pass-1')).toEqual({ ok: false, error: 'busy' });
+    release();
+    await held;
+    expect((await h.svc.login('alice', 'moor-test-pass-1')).ok).toBe(true);
+  });
+
+  test('登录审计：clientVersion 截到 64 个字符，不带密码', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    await h.svc.login('alice', 'moor-test-pass-1', { remote: '127.0.0.1', clientVersion: 'v'.repeat(100) });
+    await h.svc.login('nobody', 'moor-test-pass-1');
+    expect(h.attempts).toEqual([
+      { username: 'alice', subAccountId: id, ok: true, remote: '127.0.0.1', clientVersion: 'v'.repeat(64) },
+      { username: 'nobody', ok: false, error: 'bad_credentials' },
+    ]);
+    expect(JSON.stringify(h.attempts)).not.toContain('moor-test-pass-1');
+  });
+});
+
+describe('记住登录的凭据', () => {
+  test('满 30 天那一刻过期；作废先于过期判断', async () => {
+    const h = harness();
+    await withAlice(h);
+    const r = await h.svc.login('alice', 'moor-test-pass-1');
+    if (!r.ok) throw new Error(r.error);
+    h.clock.advance(REFRESH_TTL_MS - 1);
+    expect(h.svc.checkRefresh(r.refreshToken).ok).toBe(true);
+    h.clock.advance(1);
+    expect(h.svc.checkRefresh(r.refreshToken)).toEqual({ ok: false, error: 'expired' });
+    h.svc.logout(r.refreshToken);
+    expect(h.svc.checkRefresh(r.refreshToken)).toEqual({ ok: false, error: 'revoked' });
+  });
+
+  test('格式不对、查不到都是 bad_credentials', () => {
+    const h = harness();
+    for (const t of ['', 'moor_rt_', `moor_rt_${'a'.repeat(42)}`, `moor_tk_${'a'.repeat(43)}`, `moor_rt_${'a'.repeat(43)}`]) {
+      expect(h.svc.checkRefresh(t), t).toEqual({ ok: false, error: 'bad_credentials' });
+    }
+  });
+
+  test('过期超过 7 天的行被清理，没到的留着', async () => {
+    const h = harness();
+    await withAlice(h);
+    await h.svc.login('alice', 'moor-test-pass-1');
+    h.clock.advance(REFRESH_TTL_MS + REFRESH_PRUNE_AFTER_MS - 1);
+    expect(h.svc.pruneRefreshTokens()).toBe(0);
+    h.clock.advance(2);
+    expect(h.svc.pruneRefreshTokens()).toBe(1);
+  });
+});
+
+describe('作废全部登录', () => {
+  test('改密码：其他凭据和票据作废，新凭据能用，通知 password', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    const b = await h.svc.login('alice', 'moor-test-pass-1');
+    if (!a.ok || !b.ok) throw new Error('login');
+    const tb = h.svc.ticket(b.refreshToken);
+    if (!tb.ok) throw new Error('ticket');
+    const r = await h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'moor-test-pass-2');
+    if (!r.ok) throw new Error(r.error);
+    expect(h.svc.checkRefresh(a.refreshToken)).toEqual({ ok: false, error: 'revoked' });
+    expect(h.svc.checkRefresh(b.refreshToken)).toEqual({ ok: false, error: 'revoked' });
+    expect(h.svc.checkRefresh(r.refreshToken).ok).toBe(true);
+    expect(h.tickets.take(tb.ticket)).toEqual({ ok: false, reason: 'unknown' });
+    expect(h.revoked).toEqual([[id, 'password']]);
+  });
+
+  test('改密码的检查顺序：凭据 → 锁定 → 旧密码 → 新密码', async () => {
+    const h = harness();
+    await withAlice(h);
+    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    if (!a.ok) throw new Error('login');
+    expect(await h.svc.changePassword('moor_rt_x', 'x', 'y')).toEqual({ ok: false, error: 'bad_credentials' });
+    // 旧密码不对且新密码不合规：先报旧密码
+    expect(await h.svc.changePassword(a.refreshToken, 'moor-test-wrong', 'short')).toEqual({ ok: false, error: 'wrong_password' });
+    expect(await h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'short')).toEqual({ ok: false, error: 'weak_password' });
+    expect(h.revoked).toEqual([]);
+  });
+
+  test('停用：凭据和票据作废，通知 disabled；重置密码通知 password；不存在的 ID not_found', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    if (!a.ok) throw new Error('login');
+    const t = h.svc.ticket(a.refreshToken);
+    if (!t.ok) throw new Error('ticket');
+    expect(h.svc.disable(id)).toEqual({ ok: true });
+    expect(h.svc.checkRefresh(a.refreshToken)).toEqual({ ok: false, error: 'revoked' });
+    expect(h.tickets.size).toBe(0);
+    expect(h.svc.enable(id)).toEqual({ ok: true });
+    expect(await h.svc.resetPassword(id, 'moor-test-pass-3')).toEqual({ ok: true });
+    expect(h.revoked).toEqual([
+      [id, 'disabled'],
+      [id, 'password'],
+    ]);
+    expect(h.svc.disable(999)).toEqual({ ok: false, error: 'not_found' });
+    expect(h.svc.enable(999)).toEqual({ ok: false, error: 'not_found' });
+    expect(await h.svc.resetPassword(999, 'moor-test-pass-3')).toEqual({ ok: false, error: 'not_found' });
+    expect(await h.svc.resetPassword(id, 'short')).toEqual({ ok: false, error: 'weak_password' });
+  });
+});
+
+describe('TicketTable', () => {
+  test('60 秒那一刻过期；用过一次就没了（过期的也删掉）', () => {
+    const clock = createFakeClock();
+    const t = new TicketTable(clock);
+    const a = t.issue(1, 'h');
+    expect(a).toMatch(/^moor_tk_[A-Za-z0-9_-]{43}$/);
+    clock.advance(TICKET_TTL_MS - 1);
+    expect(t.take(a)).toEqual({ ok: true, entry: { subAccountId: 1, refreshHash: 'h', expiresAt: clock.now() + 1 } });
+    expect(t.take(a)).toEqual({ ok: false, reason: 'unknown' });
+    const b = t.issue(1, 'h');
+    clock.advance(TICKET_TTL_MS);
+    expect(t.take(b)).toEqual({ ok: false, reason: 'expired' });
+    expect(t.take(b)).toEqual({ ok: false, reason: 'unknown' });
+    expect(t.size).toBe(0);
+  });
+
+  test('revokeFor 只删这个子账号的', () => {
+    const t = new TicketTable(createFakeClock());
+    const a = t.issue(1, 'h1');
+    const b = t.issue(2, 'h2');
+    t.revokeFor(1);
+    expect(t.take(a).ok).toBe(false);
+    expect(t.take(b).ok).toBe(true);
+  });
+
+  test('签新票据时清掉过期的；每个子账号最多留 16 张，再签删最早的', () => {
+    const clock = createFakeClock();
+    const t = new TicketTable(clock);
+    t.issue(9, 'old');
+    clock.advance(TICKET_TTL_MS);
+    const first = t.issue(1, 'h');
+    expect(t.size).toBe(1);
+    for (let i = 1; i < MAX_TICKETS_PER_ACCOUNT; i++) t.issue(1, 'h');
+    expect(t.size).toBe(MAX_TICKETS_PER_ACCOUNT);
+    const last = t.issue(1, 'h');
+    expect(t.size).toBe(MAX_TICKETS_PER_ACCOUNT);
+    expect(t.take(first)).toEqual({ ok: false, reason: 'unknown' });
+    expect(t.take(last).ok).toBe(true);
+  });
+
+  test('格式不对的票据回 unknown', () => {
+    const t = new TicketTable(createFakeClock());
+    for (const s of ['', 'moor_tk_', `moor_rt_${'a'.repeat(43)}`, `moor_tk_${'a'.repeat(44)}`]) expect(t.take(s)).toEqual({ ok: false, reason: 'unknown' });
+  });
+});
