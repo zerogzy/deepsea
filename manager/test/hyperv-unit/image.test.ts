@@ -444,13 +444,15 @@ interface Call {
   params: Record<string, unknown>;
 }
 
-function fakeOps(fail: Partial<Record<OpName, Error>> = {}): { calls: Call[]; runner: OpRunner } {
+/** states：getVmState 依次返回的状态，用完后一直返回最后一个；默认一直是 Off。 */
+function fakeOps(fail: Partial<Record<OpName, Error>> = {}, states: readonly string[] = ['Off']): { calls: Call[]; runner: OpRunner } {
   const calls: Call[] = [];
+  let stateCalls = 0;
   const runner: OpRunner = async (op, params) => {
     validateOpParams(op, params);
     calls.push({ op, params });
     if (fail[op] !== undefined) throw fail[op];
-    if (op === 'getVmState') return { state: 'Off' };
+    if (op === 'getVmState') return { state: states[Math.min(stateCalls++, states.length - 1)] };
     if (op === 'convertVhd') writeFileSync(params.dest as string, 'converted');
     return null;
   };
@@ -498,6 +500,70 @@ describe('hypervStageRunner', () => {
     expect(calls[0]!.params).toMatchObject({ name: spec.vmName, parentDisk: spec.parentDisk, dvdPaths: spec.dvds, pipeName: serialPipeName(spec.vmName), switchName: 'Default Switch' });
     expect(calls[3]!.params).toEqual({ source: path.win32.join(spec.workDir, 'disk.vhdx'), dest: spec.outputDisk });
     expect(readFileSync(spec.serialLog, 'utf8')).toContain('noise\r\n');
+  });
+
+  test('串口断开、VM 还在运行（重启）：重新连串口，之后看到标记照常完成', async () => {
+    const dir = makeTempDir('image-stage');
+    const { calls, runner } = fakeOps({}, ['Running', 'Off']);
+    const first = new PassThrough();
+    const second = new PassThrough();
+    let opened = 0;
+    const run = hypervStageRunner({
+      runner,
+      pollMs: 5,
+      openSerial: async () => {
+        opened++;
+        if (opened === 1) {
+          setTimeout(() => first.end('rebooting\n'), 10);
+          return first;
+        }
+        setTimeout(() => second.write('MOOR-BUILD done\n'), 10);
+        return second;
+      },
+    });
+    const r = await run(stageSpec(dir));
+    expect(opened).toBe(2);
+    expect(r.markers).toEqual(['done']);
+    expect(calls.map((c) => c.op)).toEqual(['createBuildVm', 'startVm', 'getVmState', 'getVmState', 'convertVhd', 'removeVm']);
+  });
+
+  test('串口断开、VM 已经关机、没见到标记：立即失败并删 VM，不等到期限、不导出盘', async () => {
+    const dir = makeTempDir('image-stage');
+    const { calls, runner } = fakeOps({}, ['Off']);
+    const serial = new PassThrough();
+    const run = hypervStageRunner({
+      runner,
+      pollMs: 5,
+      openSerial: async () => {
+        setTimeout(() => serial.end('MOOR-BUILD something-else\n'), 10);
+        return serial;
+      },
+    });
+    const t0 = Date.now();
+    // 期限 60 秒，失败应远早于它
+    const err = await run(stageSpec(dir, { timeoutMs: 60_000 })).catch((e: unknown) => e);
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect((err as Error).message).toContain(`vm powered off before "${STAGE2_DONE}"`);
+    expect(calls.map((c) => c.op)).toEqual(['createBuildVm', 'startVm', 'getVmState', 'removeVm']);
+  });
+
+  test('第一阶段：输入 yes 的期间标记和串口断开一起到、VM 随后关机：照常完成，不当成提前关机', async () => {
+    const dir = makeTempDir('image-stage');
+    const base = fakeOps();
+    const serial = new PassThrough();
+    // typeText 返回之前串口已经送完标记并结束：循环回来时流已关闭，标记已经在了
+    const runner: OpRunner = async (op, params) => {
+      const r = await base.runner(op, params);
+      if (op === 'typeText') {
+        serial.end('MOOR-BUILD stage1-late\n');
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      return r;
+    };
+    const run = hypervStageRunner({ runner, pollMs: 5, answerDelayMs: 0, answerIntervalMs: 1000, openSerial: async () => serial });
+    const r = await run(stageSpec(dir, { kind: 'base', answerAutoinstall: true, doneMarker: STAGE1_DONE, parentDisk: '' }));
+    expect(r.markers).toEqual(['stage1-late']);
+    expect(base.calls.map((c) => c.op)).toEqual(['createBuildVm', 'startVm', 'typeText', 'getVmState', 'convertVhd', 'removeVm']);
   });
 
   test('开机失败：删掉构建 VM，抛原来的错误', async () => {

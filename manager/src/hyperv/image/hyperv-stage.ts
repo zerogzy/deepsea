@@ -8,6 +8,7 @@
 // 3. answerAutoinstall 时：开机 ANSWER_DELAY_MS 后（避开 grub：grub 里按 e 会进编辑），每 ANSWER_INTERVAL_MS
 //    经 typeText 输入 `yes` 加回车，直到看到 doneMarker；ANSWER_WINDOW_MS 内没看到就失败。
 // 4. 看到 doneMarker 后等 VM 关机（getVmState 的 state 为 "Off"）；串口出现 `MOOR-BUILD failed ...` 立即失败。
+//    串口断开时查一次状态：还在运行（重启）就重新连；已经关机、又没看到 doneMarker 就立即失败，不等到期限。
 // 5. convertVhd 把工作盘合成独立的动态盘写到 outputDisk。
 // 6. 不论成败，最后 removeVm 删掉构建 VM（not_found 不算错）。工作目录由调用方删。
 //
@@ -184,7 +185,12 @@ export function hypervStageRunner(options: HyperVStageOptions = {}): StageRunner
           nextAnswer = Date.now() + answerInterval;
         }
         if (serial.closed) {
-          // 管道断了（VM 重启时会断）：重新连。
+          // 管道断了：标记可能在上面等 typeText 的时候随流结束前的数据一起到了，先再看一眼
+          if (serial.markers.includes(doneMarker)) continue;
+          // VM 重启时管道会断，状态仍是 Running，重新连；已经关机了（安装器或脚本出错后关机）就不会再有标记，立即失败，
+          // 不必等到期限
+          const r = (await run('getVmState', { name: spec.vmName })) as { state?: unknown } | null;
+          if (r?.state === 'Off') throw new Error(`vm powered off before "${spec.doneMarker}"`);
           stream.destroy();
           stream = await openSerial(pipePath, deadline);
           serial.attach(stream);
