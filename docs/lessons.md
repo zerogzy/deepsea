@@ -328,3 +328,9 @@
 - 现象：p3a vm-image 端到端第一次对真镜像跑，"没有 sshd""没有关闭自动更新"两条失败，镜像其实符合规格。
 - 原因：`dpkg-query -W <包>` 对 dpkg 知道、但没装的包也退出 0（输出包名加空版本），断言"退出码非 0"不成立。claude 官方安装脚本（原生安装）自己就在 `~/.claude.json` 写 `autoUpdates: false` 和 `autoUpdatesProtectedForNative: true`，这时 `claude doctor` 报自动更新是开着的；断言只看了 `autoUpdates`。这两个判据都是凭印象写的，没在真系统上看过输出。
 - 做法：判"装没装"看包状态（`dpkg-query -W -f='${db:Status-Status}'`），不看 `-W` 的退出码。断言第三方工具的配置含义之前，先在开发 VM 上用临时 HOME 装一遍，看它自己写了什么，并用它的诊断命令（如 `claude doctor`）确认含义。开发 VM 的环境里设了 `DISABLE_AUTOUPDATER`，看 claude 的更新行为时先 `env -u DISABLE_AUTOUPDATER`。
+
+## 2026-12-24 VM 里 DNS 时好时坏，查了几轮才找到是 systemd-resolved 降级成 TCP
+
+- 现象：p3a 第 2 轮返工后的三文件端到端，隔离端到端 4 条（外网 curl、getent、连 api.anthropic.com、起 http.server）和 vm-image 的 claude update 因解析失败而失败；前几次同样的路由镜像都通过。单台 VM 的诊断里 DNS 又是通的，一度归给"上游时好时坏"。
+- 原因：开机时上游（宿主机 ICS）慢，VM 里的 systemd-resolved 连着几次 UDP 超时，把网关先降级成不带 EDNS0 的 UDP，再降级成 TCP；而路由 VM 的 dnsmasq 把 TCP 查询照样用 TCP 转给上游，ICS 只听 UDP 53，TCP 查询永远拿不到回答，这台 VM 从此解析不了，直到 resolved 的宽限期过去。只有开机时碰上上游慢的那台才中招，所以时好时坏。
+- 做法：解析失败时在 VM 里分层查，一次看全：直接向网关发 UDP、TCP 查询（python 拼报文），向本机 127.0.0.53 查，`sudo resolvectl show-server-state` 看 feature level，`journalctl -u systemd-resolved` 找 `Using degraded feature set`。DNS 链上有只听 UDP 的一环（Windows ICS）时不用 resolved 的 stub：agent 镜像设 `DNSStubListener=no`，`/etc/resolv.conf` 指向 `/run/systemd/resolve/resolv.conf`，并确认 nsswitch 没有 `resolve`。端到端诊断用例里 console.log 看不到，结果写文件。
