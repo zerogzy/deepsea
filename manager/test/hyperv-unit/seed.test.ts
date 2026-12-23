@@ -52,6 +52,17 @@ describe('seed', () => {
     expect(files['/etc/moor/agent.token']).toMatchObject({ owner: 'moor:moor', permissions: '0600', defer: true });
   });
 
+  test('VM 里留一份和 seed 一样的 meta-data（/var/lib/cloud/seed/nocloud/），属 root、0644，不含 token', () => {
+    // 弹出 seed 后再开机，cloud-init 靠它认出缓存的实例（design.md 决策 5「弹出 seed 之后的开机」）
+    const f = seedFiles({ name: 'vm-a', vlan: 100, relayPort: 8443, caPem, token: TOKEN });
+    const parsed = JSON.parse(f.userData.slice(f.userData.indexOf('\n') + 1)) as { write_files: WriteFile[] };
+    const md = parsed.write_files.find((w) => w.path === '/var/lib/cloud/seed/nocloud/meta-data');
+    expect(md).toMatchObject({ owner: 'root:root', permissions: '0644', content: f.metaData });
+    expect(md).not.toHaveProperty('defer');
+    expect(md!.content).not.toContain(TOKEN);
+    expect(JSON.parse(md!.content)).toMatchObject({ 'local-hostname': 'vm-a' });
+  });
+
   test('网卡按 hv_netvsc 驱动匹配、命名为 eth0，不开 DHCP 和 IPv6 自动配置', () => {
     const nc = JSON.parse(seedFiles({ name: 'vm-a', vlan: 2, relayPort: 1, caPem, token: TOKEN }).networkConfig) as {
       ethernets: Record<string, Record<string, unknown>>;

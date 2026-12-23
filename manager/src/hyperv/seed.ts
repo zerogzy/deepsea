@@ -61,6 +61,9 @@ export function buildSeed(params: SeedParams): Seed {
   return { ...files, iso };
 }
 
+/** VM 里 NoCloud 的本地 seed 目录下的 meta-data。 */
+export const NOCLOUD_SEED_META_DATA = '/var/lib/cloud/seed/nocloud/meta-data';
+
 /** cloud-init 的 meta-data：instance-id 每次不同（16 位随机十六进制），这样同名重建的 VM 也会重新跑 cloud-init。 */
 export function metaDataJson(name: string): string {
   return `${JSON.stringify({ 'instance-id': `${name}-${randomBytes(8).toString('hex')}`, 'local-hostname': name })}\n`;
@@ -69,6 +72,7 @@ export function metaDataJson(name: string): string {
 /** 只生成三个文件的文本，不打 ISO（buildSeed 用它）。 */
 export function seedFiles(params: SeedParams): SeedFiles & { addresses: VlanAddresses } {
   const addresses = vlanAddresses(params.vlan);
+  const metaData = metaDataJson(params.name);
   const agentJson = {
     managerUrl: `wss://moor-manager:${params.relayPort}/agent`,
     ca: 'ca.crt',
@@ -84,6 +88,9 @@ export function seedFiles(params: SeedParams): SeedFiles & { addresses: VlanAddr
       { path: `${AGENT_CONFIG_DIR}/ca.crt`, owner: 'root:root', permissions: '0644', content: params.caPem },
       // defer：等 users-groups 建好 moor 之后、在 final 阶段再写，属主才设得上
       { path: `${AGENT_CONFIG_DIR}/agent.token`, owner: 'moor:moor', permissions: '0600', defer: true, content: `${params.token}\n` },
+      // 弹出 seed 后再开机时，cloud-init 只从这里读 instance-id 来判断缓存的实例还能不能用；读不到就落到 None 数据源，
+      // 当成新实例，把网络改成 DHCP（design.md 决策 5「弹出 seed 之后的开机」）。内容和 seed 里的 meta-data 一样，没有 token
+      { path: NOCLOUD_SEED_META_DATA, owner: 'root:root', permissions: '0644', content: metaData },
     ],
   };
   const networkConfig = {
@@ -103,7 +110,7 @@ export function seedFiles(params: SeedParams): SeedFiles & { addresses: VlanAddr
   };
   return {
     userData: `#cloud-config\n${JSON.stringify(userData, null, 2)}\n`,
-    metaData: metaDataJson(params.name),
+    metaData,
     networkConfig: `${JSON.stringify(networkConfig, null, 2)}\n`,
     addresses,
   };
