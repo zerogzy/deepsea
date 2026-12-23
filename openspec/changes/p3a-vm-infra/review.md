@@ -2,7 +2,81 @@
 
 ## 场景对照表
 
-（第 10.2 项送审前填写。）
+三份规格的全部场景（57 个：vm-image 18、vm-provisioning 24、vm-network-isolation 15），每个对应的测试文件和测试名。路径相对 `manager/test/`；`S/` 是 `scenarios/`，`U/` 是 `hyperv-unit/`。端到端（`*.e2e.test.ts`）的测试名就是场景名。
+
+**vm-image**
+
+| 需求 / 场景 | 测试 |
+|---|---|
+| 下载先校验哈希 / 下载的 ISO 哈希不对 | `S/vm-image/build.test.ts`「构建以 ImageInputError 失败，信息里有 ISO 文件名；缓存里没有这个文件；没有启动构建 VM」 |
+| 下载先校验哈希 / 缓存里的文件被改过 | 同上文件「缓存里的 Node 包哈希不对：重新下载 Node（不下 ISO），之后构建继续」「重新下载后仍对不上：……」 |
+| 下载先校验哈希 / 缓存里的文件正确 | 同上文件「缓存里已有哈希正确的 ISO 和 Node 包：一次下载也不发起」 |
+| 按内容哈希命名和缓存 / 输入不变 | 同上文件「同样的输入再构建：返回同一个镜像路径，不启动构建 VM，也不下载」 |
+| 按内容哈希命名和缓存 / 中转端代码变了 | 同上文件「只换中转端包的内容：agent 镜像文件名不同；旧的 agent 镜像还在……」 |
+| 按内容哈希命名和缓存 / 镜像是只读的 | 同上文件「构建完成后镜像文件带只读属性；清单里有 claude 版本、Node 版本和 Ubuntu ISO 的……」；真实镜像：`S/vm-image/image.e2e.test.ts` |
+| 镜像里的软件 / 登录 shell 找得到运行时 | `S/vm-image/image.e2e.test.ts` |
+| 镜像里的软件 / Node 版本 | 同上 |
+| moor 用户 / 没有对外监听的端口 | 同上 |
+| moor 用户 / 没有 sshd | 同上；另 `U/guest-files.test.ts`「不装 openssh-server，……」 |
+| moor 用户 / 密码锁定、免密 sudo | 同上；另 `U/guest-files.test.ts`「建 moor、锁密码、免密 sudo（0440），……」 |
+| 系统服务 / 起机后自动连回管理端 | `S/vm-image/image.e2e.test.ts` |
+| 系统服务 / 以 moor 运行 | 同上 |
+| 系统服务 / 中转端进程被杀后自动重启 | 同上 |
+| 系统服务 / 停止服务时结束 exec 留下的进程 | 同上 |
+| claude 自动更新 / timer 已启用 | 同上 |
+| claude 自动更新 / claude update 不用交互 | 同上 |
+| claude 自动更新 / 没有关闭自动更新 | 同上；另 `U/guest-files.test.ts`「哪里都没有 DISABLE_AUTOUPDATER」 |
+
+**vm-provisioning**
+
+| 需求 / 场景 | 测试 |
+|---|---|
+| 参数先校验 / 名字里带 PowerShell 特殊字符 | `S/vm-provisioning/params.test.ts`「名字 x'; Remove-VM -Name * -Force; ' 以参数错误失败，……」 |
+| 参数先校验 / VLAN 号越界 | 同上文件「VLAN 号 ${vlan} 以参数错误失败，指出是 VLAN 号」 |
+| 参数先校验 / 错误信息不回显 token | 同上文件「含空白的 token 以参数错误失败，错误里没有 token 的任何部分」 |
+| 结构化数据传给 PowerShell / 参数里的特殊字符原样到达 | `S/vm-provisioning/powershell.int.test.ts` 同名 describe |
+| 结构化数据传给 PowerShell / 脚本侧再校验一次 | 同上文件同名 describe（两条） |
+| 结构化数据传给 PowerShell / PowerShell 失败 | 同上文件同名 describe（两条） |
+| 凭据不进命令行和日志 / 建 VM 时的命令行 | 同上文件同名 describe |
+| 凭据不进命令行和日志 / 失败时的错误和日志 | 同上文件同名 describe |
+| VM 的设置 / VM 的设置 | `S/vm-provisioning/provisioning.e2e.test.ts` |
+| VM 的设置 / 磁盘扩到要的大小 | 同上 |
+| VM 的设置 / 同名的 VM 已存在 | 同上；另 `U/vms.test.ts`「VM 目录已存在时以 exists 失败，……」「runner 回 exists……」 |
+| seed 的格式 / 读回文件名和内容 | `S/vm-provisioning/seed-format.test.ts`「卷标是 CIDATA，三个文件名原样读出，内容逐字节相同」 |
+| seed 的格式 / 几 MB 的文件 | 同上文件「30 MiB 的文件读出的内容逐字节相同」 |
+| seed 的格式 / cloud-init 认得它 | `S/vm-provisioning/provisioning.e2e.test.ts` |
+| seed 的内容 / 生成的 seed | `S/vm-provisioning/seed-content.test.ts` 同名 describe（9 条） |
+| seed 的内容 / VM 里的文件 | `S/vm-provisioning/provisioning.e2e.test.ts` |
+| 弹出 seed / 弹出后文件没了 | 同上；另 `U/vms.test.ts`「ejectSeed：先清空 DVD 再删 seed.iso，……」 |
+| 弹出 seed / 弹出后重启照常连回 | 同上 |
+| 弹出 seed / 重复弹出 | 同上 |
+| 开关机和状态 / 关机再开机 | 同上 |
+| 开关机和状态 / 查一台不存在的 VM | 同上；另 `U/vms.test.ts`「getVmState 按 runner 回的状态名归类；null 是 missing」 |
+| 删除 VM / 删除后什么都不剩 | 同上；另 `U/vms.test.ts`「正常情况：先调 runner 删 VM，再删整个 VM 目录；黄金镜像不动」 |
+| 删除 VM / 删除不存在的 VM | 同上；另 `U/vms.test.ts`「VM 和目录都不存在：照常调 runner，成功」 |
+| 删除 VM / 目录不在 VM 根目录下 | `U/vms.test.ts`「目录不在 VM 根目录下：VM 目录是指向别处的目录联接时拒绝，……」「目录不在 VM 根目录下：VM 根目录经 .. 和目录联接解析后，……」 |
+
+**vm-network-isolation**
+
+| 需求 / 场景 | 测试 |
+|---|---|
+| 网络安装 / 安装后的设置 | `S/vm-network-isolation/isolation.e2e.test.ts`；另 `U/vms.test.ts`「交换机不存在：建交换机，再写 seed、建路由 VM；……」 |
+| 网络安装 / 没有权限建交换机 | `S/vm-network-isolation/install-permission.test.ts`「以 permission 错误失败，信息写明 install-network-admin.ps1，……」 |
+| 按 VLAN 号分配地址 / 换算 | `S/vm-network-isolation/vlan.test.ts`「VLAN 号 ${c.vlan} → 子网 ……」 |
+| 按 VLAN 号分配地址 / 越界 | 同上文件「VLAN 号 ${v} 以错误失败」 |
+| 按 VLAN 号分配地址 / VM 拿到的地址 | `S/vm-network-isolation/isolation.e2e.test.ts` |
+| 中转端口 / 中转端连回 | 同上 |
+| 中转端口 / 上行网关变化 | `S/vm-network-isolation/gateway-track.linux.test.ts` 同名 describe（12 条） |
+| 外网和 DNS / 访问外网 | `S/vm-network-isolation/isolation.e2e.test.ts` |
+| 外网和 DNS / 查 DNS | 同上 |
+| 内网和宿主机 / 连宿主机上的其他端口 | 同上；规则另有 `U/router-config.test.ts`「forward 的私有地址集合包含五个网段，……」 |
+| 内网和宿主机 / 连私有地址段 | 同上 |
+| VM 之间不通 / 连另一台 VM | 同上 |
+| VM 之间不通 / 连另一台 VM 的网关 | 同上；规则另有 `U/router-config.test.ts`「input 默认丢弃，只放行本 VLAN 网关地址的 53 端口」 |
+| 不能伪造源地址 / 冒用另一台 VM 的地址 | 同上；规则另有 `U/router-config.test.ts`「防伪造源地址：……」 |
+| 路由 VM 不开管理入口 / 连路由 VM 的其他端口 | 同上 |
+
+没有缺测试的场景。端到端的场景在 10.4 实跑之前只验证到能收集。
 
 ## 实施中自定的事项
 
