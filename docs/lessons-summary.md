@@ -26,7 +26,7 @@
 - 每个提交前都跑 `npx tsc --noEmit -p .`，只改测试也跑：vitest 不做类型检查。
 - 测试以"文件出现"为信号时，写方先写临时文件再 `renameSync`；`copyFileSync`、`writeFileSync` 直接写目标会被读到半截。
 - 用 Playwright 启动 Electron：`-r` 预加载里把 `showErrorBox` 换成退出、先写下 PID，`launch` 失败时按 PID 结束；打包产物不依赖 `node_modules`。
-- 全量测试到处超时、每次不同：先看只起一个子进程的单元测试是否也超时，再用 `--maxWorkers` 小并发对照；加了起后端的集成测试后提交前跑一次 `pnpm test:host`。
+- 全量测试到处超时、每次不同：先看只起一个子进程的单元测试是否也超时，再用 `--maxWorkers` 小并发对照；调 `maxWorkers` 用 `Math.min(上限, CPU 数 - 1)`，写死的数字在小机器上反而变大。
 
 ## 校验和脱敏
 
