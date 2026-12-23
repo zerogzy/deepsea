@@ -61,6 +61,8 @@ export interface ScanDeps {
   /** 运行 gitleaks，返回退出码。 */
   run: (binary: string, args: string[], cwd: string) => number;
   log: (message: string) => void;
+  /** 只给测试用：覆盖写死的 SHA-256，好让假的压缩包能通过校验、走完解压流程。真实运行不设。 */
+  expectedSha256?: string;
 }
 
 /** 返回 gitleaks 可执行文件的路径；不存在时下载、核对 SHA-256、解压。 */
@@ -79,8 +81,9 @@ export async function ensureGitleaks(deps: ScanDeps): Promise<string> {
     throw new ScanSecretsError(`下载 gitleaks 失败：${err instanceof Error ? err.message : String(err)}`);
   }
   const actual = sha256Hex(data);
-  if (actual !== pkg.sha256) {
-    throw new ScanSecretsError(`gitleaks 包的 SHA-256 不对（期望 ${pkg.sha256}，实际 ${actual}），不解压、不运行`);
+  const expected = deps.expectedSha256 ?? pkg.sha256;
+  if (actual !== expected) {
+    throw new ScanSecretsError(`gitleaks 包的 SHA-256 不对（期望 ${expected}，实际 ${actual}），不解压、不运行`);
   }
 
   // 先解压到临时目录再改名，中途失败不会留下一个看起来装好了的目录。
