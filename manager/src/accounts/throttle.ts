@@ -126,10 +126,21 @@ export class ScryptGate {
         } catch (err) {
           p = Promise.reject(err);
         }
-        p.then(resolve, reject).finally(() => {
+        // 先让出位置再交回结果：调用方拿到结果后马上再排队时，位置已经空出来了
+        const done = (): void => {
           this.#active--;
           this.#queue.shift()?.();
-        });
+        };
+        p.then(
+          (v) => {
+            done();
+            resolve(v);
+          },
+          (e: unknown) => {
+            done();
+            reject(e);
+          },
+        );
       };
       if (this.#active < this.#maxConcurrent) start();
       else this.#queue.push(start);

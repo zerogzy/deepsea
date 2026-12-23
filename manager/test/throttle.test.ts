@@ -104,6 +104,15 @@ describe('ScryptGate', () => {
     expect(peak).toBe(2);
   });
 
+  test('拿到结果时位置已经让出：紧接着再排队不会 busy', async () => {
+    const gate = new ScryptGate({ maxConcurrent: 1, maxQueue: 0 });
+    let release!: () => void;
+    const held = gate.run(() => new Promise<void>((r) => (release = r)));
+    release();
+    await held;
+    await expect(gate.run(async () => 'next')).resolves.toBe('next');
+  });
+
   test('fn 抛错或拒绝时原样传出，并让出位置', async () => {
     const gate = new ScryptGate({ maxConcurrent: 1, maxQueue: 0 });
     await expect(
