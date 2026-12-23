@@ -1,0 +1,474 @@
+// 管理端的数据库（p2-manager design.md 决策 3）：node:sqlite 的 DatabaseSync，文件 moor.db。
+//
+// - 打开时开 journal_mode=WAL、foreign_keys=ON、busy_timeout=5000，按 PRAGMA user_version 在一个事务里补上
+//   schema.ts 里缺的迁移；数据库的版本比代码新时抛 StoreVersionError（serve 以退出码 2 结束）。
+// - 时间都存成毫秒时间戳（INTEGER），由调用方按注入的时钟给出。
+// - 凭据只存整串的 SHA-256（hex），原文不进数据库；密码只存 scrypt 哈希（accounts/password.ts）。
+// - 这里只有表的读写，不做业务校验（用户名格式、状态转换等由上层做）。本组（第 4 组）先给出管理员、后台会话、
+//   子账号、记住登录、VM 和设置的读写；告警、审计、用量的读写在各自的组里加。
+import { DatabaseSync } from 'node:sqlite';
+import type { SQLInputValue } from 'node:sqlite';
+import { MIGRATIONS, SCHEMA_VERSION } from './schema.ts';
+
+export class StoreVersionError extends Error {
+  override name = 'StoreVersionError';
+}
+
+export interface AdminRow {
+  id: number;
+  username: string;
+  passwordHash: string;
+  createdAt: number;
+}
+
+export interface AdminSessionRow {
+  tokenHash: string;
+  adminId: number;
+  createdAt: number;
+  lastUsedAt: number;
+}
+
+export interface SubAccountRow {
+  id: number;
+  username: string;
+  passwordHash: string;
+  disabled: boolean;
+  createdAt: number;
+}
+
+export interface RefreshTokenRow {
+  tokenHash: string;
+  subAccountId: number;
+  issuedAt: number;
+  expiresAt: number;
+  revokedAt: number | null;
+}
+
+/** VM 的状态（vm-lifecycle）。 */
+export type VmState = 'creating' | 'awaiting_auth' | 'ready' | 'assigned' | 'destroyed';
+
+/** 建 VM 失败的原因：接口报错，或 15 分钟内中转端没连上。 */
+export type VmCreateFailed = 'provider_error' | 'timeout';
+
+export interface VmRow {
+  /** `vm-` 加 12 个小写十六进制字符。 */
+  id: string;
+  name: string;
+  cpuCount: number;
+  memoryMib: number;
+  diskGib: number;
+  state: VmState;
+  createFailed: VmCreateFailed | null;
+  destroying: boolean;
+  /** 销毁时清空。 */
+  agentTokenHash: string | null;
+  /** 建 VM 的接口返回的数据（JSON），原样存取。 */
+  providerData: unknown;
+  assignedTo: number | null;
+  assignedUsername: string | null;
+  createdAt: number;
+  assignedAt: number | null;
+  destroyedAt: number | null;
+  lastSeenAt: number | null;
+  seedEjected: boolean;
+  /** agent.health 的结果（JSON），原样存取。 */
+  health: unknown;
+  healthAt: number | null;
+  loginInvalid: boolean;
+  duplicateAccount: boolean;
+  /** 最近一次看到的 claude.ai 连接器名字（JSON 数组），没有时为 null。 */
+  connectors: string[] | null;
+}
+
+/** 新建 VM 时给出的字段；其余取默认值（布尔为 false，createFailed、时间和 JSON 为 null）。 */
+export type NewVm = Pick<VmRow, 'id' | 'name' | 'cpuCount' | 'memoryMib' | 'diskGib' | 'state' | 'agentTokenHash' | 'createdAt'>;
+
+/** 可以改的 VM 字段。 */
+export type VmPatch = Partial<Omit<VmRow, 'id' | 'createdAt'>>;
+
+export interface Store {
+  /** 底层连接，只给本目录里的读写模块和测试用。 */
+  readonly db: DatabaseSync;
+  /** 打开时的 user_version（迁移之后）。 */
+  readonly version: number;
+  /** 在一个事务里执行 fn；fn 抛错时回滚并原样抛出。 */
+  transaction<T>(fn: () => T): T;
+  close(): void;
+
+  admins: {
+    /** 用户名的比较键（转小写）由这里算。用户名已存在（不分大小写）时抛 UniqueError。 */
+    insert(row: Omit<AdminRow, 'id'>): AdminRow;
+    get(id: number): AdminRow | undefined;
+    byUsername(username: string): AdminRow | undefined;
+    list(): AdminRow[];
+    count(): number;
+    setPassword(id: number, passwordHash: string): void;
+    delete(id: number): void;
+  };
+  adminSessions: {
+    insert(row: AdminSessionRow): void;
+    get(tokenHash: string): AdminSessionRow | undefined;
+    touch(tokenHash: string, lastUsedAt: number): void;
+    delete(tokenHash: string): void;
+    /** 删掉这个管理员的会话，exceptTokenHash 那一条保留。 */
+    deleteForAdmin(adminId: number, exceptTokenHash?: string): void;
+  };
+  subAccounts: {
+    /** 用户名已存在（不分大小写）时抛 UniqueError。ID 用 AUTOINCREMENT，删掉的不再用。 */
+    insert(row: Omit<SubAccountRow, 'id'>): SubAccountRow;
+    get(id: number): SubAccountRow | undefined;
+    byUsername(username: string): SubAccountRow | undefined;
+    list(): SubAccountRow[];
+    setDisabled(id: number, disabled: boolean): void;
+    setPassword(id: number, passwordHash: string): void;
+    delete(id: number): void;
+  };
+  refreshTokens: {
+    insert(row: RefreshTokenRow): void;
+    get(tokenHash: string): RefreshTokenRow | undefined;
+    revoke(tokenHash: string, at: number): void;
+    /** 作废这个子账号的全部记住登录，exceptTokenHash 那一条保留。 */
+    revokeAllFor(subAccountId: number, at: number, exceptTokenHash?: string): void;
+    /** 删掉 expiresAt 早于 now 的行。 */
+    deleteExpired(now: number): number;
+  };
+  vms: {
+    /** 名字和未销毁的 VM 重复时抛 UniqueError。 */
+    insert(row: NewVm): VmRow;
+    get(id: string): VmRow | undefined;
+    list(): VmRow[];
+    /** 一个子账号同时只能有一台未销毁的 VM：违反时抛 UniqueError。 */
+    update(id: string, patch: VmPatch): void;
+    byAgentTokenHash(hash: string): VmRow | undefined;
+  };
+  settings: {
+    /** 全部设置，值是 JSON 解析后的。 */
+    all(): Record<string, unknown>;
+    /** 在一个事务里写入多项。 */
+    setMany(values: Record<string, unknown>): void;
+  };
+}
+
+/** 违反唯一约束（用户名重复、未销毁的 VM 重名、一个子账号两台未销毁的 VM）。 */
+export class UniqueError extends Error {
+  override name = 'UniqueError';
+}
+
+type Row = Record<string, SQLInputValue>;
+
+/** SQLite 的唯一约束和主键冲突（SQLITE_CONSTRAINT_UNIQUE、SQLITE_CONSTRAINT_PRIMARYKEY）。 */
+function isUniqueViolation(err: unknown): boolean {
+  const code = (err as { errcode?: unknown }).errcode;
+  return code === 2067 || code === 1555;
+}
+
+/** 把唯一约束冲突换成 UniqueError（信息里不带值），其余原样抛出。 */
+function unique<T>(what: string, fn: () => T): T {
+  try {
+    return fn();
+  } catch (err) {
+    if (isUniqueViolation(err)) throw new UniqueError(`${what} already exists`);
+    throw err;
+  }
+}
+
+const bool = (v: SQLInputValue | undefined): boolean => v === 1 || v === 1n;
+const num = (v: SQLInputValue | undefined): number => Number(v);
+const numOrNull = (v: SQLInputValue | undefined): number | null => (v === null || v === undefined ? null : Number(v));
+const strOrNull = (v: SQLInputValue | undefined): string | null => (v === null || v === undefined ? null : String(v));
+const jsonOrNull = (v: SQLInputValue | undefined): unknown => (v === null || v === undefined ? null : JSON.parse(String(v)));
+const toJson = (v: unknown): string | null => (v === null || v === undefined ? null : JSON.stringify(v));
+
+function adminFrom(r: Row): AdminRow {
+  return { id: num(r.id), username: String(r.username), passwordHash: String(r.password_hash), createdAt: num(r.created_at) };
+}
+
+function subAccountFrom(r: Row): SubAccountRow {
+  return {
+    id: num(r.id),
+    username: String(r.username),
+    passwordHash: String(r.password_hash),
+    disabled: bool(r.disabled),
+    createdAt: num(r.created_at),
+  };
+}
+
+function vmFrom(r: Row): VmRow {
+  return {
+    id: String(r.id),
+    name: String(r.name),
+    cpuCount: num(r.cpu_count),
+    memoryMib: num(r.memory_mib),
+    diskGib: num(r.disk_gib),
+    state: String(r.state) as VmState,
+    createFailed: strOrNull(r.create_failed) as VmCreateFailed | null,
+    destroying: bool(r.destroying),
+    agentTokenHash: strOrNull(r.agent_token_hash),
+    providerData: jsonOrNull(r.provider_data),
+    assignedTo: numOrNull(r.assigned_to),
+    assignedUsername: strOrNull(r.assigned_username),
+    createdAt: num(r.created_at),
+    assignedAt: numOrNull(r.assigned_at),
+    destroyedAt: numOrNull(r.destroyed_at),
+    lastSeenAt: numOrNull(r.last_seen_at),
+    seedEjected: bool(r.seed_ejected),
+    health: jsonOrNull(r.health),
+    healthAt: numOrNull(r.health_at),
+    loginInvalid: bool(r.login_invalid),
+    duplicateAccount: bool(r.duplicate_account),
+    connectors: jsonOrNull(r.connectors) as string[] | null,
+  };
+}
+
+/** VmPatch 的字段到列名和存储值的对应。 */
+const VM_COLUMNS: { [K in keyof VmPatch]-?: [string, (v: NonNullable<VmPatch>[K]) => SQLInputValue] } = {
+  name: ['name', (v) => v as string],
+  cpuCount: ['cpu_count', (v) => v as number],
+  memoryMib: ['memory_mib', (v) => v as number],
+  diskGib: ['disk_gib', (v) => v as number],
+  state: ['state', (v) => v as string],
+  createFailed: ['create_failed', (v) => (v ?? null) as string | null],
+  destroying: ['destroying', (v) => (v ? 1 : 0)],
+  agentTokenHash: ['agent_token_hash', (v) => (v ?? null) as string | null],
+  providerData: ['provider_data', (v) => toJson(v)],
+  assignedTo: ['assigned_to', (v) => (v ?? null) as number | null],
+  assignedUsername: ['assigned_username', (v) => (v ?? null) as string | null],
+  assignedAt: ['assigned_at', (v) => (v ?? null) as number | null],
+  destroyedAt: ['destroyed_at', (v) => (v ?? null) as number | null],
+  lastSeenAt: ['last_seen_at', (v) => (v ?? null) as number | null],
+  seedEjected: ['seed_ejected', (v) => (v ? 1 : 0)],
+  health: ['health', (v) => toJson(v)],
+  healthAt: ['health_at', (v) => (v ?? null) as number | null],
+  loginInvalid: ['login_invalid', (v) => (v ? 1 : 0)],
+  duplicateAccount: ['duplicate_account', (v) => (v ? 1 : 0)],
+  connectors: ['connectors', (v) => toJson(v)],
+};
+
+/** 在一个事务里补上缺的迁移。数据库比代码新时抛 StoreVersionError。返回迁移后的版本。 */
+function migrate(db: DatabaseSync): number {
+  const current = num((db.prepare('PRAGMA user_version').get() as Row).user_version);
+  if (current > SCHEMA_VERSION) throw new StoreVersionError(`database version ${current} is newer than supported ${SCHEMA_VERSION}`);
+  if (current === SCHEMA_VERSION) return current;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (let v = current; v < SCHEMA_VERSION; v++) db.exec(MIGRATIONS[v]!);
+    // PRAGMA 不能用参数绑定；SCHEMA_VERSION 是代码里的整数常量
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  return SCHEMA_VERSION;
+}
+
+/** 打开（不存在时新建）数据库并迁移到最新。 */
+export function openStore(file: string): Store {
+  const db = new DatabaseSync(file);
+  let version: number;
+  try {
+    db.exec('PRAGMA journal_mode = WAL');
+    db.exec('PRAGMA foreign_keys = ON');
+    db.exec('PRAGMA busy_timeout = 5000');
+    version = migrate(db);
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+
+  const one = (sql: string, ...args: SQLInputValue[]): Row | undefined => db.prepare(sql).get(...args) as Row | undefined;
+  const all = (sql: string, ...args: SQLInputValue[]): Row[] => db.prepare(sql).all(...args) as Row[];
+  const run = (sql: string, ...args: SQLInputValue[]): { changes: number; lastInsertRowid: number } => {
+    const r = db.prepare(sql).run(...args);
+    return { changes: Number(r.changes), lastInsertRowid: Number(r.lastInsertRowid) };
+  };
+
+  let depth = 0;
+  const transaction = <T>(fn: () => T): T => {
+    // 嵌套时用 SAVEPOINT，外层回滚时内层的也一起回滚
+    const name = `sp${depth}`;
+    db.exec(depth === 0 ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${name}`);
+    depth++;
+    try {
+      const result = fn();
+      depth--;
+      db.exec(depth === 0 ? 'COMMIT' : `RELEASE ${name}`);
+      return result;
+    } catch (err) {
+      depth--;
+      db.exec(depth === 0 ? 'ROLLBACK' : `ROLLBACK TO ${name}; RELEASE ${name}`);
+      throw err;
+    }
+  };
+
+  const store: Store = {
+    db,
+    version,
+    transaction,
+    close: () => db.close(),
+
+    admins: {
+      insert(row) {
+        const r = unique('admin', () =>
+          run(
+            'INSERT INTO admins (username, username_key, password_hash, created_at) VALUES (?, ?, ?, ?)',
+            row.username,
+            row.username.toLowerCase(),
+            row.passwordHash,
+            row.createdAt,
+          ),
+        );
+        return { ...row, id: r.lastInsertRowid };
+      },
+      get: (id) => {
+        const r = one('SELECT * FROM admins WHERE id = ?', id);
+        return r && adminFrom(r);
+      },
+      byUsername: (username) => {
+        const r = one('SELECT * FROM admins WHERE username_key = ?', username.toLowerCase());
+        return r && adminFrom(r);
+      },
+      list: () => all('SELECT * FROM admins ORDER BY id').map(adminFrom),
+      count: () => num(one('SELECT COUNT(*) AS n FROM admins')!.n),
+      setPassword: (id, passwordHash) => void run('UPDATE admins SET password_hash = ? WHERE id = ?', passwordHash, id),
+      delete: (id) => void run('DELETE FROM admins WHERE id = ?', id),
+    },
+
+    adminSessions: {
+      insert: (row) =>
+        void run(
+          'INSERT INTO admin_sessions (token_hash, admin_id, created_at, last_used_at) VALUES (?, ?, ?, ?)',
+          row.tokenHash,
+          row.adminId,
+          row.createdAt,
+          row.lastUsedAt,
+        ),
+      get: (tokenHash) => {
+        const r = one('SELECT * FROM admin_sessions WHERE token_hash = ?', tokenHash);
+        return r && { tokenHash: String(r.token_hash), adminId: num(r.admin_id), createdAt: num(r.created_at), lastUsedAt: num(r.last_used_at) };
+      },
+      touch: (tokenHash, lastUsedAt) => void run('UPDATE admin_sessions SET last_used_at = ? WHERE token_hash = ?', lastUsedAt, tokenHash),
+      delete: (tokenHash) => void run('DELETE FROM admin_sessions WHERE token_hash = ?', tokenHash),
+      deleteForAdmin: (adminId, exceptTokenHash) =>
+        void run('DELETE FROM admin_sessions WHERE admin_id = ? AND token_hash IS NOT ?', adminId, exceptTokenHash ?? null),
+    },
+
+    subAccounts: {
+      insert(row) {
+        const r = unique('sub account', () =>
+          run(
+            'INSERT INTO sub_accounts (username, username_key, password_hash, disabled, created_at) VALUES (?, ?, ?, ?, ?)',
+            row.username,
+            row.username.toLowerCase(),
+            row.passwordHash,
+            row.disabled ? 1 : 0,
+            row.createdAt,
+          ),
+        );
+        return { ...row, id: r.lastInsertRowid };
+      },
+      get: (id) => {
+        const r = one('SELECT * FROM sub_accounts WHERE id = ?', id);
+        return r && subAccountFrom(r);
+      },
+      byUsername: (username) => {
+        const r = one('SELECT * FROM sub_accounts WHERE username_key = ?', username.toLowerCase());
+        return r && subAccountFrom(r);
+      },
+      list: () => all('SELECT * FROM sub_accounts ORDER BY id').map(subAccountFrom),
+      setDisabled: (id, disabled) => void run('UPDATE sub_accounts SET disabled = ? WHERE id = ?', disabled ? 1 : 0, id),
+      setPassword: (id, passwordHash) => void run('UPDATE sub_accounts SET password_hash = ? WHERE id = ?', passwordHash, id),
+      delete: (id) => void run('DELETE FROM sub_accounts WHERE id = ?', id),
+    },
+
+    refreshTokens: {
+      insert: (row) =>
+        void run(
+          'INSERT INTO refresh_tokens (token_hash, sub_account_id, issued_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?)',
+          row.tokenHash,
+          row.subAccountId,
+          row.issuedAt,
+          row.expiresAt,
+          row.revokedAt,
+        ),
+      get: (tokenHash) => {
+        const r = one('SELECT * FROM refresh_tokens WHERE token_hash = ?', tokenHash);
+        return (
+          r && {
+            tokenHash: String(r.token_hash),
+            subAccountId: num(r.sub_account_id),
+            issuedAt: num(r.issued_at),
+            expiresAt: num(r.expires_at),
+            revokedAt: numOrNull(r.revoked_at),
+          }
+        );
+      },
+      revoke: (tokenHash, at) => void run('UPDATE refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL', at, tokenHash),
+      revokeAllFor: (subAccountId, at, exceptTokenHash) =>
+        void run(
+          'UPDATE refresh_tokens SET revoked_at = ? WHERE sub_account_id = ? AND revoked_at IS NULL AND token_hash IS NOT ?',
+          at,
+          subAccountId,
+          exceptTokenHash ?? null,
+        ),
+      deleteExpired: (now) => run('DELETE FROM refresh_tokens WHERE expires_at < ?', now).changes,
+    },
+
+    vms: {
+      insert(row) {
+        unique('vm', () =>
+          run(
+            'INSERT INTO vms (id, name, cpu_count, memory_mib, disk_gib, state, agent_token_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            row.id,
+            row.name,
+            row.cpuCount,
+            row.memoryMib,
+            row.diskGib,
+            row.state,
+            row.agentTokenHash,
+            row.createdAt,
+          ),
+        );
+        return vmFrom(one('SELECT * FROM vms WHERE id = ?', row.id)!);
+      },
+      get: (id) => {
+        const r = one('SELECT * FROM vms WHERE id = ?', id);
+        return r && vmFrom(r);
+      },
+      list: () => all('SELECT * FROM vms ORDER BY created_at, id').map(vmFrom),
+      update(id, patch) {
+        const sets: string[] = [];
+        const values: SQLInputValue[] = [];
+        for (const [k, v] of Object.entries(patch) as Array<[keyof VmPatch, unknown]>) {
+          if (v === undefined) continue;
+          const col = VM_COLUMNS[k];
+          if (col === undefined) throw new Error('unknown vm field');
+          sets.push(`${col[0]} = ?`);
+          values.push((col[1] as (x: unknown) => SQLInputValue)(v));
+        }
+        if (sets.length === 0) return;
+        unique('vm', () => run(`UPDATE vms SET ${sets.join(', ')} WHERE id = ?`, ...values, id));
+      },
+      byAgentTokenHash: (hash) => {
+        const r = one('SELECT * FROM vms WHERE agent_token_hash = ?', hash);
+        return r && vmFrom(r);
+      },
+    },
+
+    settings: {
+      all() {
+        const out: Record<string, unknown> = {};
+        for (const r of all('SELECT key, value FROM settings')) out[String(r.key)] = JSON.parse(String(r.value));
+        return out;
+      },
+      setMany(values) {
+        transaction(() => {
+          for (const [k, v] of Object.entries(values)) {
+            run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, JSON.stringify(v));
+          }
+        });
+      },
+    },
+  };
+  return store;
+}
