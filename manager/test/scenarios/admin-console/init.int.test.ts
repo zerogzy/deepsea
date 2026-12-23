@@ -2,9 +2,12 @@
 // 依据：openspec/changes/p2-manager/specs/admin-console/spec.md「初始化数据目录」，design.md 决策 2、3、4，
 // tasks.md 4.1 的安全项（密码不落地、已初始化不改动、校验不过时不写文件）。
 //
-// "之后 serve 起来，admin 用这个密码能登录后台"：后台登录 API 在第 5 组才有。这一组改成：serve 能起来（等到 listening
-// 日志），按 PID 结束后用 openStore 读出 admin 的密码哈希，verifyPassword 对原密码为 true。HTTP 登录那一半放第 5 组。
+// "之后 serve 起来，admin 用这个密码能登录后台"：第 4 组时后台登录 API 还没有，先测了 serve 能起来（等到 listening
+// 日志），按 PID 结束后用 openStore 读出 admin 的密码哈希，verifyPassword 对原密码为 true。第 5 组补上 HTTP 那一半：
+// serve 起来后经 POST /admin/api/login 用这个密码登录成功，错的密码回 401。
 import type { ChildProcess } from 'node:child_process';
+import http from 'node:http';
+import type { IncomingHttpHeaders } from 'node:http';
 import { lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,8 +21,10 @@ const MAIN = fileURLToPath(new URL('../../../src/main.ts', import.meta.url));
 
 /** 一个子进程（init 跑完、serve 写出 listening、serve 结束）最多等多久：起 node 加 scrypt 和生成密钥。 */
 const CHILD_DEADLINE_MS = 10_000;
-/** 用例期限：最多起三个子进程，各自按 CHILD_DEADLINE_MS 等，再留收尾的余量。 */
-const TEST_TIMEOUT_MS = 3 * CHILD_DEADLINE_MS + 5_000;
+/** 一次本机回环 HTTP 请求最多等多久（登录要算一次 scrypt）。 */
+const REQUEST_DEADLINE_MS = 5_000;
+/** 用例期限：最多起三个子进程，各自按 CHILD_DEADLINE_MS 等；"初始化一个空目录"另有两次登录请求；再留收尾的余量。 */
+const TEST_TIMEOUT_MS = 3 * CHILD_DEADLINE_MS + 2 * REQUEST_DEADLINE_MS + 5_000;
 
 const ADMIN = 'admin';
 const PASSWORD = 'moor-test-admin-1';
@@ -138,6 +143,57 @@ async function startServe(dataDir: string): Promise<{ child: ChildProcess; outpu
   return { child, output: () => out.stdout() + out.stderr() };
 }
 
+/** 从 serve 的输出里找 listening 日志，取后台的端口。 */
+function listeningAdminPort(output: string): number {
+  for (const line of output.split('\n')) {
+    try {
+      const entry = JSON.parse(line) as { event?: unknown; admin?: { port?: unknown } };
+      if (entry.event === 'listening' && typeof entry.admin?.port === 'number') return entry.admin.port;
+    } catch {
+      // 不是 JSON 的行
+    }
+  }
+  throw new Error(`listening 日志里没有后台端口：${output}`);
+}
+
+/** 经 HTTP 登录后台：带合格的 Host、Origin 和 X-Moor-Admin。 */
+function postLogin(port: number, username: string, password: string): Promise<{ status: number; headers: IncomingHttpHeaders; text: string }> {
+  const payload = JSON.stringify({ username, password });
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/admin/api/login',
+        method: 'POST',
+        agent: false,
+        headers: {
+          host: `127.0.0.1:${port}`,
+          origin: `http://127.0.0.1:${port}`,
+          'x-moor-admin': '1',
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(payload),
+        },
+      },
+      (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (d) => (text += d));
+        res.on('end', () => {
+          clearTimeout(timer);
+          resolve({ status: res.statusCode ?? 0, headers: res.headers, text });
+        });
+      },
+    );
+    const timer = setTimeout(() => req.destroy(new Error('登录请求超时')), REQUEST_DEADLINE_MS);
+    req.once('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    req.end(payload);
+  });
+}
+
 /** 按 PID 结束自己起的子进程，等它退出。 */
 async function stopChild(child: ChildProcess): Promise<void> {
   const exited = waitExit(child, 'serve');
@@ -175,11 +231,22 @@ test(
     }
 
     const serve = await startServe(dir);
-    await stopChild(serve.child);
+    try {
+      // admin 用这个密码经 HTTP 登录后台成功，错的密码 401
+      const port = listeningAdminPort(serve.output());
+      const ok = await postLogin(port, ADMIN, PASSWORD);
+      expect(ok.status, ok.text).toBe(200);
+      expect([ok.headers['set-cookie'] ?? []].flat().some((c) => c.startsWith('moor_admin='))).toBe(true);
+      const wrong = await postLogin(port, ADMIN, 'moor-test-admin-2');
+      expect(wrong.status).toBe(401);
+      expect(wrong.headers['set-cookie']).toBeUndefined();
+    } finally {
+      await stopChild(serve.child);
+    }
     expect(serve.output()).not.toContain(PASSWORD);
     expect(filesContaining(dir, PASSWORD)).toEqual([]);
 
-    // HTTP 登录那一半放第 5 组；这里确认库里 admin 的哈希能验过这个密码
+    // 再确认库里 admin 的哈希能验过这个密码
     const after = openStore(path.join(dir, DB_FILE));
     try {
       const admin = after.admins.byUsername(ADMIN);

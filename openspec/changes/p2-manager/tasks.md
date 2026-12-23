@@ -169,9 +169,20 @@
 
 ## 5. 管理后台的 API（admin-console「校验 Host 头」「改数据的请求校验来源」「管理员登录和会话」「管理员账号」「设置项」「下载 CA 证书」「后台凭据不进日志」）
 
-- [ ] 5.1 先读「审查循环」的安全审查必查项。这一组涉及：后台鉴权、DNS 重绑定、CSRF、会话凭据。把要测的项写在本任务下面。验证：清单至少包括"Host 不对回 421""没有 Origin、Origin 不对、缺自定义头都回 403""会话过期""锁定""`moor_as_` 不进日志"。
-- [ ] 5.2 主代理写接口定义：后台 HTTP 服务器、会话、`LoginThrottle`、管理员和设置的 API 处理函数，以及 `/admin/api` 的请求和响应类型（决策 7）。验证：`pnpm typecheck` 通过。
-- [ ] 5.3 派子代理写场景测试，放在 `manager/test/scenarios/admin-console/`，用 `startTestManager` 和假时钟：
+- [x] 5.1 先读「审查循环」的安全审查必查项。这一组涉及：后台鉴权、DNS 重绑定、CSRF、会话凭据。把要测的项写在本任务下面。验证：清单至少包括"Host 不对回 421""没有 Origin、Origin 不对、缺自定义头都回 403""会话过期""锁定""`moor_as_` 不进日志"。
+
+  要测的项（按必查项「凭据有没有落地」，以及后台鉴权、DNS 重绑定、CSRF）：
+  - Host 不对回 421：别的主机名、端口不对、不带端口、没有 Host、IPv6 写法，都不执行、不返回数据（带着有效 cookie 也一样）；静态页面同样检查；
+  - 没有 Origin、Origin 不对（别的主机、`https`、端口不对、`null`）、缺 `X-Moor-Admin: 1` 都回 403，不执行；登录本身也要满足（防登录 CSRF）；GET 不要求 Origin；
+  - 会话：没登录、cookie 不对、过期（空闲 30 分钟、最长 12 小时，用假时钟）、退出后、被删的管理员的会话，都回 401；数据库里只有会话凭据的 SHA-256；
+  - cookie 带 `HttpOnly`、`SameSite=Strict`、`Path=/`，值匹配 `^moor_as_[A-Za-z0-9_-]{43}$`；
+  - 锁定：连续 5 次失败锁 15 分钟，锁定期间密码对也回 423；用户名不存在也计数；改密码时旧密码不对也计数；
+  - 不回 CORS 头；每个响应带 `X-Content-Type-Options`、`X-Frame-Options`、`Referrer-Policy`、`Cache-Control: no-store`；
+  - `moor_as_`、管理员密码、私钥不进日志和错误响应：登录、加管理员、改密码之后，日志里找不到；错误响应不回显收到的密码；
+  - 下载 CA 证书只有一个 `CERTIFICATE` 块，没有 `PRIVATE KEY`；
+  - `admin.host` 改不了（400 `bad_setting`）。
+- [x] 5.2 主代理写接口定义：后台 HTTP 服务器、会话、`LoginThrottle`、管理员和设置的 API 处理函数，以及 `/admin/api` 的请求和响应类型（决策 7）。验证：`pnpm typecheck` 通过。
+- [x] 5.3 派子代理写场景测试，放在 `manager/test/scenarios/admin-console/`，用 `startTestManager` 和假时钟：
   - `host-origin.int.test.ts`：「校验 Host 头」「改数据的请求校验来源」；
   - `admin-login.int.test.ts`：「管理员登录和会话」五个场景；
   - `admins.int.test.ts`：「管理员账号」三个场景；
@@ -180,8 +191,8 @@
   - `admin-logs.int.test.ts`：「后台凭据不进日志」，收集 `init` 子进程的输出和 `serve` 的日志。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 5.4 实现后台服务器的 Host、Origin、自定义头检查和安全响应头（决策 7），补单元测试：Host 的大小写、带不带端口、端口不对；Origin 为 `null`、协议不对、端口不对。验证：`pnpm test:related manager/src/admin/server.ts` 通过。
-- [ ] 5.5 实现管理员的密码、锁定、会话、管理员账号和设置的 API（决策 4、7），出错的响应都带 `message`。补单元测试：
+- [x] 5.4 实现后台服务器的 Host、Origin、自定义头检查和安全响应头（决策 7），补单元测试：Host 的大小写、带不带端口、端口不对；Origin 为 `null`、协议不对、端口不对。验证：`pnpm test:related manager/src/admin/server.ts` 通过。
+- [x] 5.5 实现管理员的密码、锁定、会话、管理员账号和设置的 API（决策 4、7），出错的响应都带 `message`。补单元测试：
   - scrypt 的存储格式能解析，参数不对的拒绝；
   - `LoginThrottle` 满 10000 项时先淘汰没锁定的；
   - 会话的空闲和最长期限用假时钟测；
@@ -190,7 +201,13 @@
   验证：
   - `pnpm test:related manager/src/admin/ manager/src/accounts/passwords.ts manager/src/accounts/throttle.ts manager/test/scenarios/admin-console/` 通过；
   - 本组的场景测试全部通过。
-- [ ] 5.6 提交前自查：对照本组的规格逐条看；按 5.1 的清单逐条过一遍；对 Host 检查和 Origin 检查各做一次变异检查（去掉检查，确认对应的测试各自失败）。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+- [x] 5.6 提交前自查：对照本组的规格逐条看；按 5.1 的清单逐条过一遍；对 Host 检查和 Origin 检查各做一次变异检查（去掉检查，确认对应的测试各自失败）。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+
+  自查结果：
+  - 5.1 的清单逐条都有测试（场景测试在 `host-origin`、`admin-login`、`admins`、`settings`、`ca-download`、`admin-logs`，边界在 `admin-server.test.ts`、`throttle.test.ts`、`admin-session-api.test.ts`、`admin-server.int.test.ts`）。
+  - 查出并改掉：没有 Host 头的请求被 Node 自己回 400（关掉 `requireHostHeader`，回 421）；规格「没登录」要的 `GET /admin/api/vms` 回 401 在 vms 路由出现前做不到（改为先查会话再找路由，design.md 决策 7 已补）。
+  - 留到后面的组：静态页面（第 11 组）现在回 404，Host 检查已经覆盖 `/`；后台网页显示 `message`（第 11 组）。
+  - 变异检查：去掉 Host 检查，`host-origin.int.test.ts` 的"DNS 重绑定""Host 的各种错法""Host 不对的改数据请求不执行""不回 CORS 头……"4 条失败；去掉 Origin 检查，"别的网站发来的请求""Origin 的各种错法""登录本身也要求 Origin 和自定义头""不回 CORS 头……"4 条失败。两处都已还原。
 
 ## 6. 子账号和登录（sub-accounts 大部分场景；admin-console「后台只监听本机」的"在使用端入口上访问后台路径"）
 

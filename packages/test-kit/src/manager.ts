@@ -7,6 +7,8 @@
 // 管理员默认是 TEST_ADMIN_USERNAME / TEST_ADMIN_PASSWORD（测试用的假密码）。
 // 后台登录、建子账号、建 VM、markReady、分配、取票据这些辅助函数，在实现对应 API 的组里加上（第 5–8 组）。
 import { rmSync } from 'node:fs';
+import http from 'node:http';
+import type { IncomingHttpHeaders } from 'node:http';
 import path from 'node:path';
 import { startManager } from '../../../manager/src/app.ts';
 import type { ManagerApp } from '../../../manager/src/app.ts';
@@ -30,7 +32,44 @@ export interface TestManagerOptions {
   admin?: { username: string; password: string };
 }
 
+/** 后台的一次 HTTP 响应。body 是解析后的 JSON（不是 JSON 时为 undefined），text 是原文。 */
+export interface AdminHttpResponse {
+  status: number;
+  headers: IncomingHttpHeaders;
+  body: any;
+  text: string;
+}
+
+export interface AdminRequestOptions {
+  /** JSON 请求体。 */
+  body?: unknown;
+  /** Cookie 头，默认不带。 */
+  cookie?: string;
+  /** Origin 头：默认 `http://127.0.0.1:<后台端口>`；null 表示不带。 */
+  origin?: string | null;
+  /** 是否带 `X-Moor-Admin: 1`，默认 true。 */
+  adminHeader?: boolean;
+  /** Host 头，默认 `127.0.0.1:<后台端口>`；null 表示不带。 */
+  host?: string | null;
+  headers?: Record<string, string>;
+}
+
+/** 已登录的后台会话：请求自动带 cookie、Origin 和 X-Moor-Admin。 */
+export interface AdminClient {
+  /** `moor_admin=<凭据>` */
+  readonly cookie: string;
+  request(method: string, path: string, opts?: Omit<AdminRequestOptions, 'cookie'>): Promise<AdminHttpResponse>;
+  get(path: string): Promise<AdminHttpResponse>;
+  post(path: string, body?: unknown): Promise<AdminHttpResponse>;
+  put(path: string, body?: unknown): Promise<AdminHttpResponse>;
+  delete(path: string, body?: unknown): Promise<AdminHttpResponse>;
+}
+
 export interface TestManager {
+  /** 向后台发一个请求（path 以 / 开头），不自动登录。 */
+  adminRequest(method: string, path: string, opts?: AdminRequestOptions): Promise<AdminHttpResponse>;
+  /** 登录后台（默认用 admin 的用户名和密码），登录失败时抛错。 */
+  adminSession(creds?: { username: string; password: string }): Promise<AdminClient>;
   /** 数据目录（moor-test-* 临时目录）。 */
   readonly dir: string;
   /** 数据目录里 CA 证书的 PEM，连两个 HTTPS 入口时作为 ca 传入。 */
@@ -59,6 +98,46 @@ export interface TestManager {
 
 /** waitForLog 的默认期限。 */
 const LOG_WAIT_MS = 5000;
+
+/** 向 127.0.0.1:<port> 发一个后台请求。Host、Origin 按 AdminRequestOptions 的默认值或给定值带上。 */
+function adminHttp(port: number, method: string, urlPath: string, o: AdminRequestOptions): Promise<AdminHttpResponse> {
+  const headers: Record<string, string> = {};
+  const host = o.host === undefined ? `127.0.0.1:${port}` : o.host;
+  if (host !== null) headers.host = host;
+  const origin = o.origin === undefined ? `http://127.0.0.1:${port}` : o.origin;
+  if (origin !== null) headers.origin = origin;
+  if (o.adminHeader ?? true) headers['x-moor-admin'] = '1';
+  if (o.cookie !== undefined) headers.cookie = o.cookie;
+  let payload: Buffer | undefined;
+  if (o.body !== undefined) {
+    payload = Buffer.from(JSON.stringify(o.body), 'utf8');
+    headers['content-type'] = 'application/json';
+  }
+  if (payload !== undefined || method === 'POST' || method === 'PUT' || method === 'PATCH') {
+    headers['content-length'] = String(payload?.length ?? 0);
+  }
+  Object.assign(headers, o.headers);
+  return new Promise((resolve, reject) => {
+    // setHost: false：不让 http 模块自己补 Host，测试要能发不带 Host 的请求
+    const req = http.request({ host: '127.0.0.1', port, method, path: urlPath, headers, setHost: false, agent: false }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let body: unknown;
+        try {
+          body = text === '' ? undefined : (JSON.parse(text) as unknown);
+        } catch {
+          body = undefined;
+        }
+        resolve({ status: res.statusCode ?? 0, headers: res.headers, body, text });
+      });
+      res.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end(payload);
+  });
+}
 
 export async function startTestManager(opts: TestManagerOptions = {}): Promise<TestManager> {
   const root = makeTempDir('manager');
@@ -100,7 +179,26 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
 
   let app = await start();
   let stopped = false;
+  const adminRequest = (method: string, urlPath: string, o: AdminRequestOptions = {}): Promise<AdminHttpResponse> =>
+    adminHttp(app.admin.port, method, urlPath, o);
   const tm: TestManager = {
+    adminRequest,
+    async adminSession(creds = admin) {
+      const res = await adminRequest('POST', '/admin/api/login', { body: creds });
+      const set = [res.headers['set-cookie'] ?? []].flat().find((c) => c.startsWith('moor_admin='));
+      if (res.status !== 200 || set === undefined) throw new Error(`admin login failed: ${res.status}`);
+      const cookie = set.slice(0, set.indexOf(';') < 0 ? set.length : set.indexOf(';'));
+      const request = (method: string, p: string, o: Omit<AdminRequestOptions, 'cookie'> = {}): Promise<AdminHttpResponse> =>
+        adminRequest(method, p, { ...o, cookie });
+      return {
+        cookie,
+        request,
+        get: (p) => request('GET', p),
+        post: (p, body) => request('POST', p, body === undefined ? {} : { body }),
+        put: (p, body) => request('PUT', p, body === undefined ? {} : { body }),
+        delete: (p, body) => request('DELETE', p, body === undefined ? {} : { body }),
+      };
+    },
     dir,
     get ca() {
       return app.ca;

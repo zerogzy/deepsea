@@ -2,7 +2,7 @@
 // 依据：openspec/changes/p2-manager/specs/admin-console/spec.md「后台只监听本机」，design.md 决策 2（三个入口，
 // 不在表里的路径一律回 404）、决策 7，tasks.md 4.1 的安全项（后台只监听 127.0.0.1；两个 HTTPS 入口上请求后台路径回 404）。
 //
-// "设置里改后台的地址"要经后台的设置接口改，放第 5 组；"在使用端入口上访问后台路径"的正式场景放第 6 组
+// "设置里改后台的地址"要经后台的设置接口改，在 settings.int.test.ts；"在使用端入口上访问后台路径"的正式场景放第 6 组
 // （这里先按决策 2 测两个 HTTPS 入口上的后台路径都回 404）。
 import http from 'node:http';
 import https from 'node:https';

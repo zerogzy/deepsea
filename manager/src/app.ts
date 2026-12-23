@@ -4,16 +4,21 @@
 //   中转端入口  HTTPS，设置 agentEntry.host/port，证书 agent-entry.crt；只有 /agent
 //   使用端入口  HTTPS，设置 clientEntry.host/port，证书 client-entry.crt；/client、/client/api/*
 //   管理后台    HTTP，固定 127.0.0.1，设置 admin.port；/、/admin/api/*、静态文件
-// 不在表里的路径一律 404。第 4 组只有骨架：三个入口除 TLS 外都回 404，网关、子账号 API、后台 API 在后面的组接上。
+// 不在表里的路径一律 404。后台的登录、管理员和设置 API 在第 5 组接上（admin/server.ts）；网关、子账号 API 在后面的组接上，
+// 现在两个 HTTPS 入口除 TLS 外都回 404。
 //
 // 启动后写一条 listening 日志：agentEntry、clientEntry、admin 三个入口实际的 {host, port}。
 // close()：不再接新连接，关闭现有连接，关数据库。
-import http from 'node:http';
 import type { Server, ServerResponse } from 'node:http';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
+import { LoginThrottle, ScryptGate } from './accounts/throttle.ts';
+import { adminAccountRoutes } from './admin/api-admins.ts';
+import { settingsRoutes } from './admin/api-settings.ts';
+import { createAdminServer } from './admin/server.ts';
+import { AdminSessions } from './admin/session.ts';
 import { systemClock } from './clock.ts';
 import type { Clock } from './clock.ts';
 import { DB_FILE, ensureEntryCerts, isInitialized } from './data-dir.ts';
@@ -118,7 +123,13 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     const tls = { minVersion: 'TLSv1.2' as const };
     const agentServer = https.createServer({ ...tls, cert: certs.agentEntry.cert, key: certs.agentEntry.key }, (_req, res) => notFound(res));
     const clientServer = https.createServer({ ...tls, cert: certs.clientEntry.cert, key: certs.clientEntry.key }, (_req, res) => notFound(res));
-    const adminServer = http.createServer((_req, res) => notFound(res));
+    const sessions = new AdminSessions(store, clock);
+    const admin_ = createAdminServer({ logger: log, authenticate: (cookie) => sessions.authenticate(cookie) });
+    admin_.register(
+      adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate: new ScryptGate() }),
+    );
+    admin_.register(settingsRoutes({ store, running: settings, caPem: certs.ca }));
+    const adminServer = admin_.server;
     for (const s of [agentServer, clientServer]) {
       // 握手阶段的 TLS 错误只断开那条 socket
       s.on('tlsClientError', (_err, socket) => socket.destroy());
@@ -130,6 +141,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     const agentEntry = await listen(agentServer, settings['agentEntry.host'], settings['agentEntry.port']);
     const clientEntry = await listen(clientServer, settings['clientEntry.host'], settings['clientEntry.port']);
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
+    admin_.setPort(admin.port);
     log.info('listening', { agentEntry, clientEntry, admin });
 
     let closing: Promise<void> | undefined;

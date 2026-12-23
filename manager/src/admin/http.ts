@@ -1,0 +1,76 @@
+// 后台 API 的请求、响应和路由类型（p2-manager design.md 决策 7）。
+//
+// - 出错的响应都是 `{error, message, ...}`：error 是给程序判断的英文代码，message 是页面直接显示的中文，对照表只在
+//   ERROR_MESSAGES 这一份；页面不自己翻译。
+// - 请求体是 JSON（最多 MAX_BODY_BYTES，超过回 413 too_large），解析失败回 400 bad_request。错误响应不回显收到的值。
+
+export const MAX_BODY_BYTES = 1024 * 1024;
+
+/** 已登录的管理员。 */
+export interface AdminPrincipal {
+  adminId: number;
+  username: string;
+  /** 这次请求用的会话凭据的 SHA-256（改密码时保留当前会话用）。 */
+  sessionHash: string;
+}
+
+export interface ApiRequest {
+  method: string;
+  /** 路径（不含查询串），已按路由匹配。 */
+  path: string;
+  /** 路由里 `:name` 部分的值（已 decodeURIComponent）。 */
+  params: Record<string, string>;
+  query: URLSearchParams;
+  /** JSON 请求体；没有请求体时为 undefined。 */
+  body: unknown;
+  /** 需要登录的路由才有。 */
+  admin?: AdminPrincipal;
+}
+
+export interface ApiResponse {
+  status: number;
+  /** JSON 响应体。和 text 二选一；都没有时没有响应体。 */
+  body?: unknown;
+  /** 非 JSON 的响应体（下载 CA 证书）。 */
+  text?: { contentType: string; content: string };
+  /** 额外的响应头（Set-Cookie 等）。 */
+  headers?: Record<string, string | string[]>;
+}
+
+export type ApiHandler = (req: ApiRequest) => ApiResponse | Promise<ApiResponse>;
+
+export interface Route {
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  /** 例如 `/admin/api/admins/:id`。 */
+  pattern: string;
+  /** 默认 true：要登录，没登录回 401。 */
+  auth?: boolean;
+  handler: ApiHandler;
+}
+
+/** 错误代码到中文提示的对照表。各组加自己的代码。 */
+export const ERROR_MESSAGES: Record<string, string> = {
+  bad_request: '请求格式不对',
+  too_large: '请求太大',
+  not_found: '没有找到',
+  method_not_allowed: '不支持这个操作',
+  misdirected: '请求的地址不对',
+  bad_origin: '请求来源不对，请从后台页面操作',
+  missing_header: '请求缺少后台页面的标记，请从后台页面操作',
+  unauthorized: '请先登录',
+  bad_credentials: '用户名或密码不对',
+  locked: '错误次数太多，账号已暂时锁定，请稍后再试',
+  busy: '服务器正忙，请稍后再试',
+  bad_username: '用户名不合规：3 到 32 个字符，只能有字母、数字和 _ . -',
+  weak_password: '密码不合规：8 到 128 个字符',
+  username_taken: '用户名已被占用',
+  cannot_delete_self: '不能删除自己',
+  last_admin: '不能删除最后一个管理员',
+  bad_setting: '设置的值不合规',
+  internal: '服务器内部错误',
+};
+
+/** 构造错误响应：{error, message, ...extra}。message 取对照表，没有的用 error 本身。 */
+export function apiError(status: number, error: string, extra: Record<string, unknown> = {}): ApiResponse {
+  return { status, body: { ...extra, error, message: ERROR_MESSAGES[error] ?? error } };
+}

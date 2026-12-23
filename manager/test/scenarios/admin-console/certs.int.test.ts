@@ -2,7 +2,7 @@
 // 依据：openspec/changes/p2-manager/specs/admin-console/spec.md「中转端入口的证书」，design.md 决策 2、18，
 // tasks.md 4.1 的安全项（只信任数据目录的 CA、rejectUnauthorized 保持默认、按 moor-manager 校验主机名）。
 //
-// "改了使用端入口的主机名"要经后台的设置接口改，放第 5 组。
+// "改了使用端入口的主机名"要经后台的设置接口改，在 settings.int.test.ts。
 import { X509Certificate } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
