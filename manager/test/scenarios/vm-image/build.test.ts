@@ -311,6 +311,35 @@ describe('vm-image / 镜像按构建输入的内容哈希命名和缓存 / 中�
     expect(statSync(oldAgent.path).mtimeMs).toBe(oldMtime);
     expect(existsSync(oldAgent.manifestPath), '旧镜像的清单应保留').toBe(true);
   });
+
+  // 同一条需求「任何一项输入变化，产生新的文件名」的另两种输入（审查 C1-6）
+  test('改 autoinstall 的一个文件：base、agent、router 三个产物都换了文件名', async () => {
+    const first = await buildImages(options());
+    const before = (['base', 'agent', 'router'] as const).map((k) => mustGet(first, k).path);
+
+    writeFileSync(path.join(hypervDir, 'autoinstall', 'user-data'), '#cloud-config\n# moor-test autoinstall v2\n');
+    stageSpecs.length = 0;
+    const second = await buildImages(options());
+    const after = (['base', 'agent', 'router'] as const).map((k) => mustGet(second, k).path);
+
+    for (let i = 0; i < 3; i++) expect(after[i], `${['base', 'agent', 'router'][i]} 应换文件名`).not.toBe(before[i]);
+  });
+
+  test('改 provision/router 的一个文件：只有 router 换了文件名，agent 不变', async () => {
+    const first = await buildImages(options());
+    const agentBefore = mustGet(first, 'agent').path;
+    const routerBefore = mustGet(first, 'router').path;
+
+    writeFileSync(path.join(hypervDir, 'provision', 'router', 'provision.sh'), '#!/bin/bash\necho moor-test router v2\n');
+    stageSpecs.length = 0;
+    const second = await buildImages(options());
+
+    expect(mustGet(second, 'router').path).not.toBe(routerBefore);
+    expect(mustGet(second, 'router').cached).toBe(false);
+    expect(mustGet(second, 'agent').path).toBe(agentBefore);
+    expect(mustGet(second, 'agent').cached).toBe(true);
+    expect(stageSpecs.map((s) => s.kind)).toEqual(['router']);
+  });
 });
 
 describe('vm-image / 镜像按构建输入的内容哈希命名和缓存 / 镜像是只读的', () => {
