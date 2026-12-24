@@ -78,7 +78,7 @@ P2（`p2-manager`）做完了管理端的账号、VM 生命周期、授权、审
 - **providerData**：`{ v: 1, name: string, vlan: number }`。
 - **VLAN 号**：
   - 建之前现查 Hyper-V：接在 Moor 交换机上的所有网卡用的 access VLAN，加上进程内"正在建"的那些号，取 2 到 4094 里最小的空号；
-  - 取号和登记"正在建"在同一个同步段里做，两台同时建拿不到同一个号；建完（成功或失败）去掉登记；
+  - 取号和登记"正在建"在同一个同步段里做，两台同时建拿不到同一个号；建失败立即去掉登记；建成的号留到一次在建成之后才开始的 `listSwitchVlans` 回来再去掉（建成之前开始的查询看不到它的 VLAN，统一审查 F7）；
   - 不靠数据库：库和 Hyper-V 对不上时也不会重号；
   - 没有空号时 `create` 以 `HyperVOpError('hyperv')` 失败；
   - P3a 的 runner 加一个操作 `list-switch-vlans {switchName}`，返回 `[{vmName, vlan}]`（按对象取交换机，见决策 14 的 R4-S-1）。
@@ -129,7 +129,7 @@ P2（`p2-manager`）做完了管理端的账号、VM 生命周期、授权、审
   - 新镜像建好后，之后新建的 VM 用它；已有的 VM 不动（它们的差分盘指着旧镜像）。旧镜像不自动删，清理办法写在 `docs/operations.md`。
 - **同一时间只构建一次**：进程内排队；缓存目录里另放一个锁文件 `build.lock`（内容是 PID），已有锁而且那个进程还在时不构建、状态 `failed`、错误写明锁被谁占着；进程不在了就接管。这是 P3a 的 B13（同一缓存目录不能并发构建）。
 - **网络**的状态：`pending` → `installing` → `ready` 或 `failed {error}`。镜像就绪后：
-  1. 算出期望的路由配置：`{ routerImage, relayPort, dropAddresses }`（`dropAddresses` 见决策 5）；
+  1. 算出期望的路由配置：`{ routerImage, relayPort, dropAddresses, uplinkSwitch, vmRoot }`（`dropAddresses` 见决策 5；上行交换机名不分大小写比较；旧记录里没有后两项时算不一样，重建一次；删旧路由 VM 按记录里的旧目录，统一审查 F5）；
   2. 和设置 `infra.router`（上次装成功时记下的）比较，并查路由 VM 的状态：
      - 路由 VM 在、配置一样：`stopped` 就开机，然后 `ready`；
      - 路由 VM 不在，或者配置不一样：`removeNetwork({ keepSwitch: true })` 再 `installNetwork(...)`，成功后更新 `infra.router`；
@@ -245,7 +245,7 @@ transport.proxyProtocolVersion = "v2"
   - 3 秒内读不满：拒绝；
   - 拒绝就是 `socket.destroy()`，记一条日志 `proxy_header_rejected`，带原因，不带内容。
 - 启用和停用立即生效：关掉前置层的监听和它上面的全部连接，换监听地址和模式重新监听。连着的使用端会断开，按退避自己重连。
-- 证书：保存公网入口设置时，把 `serverAddr` 并进使用端入口证书的 SAN（主机名进 DNS，IPv4 进 IP），用同一个 CA 重签，`server.setSecureContext()` 换上，不用重启。
+- 证书：保存公网入口设置时，把 `serverAddr` 并进使用端入口证书的 SAN（主机名进 DNS，IPv4 进 IP），用同一个 CA 重签，`server.setSecureContext()` 换上，不用重启。重签在写库之前做，失败时这次保存整个不生效（统一审查 F17）。
 - `proxy` 模式下 PROXY 头只可能来自本机进程（监听在 127.0.0.1）。本机的其他进程能伪造来源地址，这一点接受：能在宿主机上跑进程的人本来就拿得到数据目录。
 
 ### 8. 真实 IP、按 IP 限速、scrypt 并发分开
@@ -320,8 +320,9 @@ transport.proxyProtocolVersion = "v2"
   - 以 `mgr` 调 `session.list`，没有 `running` 的会话（不打断对话，用户决定第 14 条）。
 - 队列一次只升级一台。一台的过程：
   1. `begin` → 逐块 `chunk`（每块 256 KiB）→ `commit`；
-  2. 等最多 180 秒：这台中转端重新连上、下一次 `agent.health` 报的 `agentVersion` 是目标版本 → 成功；到时仍是旧版本 → 失败，原因取 `lastUpgrade.reason`，没有就是 `timeout`；
+  2. 等最多 180 秒（等待中这台中转端一重连就立即取一次健康信息；报的 `lastUpgrade` 和开始时记下的不同、是这次的失败就立即结束，统一审查 F1）：这台中转端重新连上、下一次 `agent.health` 报的 `agentVersion` 是目标版本 → 成功；到时仍是旧版本 → 失败，原因取 `lastUpgrade.reason`，没有就是 `timeout`；
   3. 结果写进 `vms.upgrade`（JSON：`{target, phase, startedAt, finishedAt, ok, reason, failures}`），开始和结果各记一条管理审计 `vm.upgrade`（自动的操作者是 `system`）；管理端这一侧的失败原因还有 `agent_offline`（传包时断开）、`timeout`（某一步没按时回应）、`bad_result`；
+  - `begin` 回 `busy`（中转端上一次装包还没放开）：记为没开始（`ok: null`、原因 `busy`，审计结果 `skipped`），不算失败、不告警，之后的健康检查再试（统一审查 F3）；自动任务轮到开始时重新判断自动升级开关和有没有对话在跑，不满足就丢掉（F4）；失败原因只认 `parseUpgradeFailedData` 列出的，别的记 `unknown`（F13）；管理端启动时把没走完的记录收尾：版本已是目标记成功，否则 `ok: false`、原因 `interrupted`，不加失败次数（F10）。
   4. 连续第 3 次失败：告警 `upgrade_failed`（每个目标版本只告警一次），不再自动重试，直到管理端的版本又变了或管理员点"立即升级"。
 - "立即升级"（`POST /admin/api/vms/:id/upgrade`）：不看有没有对话在跑，直接排到队首，页面上先确认"会打断这台 VM 上正在进行的对话"。回 409 的情况：`agent_offline`、`up_to_date`、`upgrade_in_progress`、`unsupported`（`agentVersion` 为 `null`）；升级功能关闭时回 503 `upgrade_unavailable`。
 - 后台 VM 列表和详情显示：中转端版本、是否最新、最近一次升级的时间和结果。
@@ -376,7 +377,7 @@ transport.proxyProtocolVersion = "v2"
   5. 写 `manifest.json`（时间、数据库的 `user_version`、每个文件的名字、大小和 SHA-256）；
   6. 把目录改名成 `<YYYY-MM-DD_HHmm>`；
   7. 删掉早于保留天数的备份目录；最新的一份成功的备份不删。
-- 备份目录不在数据目录下时，建目录后像 `init` 那样用 `icacls` 把权限收到当前用户（测试用选项跳过）。备份里有 CA 私钥和 frp 的 token，和数据目录同等对待。
+- 备份目录不在数据目录下时，建目录后像 `init` 那样用 `icacls` 把权限收到当前用户（测试用选项跳过）；每份备份的临时目录在写任何文件之前也单独收一次（去掉继承），不继承备份目录上别的主体的显式 ACE（统一审查 S2）。清理只删有 `manifest.json` 的正式备份和本程序临时目录形状的 `.tmp-*`（S4）。备份里有 CA 私钥和 frp 的 token，和数据目录同等对待。
 - 失败（盘满、没权限）：删掉 `.tmp-` 目录，告警 `backup_failed`，记审计；下一次照常再试。
 - `GET /admin/api/backup` 返回最近一次的时间、结果、大小和下一次的时间；`POST /admin/api/backup/run` 立即备份一次（正在备份时回 409 `busy`）。
 - VM 里的数据不备份（用户决定第 18 条）。使用端安装包、镜像缓存、VM 的盘也不在备份里：安装包和镜像可以重新生成。
@@ -506,7 +507,7 @@ transport.proxyProtocolVersion = "v2"
 ## Migration Plan
 
 - 数据库第 4 个迁移：`sub_accounts.last_login_at`、`last_login_ip`，`vms.agent_version`、`vms.upgrade`。
-- 新设置都有默认值；已有的数据目录升级后 `agentEntry.allowFrom` 没有值时按 `any` 处理（开发环境不受影响），`init` 新建的数据目录写 `vm-network`。
+- 新设置都有默认值；已有的数据目录升级后 `agentEntry.allowFrom` 没有值时按 `any` 处理（开发环境不受影响；迁移 4 对已初始化（有管理员）的库写入 `any`），`init` 新建的数据目录写 `vm-network`。
 - 还没有正式的 VM，镜像的目录布局不需要兼容旧镜像：P3a 的镜像建出的 VM 没有升级脚本，`agent.upgrade.*` 回 `unsupported`，后台显示"这台 VM 不支持升级"。
 - 使用端：没有连接文件的包行为不变。
 - 要撤掉整个变更时，回退合回 main 的那个合并提交。
