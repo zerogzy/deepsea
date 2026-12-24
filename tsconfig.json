@@ -10,5 +10,5 @@
     "client/test/**/*.ts",
     "*.ts"
   ],
-  "exclude": ["**/node_modules/**", "reference/**", ".dev/**"]
+  "exclude": ["**/node_modules/**", "reference/**", ".dev/**", "agent/src/sign-in/**"]
 }
