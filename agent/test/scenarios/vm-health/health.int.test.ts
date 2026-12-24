@@ -1,5 +1,5 @@
 // 场景测试：vm-health（中转端这一侧）/ 健康信息
-// 依据：openspec/changes/p2-manager/specs/vm-health/spec.md「健康信息」的"取健康信息""claude 命令失败"
+// 依据：openspec/changes/p2-manager/specs/vm-health/spec.md「健康信息」的"取健康信息""claude 命令失败""没登录时 auth status 以非 0 退出"
 // （"每 60 秒取一次"是管理端的行为，在 manager/test/scenarios/vm-health/）。
 // design.md 决策 13（agent.health 每次调用现取 `claude --version`、`claude auth status --json`、家目录 statfs、内存；
 // 某一项取不到时这一项为 null，其余照常）、决策 9（agent.* 只以 cid mgr 调）、决策 18（claude 命令行回放；在真实录制上改出的
@@ -97,18 +97,22 @@ describe('vm-health / 健康信息 / claude 命令失败', () => {
     expect(h.auth).toBeNull();
     expectDiskAndMemory(h);
   });
+});
 
-  test('补充（决策 13）：没登录时 claude 打出 loggedIn 为 false 的 JSON 后以 1 退出（真实录制 auth-status-logged-out）：这不算失败，auth.loggedIn 为 false', async () => {
+describe('vm-health / 健康信息 / 没登录时 auth status 以非 0 退出', () => {
+  test('auth status（按录制 auth-status-logged-out 回放）输出 loggedIn 为 false 的 JSON 并以 1 退出：auth 不为 null，auth.loggedIn 为 false；claudeVersion、disk、memory 照常', async () => {
     const e = await setupHealth(cleanups, createCliReplay([versionScript(), loadCliRecording('auth-status-logged-out')]));
     const h = await health(e);
     const authProc = e.cli.spawns.find((s) => s.args.join(' ') === 'auth status --json')?.proc;
-    // 前提：真实录制就是以 1 退出的
+    // 前提：真实录制就是以 1 退出的，输出里是 loggedIn 为 false
     expect(authProc?.exitCode).toBe(1);
+    expect(authProc?.outputs.join('\n')).toContain('"loggedIn": false');
 
     expect(h.auth).not.toBeNull();
     expect(h.auth!.loggedIn).toBe(false);
     expect(h.auth!.email).toBeNull();
     expect(h.auth!.orgId).toBeNull();
     expect(h.claudeVersion).toBe(recordedVersion());
+    expectDiskAndMemory(h);
   });
 });
