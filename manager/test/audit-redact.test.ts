@@ -69,12 +69,29 @@ describe('redactText：Claude 凭据', () => {
 });
 
 describe('redactDeep', () => {
-  test('所有字符串值打码，键不动，原值不变', () => {
+  // 第 1 轮审查 B9 改了这条：原来断言"键不动"，凭据放在对象的键里就原样进了审计；现在键也打码
+  test('所有字符串值和对象的键都打码，原值不变', () => {
     const input = { a: OAT, b: [moor('tk'), 1, null, { c: `前${OAT}后` }], [OAT]: true, n: 3 };
     const copy = structuredClone(input);
     const out = redactDeep(input);
-    expect(out).toEqual({ a: CLAUDE_MASK, b: [MOOR_MASK, 1, null, { c: `前${CLAUDE_MASK}后` }], [OAT]: true, n: 3 });
+    expect(out).toEqual({ a: CLAUDE_MASK, b: [MOOR_MASK, 1, null, { c: `前${CLAUDE_MASK}后` }], [CLAUDE_MASK]: true, n: 3 });
+    expect(JSON.stringify(out)).not.toContain(OAT);
     expect(input).toEqual(copy);
+  });
+
+  test('键打码后撞名时加序号区分，值都留着；没打码的键原样（第 1 轮审查 B9）', () => {
+    const t1 = moor('at');
+    const t2 = moor('rt');
+    const out = redactDeep({ [t1]: 1, [`x${t2}`]: { [t2]: 'v' }, [MOOR_MASK]: 2, [`${MOOR_MASK}#2`]: 3, plain: 4 });
+    expect(out).toEqual({
+      [MOOR_MASK]: 1,
+      [`x${MOOR_MASK}`]: { [MOOR_MASK]: 'v' },
+      [`${MOOR_MASK}#2`]: 2,
+      [`${MOOR_MASK}#2#2`]: 3,
+      plain: 4,
+    });
+    expect(JSON.stringify(out)).not.toContain(t1);
+    expect(JSON.stringify(out)).not.toContain(t2);
   });
 });
 

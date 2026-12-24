@@ -24,7 +24,10 @@ export function redactText(text: string): string {
   return text.replace(MOOR_TOKEN_PATTERN, MOOR_MASK).replace(CLAUDE_TOKEN_PATTERN, CLAUDE_MASK);
 }
 
-/** 遍历一个 JSON 值，所有字符串值打码（对象的键不动），返回新值；不改原值。 */
+/**
+ * 遍历一个 JSON 值，所有字符串值和对象的键都打码，返回新值；不改原值。键打码后和已有的键撞名时，
+ * 在后面加 `#2`、`#3`……直到不撞，值都留着（第 1 轮审查 B9）。
+ */
 export function redactDeep<T>(value: T): T {
   return walk(value) as T;
 }
@@ -34,7 +37,12 @@ function walk(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(walk);
   if (v !== null && typeof v === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = walk(x);
+    for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+      const base = redactText(k);
+      let key = base;
+      for (let n = 2; Object.hasOwn(out, key); n++) key = `${base}#${n}`;
+      out[key] = walk(x);
+    }
     return out;
   }
   return v;
