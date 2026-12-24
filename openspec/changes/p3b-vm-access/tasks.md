@@ -197,10 +197,18 @@
 
 ## 12. 中转端入口的来源限制（gateway-routing「中转端入口只接受 VM 网络来的连接」；admin-console「P3b 新增的设置项」里来源限制的两个场景；design 决策 6）
 
-- [ ] 12.1 先读安全审查必查项。本组涉及：鉴权之前的一层网络检查。验证：清单至少包括"不在网段里的连接在握手前断开""找不到网卡时全部拒绝""日志里没有凭据"。
-- [ ] 12.2 派子代理写场景测试，放在 `manager/test/scenarios/gateway-routing/`，集成层（网卡列表和来源地址经注入的函数给出）：这条需求的 7 个场景；admin-console 的「来源限制的值不对」「来源限制立即生效」放 `manager/test/scenarios/admin-console/`。验证：测试能运行并失败。
-- [ ] 12.3 实现：中转端入口的 `connection` 监听里查来源；设置 `agentEntry.allowFrom`；`init` 写入 `vm-network`；`startTestManager` 默认 `any`。验证：12.2 的测试全部通过；已有的网关集成测试通过。
-- [ ] 12.4 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/gateway-routing` 通过。
+- [x] 12.1 先读安全审查必查项。本组涉及：鉴权之前的一层网络检查。验证：清单至少包括"不在网段里的连接在握手前断开""找不到网卡时全部拒绝""日志里没有凭据"。
+  - 不在网段里的连接在握手前断开：网关在 https 服务器的 `connection` 上用 prependListener 排在 TLS 包装之前，返回 false 就 destroy；测试断言客户端没看到 secureConnect；
+  - 找不到网卡时全部拒绝，告警 agent_entry_no_vm_network，网卡出现之前只一次；
+  - 日志 agent_entry_rejected 只带来源地址和原因（这时还没握手，拿不到凭据）；测试按凭据片段查所有日志行；
+  - IPv4 映射的 IPv6 取出 IPv4，别的 IPv6 和回环都不在网段里；掩码不是连续的 1 时这项网卡地址不算；检查函数抛错时按拒绝处理。
+- [x] 12.2 派子代理写场景测试，放在 `manager/test/scenarios/gateway-routing/`，集成层（网卡列表和来源地址经注入的函数给出）：这条需求的 7 个场景；admin-console 的「来源限制的值不对」「来源限制立即生效」放 `manager/test/scenarios/admin-console/`。验证：测试能运行并失败。
+- [x] 12.3 实现：中转端入口的 `connection` 监听里查来源；设置 `agentEntry.allowFrom`；`init` 写入 `vm-network`；`startTestManager` 默认 `any`。验证：12.2 的测试全部通过；已有的网关集成测试通过。
+  - 设置 `agentEntry.allowFrom` 默认 `vm-network`（旧数据目录没有这一项时也是它），`init` 写入全部默认值；test-kit 默认 `any`；`admin-session-api.test.ts` 的非法值表补上新键；
+  - 上行交换机名这一组取 `hyperv.names.uplinkSwitch`（默认 Default Switch），第 21 组的设置项 `hyperv.uplinkSwitch` 接上以后用设置；
+  - 变异检查：去掉改设置时的 setAllowFrom「来源限制立即生效」失败；去掉"只告警一次"「找不到网卡」失败。
+- [x] 12.4 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/gateway-routing` 通过。
+  - 实际跑的：`pnpm typecheck`；本组 9 个、gateway-routing、admin-console、manager/test/gateway 共 231 个，`admin-login.int` 的锁定用例在忙时超时一次，单独重跑通过。
 
 ## 13. frp 的下载和校验脚本（public-entry「frpc 是固定版本并经过校验」的前三个场景；design 决策 7）
 

@@ -106,6 +106,10 @@ export interface GatewayEntry {
   tls: { cert: string; key: string };
   /** 这个入口上接受升级的路径；其他路径的升级回 404。 */
   paths: ReadonlyArray<'/agent' | '/client'>;
+  /**
+   * TCP 连接一来、TLS 握手之前调（p3b-vm-access 决策 6 的来源限制）。返回 false 时直接 destroy 这条连接。不给时都接受。
+   */
+  acceptSocket?: (socket: import('node:net').Socket) => boolean;
   /** 普通 HTTP 请求（不是升级）。不给时一律回 404。 */
   onRequest?: (req: IncomingMessage, res: ServerResponse) => void;
 }
@@ -449,6 +453,19 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
         res.end();
       }
     });
+    // 来源限制（p3b-vm-access 决策 6）：排在 TLS 包装之前，不合格的连接不进入握手
+    const accept = entry.acceptSocket;
+    if (accept !== undefined) {
+      server.prependListener('connection', (socket: import('node:net').Socket) => {
+        let ok = false;
+        try {
+          ok = accept(socket);
+        } catch (err) {
+          log.error('internal_error', { where: 'acceptSocket', entry: entry.name, errorName: err instanceof Error ? err.name : typeof err });
+        }
+        if (!ok) socket.destroy();
+      });
+    }
     // 握手阶段的 TLS 错误（含用不加密的 ws:// 连过来）只断开那条 socket
     server.on('tlsClientError', (_err, socket) => socket.destroy());
     server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => onUpgrade(entry, req, socket, head));

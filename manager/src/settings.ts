@@ -12,6 +12,8 @@ export interface Settings {
   'agentEntry.port': number;
   /** 中转端入口证书 SAN 里 moor-manager 之外的主机名。 */
   'agentEntry.extraHostnames': string[];
+  /** 中转端入口的来源限制（p3b-vm-access 决策 6）：vm-network 只接受 VM 网络来的连接，any 不限制。立即生效。 */
+  'agentEntry.allowFrom': 'vm-network' | 'any';
   'clientEntry.host': string;
   'clientEntry.port': number;
   /** 使用端入口证书 SAN 里 localhost、127.0.0.1 之外的主机名。 */
@@ -38,6 +40,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   'agentEntry.host': '0.0.0.0',
   'agentEntry.port': 8443,
   'agentEntry.extraHostnames': [],
+  'agentEntry.allowFrom': 'vm-network',
   'clientEntry.host': '0.0.0.0',
   'clientEntry.port': 8444,
   'clientEntry.hostnames': [],
@@ -93,6 +96,7 @@ const VALIDATORS: { readonly [K in SettingKey]: (v: unknown) => boolean } = {
   'agentEntry.host': isListenHost,
   'agentEntry.port': isPort,
   'agentEntry.extraHostnames': isHostnameList,
+  'agentEntry.allowFrom': (v) => v === 'vm-network' || v === 'any',
   'clientEntry.host': isListenHost,
   'clientEntry.port': isPort,
   'clientEntry.hostnames': isHostnameList,

@@ -46,6 +46,8 @@ import { DB_FILE, ensureEntryCerts, isInitialized } from './data-dir.ts';
 import { startGateway } from './gateway.ts';
 import type { Gateway } from './gateway.ts';
 import type { InfraPreparerOptions } from './infra/prepare.ts';
+import { createAgentSourceFilter } from './infra/agent-source.ts';
+import type { AgentSourceFilterOptions } from './infra/agent-source.ts';
 import type { FirewallCheck } from './infra/firewall-check.ts';
 import type { OpRunner } from './hyperv/vms.ts';
 import { infraRoutes } from './admin/api-infra.ts';
@@ -84,6 +86,10 @@ export interface StartManagerOptions {
    * 给了 runner 时管理端用 Hyper-V 的实现（不看平台和 hyperv.enabled），没给时按 serve 的规则决定。
    */
   hyperv?: ManagerHyperVOptions;
+  /**
+   * 中转端入口的来源限制（决策 6）用的可注入部分：网卡列表和连接的来源地址。测试注入；默认 os.networkInterfaces、socket.remoteAddress。
+   */
+  agentEntrySource?: Pick<AgentSourceFilterOptions, 'networkInterfaces' | 'remoteAddress'>;
   /** 中转端升级包（决策 9）。默认从仓库现算；测试给假的包和版本，返回 null 表示升级功能关闭。 */
   upgradePackage?: () => Promise<AgentUpgradePackage | null>;
 }
@@ -304,6 +310,15 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     adminApi.register(usageRoutes({ store }));
     // 健康信息（决策 13）：中转端连上后每 60 秒取一次，授权成功后立即取一次；网关起来后接上 requestAgent
     const health = new HealthPoller({ store, clock, logger: log });
+    // 中转端入口的来源限制（决策 6），改设置立即生效
+    const agentSource = createAgentSourceFilter({
+      allowFrom: settings['agentEntry.allowFrom'],
+      uplinkSwitch: options.hyperv?.names?.uplinkSwitch ?? DEFAULT_HYPERV_NAMES.uplinkSwitch,
+      store,
+      clock,
+      logger: log,
+      ...options.agentEntrySource,
+    });
     closers.push(() => health.close());
     // 建 VM 的接口（p3b-vm-access 决策 2）：注入的优先；给了 hyperv.runner 时用 Hyper-V 的实现
     // （第 9 组起 serve 在 Windows 且 hyperv.enabled 时也用它）。中转端入口的端口在监听之后才知道，所以传取值函数
@@ -373,6 +388,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         audit,
         // 使用端的限速改了立即生效：已有的令牌桶截到新上限（决策 5）；回收时长改了下发给在线的中转端
         onChange: (changed, after) => {
+          if (changed.includes('agentEntry.allowFrom')) agentSource.setAllowFrom(after['agentEntry.allowFrom']);
           if (changed.some((k) => k.startsWith('limits.client.'))) gateway?.setClientLimits(clientLimitsOf(after));
           if (changed.some((k) => k.startsWith('reclaim.'))) void reclaim.pushAll();
         },
@@ -413,6 +429,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
           host: settings['agentEntry.host'],
           port: settings['agentEntry.port'],
           tls: certs.agentEntry,
+          acceptSocket: (socket) => agentSource.accept(socket),
           paths: ['/agent'],
         },
         {

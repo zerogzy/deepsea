@@ -11,7 +11,7 @@ import http from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
 import path from 'node:path';
 import { startManager } from '../../../manager/src/app.ts';
-import type { AgentUpgradePackage, ManagerApp, ManagerHyperVOptions } from '../../../manager/src/app.ts';
+import type { AgentUpgradePackage, ManagerApp, ManagerHyperVOptions, StartManagerOptions } from '../../../manager/src/app.ts';
 import type { Clock } from '../../../manager/src/clock.ts';
 import { initDataDir } from '../../../manager/src/data-dir.ts';
 import { createLogger } from '../../../manager/src/log.ts';
@@ -46,6 +46,8 @@ export interface TestManagerOptions {
    * networkInterfaces 是注入的网卡列表。原样交给 startManager。
    */
   hyperv?: ManagerHyperVOptions;
+  /** 中转端入口来源限制的注入（网卡列表、连接的来源地址），原样交给 startManager。 */
+  agentEntrySource?: StartManagerOptions['agentEntrySource'];
   /** 假的中转端升级包和版本（决策 9），原样交给 startManager。 */
   upgradePackage?: () => Promise<AgentUpgradePackage | null>;
 }
@@ -226,6 +228,8 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
     'agentEntry.host': '127.0.0.1',
     'agentEntry.port': 0,
     'agentEntry.extraHostnames': ['localhost'],
+    // 测试的连接都来自 127.0.0.1：默认不限制来源（p3b-vm-access 决策 6），测来源限制的用例自己设
+    'agentEntry.allowFrom': 'any',
     'clientEntry.host': '127.0.0.1',
     'clientEntry.port': 0,
     'admin.port': 0,
@@ -262,6 +266,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       ...(opts.clock !== undefined ? { clock: opts.clock } : {}),
       ...(onForwardRequest !== undefined ? { onForwardRequest } : {}),
       ...(opts.hyperv !== undefined ? { hyperv: opts.hyperv } : {}),
+      ...(opts.agentEntrySource !== undefined ? { agentEntrySource: opts.agentEntrySource } : {}),
       ...(opts.upgradePackage !== undefined ? { upgradePackage: opts.upgradePackage } : {}),
     });
 

@@ -312,6 +312,7 @@ describe('设置 API', () => {
     'agentEntry.host': 'moor-manager',
     'agentEntry.port': 65536,
     'agentEntry.extraHostnames': ['bad host'],
+    'agentEntry.allowFrom': 'lan',
     'clientEntry.host': '',
     'clientEntry.port': -1,
     'clientEntry.hostnames': 'localhost',

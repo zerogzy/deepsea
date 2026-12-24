@@ -95,7 +95,8 @@ export type AlertKind =
   | 'network_failed'
   | 'vm_stopped_repeatedly'
   | 'vm_missing'
-  | 'vm_orphan';
+  | 'vm_orphan'
+  | 'agent_entry_no_vm_network';
 
 export interface AlertRow {
   id: number;
