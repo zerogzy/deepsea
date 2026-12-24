@@ -175,6 +175,37 @@ const errorCode = (err: unknown): string => {
   return typeof code === 'string' ? code : err instanceof Error ? err.name : typeof err;
 };
 
+/**
+ * 结束打包子进程和它起的整棵进程树（统一审查 F14），等结束的动作做完。只在子进程还没退出时调：
+ * 这时它的 PID 由 Node 持有、不会被复用。
+ * - Windows：taskkill /PID <pid> /T /F。libuv 起的子进程在 Node 的作业对象里，结束 node 时作业里的后代一起结束，
+ *   但脱离作业起的（detached 等）不会；/T 按父 PID 找后代，把它们也结束。限制同 test-kit processes.ts 的说明：
+ *   父进程早已退出的进程记的父 PID 不会更新，碰巧等于树里某个 PID 时会被连带结束；打包进程树存在的时间很短。
+ *   taskkill 起不来或失败时退回 child.kill()；
+ * - 其他平台：子进程以 detached 启动、自成进程组，向整个进程组发 SIGKILL。
+ */
+function killTree(child: ChildProcess): Promise<void> {
+  const pid = child.pid;
+  if (pid === undefined || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  if (process.platform !== 'win32') {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      child.kill('SIGKILL');
+    }
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    const tk = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], { shell: false, stdio: 'ignore', windowsHide: true });
+    const done = (ok: boolean): void => {
+      if (!ok) child.kill();
+      resolve();
+    };
+    tk.once('error', () => done(false));
+    tk.once('exit', (code) => done(code === 0));
+  });
+}
+
 function isDirectory(p: string): boolean {
   try {
     return statSync(p).isDirectory();
@@ -298,6 +329,8 @@ export function createClientPackageBuilder(deps: ClientPackageDeps): ClientPacka
         stdio: ['ignore', 'pipe', 'pipe'],
         shell: false,
         windowsHide: true,
+        // 非 Windows 上自成进程组，关闭时连孙进程一起结束（killTree）
+        detached: process.platform !== 'win32',
       });
       child = c;
       const ended: Array<Promise<void>> = [];
@@ -445,7 +478,7 @@ export function createClientPackageBuilder(deps: ClientPackageDeps): ClientPacka
 
     async close() {
       closed = true;
-      if (child?.pid !== undefined) child.kill();
+      if (child !== null) await killTree(child);
       await running;
     },
   };
