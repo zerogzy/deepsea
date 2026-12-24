@@ -1,6 +1,15 @@
 // 录制脱敏的规则（design.md 决策 15）。下面的值都是编出来的假数据，不是真的凭据。
 import { describe, expect, test } from 'vitest';
-import { AccountFileError, filterTranscriptEntries, findSecrets, loadAccountValues, redactRecording, redactTranscript, Redactor } from '../src/redact.ts';
+import {
+  AccountFileError,
+  filterTranscriptEntries,
+  findSecrets,
+  loadAccountValues,
+  redactRecording,
+  redactTranscript,
+  Redactor,
+  SIGN_IN_LINK_QUERY,
+} from '../src/redact.ts';
 
 const SESSION = '3f2b9c1e-7a4d-4e8b-9c0f-1a2b3c4d5e6f';
 const ORG = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
@@ -222,6 +231,42 @@ describe('全小写的字母数字 token 不能被当成驼峰标识符放过（
       expect(r.text(t), t).not.toBe(t);
       expect(findSecrets(t).length, t).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('别的主机上的授权链接（p2-manager 第 1 轮审查 E13）', () => {
+  // 固定查询值的规则只认 claude.ai、claude.com 的两条授权路径；别的主机、路径上的链接不走它，
+  // 里面的 state、code_challenge（43 个字符的 base64url，和真实 OAuth 的一样）要靠通用规则换掉，或被扫描报出。
+  const STATE = 'Xq7pLm2Rt9vZk4Wb8NcYd3Hs0aBcDeFgHiJkLmNoPqR';
+  const CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
+  const LINKS = [
+    `https://claude.ai.example.invalid/oauth/authorize?code=true&client_id=x&state=${STATE}&code_challenge=${CHALLENGE}&code_challenge_method=S256`,
+    `https://evil.example.invalid/cai/oauth/authorize?state=${STATE}&code_challenge=${CHALLENGE}`,
+    `http://claude.ai/oauth/authorize?state=${STATE}&code_challenge=${CHALLENGE}`,
+    `https://claude.ai/login?state=${STATE}&code_challenge=${CHALLENGE}`,
+  ];
+
+  test.each(LINKS)('%s：state、code_challenge 被换掉，也被扫描报出；不换成固定的查询值', (link) => {
+    const r = new Redactor();
+    const out = r.text(`visit ${link} now`);
+    expect(out).not.toContain(STATE);
+    expect(out).not.toContain(CHALLENGE);
+    expect(out).not.toContain(SIGN_IN_LINK_QUERY);
+    const found = findSecrets(`visit ${link} now`);
+    expect(found).toContain(STATE);
+    expect(found).toContain(CHALLENGE);
+  });
+
+  test('录制里 stdout 的这种链接同样被换掉，脱敏结果扫描不出秘密', () => {
+    const jsonl = [
+      JSON.stringify({ kind: 'meta', format: 1, args: ['auth', 'login', '--claudeai'] }),
+      ...LINKS.map((l) => rec('out', l)),
+      JSON.stringify({ t: 9, kind: 'exit', code: 1, signal: null }),
+    ].join('\n');
+    const out = redactRecording(jsonl);
+    expect(out).not.toContain(STATE);
+    expect(out).not.toContain(CHALLENGE);
+    expect(findSecrets(out)).toEqual([]);
   });
 });
 
