@@ -167,6 +167,14 @@ export class ConnectionManager extends EventEmitter {
       return;
     }
     this.addSecret(saved.refreshToken);
+    // 保存的地址照登录时的规则校验（第 1 轮审查 D6）：不合格就回登录页重新填，不拿它去无限重连
+    const gateway = normalizeGatewayUrl(saved.url);
+    if (gateway === null) {
+      this.error = loginFailureText({ kind: 'bad_url' });
+      this.changed();
+      return;
+    }
+    this.url = gateway;
     this.refreshToken = saved.refreshToken;
     if (!this.connect()) {
       // 保存的地址或 CA 不合格：回登录页重新填

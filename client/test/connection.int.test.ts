@@ -414,6 +414,29 @@ describe('ConnectionManager / 保存的凭据', () => {
     expect(views.some((v) => v.phase === 'login')).toBe(false);
   });
 
+  test('保存的地址不合格（路径不是 /client、带查询串、不是 wss://）：回登录页，不连接，不换票据（第 1 轮审查 D6）', async () => {
+    for (const url of ['wss://localhost:1/other', 'wss://localhost:1/client?x=1', 'ws://localhost:1/client', 'not a url']) {
+      const api = countingApi();
+      const { m, views } = manager(memoryStore({ url, caPem: null, username: 'alice', refreshToken: 'moor_rt_fake-saved', expiresAt: '2099-01-01T00:00:00.000Z' }), { accountApi: api });
+      m.start();
+      expect(views.at(-1), url).toMatchObject({ phase: 'login', url, username: 'alice', error: '地址必须以 wss:// 开头' });
+      expect(m.client, url).toBeNull();
+      await new Promise((r) => setTimeout(r, 100));
+      expect(api.calls.ticket, url).toBe(0);
+      expect(views.some((v) => v.phase !== 'login'), url).toBe(false);
+    }
+  });
+
+  test('保存的地址路径为空：照登录时的规则补成 /client 再连接（第 1 轮审查 D6）', async () => {
+    const { tm } = await setup();
+    const refreshToken = await tm.login('alice', PASSWORD);
+    const bare = tm.clientUrl.replace(/\/client$/, '');
+    const { m, views } = manager(memoryStore({ url: bare, caPem: tm.ca, username: 'alice', refreshToken, expiresAt: '2099-01-01T00:00:00.000Z' }));
+    m.start();
+    expect(views[0]).toMatchObject({ phase: 'main', url: tm.clientUrl });
+    await until(() => views.at(-1)?.state === 'connected', 'connected');
+  });
+
   test('保存了地址但没有凭据（加密存储不可用、退出过登录）：登录页预先填好地址和用户名，不连接', async () => {
     const { m, views } = manager(memoryStore({ url: 'wss://localhost:1/client', caPem: null, username: 'alice', refreshToken: null, expiresAt: null }));
     m.start();
