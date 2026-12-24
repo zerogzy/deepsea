@@ -4,7 +4,9 @@
 //   upgrade.auto 为真；agentVersion 不是 null 而且和管理端这份的不同；这台没在升级；对这个目标版本连续失败不到 3 次；
 //   以 mgr 调 session.list，没有 running 的会话。轮到自动任务开始时再判断一次 upgrade.auto 和 session.list，不满足就丢掉。
 // - 队列一次只升级一台：begin → 逐块 chunk（UPGRADE_CHUNK_BYTES）→ commit；之后最多等 UPGRADE_WAIT_MS：
-//   这台的健康信息报目标版本算成功；到时仍不是，失败，原因取 lastUpgrade.reason（版本是目标版本、ok 为 false 时），没有就是 timeout。
+//   这台的健康信息报目标版本算成功；报了这一次的失败结果（lastUpgrade 是目标版本、ok 为 false，和开始时记下的不同）就按它的
+//   原因立即结束；到期仍不是，失败，原因取这一次的 lastUpgrade.reason，没有就是 timeout。等的期间这台重新连上时，
+//   HealthPoller 看到 vms.upgrade 在 waiting，立即取一次健康信息（不等 60 秒）。
 //   传包时中转端断开：失败，原因 agent_offline。begin 回 busy（上一次升级还没收尾）：这次没开始，记 ok 为 null、原因 busy，
 //   连续失败次数不变，之后的健康检查再试。
 // - 结果写 vms.upgrade（UpgradeRecord），开始和结果各记一条管理审计 vm.upgrade（自动的 actor 为 null，即 system）。
@@ -13,7 +15,7 @@
 //   upgrade_unavailable（503）。
 import { createHash } from 'node:crypto';
 import { MANAGER_METHOD_TIMEOUT_MS, parseUpgradeFailedData } from '@moor/protocol';
-import type { AgentHealth } from '@moor/protocol';
+import type { AgentHealth, LastUpgrade } from '@moor/protocol';
 import type { AgentUpgradePackage } from '../app.ts';
 import type { AuditSink } from '../audit/index.ts';
 import type { Clock, TimerHandle } from '../clock.ts';
@@ -71,8 +73,17 @@ interface Active extends Job {
   phase: 'sending' | 'waiting';
   /** commit 完成的时间：之后到的健康信息才用来判断结果。 */
   waitingSince: number;
+  /** 开始时这台记下的 lastUpgrade：中转端报的和它一样就是以前的结果，不是这一次的。 */
+  lastBefore: LastUpgrade | null;
   timer: TimerHandle | undefined;
   done: boolean;
+}
+
+/** last 是不是这一次升级（目标版本 a.target、开始时记下的是 a.lastBefore）的失败结果。 */
+function freshFailure(a: Pick<Active, 'target' | 'lastBefore'>, last: LastUpgrade | null | undefined): last is LastUpgrade & { reason: string } {
+  if (last == null || last.version !== a.target || last.ok || typeof last.reason !== 'string') return false;
+  const b = a.lastBefore;
+  return b === null || b.version !== last.version || b.ok !== last.ok || b.reason !== last.reason || b.at !== last.at;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -141,7 +152,10 @@ export class Upgrader {
     if (this.#closed) return;
     const a = this.#active;
     if (a !== undefined && a.vmId === vmId) {
-      if (a.phase === 'waiting' && health.agentVersion === a.target) this.#finish(a, true, null);
+      if (a.phase !== 'waiting') return;
+      if (health.agentVersion === a.target) this.#finish(a, true, null);
+      // 升级脚本已经写下这一次失败（装包失败、退回）：按它的原因立即结束，不等满期限（审查意见 F1）
+      else if (freshFailure(a, health.lastUpgrade)) this.#finish(a, false, health.lastUpgrade.reason);
       return;
     }
     const pkg = this.#d.pkg;
@@ -290,6 +304,7 @@ export class Upgrader {
       failuresBefore: this.#failuresFor(job.vmId, pkg.version),
       phase: 'sending',
       waitingSince: 0,
+      lastBefore: (store.vms.get(job.vmId)?.health as AgentHealth | null | undefined)?.lastUpgrade ?? null,
       timer: undefined,
       done: false,
     };
@@ -348,11 +363,11 @@ export class Upgrader {
         this.#finish(a, true, null);
         return;
       }
-      // 原因取 commit 之后报上来的 lastUpgrade（是这个目标版本、失败的），没有就是 timeout
+      // 原因取 commit 之后报上来的 lastUpgrade（是这一次的失败结果），没有就是 timeout
       let reason = 'timeout';
       const h = now?.health as AgentHealth | null | undefined;
       const last = h?.lastUpgrade;
-      if ((now?.healthAt ?? 0) >= a.waitingSince && last != null && last.version === a.target && !last.ok && typeof last.reason === 'string') reason = last.reason;
+      if ((now?.healthAt ?? 0) >= a.waitingSince && freshFailure(a, last)) reason = last.reason;
       this.#finish(a, false, reason);
     }, UPGRADE_WAIT_MS);
   }

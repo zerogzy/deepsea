@@ -232,12 +232,11 @@ describe('agent-upgrade / 自动升级不打断对话 / 一次一台', () => {
       await settle();
       expect(ctx.log.upgrades().filter((e) => e.vmId !== firstId)).toEqual([]);
 
-      // 第一台成功：重新连上，下一次健康检查报目标版本
+      // 第一台成功：以目标版本重新连上（管理端在重连时立即取健康信息、判成功）
       for (const x of agents) if (x !== first) x.onUpgrade = 'drop_on_begin';
       first.report(ctx.pkg!.version);
-      await first.reconnect();
       const resultMark = ctx.log.events.length;
-      await nextPoll(ctx, [first]);
+      await first.reconnect();
       await waitVmCond(ctx.s, firstId, (v) => v.upgrade?.phase === 'done' && v.upgrade?.ok === true, 'first upgrade ok');
 
       // 第二台在第一台有结果之后才开始

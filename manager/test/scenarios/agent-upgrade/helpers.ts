@@ -9,7 +9,8 @@
 // 收到的每个 mgr 请求按到达顺序记进共用的 EventLog（哪台 VM、什么方法、假时钟的时刻），用来断言先后。
 // agent.setReclaim、agent.usage 仍由测试工具代回（与本能力无关）。
 //
-// 升级"成功"＝测试断开原连接、用同一凭据重新连上，下一次健康检查回目标版本；"失败"＝推过 180 秒仍回旧版本。
+// 升级"成功"＝测试断开原连接、用同一凭据重新连上，报目标版本（管理端在重连时立即取一次健康信息）；"失败"＝退回的旧版本
+// 重新连上、报 lastUpgrade 的失败原因，或者推过 180 秒仍回旧版本（failAfterCommit）。
 // 时间全用假时钟推（健康检查每 60 秒一次，第一次在连上 60 秒后）。
 import { createHash, randomBytes } from 'node:crypto';
 import { RESERVED_CID } from '@moor/protocol';
@@ -320,16 +321,27 @@ export async function upgradeNow(s: AdminClient, vmId: string): Promise<{ status
   return { status: res.status, body: res.body };
 }
 
+/** 升级脚本等新版本连上的 120 秒，加上退回、重启的几秒：commit 之后这么久，退回的旧版本重新连上。 */
+export const ROLLBACK_MS = 125_000;
+
 /**
- * 把一次在等新版本的升级推到失败：commit 之后中转端断开、30 秒后以旧版本重新连上（升级脚本回滚、重启服务），
- * 报 lastUpgrade（目标版本、ok false、reason）；之后的健康检查在 commit 后 90、150 秒，期限在 180 秒。
- * 推到 commit 之后 181 秒（期限过了、下一次健康检查 210 秒还没到）返回。
+ * 把一次在等新版本的升级推到失败。commit 之后中转端断开（升级脚本重启了服务），然后：
+ * - reason 不为 null：推 ROLLBACK_MS（脚本等满 120 秒、退回、再重启），以旧版本重新连上，报 lastUpgrade（目标版本、ok false、
+ *   reason）。管理端在重连时立即取健康信息、判失败；返回时时钟在 commit 之后 ROLLBACK_MS，下一次健康检查在它之后 60 秒。
+ * - reason 为 null（没有 lastUpgrade）：30 秒后以旧版本重新连上，之后的健康检查在 commit 后 90、150 秒，期限在 180 秒；
+ *   推到 commit 之后 181 秒（期限过了、下一次健康检查 210 秒还没到）返回。
  */
 export async function failAfterCommit(ctx: Ctx, a: FakeAgent, commitAt: number, reason: string | null): Promise<void> {
   expect(ctx.clock.now()).toBe(commitAt);
   await a.drop();
+  if (reason !== null) {
+    await ctx.clock.advanceAsync(ROLLBACK_MS);
+    a.report(OLD_VERSION, { version: ctx.pkg!.version, ok: false, reason, at: new Date(ctx.clock.now()).toISOString() });
+    await a.connect();
+    return;
+  }
   await ctx.clock.advanceAsync(30_000);
-  a.report(OLD_VERSION, reason === null ? null : { version: ctx.pkg!.version, ok: false, reason, at: new Date(ctx.clock.now()).toISOString() });
+  a.report(OLD_VERSION, null);
   await a.connect();
   await nextPoll(ctx, [a]); // commit + 90 s
   await nextPoll(ctx, [a]); // commit + 150 s
@@ -348,14 +360,14 @@ export async function failNth(ctx: Ctx, a: FakeAgent, n: number, reason: string 
 }
 
 /**
- * 自动升级对同一目标版本连续失败 3 次：第一次健康检查发起，每次失败后的下一次健康检查（commit 后 210 秒）再发起。
- * 返回第 3 次 commit 的时刻；返回时时钟在它之后 181 秒（下一次健康检查在 commit 后 210 秒）。
+ * 自动升级对同一目标版本连续失败 3 次（no_connect）：第一次健康检查发起，每次失败后的下一次健康检查（重连后 60 秒）再发起。
+ * 返回第 3 次 commit 的时刻；返回时时钟在它之后 ROLLBACK_MS，下一次健康检查在 60 秒后。
  */
 export async function failThreeTimes(ctx: Ctx, a: FakeAgent): Promise<number> {
   await nextPoll(ctx, [a]);
   let at = await failNth(ctx, a, 1);
   for (const n of [2, 3]) {
-    await nextPoll(ctx, [a], at + 210_000 - ctx.clock.now());
+    await nextPoll(ctx, [a]);
     at = await failNth(ctx, a, n);
   }
   return at;

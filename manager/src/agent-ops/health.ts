@@ -2,6 +2,7 @@
 //
 // - 中转端连上后，用时钟每 HEALTH_POLL_INTERVAL_MS 取一次 agent.health，第一次在连上 60 秒后。计时器在到点时就排下一次
 //   （不等这次的回应），所以在线 3 分钟正好取 3 次；上一次还没回来时这一次跳过。断开时停掉。
+// - 连上时这台的升级在等新版本（vms.upgrade 的 phase 为 waiting，p3b-vm-access 决策 9）：另外立即取一次。
 // - 授权成功后立即取一次（pollNow，SignInOps 的 onSignedIn）。正在取的那次可能是授权前发出的，所以 pollNow 等它结束后再取一次。
 // - 失败（中转端回错误、不在线、超时、结果不合格式）只记日志 health_poll_failed，不改数据库。
 // - 取到后在一个事务里：存进 vms.health、health_at，更新三个标记：
@@ -20,6 +21,7 @@ import type { Clock, TimerHandle } from '../clock.ts';
 import type { Gateway } from '../gateway.ts';
 import type { Logger } from '../log.ts';
 import type { AlertKind, Store, VmRow } from '../store/index.ts';
+import { upgradeRecordOf } from '../upgrade/upgrader.ts';
 
 export const HEALTH_POLL_INTERVAL_MS = 60_000;
 
@@ -61,11 +63,13 @@ export class HealthPoller {
     this.#request = request;
   }
 
-  /** 中转端连上：60 秒后取第一次。 */
+  /** 中转端连上：60 秒后取第一次。这台的升级在等新版本（vms.upgrade 的 phase 为 waiting）时另外立即取一次。 */
   connected(vmId: string): void {
     if (this.#closed) return;
     this.#clear(vmId);
     this.#arm(vmId);
+    // 升级脚本重启了中转端：立即取，升级调度才能在期限内看到新版本或脚本写下的失败结果（审查意见 F1）
+    if (upgradeRecordOf(this.#d.store.vms.get(vmId)?.upgrade)?.phase === 'waiting') void this.pollNow(vmId);
   }
 
   /** 中转端断开：停掉计时器。 */
