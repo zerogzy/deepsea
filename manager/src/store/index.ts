@@ -131,6 +131,39 @@ export interface AuditIndexFilter {
   limit: number;
 }
 
+/** 四类 token 和美元（用量的一格；costUsd 为 null 表示没有价格）。 */
+export interface UsageTotals {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  costUsd: number | null;
+}
+
+/** 管理端自己统计的一格（决策 14）：没分配时 subAccountId 为 0。 */
+export interface UsageManagerRow extends UsageTotals {
+  day: string;
+  subAccountId: number;
+  vmId: string;
+  model: string;
+}
+
+/** 中转端上报的一格。 */
+export interface UsageReportedRow extends UsageTotals {
+  vmId: string;
+  day: string;
+  model: string;
+  reportedAt: number;
+}
+
+/** 用量的筛选：日期含两端（YYYY-MM-DD）。 */
+export interface UsageFilter {
+  fromDay?: string;
+  toDay?: string;
+  vmId?: string;
+  model?: string;
+}
+
 /** 新建 VM 时给出的字段；其余取默认值（布尔为 false，createFailed、时间和 JSON 为 null）。 */
 export type NewVm = Pick<VmRow, 'id' | 'name' | 'cpuCount' | 'memoryMib' | 'diskGib' | 'state' | 'agentTokenHash' | 'createdAt'>;
 
@@ -227,6 +260,17 @@ export interface Store {
     delete(vmId: string, sid: string): void;
     listForVm(vmId: string): Array<{ sid: string; lastSeq: number }>;
   };
+  usageManager: {
+    /** 加到（day、subAccountId、vmId、model）这一格上；美元为 null 的不加（这一格原来也是 null 时保持 null）。 */
+    add(row: UsageManagerRow): void;
+    /** subAccountId 给出时只取这个子账号的。 */
+    list(filter: UsageFilter & { subAccountId?: number }): UsageManagerRow[];
+  };
+  usageReported: {
+    /** 对给出的每个（vmId、day、model）整格替换；没给出的格子不动。 */
+    replace(vmId: string, rows: Array<Omit<UsageReportedRow, 'vmId' | 'reportedAt'>>, reportedAt: number): void;
+    list(filter: UsageFilter): UsageReportedRow[];
+  };
   settings: {
     /** 全部设置，值是 JSON 解析后的。 */
     all(): Record<string, unknown>;
@@ -277,6 +321,32 @@ function subAccountFrom(r: Row): SubAccountRow {
     disabled: bool(r.disabled),
     createdAt: num(r.created_at),
   };
+}
+
+function usageTotalsFrom(r: Row): UsageTotals {
+  return { input: num(r.input), output: num(r.output), cacheRead: num(r.cache_read), cacheWrite: num(r.cache_write), costUsd: numOrNull(r.cost_usd) };
+}
+
+function usageWhere(f: UsageFilter): { where: string[]; args: SQLInputValue[] } {
+  const where: string[] = [];
+  const args: SQLInputValue[] = [];
+  if (f.fromDay !== undefined) {
+    where.push('day >= ?');
+    args.push(f.fromDay);
+  }
+  if (f.toDay !== undefined) {
+    where.push('day <= ?');
+    args.push(f.toDay);
+  }
+  if (f.vmId !== undefined) {
+    where.push('vm_id = ?');
+    args.push(f.vmId);
+  }
+  if (f.model !== undefined) {
+    where.push('model = ?');
+    args.push(f.model);
+  }
+  return { where, args };
 }
 
 function auditIndexFrom(r: Row): AuditIndexRow {
@@ -667,6 +737,70 @@ export function openStore(file: string): Store {
         ),
       delete: (vmId, sid) => void run('DELETE FROM audit_cursors WHERE vm_id = ? AND sid = ?', vmId, sid),
       listForVm: (vmId) => all('SELECT sid, last_seq FROM audit_cursors WHERE vm_id = ? ORDER BY sid', vmId).map((r) => ({ sid: String(r.sid), lastSeq: num(r.last_seq) })),
+    },
+
+    usageManager: {
+      add: (r) =>
+        void run(
+          `INSERT INTO usage_manager (day, sub_account_id, vm_id, model, input, output, cache_read, cache_write, cost_usd)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(day, sub_account_id, vm_id, model) DO UPDATE SET
+             input = input + excluded.input,
+             output = output + excluded.output,
+             cache_read = cache_read + excluded.cache_read,
+             cache_write = cache_write + excluded.cache_write,
+             cost_usd = CASE WHEN excluded.cost_usd IS NULL THEN cost_usd
+                             WHEN cost_usd IS NULL THEN excluded.cost_usd
+                             ELSE cost_usd + excluded.cost_usd END`,
+          r.day,
+          r.subAccountId,
+          r.vmId,
+          r.model,
+          r.input,
+          r.output,
+          r.cacheRead,
+          r.cacheWrite,
+          r.costUsd,
+        ),
+      list: (f) => {
+        const { where, args } = usageWhere(f);
+        if (f.subAccountId !== undefined) {
+          where.push('sub_account_id = ?');
+          args.push(f.subAccountId);
+        }
+        const sql = `SELECT * FROM usage_manager${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY day, sub_account_id, vm_id, model`;
+        return all(sql, ...args).map((r) => ({ day: String(r.day), subAccountId: num(r.sub_account_id), vmId: String(r.vm_id), model: String(r.model), ...usageTotalsFrom(r) }));
+      },
+    },
+
+    usageReported: {
+      replace(vmId, rows, reportedAt) {
+        transaction(() => {
+          for (const r of rows) {
+            run(
+              `INSERT INTO usage_reported (vm_id, day, model, input, output, cache_read, cache_write, cost_usd, reported_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(vm_id, day, model) DO UPDATE SET input = excluded.input, output = excluded.output,
+                 cache_read = excluded.cache_read, cache_write = excluded.cache_write, cost_usd = excluded.cost_usd,
+                 reported_at = excluded.reported_at`,
+              vmId,
+              r.day,
+              r.model,
+              r.input,
+              r.output,
+              r.cacheRead,
+              r.cacheWrite,
+              r.costUsd,
+              reportedAt,
+            );
+          }
+        });
+      },
+      list: (f) => {
+        const { where, args } = usageWhere(f);
+        const sql = `SELECT * FROM usage_reported${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY day, vm_id, model`;
+        return all(sql, ...args).map((r) => ({ vmId: String(r.vm_id), day: String(r.day), model: String(r.model), reportedAt: num(r.reported_at), ...usageTotalsFrom(r) }));
+      },
     },
 
     settings: {
