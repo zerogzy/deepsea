@@ -7,7 +7,8 @@
 // 连一个测试自己写的最小"管理端"（真实 WSS，测试 CA），直接往中转端发原始帧、看它回什么。
 // 中转端用 startAgent 整体起来（mgr 方法的处理函数是真实接上的），claude 命令行换成 test-kit 的回放。
 //
-// agent.health 在第 12 组才实现，"管理端发来的方法"本组用 agent.logout（录制 auth-logout）作代表。
+// "管理端发来的方法"按规格原文用 agent.health（claude 命令行回放 version.jsonl 和 auth-status 两份真实录制）；
+// 另有一个 agent.logout（录制 auth-logout）的用例，是 agent.health 实现之前写的代表，保留作补充。
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, test } from 'vitest';
@@ -16,7 +17,9 @@ import type { WebSocket } from 'ws';
 import { generateCa, issueServerCert } from '../../../../manager/src/tls.ts';
 import { createCliReplay, createReplaySpawn, loadCliRecording, loadRecording, testShell } from '../../../../packages/test-kit/src/index.ts';
 import type { CliReplay } from '../../../../packages/test-kit/src/index.ts';
+import type { AgentHealth } from '@moor/protocol';
 import { startAgent } from '../../../src/agent.ts';
+import { expectDiskAndMemory, recordedVersion, versionScript } from '../vm-health/helpers.ts';
 import { Cleanups } from './helpers.ts';
 
 const cleanups = new Cleanups();
@@ -166,6 +169,29 @@ describe('wire-protocol / 管理端专用的方法和保留的 cid / cid 不对�
 });
 
 describe('wire-protocol / 管理端专用的方法和保留的 cid / 管理端发来的方法', () => {
+  test('中转端收到 cid 为 mgr 的 agent.health：照常执行并回结果（claudeVersion、auth 来自回放的录制，disk、memory 有数字）', async () => {
+    const mgr = await startFakeManager();
+    const cli = createCliReplay([versionScript(), loadCliRecording('auth-status')]);
+    const ws = await agentWithCli(mgr, cli);
+
+    ws.send('{"ch":"rpc","id":"m1","method":"agent.health","params":{},"cid":"mgr"}');
+    const res = await mgr.response('m1');
+    expect(res.error).toBeUndefined();
+    const h = res.result as AgentHealth;
+    expect(h).toBeTypeOf('object');
+    // 照常执行：两条命令确实启动了，结果里是录制给出的内容
+    expect(h.claudeVersion).toBe(recordedVersion());
+    expect(h.auth).not.toBeNull();
+    expect(h.auth!.loggedIn).toBe(true);
+    expect(h.auth!.email).toBe('moor-test@example.invalid');
+    expectDiskAndMemory(h);
+    const argsSeen = cli.spawns.map((s) => s.args);
+    expect(argsSeen).toContainEqual(['--version']);
+    expect(argsSeen).toContainEqual(['auth', 'status', '--json']);
+    // 同一个请求只回一次
+    expect(mgr.frames.filter((f) => f?.ch === 'rpc' && f.id === 'm1')).toHaveLength(1);
+  });
+
   test('中转端收到 cid 为 mgr 的 agent.logout：照常执行，回 {}；claude 命令行以参数 ["auth","logout"] 启动一次', async () => {
     const mgr = await startFakeManager();
     const cli = createCliReplay([loadCliRecording('auth-logout')]);
