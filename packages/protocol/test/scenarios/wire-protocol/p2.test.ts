@@ -104,6 +104,8 @@ function validHealth(): AgentHealth {
     },
     quotaError: null,
     quotaCheckedAt: '2026-12-24T00:00:00.000Z',
+    agentVersion: null,
+    lastUpgrade: null,
   };
 }
 
@@ -118,6 +120,8 @@ function allNullHealth(): AgentHealth {
     quota: null,
     quotaError: null,
     quotaCheckedAt: null,
+    agentVersion: null,
+    lastUpgrade: null,
   };
 }
 

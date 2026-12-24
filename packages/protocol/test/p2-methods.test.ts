@@ -23,6 +23,8 @@ const health: AgentHealth = {
   quota: null,
   quotaError: null,
   quotaCheckedAt: null,
+  agentVersion: null,
+  lastUpgrade: null,
 };
 
 describe('管理端专用方法的常量', () => {

@@ -105,16 +105,23 @@
 
 ## 6. 中转端的版本、目录布局和升级脚本（agent-upgrade「中转端报告自己的版本」「VM 里先装好再切换，连不回就退回」；vm-image「中转端按版本放目录」；design 决策 9）
 
-- [ ] 6.1 先读安全审查必查项。本组涉及：以 root 跑的脚本、路径由参数拼出。验证：清单至少包括"版本参数不合规时什么都不做""脚本里的路径只从版本和固定前缀拼出""安装目录 moor 不可写"。
-- [ ] 6.2 接口：`agent/src/version.ts` 的 `readAgentVersion(): string | null`；`agent.health` 结果的 schema 加 `agentVersion`、`lastUpgrade`（protocol）。先 grep 出对健康信息做 `toEqual` 的测试（含 `*.linux.test.ts`、`packages/protocol/test/` 和测试替身手写的回应），列在本任务下面。验证：`npx tsc --noEmit -p .` 通过。
-- [ ] 6.3 派子代理写场景测试，放在 `agent/test/scenarios/agent-upgrade/`：
+- [x] 6.1 先读安全审查必查项。本组涉及：以 root 跑的脚本、路径由参数拼出。验证：清单至少包括"版本参数不合规时什么都不做""脚本里的路径只从版本和固定前缀拼出""安装目录 moor 不可写"。
+  - 版本参数不合规（不是 16 个小写十六进制字符，含换行、斜杠、`..`、以 `-` 开头）或 tar 不是普通文件时，两个脚本都以 2 退出，不建目录、不改链接、不调 pnpm 和 systemctl；
+  - 脚本里的路径只从固定前缀（测试时加 `MOOR_UPGRADE_ROOT`）和校验过的版本拼出；清理旧版本只删名字是 `agent-<16 位>`、不是符号链接的目录；
+  - 安装目录、装包脚本、升级脚本属 root，去掉组和其他用户的写权限；只有暂存目录 `/var/lib/moor/upgrade` 属 moor；
+  - 版本和 last.json 只用来显示和决定要不要升级，不参与安全判断（子账号在 VM 里有 root，见 design 的风险一节）；中转端读这两个文件先限大小、按格式校验；
+  - last.json、连上标记都先写临时文件再改名。
+- [x] 6.2 接口：`agent/src/version.ts` 的 `readAgentVersion(): string | null`；`agent.health` 结果的 schema 加 `agentVersion`、`lastUpgrade`（protocol）。先 grep 出对健康信息做 `toEqual` 的测试（含 `*.linux.test.ts`、`packages/protocol/test/` 和测试替身手写的回应），列在本任务下面。验证：`npx tsc --noEmit -p .` 通过。
+  - 健康信息写成完整字面量、类型检查要求补字段的：`manager/test/health-poller.test.ts`、`packages/protocol/test/p2-methods.test.ts`、`packages/protocol/test/scenarios/wire-protocol/p2.test.ts`（两处）、`packages/test-kit/src/gateway.ts` 的 `EMPTY_HEALTH`，都补 `agentVersion: null`、`lastUpgrade: null`；其余（`vm-health` 的场景测试、`answer-health`、`*.linux.test.ts`）用 `healthWith`/`EMPTY_HEALTH` 派生或只比较部分字段，不受影响。
+- [x] 6.3 派子代理写场景测试，放在 `agent/test/scenarios/agent-upgrade/`：
   - 集成层：「有版本文件」「没有版本文件」「版本文件内容不对」；
   - Linux 层（`upgrade-script.linux.test.ts`，用 `MOOR_UPGRADE_ROOT` 把路径换成临时目录，`systemctl`、`pnpm` 用 PATH 里的替身）：「升级成功」「装依赖失败」「新版本连不回」（等待时间用环境变量缩短，脚本里默认 120 秒）「版本参数不合规」；
   - 端到端层：「真实的 VM 上升级和退回」放第 23 组的全链路；vm-image 的「目录布局」「管理端看到的版本」「升级脚本和权限」并进 `image.e2e.test.ts`。
   验证：集成和 Linux 测试能运行并失败。
-- [ ] 6.4 `version.ts`、`health.ts`（读版本和 `last.json`）；改 6.2 列出的测试。验证：6.3 的集成测试通过；`pnpm test:vm` 里健康信息相关的通过。
-- [ ] 6.5 `guest/agent/install-agent.sh`、`moor-agent-upgrade`；`provision.sh` 改成调 `install-agent.sh` 并建符号链接；`moor-agent.service` 加 `RuntimeDirectory=moor-agent`；建 `/var/lib/moor/upgrade`。中转端握手成功时写 `/run/moor-agent/connected`（目录不存在时不写、不报错）。验证：6.3 的 Linux 测试通过（`pnpm test:vm`）；`bash -n` 两个脚本通过。
-- [ ] 6.6 自查并提交。验证：`pnpm check` 带上 `agent/test/scenarios/agent-upgrade` 通过。
+- [x] 6.4 `version.ts`、`health.ts`（读版本和 `last.json`）；改 6.2 列出的测试。验证：6.3 的集成测试通过；`pnpm test:vm` 里健康信息相关的通过。
+- [x] 6.5 `guest/agent/install-agent.sh`、`moor-agent-upgrade`；`provision.sh` 改成调 `install-agent.sh` 并建符号链接；`moor-agent.service` 加 `RuntimeDirectory=moor-agent`；建 `/var/lib/moor/upgrade`。中转端握手成功时写 `/run/moor-agent/connected`（目录不存在时不写、不报错）。验证：6.3 的 Linux 测试通过（`pnpm test:vm`）；`bash -n` 两个脚本通过。
+- [x] 6.6 自查并提交。验证：`pnpm check` 带上 `agent/test/scenarios/agent-upgrade` 通过。
+  - 实际跑的：`pnpm typecheck`；vitest（unit、integration）带 `agent/test/scenarios/agent-upgrade`、`agent/test/scenarios/vm-health`、`manager/test/scenarios/vm-health`、`packages/protocol/test`、`manager/test/hyperv-unit` 等 31 个文件，1211 个通过；`admin-only.int` 在宿主机忙时 5 秒超时、每次不同的用例，单独跑全部通过（2–4 秒）；`pnpm test:vm` 170 个全部通过。另加 `agent/test/connected-marker.int.test.ts` 测握手后写连上标记，并对这条接线做了变异检查。`hyperv-unit/guest-files.test.ts` 对 `pnpm install` 的断言挪到 `install-agent.sh`（决策 9 把装中转端挪进这个脚本）。
 
 ## 7. 升级的协议和中转端收包（wire-protocol「管理端专用的方法和保留的 cid」MODIFIED、「P3b 新增的错误码」「升级方法的参数」；agent-upgrade「升级包分块传给中转端并校验」；design 决策 9）
 

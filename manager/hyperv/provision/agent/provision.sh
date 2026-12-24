@@ -51,13 +51,19 @@ serial "node $NODE_VERSION installed"
 
 /usr/local/bin/npm install -g "pnpm@$PNPM_VERSION"
 
-# 中转端：属主 root，只装 Linux 版的生产依赖
-install -d -o root -g root -m 0755 /opt/moor /opt/moor/agent
-tar -xf "$SEED/agent.tar" -C /opt/moor/agent --no-same-owner
-(cd /opt/moor/agent && CI=true /usr/local/bin/pnpm install --prod --frozen-lockfile --filter "@moor/agent...")
-chown -R root:root /opt/moor
-chmod -R go-w /opt/moor
-serial "agent installed"
+# 中转端（p3b-vm-access design.md 决策 9）：装到 /opt/moor/agent-<版本>/，/opt/moor/agent 是指向它的符号链接。
+# 版本是中转端包（agent.tar，管理端的 buildTar(agentPackageEntries())）的 SHA-256 前 16 位。装包脚本和升级脚本放进镜像，
+# 升级时用同一个装包脚本；升级用的暂存目录 moor 可写，安装目录和脚本属 root、moor 不可写
+install -d -o root -g root -m 0755 /usr/local/lib/moor /opt/moor
+install -o root -g root -m 0755 "$GUEST/install-agent.sh" /usr/local/lib/moor/install-agent.sh
+install -o root -g root -m 0755 "$GUEST/moor-agent-upgrade" /usr/local/sbin/moor-agent-upgrade
+agent_version="$(sha256sum "$SEED/agent.tar" | cut -c1-16)"
+PATH="/usr/local/bin:$PATH" bash /usr/local/lib/moor/install-agent.sh "$SEED/agent.tar" "$agent_version"
+ln -sfn "agent-$agent_version" /opt/moor/agent
+test "$(cat /opt/moor/agent/VERSION)" = "$agent_version"
+install -d -o root -g root -m 0755 /var/lib/moor
+install -d -o moor -g moor -m 0755 /var/lib/moor/upgrade
+serial "agent $agent_version installed"
 
 # claude：以 moor 跑官方原生安装脚本，装到 /home/moor/.local/bin/claude。走 stable 通道（p3b-vm-access design.md 决策 10）：
 # 安装脚本自己把 ~/.claude/settings.json 写成 {"autoUpdatesChannel":"stable"}，每天的 claude update 就留在 stable。

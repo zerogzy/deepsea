@@ -64,6 +64,8 @@ export interface VmGateway {
    * 交给中转端的命令期限是剩下的时间减去 EXEC_REPLY_MARGIN_MS。
    */
   exec(vm: string, command: string, options?: { stdin?: string; timeoutMs?: number }): Promise<ExecResult>;
+  /** 管理端以 cid mgr 向这台 VM 的中转端发请求（如 agent.health），直接交给 Gateway.requestAgent。 */
+  requestAgent: Gateway['requestAgent'];
   close(): Promise<void>;
 }
 
@@ -186,6 +188,7 @@ export async function startVmGateway(options: VmGatewayOptions): Promise<VmGatew
         { timeoutMs: left },
       );
     },
+    requestAgent: (agentId, method, params, opts) => gateway.requestAgent(agentId, method, params, opts),
     close: async () => {
       await Promise.allSettled([...clients.values()].map((c) => c.close()));
       await gateway.close();

@@ -3,6 +3,7 @@
 // 收到 SIGINT、SIGTERM 时关闭全部会话和连接后退出。
 // 不支持录制：录制只在开发 VM 上用 scripts/sdk-spike.ts 进行（见 agent.ts 文件头）。
 import { startAgent } from './agent.ts';
+import { DEFAULT_CONNECTED_FILE } from './version.ts';
 import { AgentConfigError, loadAgentConfig } from './config.ts';
 import type { AgentConfig } from './config.ts';
 import type { AgentLogger } from './connection.ts';
@@ -45,6 +46,8 @@ function main(): void {
     ...(config.claudeConfigDir === undefined ? {} : { claudeConfigDir: config.claudeConfigDir }),
     // 连接器和额度的后台检查（决策 13）：startAgent 默认不跑，这里显式打开
     health: { background: true },
+    // 握手成功后写连上标记，升级脚本据此判断新版本连上了（p3b-vm-access 决策 9）。不在 systemd 下运行时目录不在，不写
+    connectedFile: DEFAULT_CONNECTED_FILE,
     eventBufferSize: config.eventBufferSize,
     heartbeat: config.heartbeat,
     reclaim: config.reclaim,

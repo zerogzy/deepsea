@@ -109,7 +109,9 @@ describe('provisioning 脚本和镜像里的文件', () => {
     expect(script.indexOf('serial "manifest ')).toBeLessThan(script.lastIndexOf('then s done;'));
     expect(script).toContain("sudo -u moor -H bash -c 'cd ~ && curl -fsSL https://claude.ai/install.sh | bash -s stable'");
     expect(script).toContain(`test -x ${CLAUDE_PATH}`);
-    expect(script).toContain('pnpm install --prod --frozen-lockfile --filter "@moor/agent..."');
+    // p3b-vm-access 决策 9：装中转端挪进 install-agent.sh（构建镜像和升级共用），provision.sh 调它
+    expect(script).toContain('bash /usr/local/lib/moor/install-agent.sh "$SEED/agent.tar" "$agent_version"');
+    expect(read('guest/agent/install-agent.sh')).toContain('pnpm install --prod --frozen-lockfile --filter "@moor/agent..."');
   });
 
   test('moor-agent.service：以 moor 跑、读 seed 写的配置、结束整个控制组、挂在 cloud-init.target 下', () => {

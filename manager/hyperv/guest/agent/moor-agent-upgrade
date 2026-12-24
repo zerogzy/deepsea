@@ -1,0 +1,118 @@
+#!/bin/bash
+# 中转端的升级脚本（p3b-vm-access design.md 决策 9「VM 里的布局」）。镜像里在 /usr/local/sbin/moor-agent-upgrade，属 root。
+# 中转端收齐升级包后以 `sudo -n systemd-run --unit=moor-agent-upgrade --collect /usr/local/sbin/moor-agent-upgrade <tar> <版本>`
+# 起它：跑在中转端的控制组之外，重启服务时不会被一起结束。
+#
+#   moor-agent-upgrade <tar> <版本>
+#
+# 1. 版本必须是 16 个小写十六进制字符、tar 必须是普通文件，否则以 2 退出，什么都不建、什么都不改；
+# 2. install-agent.sh 装到 agent-<版本>/。失败：链接不变、不重启，last.json 记 install_failed，以 1 退出；
+# 3. 记下链接当前指向的目录，原子地把链接换到新目录（先建 agent.new 再 mv -T）；
+# 4. 删掉连上标记，重启中转端；
+# 5. 最多等 MOOR_UPGRADE_WAIT_SEC 秒（默认 120）：标记出现且内容是新版本 → last.json 记成功，删掉当前和上一个以外的
+#    版本目录，以 0 退出；
+# 6. 到时没等到：链接换回原来的目录，再重启一次，last.json 记 no_connect，以 1 退出。
+# 子账号的家目录不碰。MOOR_UPGRADE_ROOT 只给测试用（默认空）：所有路径都加这个前缀。
+set -uo pipefail
+
+ROOT="${MOOR_UPGRADE_ROOT:-}"
+WAIT_SEC="${MOOR_UPGRADE_WAIT_SEC:-120}"
+if [[ ! "$WAIT_SEC" =~ ^[0-9]{1,4}$ ]]; then
+  WAIT_SEC=120
+fi
+
+BASE="$ROOT/opt/moor"
+LINK="$BASE/agent"
+LAST="$ROOT/var/lib/moor/upgrade/last.json"
+MARKER="$ROOT/run/moor-agent/connected"
+INSTALL="$ROOT/usr/local/lib/moor/install-agent.sh"
+SERVICE=moor-agent.service
+
+if [[ $# -ne 2 ]]; then
+  echo "usage: moor-agent-upgrade <tar> <version>" >&2
+  exit 2
+fi
+tar_file="$1"
+version="$2"
+if [[ ! "$version" =~ ^[0-9a-f]{16}$ ]]; then
+  echo "moor-agent-upgrade: the version must be 16 lowercase hex characters" >&2
+  exit 2
+fi
+if [[ ! -f "$tar_file" ]]; then
+  echo "moor-agent-upgrade: the package is not a regular file" >&2
+  exit 2
+fi
+
+new_name="agent-$version"
+
+# 结果：先写临时文件再改名，agent.health 不会读到半截
+write_last() {
+  local ok="$1" reason="$2" reason_json=null tmp="$LAST.tmp.$$"
+  if [[ -n "$reason" ]]; then reason_json="\"$reason\""; fi
+  if printf '{"version":"%s","ok":%s,"reason":%s,"at":"%s"}\n' "$version" "$ok" "$reason_json" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$tmp"; then
+    mv -f "$tmp" "$LAST"
+  else
+    rm -f "$tmp"
+    echo "moor-agent-upgrade: cannot write $LAST" >&2
+  fi
+}
+
+point_link_to() {
+  ln -sfn "$1" "$BASE/agent.new" && mv -T "$BASE/agent.new" "$LINK"
+}
+
+prev="$(readlink "$LINK" 2>/dev/null || true)"
+prev_name="${prev##*/}"
+if [[ "$prev_name" == "$new_name" ]]; then
+  echo "moor-agent-upgrade: $version is already the current version" >&2
+  write_last true ""
+  exit 0
+fi
+
+# 2. 装到新目录
+if ! bash "$INSTALL" "$tar_file" "$version"; then
+  rm -rf -- "${BASE:?}/$new_name"
+  write_last false install_failed
+  echo "moor-agent-upgrade: installing $version failed" >&2
+  exit 1
+fi
+
+# 3. 切链接
+if ! point_link_to "$new_name"; then
+  rm -f "$BASE/agent.new"
+  write_last false switch_failed
+  echo "moor-agent-upgrade: switching to $version failed" >&2
+  exit 1
+fi
+
+# 4. 重启
+rm -f "$MARKER"
+systemctl restart "$SERVICE" || echo "moor-agent-upgrade: restarting $SERVICE failed" >&2
+
+# 5. 等新版本连上
+connected() { [[ -f "$MARKER" && "$(cat "$MARKER" 2>/dev/null)" == "$version" ]]; }
+waited=0
+while ! connected && ((waited < WAIT_SEC)); do
+  sleep 1
+  waited=$((waited + 1))
+done
+
+if connected; then
+  write_last true ""
+  for d in "$BASE"/agent-*; do
+    name="${d##*/}"
+    [[ "$name" =~ ^agent-[0-9a-f]{16}$ ]] || continue
+    [[ "$name" == "$new_name" || "$name" == "$prev_name" ]] && continue
+    [[ -d "$d" && ! -L "$d" ]] && rm -rf -- "$d"
+  done
+  exit 0
+fi
+
+# 6. 退回
+echo "moor-agent-upgrade: $version did not connect within ${WAIT_SEC}s, rolling back" >&2
+if [[ -n "$prev" ]]; then
+  point_link_to "$prev" || echo "moor-agent-upgrade: rolling back the link failed" >&2
+fi
+systemctl restart "$SERVICE" || echo "moor-agent-upgrade: restarting $SERVICE failed" >&2
+write_last false no_connect
+exit 1

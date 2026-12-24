@@ -92,6 +92,24 @@ export interface AgentHealth {
   quota: { fiveHour: QuotaWindow; sevenDay: QuotaWindow } | null;
   quotaError: QuotaError | null;
   quotaCheckedAt: string | null;
+  /**
+   * 中转端的版本（p3b-vm-access design.md 决策 9）：安装目录里 VERSION 文件的内容，16 个小写十六进制字符；
+   * 没有版本文件（从源码目录运行）或内容不合规时为 null。只用来显示和决定要不要升级，不参与安全判断。
+   */
+  agentVersion: string | null;
+  /** 最近一次升级的结果（VM 里升级脚本写的 last.json）；没有升级过、文件读不懂时为 null。 */
+  lastUpgrade: LastUpgrade | null;
+}
+
+/** 中转端版本的格式：16 个小写十六进制字符（中转端包 tar 的 SHA-256 前 16 位）。 */
+export const AGENT_VERSION_PATTERN = /^[0-9a-f]{16}$/;
+
+/** 升级脚本记下的一次升级结果。reason 是脚本给的原因码（install_failed、no_connect 等），成功时为 null；at 是 ISO 时间。 */
+export interface LastUpgrade {
+  version: string;
+  ok: boolean;
+  reason: string | null;
+  at: string;
 }
 
 /** agent.usage 的一行：按（UTC 日期、模型）汇总。day 是 YYYY-MM-DD；价格表里没有的模型 costUsd 为 null。 */
@@ -188,6 +206,15 @@ const agentHealthSchema = z.strictObject({
   quota: z.strictObject({ fiveHour: quotaWindowSchema, sevenDay: quotaWindowSchema }).nullable(),
   quotaError: z.enum(QUOTA_ERRORS).nullable(),
   quotaCheckedAt: nullableText,
+  agentVersion: z.string().regex(AGENT_VERSION_PATTERN).nullable(),
+  lastUpgrade: z
+    .strictObject({
+      version: z.string().regex(AGENT_VERSION_PATTERN),
+      ok: z.boolean(),
+      reason: z.string().regex(/^[a-z_]{1,64}$/).nullable(),
+      at: z.string().max(64),
+    })
+    .nullable(),
 });
 
 const usageDaySchema = z.strictObject({

@@ -12,9 +12,13 @@
 // 拓扑：宿主机上跑测试网关（vm-gateway.ts，假 token）；网络安装建 Private 交换机和路由 VM；用 agent 黄金镜像建一台 VM，
 // VLAN 200。VM 里的命令都经网关的 exec 执行（moor 用户的 bash -lc），正式 VM 没有别的入口。
 // 准备和收尾见 ../hyperv-e2e.ts。只在 MOOR_E2E=1 时收集（scripts/lib/test-layers.ts）。
+import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import type { AgentHealth } from '@moor/protocol';
+import { agentPackageEntries } from '../../../src/hyperv/image/agent-package.ts';
 import { BUILD_DISK_GIB } from '../../../src/hyperv/image/build.ts';
+import { buildTar } from '../../../src/hyperv/image/tar.ts';
 import type { ImageManifest } from '../../../src/hyperv/image/build.ts';
 import { NODE_VERSION, UBUNTU_ISO } from '../../../src/hyperv/image/inputs.ts';
 import { vlanAddresses } from '../../../src/hyperv/vlan.ts';
@@ -386,4 +390,93 @@ describe('vm-image：中转端进程被杀和服务重启', () => {
     const gone = await vmExec(env, VM, `pgrep -f '${pattern}'`);
     expect(gone.exitCode, `the setsid process is still there: ${gone.stdout}`).toBe(1);
   }, AGENT_OFFLINE_MS + AGENT_RESTART_MS + 4 * EXEC_MS + 10_000);
+});
+
+// p3b：openspec/changes/p3b-vm-access/specs/vm-image/spec.md「中转端按版本放目录」；design.md 决策 9「版本」「VM 里的布局」、
+// 决策 10；tasks.md 6.3。exec 是 moor 用户的 bash -lc（见「以 moor 运行」），`test -w` 判的就是 moor 的权限。
+// 放在文件最后：上一组重启过中转端，那里已经等它重新上线。
+
+/** agent.health 的期限：中转端要现跑 claude --version、claude auth status。 */
+const HEALTH_MS = 30_000;
+
+/**
+ * 构建这个镜像时中转端包的版本：`buildTar(await agentPackageEntries())` 的 SHA-256 前 16 个十六进制字符（决策 9）。
+ * 镜像按构建输入的内容哈希缓存，中转端包是输入之一，所以 setup 用到的镜像就是用本次检出的这份包建的。
+ */
+async function expectedAgentVersion(): Promise<string> {
+  return createHash('sha256')
+    .update(buildTar(await agentPackageEntries()))
+    .digest('hex')
+    .slice(0, 16);
+}
+
+/** 以 cid mgr 调一次 agent.health。 */
+async function agentHealth(): Promise<AgentHealth> {
+  const r = await env.gateway.requestAgent(VM, 'agent.health', {}, { timeoutMs: HEALTH_MS });
+  if (!r.ok) throw new Error(`agent.health failed: ${r.error}${r.error === 'rpc' ? ` ${r.rpc.code} ${r.rpc.message}` : ''}`);
+  return r.result;
+}
+
+describe('vm-image / 中转端按版本放目录', () => {
+  test('vm-image / 中转端按版本放目录 / 目录布局', async () => {
+    const link = await vmExec(env, VM, 'readlink /opt/moor/agent');
+    expectExit0(link, 'readlink /opt/moor/agent');
+    const target = link.stdout.trim();
+    // 链接指向 agent-<版本>：相对的 agent-<版本>，或绝对的 /opt/moor/agent-<版本>
+    const m = /^(?:\/opt\/moor\/)?agent-([0-9a-f]{16})$/.exec(target);
+    expect(m, `readlink /opt/moor/agent printed ${link.stdout}`).not.toBeNull();
+    const version = m![1]!;
+
+    const ver = await vmExec(env, VM, 'cat /opt/moor/agent/VERSION');
+    expectExit0(ver, 'cat /opt/moor/agent/VERSION');
+    // 一行，16 个十六进制字符，和链接指向的目录名是同一个版本
+    expect(ver.stdout, `VERSION: ${JSON.stringify(ver.stdout)}`).toMatch(/^[0-9a-f]{16}\n?$/);
+    expect(ver.stdout.trim()).toBe(version);
+
+    // /opt/moor/agent 是符号链接，指向的版本目录是真实目录
+    const kinds = await vmExec(env, VM, `test -L /opt/moor/agent && test -d /opt/moor/agent-${version} && test ! -L /opt/moor/agent-${version}`);
+    expectExit0(kinds, 'test -L /opt/moor/agent && test -d the version directory');
+  }, 3 * EXEC_MS + 10_000);
+
+  test('vm-image / 中转端按版本放目录 / 管理端看到的版本', async () => {
+    const want = await expectedAgentVersion();
+    expect(want, '前提：算出的版本是 16 个十六进制字符').toMatch(/^[0-9a-f]{16}$/);
+    const h = await agentHealth();
+    expect(h.agentVersion, `agent.health: ${JSON.stringify({ agentVersion: h.agentVersion, lastUpgrade: h.lastUpgrade })}`).toBe(want);
+    // 镜像里还没升级过
+    expect(h.lastUpgrade).toBeNull();
+    // 和 VM 里的版本文件是同一个
+    const ver = await vmExec(env, VM, 'cat /opt/moor/agent/VERSION');
+    expectExit0(ver, 'cat /opt/moor/agent/VERSION');
+    expect(ver.stdout.trim()).toBe(want);
+  }, HEALTH_MS + EXEC_MS + 10_000);
+
+  test('vm-image / 中转端按版本放目录 / 升级脚本和权限', async () => {
+    const who = await vmExec(env, VM, 'id -un');
+    expectExit0(who, 'id -un');
+    expect(who.stdout.trim(), '前提：exec 以 moor 执行').toBe('moor');
+
+    const st = await vmExec(env, VM, "stat -c '%U %a' /usr/local/sbin/moor-agent-upgrade /opt/moor");
+    expectExit0(st, 'stat moor-agent-upgrade /opt/moor');
+    const lines = st.stdout.split('\n').map((l) => l.trim()).filter((l) => l !== '');
+    expect(lines, `stat printed:\n${st.stdout}`).toHaveLength(2);
+    for (const [i, what] of ['/usr/local/sbin/moor-agent-upgrade', '/opt/moor'].entries()) {
+      const [owner, mode] = lines[i]!.split(/\s+/);
+      expect(owner, `${what}: ${lines[i]}`).toBe('root');
+      expect(mode, `${what}: ${lines[i]}`).toMatch(/^[0-7]{3,4}$/);
+      // 组和其他用户都没有写权限
+      expect(parseInt(mode!, 8) & 0o022, `${what}: ${lines[i]}`).toBe(0);
+    }
+    // 升级脚本能执行
+    const x = await vmExec(env, VM, 'test -x /usr/local/sbin/moor-agent-upgrade');
+    expectExit0(x, 'test -x /usr/local/sbin/moor-agent-upgrade');
+
+    // 暂存目录对 moor 可写
+    const w = await vmExec(env, VM, 'test -w /var/lib/moor/upgrade');
+    expectExit0(w, 'test -w /var/lib/moor/upgrade');
+
+    // 安装目录 moor 不可写（需求正文：安装目录属 root，moor 用户不可写）：当前版本的目录和里面的代码
+    const nw = await vmExec(env, VM, 'd=$(readlink -f /opt/moor/agent); test -w "$d" || test -w "$d/VERSION" || test -w /opt/moor');
+    expect(nw.exitCode, `moor can write into the install directory\nstdout: ${nw.stdout}\nstderr: ${nw.stderr}`).toBe(1);
+  }, 5 * EXEC_MS + 10_000);
 });

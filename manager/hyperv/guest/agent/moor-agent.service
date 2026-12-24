@@ -12,10 +12,15 @@ Group=moor
 WorkingDirectory=/home/moor
 Environment=HOME=/home/moor
 Environment=PATH=/home/moor/.local/bin:/usr/local/bin:/usr/bin:/bin
+# /opt/moor/agent 是指向当前版本目录 agent-<版本> 的符号链接（p3b-vm-access 决策 9），升级时换链接，这一行不变
 ExecStart=/usr/local/bin/node /opt/moor/agent/agent/src/main.ts --config /etc/moor/agent.json
 Restart=always
 RestartSec=5
 KillMode=control-group
+# /run/moor-agent：中转端握手成功后在这里写连上标记（connected），升级脚本据此判断新版本连上了（p3b-vm-access 决策 9）。
+# 服务停止时删掉，标记不会留到下一次启动
+RuntimeDirectory=moor-agent
+RuntimeDirectoryMode=0755
 
 [Install]
 WantedBy=cloud-init.target

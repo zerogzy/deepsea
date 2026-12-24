@@ -14,3 +14,6 @@
 6. 第 3 组：`manager/test/hyperv-unit/router-config.test.ts` 原来断言 `PRIVATE_RANGES` 正好是 P3a 的 5 个网段，按 MODIFIED 的需求改成规格列出的 14 个（需求变了，不是迁就实现）。
 7. 第 4 组：`resolvConfCommand` 把网关直接写进 `printf` 的参数（`printf '%s\n' 'nameserver <网关>' 'options edns0'`），不用决策 10 里 `printf 'nameserver %s\n...' <网关>` 的写法：网关已校验是 IPv4，两种写法结果一样，前一种命令文本里能直接看到地址。路径只接受 `/[A-Za-z0-9._/-]+`。
 8. 第 5 组：Ubuntu 24.04 默认的 `50unattended-upgrades` 除了安全源还列了发行版本身的源（`${distro_id}:${distro_codename}`，不带后缀），和「只有安全源」对不上。`52moor-unattended-upgrades` 用 `#clear Unattended-Upgrade::Allowed-Origins;` 清空后只列 `-security` 和两个 ESM 安全源，符合决策 10「只有安全源」的本意，规格不改。已在开发 VM（24.04）上用 `APT_CONFIG` 指到临时目录核对：加这个文件前 `apt-config dump` 列出不带后缀的源，加之后只剩三个安全源，`Automatic-Reboot` 为 `"false"`。
+9. 第 6 组：`manager/test/scenarios/vm-health/admin-only.int.test.ts` 在宿主机忙时（十来个 rustc）每次有不同的用例 5 秒超时，单独跑全部通过、每个 2–4 秒（每个用例都要建管理员会话和子账号，登录是刻意做慢的）。本组只给健康信息加了两个字段，和超时无关，留给 CI 判定，不放宽期限。
+10. 第 6 组升级脚本的细节（规格没写的）：版本只认小写十六进制（版本来自 SHA-256 的十六进制输出）；版本文件允许一个结尾的 `\n`，`\r\n` 不认；要升到的版本就是当前版本时什么都不做，记成功、以 0 退出；装包失败时删掉装了一半的新目录；连不回退回之后新目录留着（下次升到同一版本时装包脚本先删再装）；换链接失败记原因 `switch_failed`。链接写相对路径 `agent-<版本>`。
+11. 第 6 组：端到端「管理端看到的版本」要以 cid mgr 调 `agent.health`，子代理给 `manager/test/hyperv/vm-gateway.ts` 加了直通的 `requestAgent`（只加不改）。
