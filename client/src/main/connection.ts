@@ -74,6 +74,9 @@ const LOGOUT_TIMEOUT_MS = 5_000;
 
 const RELOGIN_TEXT = '登录已失效，请重新登录';
 const DISABLED_TEXT = '账号已停用';
+const BUSY_TEXT = '管理端忙，请稍后再试';
+/** 子账号密码的最大长度（sub-accounts 规格：8 到 128 个字符）。 */
+const MAX_PASSWORD_LENGTH = 128;
 
 /** 'change' 事件：参数是新的 ConnectionView。'client' 事件：参数是当前的客户端（退出登录、断开后为 null）。 */
 export class ConnectionManager extends EventEmitter {
@@ -227,6 +230,8 @@ export class ConnectionManager extends EventEmitter {
   /** 改密码。confirm 和 newPassword 不一致时只在本地提示，不发请求。 */
   async changePassword(oldPassword: string, newPassword: string, confirm: string): Promise<ActionResult> {
     if (newPassword !== confirm) return { ok: false, error: '两次输入的新密码不一样' };
+    // 子账号密码最长 128 位（sub-accounts 规格）：更长的直接拒绝，不截断（第 1 轮审查 D4）
+    if (newPassword.length > MAX_PASSWORD_LENGTH) return { ok: false, error: `新密码最多 ${MAX_PASSWORD_LENGTH} 位` };
     const refresh = this.refreshToken;
     if (refresh === null || this.phase === 'login') return { ok: false, error: RELOGIN_TEXT };
     this.addSecret(oldPassword);
@@ -250,6 +255,9 @@ export class ConnectionManager extends EventEmitter {
       if (r.status === 403) return { ok: false, error: '原密码不对' };
       if (r.status === 400 && r.error === 'weak_password') return { ok: false, error: '新密码至少 8 位' };
       if (r.status === 401) return { ok: false, error: RELOGIN_TEXT };
+      // 锁定、scrypt 排队满：和登录页同样的提示（第 1 轮审查 D4）
+      if (r.status === 423) return { ok: false, error: loginFailureText(r) };
+      if (r.status === 503) return { ok: false, error: BUSY_TEXT };
       return { ok: false, error: '密码修改失败' };
     }
     this.addSecret(r.refreshToken);

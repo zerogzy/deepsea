@@ -549,6 +549,34 @@ describe('ConnectionManager / 改密码', () => {
     expect(store.cleared).toBe(0);
   });
 
+  test.each([
+    [{ ok: false, status: 423, error: 'locked', retryAfterSec: 600 }, '尝试次数过多，请 10 分钟后再试'],
+    [{ ok: false, status: 423, error: 'locked' }, '尝试次数过多，请稍后再试'],
+    [{ ok: false, status: 503, error: 'busy' }, '管理端忙，请稍后再试'],
+  ] as const)('改密码回 %j：提示"%s"，仍保持登录（D4）', async (reply, text) => {
+    const api = countingApi();
+    api.changePassword = async () => (api.calls.changePassword!++, { ...reply });
+    const { m, views, store } = await loggedIn(api);
+    expect(await m.changePassword(PASSWORD, NEW_PASSWORD, NEW_PASSWORD)).toEqual({ ok: false, error: text });
+    expect(api.calls.changePassword).toBe(1);
+    expect(views.at(-1)?.phase).toBe('main');
+    expect(store.saved).toHaveLength(1);
+  });
+
+  test('新密码超过 128 位：直接拒绝，不发请求；正好 128 位照常发（D4）', async () => {
+    const api = countingApi();
+    const { m } = await loggedIn(api);
+    const long = 'moor-test-'.padEnd(129, 'x');
+    expect(await m.changePassword(PASSWORD, long, long)).toEqual({ ok: false, error: '新密码最多 128 位' });
+    expect(api.calls.changePassword).toBe(0);
+    // 超过上限的两次输入只差在末尾：先比较整串，提示不一致
+    expect(await m.changePassword(PASSWORD, `${long}a`, `${long}b`)).toEqual({ ok: false, error: '两次输入的新密码不一样' });
+    expect(api.calls.changePassword).toBe(0);
+    const max = 'moor-test-'.padEnd(128, 'y');
+    expect(await m.changePassword(PASSWORD, max, max)).toEqual({ ok: true });
+    expect(api.calls.changePassword).toBe(1);
+  });
+
   test('改密码的响应到达前已经退出登录（D1）：不保存新凭据，不重新连接', async () => {
     const api = countingApi();
     let release!: () => void;
