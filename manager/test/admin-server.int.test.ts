@@ -74,6 +74,73 @@ test('请求体不是 JSON 回 400 bad_request；% 编码不对回 400；都不�
   expect(seen).toEqual([]);
 });
 
+/**
+ * 不带 Content-Length、分块发送 total 个字节的请求体，收到响应就不再写（第 1 轮审查 A5）。
+ * 收到响应前连接就断了时 reject。
+ */
+function chunkedRequest(
+  port: number,
+  p: string,
+  headers: Record<string, string>,
+  total: number,
+  chunk = 1024,
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string }> {
+  return new Promise((resolve, reject) => {
+    let answered = false;
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: p, headers, agent: false }, (res) => {
+      answered = true;
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+      res.on('error', reject);
+    });
+    // 收到响应以后服务器关掉连接，后面的写入报错是预期的
+    req.on('error', (e) => {
+      if (!answered) reject(e);
+    });
+    let sent = 0;
+    const pump = (): void => {
+      while (!answered && sent < total) {
+        const n = Math.min(chunk, total - sent);
+        sent += n;
+        if (!req.write(Buffer.alloc(n, 0x20))) {
+          req.once('drain', pump);
+          return;
+        }
+      }
+      if (!answered) req.end();
+    };
+    pump();
+  });
+}
+
+test(`不带 Content-Length 分块发送超过 ${MAX_BODY_BYTES} 字节的请求体：收到 413 too_large，不调处理函数（第 1 轮审查 A5）`, async () => {
+  const { base, port, seen } = await start();
+  const headers = { host: `127.0.0.1:${port}`, origin: base, 'x-moor-admin': '1', cookie: 'moor_admin=ok', 'content-type': 'application/json' };
+  const res = await chunkedRequest(port, '/admin/api/echo/x', headers, MAX_BODY_BYTES * 4);
+  expect(res.status).toBe(413);
+  expect((JSON.parse(res.text) as { error: string }).error).toBe('too_large');
+  expect(res.headers.connection).toBe('close');
+  expect(seen).toEqual([]);
+});
+
+test('Content-Length 超限、客户端照样往下发请求体：收到 413 too_large（第 1 轮审查 A5）', async () => {
+  const { base, port, seen } = await start();
+  const total = MAX_BODY_BYTES * 4;
+  const headers = {
+    host: `127.0.0.1:${port}`,
+    origin: base,
+    'x-moor-admin': '1',
+    cookie: 'moor_admin=ok',
+    'content-type': 'application/json',
+    'content-length': String(total),
+  };
+  const res = await chunkedRequest(port, '/admin/api/echo/x', headers, total);
+  expect(res.status).toBe(413);
+  expect((JSON.parse(res.text) as { error: string }).error).toBe('too_large');
+  expect(seen).toEqual([]);
+});
+
 test(`请求体超过 ${MAX_BODY_BYTES} 字节回 413 too_large，不调处理函数`, async () => {
   const { base, seen } = await start();
   const big = new Uint8Array(MAX_BODY_BYTES + 1).fill(0x20);

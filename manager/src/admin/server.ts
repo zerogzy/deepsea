@@ -18,6 +18,7 @@
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import { lingerOnClose } from '../http-linger.ts';
 import type { Logger } from '../log.ts';
 import { apiError, MAX_BODY_BYTES } from './http.ts';
 import type { AdminPrincipal, ApiResponse, Route } from './http.ts';
@@ -117,21 +118,29 @@ function matchSegments(segments: readonly string[], parts: readonly string[]): R
   return params;
 }
 
-/** 读完请求体：超过上限时抛 BadRequest(413)，不再往下读。 */
+/**
+ * 读完请求体：超过上限时抛 BadRequest(413)，后面到的数据丢掉不存。不在这里销毁连接：413 带 connection: close 发出，
+ * 响应写完后延迟关闭（lingerOnClose），分块发送、没有 Content-Length 的客户端也能收到 413（第 1 轮审查 A5）。
+ */
 function readBody(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const declared = Number(req.headers['content-length'] ?? 0);
     if (declared > MAX_BODY_BYTES) {
+      lingerOnClose(req.socket);
       reject(new BadRequest(413, 'too_large'));
       return;
     }
     const chunks: Buffer[] = [];
     let size = 0;
+    let over = false;
     req.on('data', (chunk: Buffer) => {
+      if (over) return;
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
+        over = true;
+        chunks.length = 0;
+        lingerOnClose(req.socket);
         reject(new BadRequest(413, 'too_large'));
-        req.destroy();
         return;
       }
       chunks.push(chunk);

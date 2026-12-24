@@ -71,6 +71,50 @@ function request(
 
 const login = `${CLIENT_API_PREFIX}login`;
 
+/**
+ * 不带 Content-Length、分块发送 total 个字节的请求体，收到响应就不再写（第 1 轮审查 A5）。
+ * 收到响应前连接就断了时 reject；读完响应后还要等服务器关掉连接才 resolve。
+ */
+function chunkedRequest(
+  port: number,
+  p: string,
+  headers: Record<string, string>,
+  total: number,
+  chunk = 16 * 1024,
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; text: string }> {
+  return new Promise((resolve, reject) => {
+    let answered = false;
+    const req = http.request({ host: '127.0.0.1', port, method: 'POST', path: p, headers, agent: false }, (res) => {
+      answered = true;
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      const ended = new Promise<void>((r) => res.on('end', r));
+      const closed = new Promise<void>((r) => (res.socket.destroyed ? r() : res.socket.once('close', () => r())));
+      void Promise.all([ended, closed]).then(() =>
+        resolve({ status: res.statusCode ?? 0, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }),
+      );
+      res.on('error', reject);
+    });
+    // 收到响应以后服务器关掉连接，后面的写入报错是预期的
+    req.on('error', (e) => {
+      if (!answered) reject(e);
+    });
+    let sent = 0;
+    const pump = (): void => {
+      while (!answered && sent < total) {
+        const n = Math.min(chunk, total - sent);
+        sent += n;
+        if (!req.write(Buffer.alloc(n, 0x20))) {
+          req.once('drain', pump);
+          return;
+        }
+      }
+      if (!answered) req.end();
+    };
+    pump();
+  });
+}
+
 test('不认识的路径 404，方法不对 405，Content-Type 不对 415，都带 no-store', async () => {
   const { port } = await start();
   const cases: Array<[number, string, Awaited<ReturnType<typeof request>>]> = [
@@ -90,6 +134,23 @@ test('不认识的路径 404，方法不对 405，Content-Type 不对 415，都�
   // 带 charset 的 application/json 可以
   const ok = await request(port, 'POST', login, { body: '{"username":"x","password":"y"}', type: 'Application/JSON; charset=utf-8' });
   expect(ok.status).toBe(401);
+});
+
+test(`不带 Content-Length 分块发送超过 ${MAX_CLIENT_BODY_BYTES} 字节的请求体：收到 413 too_large，连接随后关闭（第 1 轮审查 A5）`, async () => {
+  const { port } = await start();
+  // 超出上限后客户端还要发很多：服务器直接关连接时，后面的数据让内核回 RST，客户端读不到 413
+  const res = await chunkedRequest(port, login, { 'content-type': 'application/json' }, MAX_CLIENT_BODY_BYTES * 64, 1024);
+  expect(res.status).toBe(413);
+  expect(JSON.parse(res.text)).toEqual({ error: 'too_large' });
+  expect(res.headers.connection).toBe('close');
+});
+
+test('Content-Length 超限、客户端照样往下发请求体：收到 413 too_large（第 1 轮审查 A5）', async () => {
+  const { port } = await start();
+  const total = MAX_CLIENT_BODY_BYTES * 64;
+  const res = await chunkedRequest(port, login, { 'content-type': 'application/json', 'content-length': String(total) }, total, 1024);
+  expect(res.status).toBe(413);
+  expect(JSON.parse(res.text)).toEqual({ error: 'too_large' });
 });
 
 test(`请求体超过 ${MAX_CLIENT_BODY_BYTES} 字节 413；坏 JSON、不是对象、字段类型不对 400`, async () => {
