@@ -3,7 +3,8 @@
 // 改动：只留从 <配置目录>/.credentials.json 读 claudeAiOauth.accessToken（去掉 macOS 钥匙串、刷新 token、套餐信息），
 // 请求 oauth/usage 的地址和请求头（去掉代理、重试、Electron 的 HTTP 客户端），five_hour、seven_day 两个窗口的映射
 // （百分比、重置时间）。请求函数可以注入（测试用录制的回应），失败归成四种原因（p2-manager design.md 决策 13）。
-// 百分比先取 utilization_precise：开发 VM 录到的回应里 utilization 是 0、utilization_precise 是 12.5（quota.json）。
+// 百分比先取 utilization_precise（有就更精确），没有时取 utilization（orca 取的就是它）、再取 used_percentage。
+// 注意录制 quota.json 里 utilization 为 0 是脱敏规则换出来的，不是 claude 的真实回应，不能据此认为真实回应的 utilization 不可用。
 //
 // access token 只在内存里组请求头：不进日志、错误信息和返回值。失败原因：
 //   401、403 → unauthorized；没有凭据文件或 token → no_credentials；网络错误、超时 → network；

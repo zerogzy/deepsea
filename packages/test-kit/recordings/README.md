@@ -131,7 +131,7 @@ p2-manager design.md 决策 18「录制」，任务 2.1–2.3：2026-12-23 在�
 
 授权链接在 stdout 里，形式是 `https://claude.ai/oauth/authorize?<不透明 ID>`；claude 打印链接后还会打 `Paste code here if prompted > `（不带换行，录到退出时才成一行）。`auth status --json` 是缩进 2 格的多行 JSON。
 
-脱敏（`scripts/redact-recording.ts`，额度用 `--json`）：除了原有的两层规则，`auth status` 的 `email`、`orgId`、`orgName` 换成固定假值 `moor-test@example.invalid`、全零的 UUID、`Moor Test Org`；授权链接的查询部分换成 `moor-test-query`，原有的 `redirect_uri` 保留。原有规则把 `consoleProfileSignInOffered`、`storedClaudeAiLogin` 两个键名当成了 token（换成 `REDACTED_<n>`），这两个键回放时用不到，没有改规则。额度回应里的 `utilization` 按原有规则换成 0。
+脱敏（`scripts/redact-recording.ts`，额度用 `--json`）：除了原有的两层规则，`auth status` 的 `email`、`orgId`、`orgName` 换成固定假值 `moor-test@example.invalid`、全零的 UUID、`Moor Test Org`；授权链接的查询部分换成 `moor-test-query`，原有的 `redirect_uri` 保留。原有规则把 `consoleProfileSignInOffered`、`storedClaudeAiLogin` 两个键名当成了 token（换成 `REDACTED_<n>`），这两个键回放时用不到，没有改规则。额度回应里的 `utilization` 按原有规则换成 0：录制里 `utilization` 为 0 是脱敏造成的，不是 claude 的真实回应。
 
 在真实录制上改出的故障录制（meta 的 `basis` 写明依据）：
 

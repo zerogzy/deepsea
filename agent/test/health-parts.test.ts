@@ -143,6 +143,12 @@ describe('mapWindow', () => {
     expect(mapWindow({ utilization: 5 })).toEqual({ percent: 5, resetsAt: null });
     expect(mapWindow({ used_percentage: 7 })).toEqual({ percent: 7, resetsAt: null });
     expect(mapWindow({ utilization: 'x' })).toBeNull();
+  });
+
+  // 第 1 轮审查 E2：录制里 utilization 为 0 是脱敏造成的；真实回应可能只有 utilization，要照常取它
+  it('只有 utilization（没有 utilization_precise，或它为 null）：取 utilization', () => {
+    expect(mapWindow({ utilization: 37, resets_at: '2026-12-23T16:20:00+00:00' })).toEqual({ percent: 37, resetsAt: '2026-12-23T16:20:00.000Z' });
+    expect(mapWindow({ utilization: 37, utilization_precise: null, resets_at: null })).toEqual({ percent: 37, resetsAt: null });
     expect(mapWindow(null)).toBeNull();
   });
 
