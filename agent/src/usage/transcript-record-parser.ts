@@ -1,7 +1,7 @@
 // 摘自 orca src/main/claude-usage/transcript-record-parser.ts @ cb8c17e9（MIT）
 // 改动：只留逐行解析（parseClaudeUsageSourceRecord）和去重（dedupeClaudeUsageTurns）；断点续读、文件快照、
-// cwd/gitBranch/sessionId 这些本仓库不用的字段去掉；token 数不是非负有限数的当 0（VM 里的文件谁都能写，
-// 不让一行坏数据把汇总变成 NaN 或负数）；时间解析不了的行跳过；去重改成可以跨文件累积（Map 由调用方持有）。
+// cwd/gitBranch/sessionId 这些本仓库不用的字段去掉；token 数不是非负安全整数的当 0（VM 里的文件谁都能写，
+// 不让一行坏数据把汇总变成 NaN、负数或小数，协议的 agent.usage 只收整数）；时间解析不了的行跳过；去重改成可以跨文件累积（Map 由调用方持有）。
 // 代码风格改成本仓库的。
 import { buildClaudeUsageDedupeKey } from './claude-usage-dedupe-key.ts';
 
@@ -32,7 +32,7 @@ function asObject(value: unknown): Record<string, unknown> | null {
 }
 
 function tokenCount(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+  return Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : 0;
 }
 
 function stringOrNull(value: unknown): string | null {

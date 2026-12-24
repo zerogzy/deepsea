@@ -60,7 +60,7 @@ test('不是 assistant、不是 JSON、没有用量、时间解析不了的行�
   expect(parseUsageLine(line({ timestamp: 12345 }))).toBeNull();
 });
 
-test('token 数不是非负有限数的当 0，字段类型不对不抛错', () => {
+test('token 数不是非负安全整数的当 0，字段类型不对不抛错', () => {
   const turn = parseUsageLine(
     line({
       requestId: 5,
@@ -69,6 +69,8 @@ test('token 数不是非负有限数的当 0，字段类型不对不抛错', () 
     }),
   );
   expect(turn).toMatchObject({ dedupeKey: null, model: null, inputTokens: 0, outputTokens: 0, cacheReadTokens: 3, cacheWriteTokens: 0 });
+  const odd = parseUsageLine(line({ message: { id: 'm', usage: { input_tokens: 1.5, output_tokens: 2 ** 60, cache_read_input_tokens: 4 } } }));
+  expect(odd).toMatchObject({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 4 });
 });
 
 test('去重键：message.id + requestId，其次 message.id，再其次 uuid', () => {
