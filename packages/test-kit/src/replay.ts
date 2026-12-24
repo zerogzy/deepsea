@@ -43,7 +43,9 @@
 // - 录制里的输入都收到、输出都吐完后，录制以退出码结束的，不等 stdin 关上就按退出码退出（claude 命令行自己会退出）；
 //   录制时由录制脚本结束进程的（退出记录带 killed: true），一直等到被 kill，stdin 关上也不退出
 //   （中转端跑不需要输入的命令时会马上关上 stdin，真的 claude 照样运行，p2-manager review.md 第 69 条）；
-// - 每次启动记下参数和环境变量（ReplaySpawnRecord.env）；参数对不上任何录制时记错误，假进程以 1 退出。
+// - 每次启动记下参数和环境变量（ReplaySpawnRecord.env）；参数对不上任何录制时记错误，假进程以 1 退出；
+// - 写进 stdin 的内容不和录制比较：命令行的输入（如授权 code）不是 JSON，只按"第几行输入"推进回放，写错了也照样往下放。
+//   要断言写进去的是什么，测试自己看 proc.inputs（每一行原文）。
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -492,7 +494,7 @@ export interface CliReplay {
 
 /**
  * claude 命令行的回放（见文件头）：每次启动按参数选第一份 meta.args 完全相同的录制。
- * 一份录制可以被选中多次，每次都从头回放。
+ * 一份录制可以被选中多次，每次都从头回放。不比较写进 stdin 的内容，要断言它用 spawns[i].proc.inputs。
  */
 export function createCliReplay(scripts: ReplayScript[], options: ReplayOptions = {}): CliReplay {
   const spawns: ReplaySpawnRecord[] = [];
