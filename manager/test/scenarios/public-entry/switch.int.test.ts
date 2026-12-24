@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { X509Certificate } from 'node:crypto';
 import path from 'node:path';
 import type { Socket } from 'node:net';
-import { afterEach, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { CA_CERT_FILE } from '../../../src/data-dir.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { waitAudit } from '../audit-log/helpers.ts';
@@ -23,7 +23,10 @@ import {
   FRP_TOKEN,
   freePort,
   HANDSHAKE_DEADLINE_MS,
+  FINAL_SWEEP_MS,
+  frpcPidsOf,
   killLeftoverFrpc,
+  killLeftoverKnownFrpc,
   loginViaFrps,
   mustPut,
   PASSWORD,
@@ -46,15 +49,21 @@ const sockets = new Set<Socket>();
 afterEach(async () => {
   for (const s of sockets) s.destroy();
   sockets.clear();
+  const frpcPids = frpcPidsOf(tm);
   try {
     await tm?.stop();
   } finally {
     tm = undefined;
     await stopAllFrps();
   }
-  const leftover = await killLeftoverFrpc();
+  const leftover = await killLeftoverKnownFrpc(frpcPids);
   expect(leftover, '管理端关闭后不应还有它起的 frpc（已按 PID 结束）').toBe(0);
 });
+
+afterAll(async () => {
+  const leftover = await killLeftoverFrpc();
+  expect(leftover, '整个文件跑完后不应还有本进程起的 frpc（已按 PID 结束）').toBe(0);
+}, FINAL_SWEEP_MS);
 
 beforeAll(async () => {
   await assertVendorBinaries();

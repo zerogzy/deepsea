@@ -39,6 +39,11 @@ export const POLL_MS = 200;
 export const PS_QUERY_MS = 30_000;
 /** frpc 进程按 PID 结束后，等它从进程表里消失的期限。 */
 export const PROCESS_GONE_MS = 15_000;
+/**
+ * 整个文件收尾时那次进程快照（afterAll）的期限：一次 PowerShell 冷启动加 Win32_Process 查询，宿主机忙时要 6 到 7 秒、
+ * CI 上更慢；它不占每个用例 afterEach 的 10 秒期限，所以单独给。
+ */
+export const FINAL_SWEEP_MS = 60_000;
 /** 一次 TLS 握手、一次 HTTP 请求的期限（经 frps、frpc 转一道）。 */
 export const HANDSHAKE_DEADLINE_MS = 10_000;
 export const REQUEST_DEADLINE_MS = 10_000;
@@ -258,6 +263,37 @@ const ownedFrpc = new Map<number, ProcInfo>();
 /** 记下一个被测管理端起的 frpc（收尾时还在就结束它）。 */
 export function rememberFrpc(p: ProcInfo): void {
   ownedFrpc.set(p.pid, p);
+}
+
+/** 这个测试管理端到现在起过的全部 frpc 的 PID（从它的 frpc_started 日志里取；管理端关闭后日志还在）。 */
+export function frpcPidsOf(m: TestManager | undefined): number[] {
+  if (m === undefined) return [];
+  return m.logs().flatMap((e) => (e.event === 'frpc_started' && typeof e.pid === 'number' ? [e.pid] : []));
+}
+
+/** 这个 PID 上现在有进程（不管是不是原来那个）：process.kill(pid, 0) 不发信号，只查在不在。 */
+function pidInUse(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM：有进程但没权限，也算在
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+/**
+ * 每个用例的收尾（afterEach）：只看已知的 frpc PID（被测管理端日志里的、rememberFrpc 记下的）。都不在了就直接返回 0，
+ * 不起 PowerShell；有一个 PID 上还有进程，才走 killLeftoverFrpc 的快照核对（PID 可能已被别的进程复用，那里核对创建时间和
+ * 映像名才动手）。管理端日志里没有、也没记下的 frpc，由 afterAll 里的 killLeftoverFrpc 一次快照兜底。
+ */
+export async function killLeftoverKnownFrpc(pids: readonly number[]): Promise<number> {
+  const known = [...new Set([...pids, ...ownedFrpc.keys()])];
+  if (!known.some(pidInUse)) {
+    ownedFrpc.clear();
+    return 0;
+  }
+  return killLeftoverFrpc();
 }
 
 /**

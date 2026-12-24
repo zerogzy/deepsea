@@ -4,7 +4,7 @@
 //       frpc 配置 loginFailExit = false，frps 恢复后自己重连）；tasks.md 15.3。
 //
 // 「frps 恢复」用默认的读状态间隔（不注入 statusIntervalMs），按规格的 30 秒从起 frps 那一刻算；另两个注入 FAST_STATUS_MS。
-import { afterEach, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { STATUS_POLL_MS } from '../../../src/frp/status.ts';
 import {
@@ -13,7 +13,10 @@ import {
   enableBody,
   FRP_TOKEN,
   freePort,
+  FINAL_SWEEP_MS,
+  frpcPidsOf,
   killLeftoverFrpc,
+  killLeftoverKnownFrpc,
   mustPut,
   OTHER_FRP_TOKEN,
   startFrps,
@@ -32,15 +35,21 @@ const TEST_TIMEOUT_MS = 120_000;
 
 let tm: TestManager | undefined;
 afterEach(async () => {
+  const frpcPids = frpcPidsOf(tm);
   try {
     await tm?.stop();
   } finally {
     tm = undefined;
     await stopAllFrps();
   }
-  const leftover = await killLeftoverFrpc();
+  const leftover = await killLeftoverKnownFrpc(frpcPids);
   expect(leftover, '管理端关闭后不应还有它起的 frpc（已按 PID 结束）').toBe(0);
 });
+
+afterAll(async () => {
+  const leftover = await killLeftoverFrpc();
+  expect(leftover, '整个文件跑完后不应还有本进程起的 frpc（已按 PID 结束）').toBe(0);
+}, FINAL_SWEEP_MS);
 
 beforeAll(async () => {
   await assertVendorBinaries();

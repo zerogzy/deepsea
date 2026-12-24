@@ -8,7 +8,7 @@
 // 收尾：先关管理端（它该结束自己起的 frpc），再按 PID 结束测试起的 frps；管理端关掉后还剩的 frpc 按 PID 结束并让用例失败。
 import { copyFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { DB_FILE } from '../../../src/data-dir.ts';
 import { FRP_VENDOR_DIR } from '../../../src/frp/binary.ts';
 import { FRP_TOKEN_ENV, frpcConfigPath, tokenPath } from '../../../src/frp/config.ts';
@@ -26,7 +26,10 @@ import {
   frpcChildrenOf,
   frpcPid,
   getView,
+  FINAL_SWEEP_MS,
+  frpcPidsOf,
   killLeftoverFrpc,
+  killLeftoverKnownFrpc,
   mustPut,
   processById,
   putEntry,
@@ -47,15 +50,21 @@ const NO_START_OBSERVE_MS = 2_000;
 
 let tm: TestManager | undefined;
 afterEach(async () => {
+  const frpcPids = frpcPidsOf(tm);
   try {
     await tm?.stop();
   } finally {
     tm = undefined;
     await stopAllFrps();
   }
-  const leftover = await killLeftoverFrpc();
+  const leftover = await killLeftoverKnownFrpc(frpcPids);
   expect(leftover, '管理端关闭后不应还有它起的 frpc（已按 PID 结束）').toBe(0);
 });
+
+afterAll(async () => {
+  const leftover = await killLeftoverFrpc();
+  expect(leftover, '整个文件跑完后不应还有本进程起的 frpc（已按 PID 结束）').toBe(0);
+}, FINAL_SWEEP_MS);
 
 beforeAll(async () => {
   await assertVendorBinaries();

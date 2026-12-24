@@ -14,7 +14,7 @@ import http from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeAll, describe, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { DB_FILE } from '../../../src/data-dir.ts';
 import { FRP_VENDOR_DIR } from '../../../src/frp/binary.ts';
 import { openStore } from '../../../src/store/index.ts';
@@ -28,7 +28,10 @@ import {
   freePort,
   frpcChildrenOf,
   frpcPid,
+  FINAL_SWEEP_MS,
+  frpcPidsOf,
   killLeftoverFrpc,
+  killLeftoverKnownFrpc,
   mustPut,
   PE_PATH,
   POLL_MS,
@@ -60,6 +63,7 @@ const ADMIN_PASSWORD = 'moor-test-pe-admin-1';
 let tm: TestManager | undefined;
 const serves = new Set<ChildProcess>();
 afterEach(async () => {
+  const frpcPids = frpcPidsOf(tm);
   try {
     await tm?.stop();
   } finally {
@@ -68,9 +72,14 @@ afterEach(async () => {
     serves.clear();
     await stopAllFrps();
   }
-  const leftover = await killLeftoverFrpc();
+  const leftover = await killLeftoverKnownFrpc(frpcPids);
   expect(leftover, '管理端关闭后不应还有它起的 frpc（已按 PID 结束）').toBe(0);
 });
+
+afterAll(async () => {
+  const leftover = await killLeftoverFrpc();
+  expect(leftover, '整个文件跑完后不应还有本进程起的 frpc（已按 PID 结束）').toBe(0);
+}, FINAL_SWEEP_MS);
 
 beforeAll(async () => {
   await assertVendorBinaries();
