@@ -26,7 +26,7 @@ import type { CliProcess, SpawnClaudeCli } from '../claude-cli.ts';
 import { RpcFailure } from '../connection.ts';
 import type { AgentLogger } from '../connection.ts';
 import { LINK_TIMEOUT_MS, LOGIN_TIMEOUT_MS, SUBMIT_TIMEOUT_MS, isIncompleteCodeMessage, isValidCode, parseSignInLink } from './claude-pasted-code-login.ts';
-import { spawnLoginProcess, terminateLoginProcess } from './claude-command-process.ts';
+import { killLeftoverLoginGroup, spawnLoginProcess, terminateLoginProcess } from './claude-command-process.ts';
 import { prepareSignInBrowser } from './claude-sign-in-browser.ts';
 import type { SignInBrowser } from './claude-sign-in-browser.ts';
 
@@ -264,6 +264,8 @@ export class SignInManager {
     if (a.exited) return;
     a.exited = true;
     if (a.ended) return;
+    // claude 自己退出了（成功、被拒或别的原因）：它起的后台子进程还在同一个进程组里，一起结束
+    killLeftoverLoginGroup(a.proc);
     if (a.submitting !== undefined) {
       const w = a.submitting;
       this.#clearSubmit(a);
@@ -280,7 +282,7 @@ export class SignInManager {
     this.#end(a, a.linked ? 'not_started' : 'no_link');
   }
 
-  /** 进程已经自己退出（成功或被拒）：收尾，不再结束进程。 */
+  /** 进程已经自己退出（成功或被拒）：收尾。留下的后台子进程已在 #onExit 里按进程组结束。 */
   #finish(a: Attempt, outcome: 'succeeded' | 'code_rejected'): void {
     a.ended = true;
     this.#cleanup(a);

@@ -154,6 +154,36 @@ describe('授权进程组整组结束（决策 12，tasks 11.1 第 6 项）', ()
     expect(isProcessAlive(second.self)).toBe(true);
     expect(isProcessAlive(second.child)).toBe(true);
   });
+
+  // 第 1 轮审查 C3：claude 自己退出（成功、被拒、拿到链接后退出）时，它留下的后台子进程也要结束
+  const exitingBody = (afterLink: string): string =>
+    ['sleep 300 &', writePid('child.pid', '$!'), writePid('self.pid', '$$'), `echo ${shQuote(LINK)}`, afterLink].join('\n');
+
+  test('claude-sign-in / 提交 code（补充第 1 轮审查 C3）：claude 读到 code 后以 0 退出，它留下的后台子进程也结束', async () => {
+    const e = setup(exitingBody('read code\nexit 0'));
+    const { self, child } = await startAndPids(e);
+    expect(await e.manager.submit('moor-test-AbCd#EfGh')).toEqual({});
+    await waitUntil(() => !isProcessAlive(self), 'fake claude exited');
+    await waitUntil(() => !isProcessAlive(child), 'background child ended after success');
+  });
+
+  test('claude-sign-in / 提交 code（补充第 1 轮审查 C3）：claude 以非 0 退出（code 被拒），它留下的后台子进程也结束', async () => {
+    const e = setup(exitingBody('read code\nexit 1'));
+    const { self, child } = await startAndPids(e);
+    const err = (await e.manager.submit('moor-test-AbCd#EfGh').catch((x: unknown) => x)) as { error?: { data?: { reason?: string } } };
+    expect(err.error?.data?.reason).toBe('code_rejected');
+    await waitUntil(() => !isProcessAlive(self), 'fake claude exited');
+    await waitUntil(() => !isProcessAlive(child), 'background child ended after rejection');
+  });
+
+  test('claude-sign-in / 授权的超时和取消（补充第 1 轮审查 C3）：拿到链接后 claude 自己退出，它留下的后台子进程也结束', async () => {
+    // 等测试放行（出现 go 文件）再退出，确保 start 返回、两个进程都活着之后才退出
+    const e = setup(exitingBody('while [ ! -e "$W/go" ]; do sleep 0.05; done\nexit 0'));
+    const { self, child } = await startAndPids(e);
+    writeFileSync(path.join(e.work, 'go'), '');
+    await waitUntil(() => !isProcessAlive(self), 'fake claude exited');
+    await waitUntil(() => !isProcessAlive(child), 'background child ended after claude exited on its own');
+  });
 });
 
 describe('BROWSER 脚本（决策 12，tasks 11.1 第 5 项）', () => {

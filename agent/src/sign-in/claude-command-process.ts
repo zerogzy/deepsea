@@ -28,3 +28,16 @@ export function terminateLoginProcess(proc: CliProcess): void {
   }
   proc.kill('SIGKILL');
 }
+
+/**
+ * claude 自己退出之后，结束它留在进程组里的后台子进程：有 PID 且不在 Windows 上时向进程组发一次 SIGKILL，
+ * 组里已经没有进程（ESRCH）等失败都忽略。没有 PID（回放）时什么都不做。
+ */
+export function killLeftoverLoginGroup(proc: CliProcess): void {
+  if (proc.pid === undefined || process.platform === 'win32') return;
+  try {
+    process.kill(-proc.pid, 'SIGKILL');
+  } catch {
+    // 组里已经没有进程
+  }
+}
