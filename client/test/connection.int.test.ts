@@ -496,4 +496,82 @@ describe('ConnectionManager / 改密码', () => {
     expect(after().some((v) => v.phase === 'login')).toBe(false);
     expect(store.cleared).toBe(0);
   });
+
+  /**
+   * 管理端先发 4003 再回改密码的 HTTP 响应（第 1 轮审查 D1）：改密码的响应压住，等使用端拿旧凭据换票据回了 401 之后才放行。
+   * holdOldTicketUntilChanged 为 true 时，旧凭据换票据的 401 也压住，等改密码的响应交回去之后才放行（凭据在换票据期间换了）。
+   */
+  function racingApi(holdOldTicketUntilChanged: boolean) {
+    const api = countingApi();
+    let oldRefresh: string | null = null;
+    let changeResolved = false;
+    let oldTicket401 = 0;
+    const newTickets: string[] = [];
+    api.changePassword = async (ep, refresh, body) => {
+      api.calls.changePassword!++;
+      oldRefresh = refresh;
+      const r = await accountApi.changePassword(ep, refresh, body);
+      // 4003 已发出：等使用端用旧凭据换票据回了 401，再把响应交回去
+      await until(() => oldTicket401 > 0, 'ticket with old refresh rejected');
+      changeResolved = true;
+      return r;
+    };
+    api.ticket = async (ep, refresh) => {
+      api.calls.ticket!++;
+      const r = await accountApi.ticket(ep, refresh);
+      if (refresh === oldRefresh && !r.ok && r.status === 401) {
+        oldTicket401++;
+        if (holdOldTicketUntilChanged) await until(() => changeResolved, 'change password response delivered');
+      } else if (oldRefresh !== null && refresh !== oldRefresh && r.ok) {
+        newTickets.push(refresh);
+      }
+      return r;
+    };
+    return { api, newTickets, oldTicket401: () => oldTicket401 };
+  }
+
+  test.each([
+    ['旧凭据换票据回 401 时改密码的响应还没到', false],
+    ['旧凭据换票据期间改密码的响应到了（凭据在请求期间换了）', true],
+  ])('4003 先到、改密码的响应后到（D1）：%s → 按网络错误重试，不回登录页，保存新凭据，用新凭据连上', async (_name, hold) => {
+    const race = racingApi(hold);
+    const { m, views, store } = await loggedIn(race.api);
+    const before = views.length;
+    expect(await m.changePassword(PASSWORD, NEW_PASSWORD, NEW_PASSWORD)).toEqual({ ok: true });
+    expect(race.oldTicket401()).toBeGreaterThan(0);
+    expect(store.saved).toHaveLength(2);
+    const newRefresh = store.saved[1]!.refreshToken;
+    expect(store.current?.refreshToken).toBe(newRefresh);
+    const after = (): ConnectionView[] => views.slice(before);
+    await until(() => after().at(-1)?.state === 'connected' && race.newTickets.length > 0, 'connected with new refresh', 3000);
+    expect(race.newTickets).toContain(newRefresh);
+    expect(after().some((v) => v.phase === 'login')).toBe(false);
+    expect(store.cleared).toBe(0);
+  });
+
+  test('改密码的响应到达前已经退出登录（D1）：不保存新凭据，不重新连接', async () => {
+    const api = countingApi();
+    let release!: () => void;
+    const released = new Promise<void>((r) => (release = r));
+    let responded = false;
+    api.changePassword = async (ep, refresh, body) => {
+      api.calls.changePassword!++;
+      const r = await accountApi.changePassword(ep, refresh, body);
+      responded = true;
+      await released;
+      return r;
+    };
+    const { m, views, store } = await loggedIn(api);
+    const pending = m.changePassword(PASSWORD, NEW_PASSWORD, NEW_PASSWORD);
+    await until(() => responded, 'manager responded');
+    await m.logout();
+    release();
+    const r = await pending;
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).not.toMatch(/moor_rt_/);
+    expect(store.saved).toHaveLength(1);
+    expect(store.current?.refreshToken).toBeNull();
+    expect(views.at(-1)).toMatchObject({ phase: 'login' });
+    expect(m.client).toBeNull();
+  });
 });

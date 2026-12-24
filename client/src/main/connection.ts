@@ -10,7 +10,8 @@
 //   token_unavailable auth：删掉保存的凭据，回登录页提示"登录已失效，请重新登录"；closed_by_manager 4001：删掉保存的凭据，
 //   回登录页提示"账号已停用"；
 // - 改密码：两次新密码不一致只在本地提示；成功后先保存新凭据，再提示"密码已修改"；随后的 4003 由 client-core 立即重连，
-//   用新凭据换到票据；
+//   用新凭据换到票据。管理端先发 4003 再回响应：等响应期间（或请求期间凭据换了）换票据回 401 当作网络错误重试；
+//   响应到时已经回了登录页或凭据换了，不保存；
 // - 退出登录：先调 logout（失败也继续），再删掉保存的凭据，回登录页，地址、CA 和用户名预先填好；
 // - 密码、凭据、票据只在主进程内存和加密后的 auth.json 里，交给 addSecret 登记进日志脱敏层，不进界面数据和错误信息。
 import { EventEmitter } from 'node:events';
@@ -103,6 +104,8 @@ export class ConnectionManager extends EventEmitter {
   private offStatus: (() => void) | null = null;
   private noVmTimer: NodeJS.Timeout | null = null;
   private busy = false;
+  /** 正在等管理端回应的改密码请求数。 */
+  private changingPassword = 0;
 
   constructor(options: ConnectionManagerOptions) {
     super();
@@ -229,10 +232,19 @@ export class ConnectionManager extends EventEmitter {
     this.addSecret(oldPassword);
     this.addSecret(newPassword);
     let r: Awaited<ReturnType<AccountApiLike['changePassword']>>;
+    // 管理端先以 4003 断开再回响应（决策 6）：等响应期间换票据回的 401 当作暂时连不上（见 fetchTicket）
+    this.changingPassword++;
     try {
       r = await this.api.changePassword(this.endpoint(this.url), refresh, { oldPassword, newPassword });
     } catch (err) {
       return { ok: false, error: apiErrorKind(err) === 'tls' ? '证书校验失败' : '连不上管理端' };
+    } finally {
+      this.changingPassword--;
+    }
+    if (r.ok && this.refreshToken !== refresh) {
+      // 等响应期间已经退出登录、回了登录页（两者都把 refreshToken 清成 null）或换了凭据：不保存这次的新凭据（第 1 轮审查 D1）
+      this.addSecret(r.refreshToken);
+      return { ok: false, error: '密码已修改，请用新密码重新登录' };
     }
     if (!r.ok) {
       if (r.status === 403) return { ok: false, error: '原密码不对' };
@@ -308,7 +320,11 @@ export class ConnectionManager extends EventEmitter {
       throw new TokenError('network');
     }
     if (!r.ok) {
-      if (r.status === 401) throw new TokenError('auth');
+      if (r.status === 401) {
+        // 改密码作废了旧凭据、新凭据还没到手（或请求期间刚换了凭据）：不算登录失效，退避后用新凭据再换（第 1 轮审查 D1）
+        if (this.changingPassword > 0 || (this.refreshToken !== null && this.refreshToken !== refresh)) throw new TokenError('network');
+        throw new TokenError('auth');
+      }
       if (r.status === 403) {
         this.ticketDisabled = r.error === 'disabled';
         throw new TokenError('auth');
