@@ -115,3 +115,14 @@
     - 假设一（推 5 分钟假时间时 P3b 的周期任务跟着触发、做真实 I/O）：在用例里临时包住假时钟的 setTimeout 记录触发的定时器，这 5 分钟里只触发了 P2 的审计保留清理（`audit/retention.ts`），推时间本身 2–9ms。不成立。
     - 假设二（慢在 `adminSession()` 的 scrypt，被同时跑的 scrypt 重的文件拖慢）：本机空载时启动 827ms、推时间 2ms、登录 350ms；同时跑 ip-rate-limit、login、last-login、admin-login 四个文件（maxWorkers=4）时连跑三次，启动 507–1029ms、登录 217–382ms，没有复现。CI 上这个用例跑在 21:06:07–21:06:15，同一时段结束的 last-login（12139ms，比上一次慢 2.4 倍）、listen（1.8 倍）、accounts（1.6 倍）都慢，整个分片的耗时比是 1.18。CI 上到底是启动、推时间还是登录被拉长，没有数据。
     - 用例的断言和期限都没改。协调会话代用户决定：带着这一条没查明的偶发超时合回（msg_3d4ab9e58d71）。
+- 运行 51670128641（d77ec8b，e9b325c 改了公网入口测试的收尾，源码自 b9c0919 没变）：上次那两条都通过（switch.int 第一个用例 1380ms，storage.int「保留天数设为 30…」542ms），host (1) 又挂了 2 个别的用例：
+  - `gateway-routing/p3b-upgrade.int`「begin、chunk、commit、abort 四个方法……都回 UNKNOWN_METHOD，不转发」超过 5 秒（全程和 stream-channel/slow-manager.int 重叠）；
+  - `session-idle-reclaim/push.int`「真实中转端：……后台设置 1 秒；连上后会话照 1 秒休眠」expected 968 >= 990（和 sub-accounts/ip-rate-limit.int 全程重叠，还有 claude-sign-in/start.int）。
+- 协调会话按四次运行的日志时间戳查过：host (1) 这一片的文件耗时合计 main 约 300 秒（三片 252、317、297），分支上一次全过 412 秒（127 个文件），两次失败 487、491 秒（130 个文件），P3b 让这一片重了六成；第二次失败的 187 秒里有 149 秒是 3 个文件同时在跑（4 核 runner，maxWorkers 算出 3）。四个出问题的用例各自和不同的文件重叠，没有共同的肇事文件；同一片里只起很少东西的单元测试也慢了（store.test 8.8 秒、health-poller.test 7.4 秒）。
+- 处理：CI 的 host job 同时只跑 2 个测试文件（184ab06，`MOOR_MAX_WORKERS=2`，分片数不变），不改任何测试。**根本原因没有查明**（为什么并发一高就出现 5 秒级的停顿），只是按 `vitest.config.ts` 里已有的做法压了并发。踩坑记录 03a56c7。压完要连续两次全过才算通过（结果写在下面）。
+
+## 范围外的问题（留给用户）
+
+- `manager/test/scenarios/session-idle-reclaim/push.int.test.ts` 第 143 行那条断言只容 10ms 误差（`IDLE - ARRIVAL_SLACK_MS`），起点是测试这一侧收到上一帧时盖的时间戳；机器忙时这一帧到得晚，量出来的间隔就短于实际，会误判。P2 的测试，这次不改。
+- 第 31 条和统一审查 F15 里的 `preflight.ps1`：写死 Default Switch、跳过 Program 为 Any 的端口规则、不看 Block 规则，要不要改。
+- 统一审查 S2：要不要不再改管理员已有备份目录本身的 ACL（改要动规格）；S6：frps token 要不要定最短长度。
