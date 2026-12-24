@@ -107,6 +107,8 @@ export class FakeAgent {
   /** 每次收到 begin 时定这一次怎么做（给函数时在 begin 时调一次）。 */
   onUpgrade: UpgradeBehavior | (() => UpgradeBehavior) = 'answer';
   #mode: UpgradeBehavior = 'answer';
+  /** 给了时，收到这个 agent.upgrade.* 方法就回这个 RPC 错误（照常记进 EventLog）。 */
+  upgradeError: { method: string; code: string; data?: unknown } | null = null;
   /** 本次 begin 以来收到的包字节（按 chunk 顺序拼）。 */
   received: Buffer[] = [];
   readonly #ctx: Ctx;
@@ -173,6 +175,12 @@ export class FakeAgent {
     const log = (): void => {
       this.#ctx.log.events.push({ vmId: this.vmId, method, params: o.params, at: this.#ctx.clock.now() });
     };
+    const err = this.upgradeError;
+    if (err !== null && err.method === method) {
+      log();
+      conn.send({ ch: 'rpc', id: o.id, error: { code: err.code, message: 'test error', ...(err.data === undefined ? {} : { data: err.data }) } });
+      return;
+    }
     switch (method) {
       case 'agent.health':
         log();

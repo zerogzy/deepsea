@@ -11,7 +11,7 @@
 // - 立即升级：不看会话，排到队首；409 agent_offline / up_to_date / upgrade_in_progress / unsupported，升级功能关闭时
 //   upgrade_unavailable（503）。
 import { createHash } from 'node:crypto';
-import { MANAGER_METHOD_TIMEOUT_MS } from '@moor/protocol';
+import { MANAGER_METHOD_TIMEOUT_MS, parseUpgradeFailedData } from '@moor/protocol';
 import type { AgentHealth } from '@moor/protocol';
 import type { AgentUpgradePackage } from '../app.ts';
 import type { AuditSink } from '../audit/index.ts';
@@ -261,8 +261,8 @@ export class Upgrader {
       const r = await request(a.vmId, method, params, { timeoutMs: MANAGER_METHOD_TIMEOUT_MS[method] });
       if (r.ok) return null;
       if (r.error !== 'rpc') return r.error;
-      const data = r.rpc.data as { reason?: unknown } | undefined;
-      return typeof data?.reason === 'string' ? data.reason : r.rpc.code;
+      // 原因进数据库、审计和告警：UPGRADE_FAILED 只认规定的原因（其余记 unknown），别的错误码记错误码本身（审查意见 F13）
+      return r.rpc.code === 'UPGRADE_FAILED' ? parseUpgradeFailedData(r.rpc.data).reason : r.rpc.code;
     };
 
     const tar = pkg.tar;

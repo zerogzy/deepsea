@@ -236,3 +236,50 @@ describe('agent-upgrade / 升级的结果和失败后的处理 / 传包时掉线
     CASE_MS,
   );
 });
+
+describe('agent-upgrade / 升级的结果和失败后的处理 / 补充：中转端回的失败原因（审查意见 F13）', () => {
+  /** commit 回 code、data 这个错误：等这次升级有了结果，返回后台的记录和结果那条审计。 */
+  async function failWith(code: string, data: unknown): Promise<{ upgrade: any; result: any }> {
+    const ctx = await start();
+    const a = await addAgent(ctx, 'vm-a');
+    a.upgradeError = { method: 'agent.upgrade.commit', code, data };
+    await nextPoll(ctx, [a]);
+    await waitCommit(ctx, a.vmId);
+    const vm = await waitVmCond(ctx.s, a.vmId, (v) => v.upgrade?.phase === 'done', 'upgrade done');
+    const recs = await waitUpgradeAudits(ctx.m, a.vmId, 2);
+    expect(results(recs)).toHaveLength(1);
+    return { upgrade: vm.upgrade, result: results(recs)[0] };
+  }
+
+  test(
+    'UPGRADE_FAILED 的 data.reason 不在规定的列表里（任意字符串）：原因记 unknown，数据库、审计里都没有那个字符串',
+    async () => {
+      const evil = 'x'.repeat(300) + '\n<script>';
+      const { upgrade, result } = await failWith('UPGRADE_FAILED', { reason: evil });
+      expect(upgrade).toMatchObject({ ok: false, reason: 'unknown', failures: 1 });
+      expect(result).toMatchObject({ outcome: 'unknown', detail: { phase: 'result', reason: 'unknown' } });
+      expect(JSON.stringify([upgrade, result])).not.toContain('xxxxxxxxxx');
+    },
+    CASE_MS,
+  );
+
+  test(
+    'UPGRADE_FAILED 的 data.reason 在列表里（bad_package）：原因照记',
+    async () => {
+      const { upgrade, result } = await failWith('UPGRADE_FAILED', { reason: 'bad_package' });
+      expect(upgrade).toMatchObject({ ok: false, reason: 'bad_package' });
+      expect(result).toMatchObject({ outcome: 'bad_package', detail: { reason: 'bad_package' } });
+    },
+    CASE_MS,
+  );
+
+  test(
+    '别的错误码带了 data.reason：原因取错误码，不取 data.reason',
+    async () => {
+      const { upgrade, result } = await failWith('INTERNAL', { reason: 'bad_package' });
+      expect(upgrade).toMatchObject({ ok: false, reason: 'INTERNAL' });
+      expect(result).toMatchObject({ outcome: 'INTERNAL', detail: { reason: 'INTERNAL' } });
+    },
+    CASE_MS,
+  );
+});
