@@ -28,6 +28,8 @@ export interface Settings {
   'limits.client.framesPerSec': number;
   'limits.client.framesBurst': number;
   'limits.client.maxConnections': number;
+  /** serve 在 Windows 上用不用 Hyper-V 的实现（p3b-vm-access 决策 2），改了要重启。 */
+  'hyperv.enabled': boolean;
 }
 
 export type SettingKey = keyof Settings;
@@ -49,6 +51,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   'limits.client.framesPerSec': DEFAULT_LIMITS.client.framesPerSec,
   'limits.client.framesBurst': DEFAULT_LIMITS.client.framesBurst,
   'limits.client.maxConnections': DEFAULT_LIMITS.client.maxConnections,
+  'hyperv.enabled': true,
 };
 
 export const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS) as SettingKey[];
@@ -62,6 +65,7 @@ export const RESTART_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>([
   'clientEntry.port',
   'clientEntry.hostnames',
   'admin.port',
+  'hyperv.enabled',
 ]);
 
 /** 中转端入口证书固定带的主机名。 */
@@ -103,6 +107,7 @@ const VALIDATORS: { readonly [K in SettingKey]: (v: unknown) => boolean } = {
   'limits.client.framesPerSec': isPositive,
   'limits.client.framesBurst': (v) => isPositive(v) && (v as number) >= 1,
   'limits.client.maxConnections': (v) => isInt(v, 1, 1_000_000),
+  'hyperv.enabled': (v) => typeof v === 'boolean',
 };
 
 export function isSettingKey(key: string): key is SettingKey {

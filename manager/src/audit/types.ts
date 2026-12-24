@@ -110,10 +110,12 @@ export type AdminAction =
   | 'sign_in.failed'
   | 'sign_in.cancel'
   | 'settings.update'
-  | 'alert.resolve';
+  | 'alert.resolve'
+  /** 重新构建镜像（p3b-vm-access 决策 3）：target 是 {type: 'infra', id: 'image'}。 */
+  | 'infra.image_rebuild';
 
 export interface AuditTarget {
-  type: 'sub_account' | 'admin' | 'vm' | 'settings' | 'alert';
+  type: 'sub_account' | 'admin' | 'vm' | 'settings' | 'alert' | 'infra';
   id: string | number | null;
   name: string | null;
 }

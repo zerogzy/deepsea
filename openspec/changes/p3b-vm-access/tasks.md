@@ -161,10 +161,14 @@
 
 ## 9. 启动时准备镜像（host-infra「启动时准备镜像」「没准备好时不能新建 VM」「重新构建镜像」「同一个镜像缓存同一时间只构建一次」；design 决策 3）
 
-- [ ] 9.1 接口：`infra/prepare.ts` 的状态类型、`GET infra` 的响应类型、`POST infra/image/rebuild`。验证：`npx tsc --noEmit -p .` 通过。
-- [ ] 9.2 派子代理写场景测试，放在 `manager/test/scenarios/host-infra/`，都是集成层（假的 `stageRunner` 用 hold 控制，不用 delay）：这四条需求的场景，共 13 个（「没准备好时不能新建 VM」的「网络没装好」放第 10 组）。验证：测试能运行并失败。
-- [ ] 9.3 `infra/prepare.ts` 的镜像部分、锁文件、`readiness()`；`admin/api-infra.ts` 的 `GET infra`（镜像部分）和重新构建；`app.ts` 在 Windows 且 `hyperv.enabled` 时装上 Hyper-V 的实现。验证：9.2 的测试全部通过。
-- [ ] 9.4 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/host-infra` 通过。
+- [x] 9.1 接口：`infra/prepare.ts` 的状态类型、`GET infra` 的响应类型、`POST infra/image/rebuild`。验证：`npx tsc --noEmit -p .` 通过。
+- [x] 9.2 派子代理写场景测试，放在 `manager/test/scenarios/host-infra/`，都是集成层（假的 `stageRunner` 用 hold 控制，不用 delay）：这四条需求的场景，共 13 个（「没准备好时不能新建 VM」的「网络没装好」放第 10 组）。验证：测试能运行并失败。
+- [x] 9.3 `infra/prepare.ts` 的镜像部分、锁文件、`readiness()`；`admin/api-infra.ts` 的 `GET infra`（镜像部分）和重新构建；`app.ts` 在 Windows 且 `hyperv.enabled` 时装上 Hyper-V 的实现。验证：9.2 的测试全部通过。
+  - 设置 `hyperv.enabled`（布尔，默认真，改了要重启）在这一组加上：`serve` 在 Windows 上默认会下载并构建镜像，起 `serve` 子进程的两个已有测试（`admin-console/init.int`、`admin-logs.int`）在 init 之后把它设成假，只测后台；`admin-session-api.test.ts` 的非法值表按新键补一项。第 21 组的其他 `hyperv.*` 设置项照旧；
+  - 网络部分（第 10 组）还没有：这一组 `readiness()` 只看镜像和 `hypervAvailable`（默认能用）；
+  - 变异检查：去掉 lifecycle 里 `readiness` 的调用（第 8 组留下的），「镜像在构建」「镜像构建失败」失败；去掉拿锁，锁的 2 个失败；去掉重建序号加 1，「成功之后重新构建」失败。
+- [x] 9.4 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/host-infra` 通过。
+  - 实际跑的：`pnpm typecheck`；vitest 跑 host-infra（13 个）、hyperv-provider、admin-console、audit-log、vm-lifecycle、vm-health、test-kit 和设置相关的单元测试，共 880 个通过。
 
 ## 10. 启动时准备网络、宿主机公网地址、防火墙检查（host-infra「启动时准备网络」「宿主机的公网地址进丢弃名单」「防火墙只检查不修改」「基础设施的状态只给管理员看」；design 决策 3、5）
 

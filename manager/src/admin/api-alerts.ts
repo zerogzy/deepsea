@@ -19,6 +19,8 @@ export const ALERT_MESSAGES: Record<AlertKind, string> = {
   connectors: '这个订阅账号接了 claude.ai 连接器，子账号能用到，请到 claude.ai 断开',
   duplicate_account: '这几台 VM 授权的是同一个 Claude 账号',
   credential_leak: '在子账号的操作里发现了 Claude 订阅凭据',
+  image_build_failed: '镜像构建失败，看基础设施页里的错误信息，处理后点"重新构建"',
+  network_failed: '隔离网络安装失败，看基础设施页里的错误信息',
 };
 
 export interface AlertView {

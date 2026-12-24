@@ -45,8 +45,12 @@ import type { ClientLimits } from './config.ts';
 import { DB_FILE, ensureEntryCerts, isInitialized } from './data-dir.ts';
 import { startGateway } from './gateway.ts';
 import type { Gateway } from './gateway.ts';
-import type { StageRunner } from './hyperv/image/build.ts';
+import type { InfraPreparerOptions } from './infra/prepare.ts';
 import type { OpRunner } from './hyperv/vms.ts';
+import { infraRoutes } from './admin/api-infra.ts';
+import { runnerOf } from './hyperv/vms.ts';
+import { createInfraPreparer } from './infra/prepare.ts';
+import type { InfraPreparer } from './infra/prepare.ts';
 import { createHyperVProvider, DEFAULT_HYPERV_NAMES } from './vm/hyperv-provider.ts';
 import type { HyperVNames, InfraView } from './vm/hyperv-provider.ts';
 import type { ForwardedRequest } from './router.ts';
@@ -90,8 +94,17 @@ export interface AgentUpgradePackage {
 export interface ManagerHyperVOptions {
   /** P3a 的 OpRunner，默认真的启动 PowerShell。 */
   runner?: OpRunner;
-  /** 镜像构建的阶段执行器（buildImages 的 stageRunner），默认 Hyper-V 的实现。 */
-  stageRunner?: StageRunner;
+  /**
+   * 镜像构建（buildImages）的可注入部分：假的 stageRunner（测试用 hold 控制）、download、items、hypervDir、agentPackage。
+   * 默认是 Hyper-V 的实现、真的下载、按 repoRoot 列中转端包。
+   */
+  build?: InfraPreparerOptions['build'];
+  /** 仓库根目录（中转端包用 git ls-files 列文件），默认管理端代码所在的仓库。测"不在 git 检出里"时给一个空目录。 */
+  repoRoot?: string;
+  /** 查 PID 还在不在（镜像构建锁），默认 process.kill(pid, 0)。 */
+  pidAlive?: (pid: number) => boolean;
+  /** PowerShell 和 Hyper-V 模块能不能用（readiness 的 hyperv_unavailable），默认能。 */
+  hypervAvailable?: () => boolean;
   /** 宿主机的网卡列表，默认 os.networkInterfaces。 */
   networkInterfaces?: () => NodeJS.Dict<NetworkInterfaceInfo[]>;
   /** 宿主机的逻辑核数（validateSpec 的 CPU 上限），默认 os.availableParallelism()。 */
@@ -290,12 +303,23 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     // 建 VM 的接口（p3b-vm-access 决策 2）：注入的优先；给了 hyperv.runner 时用 Hyper-V 的实现
     // （第 9 组起 serve 在 Windows 且 hyperv.enabled 时也用它）。中转端入口的端口在监听之后才知道，所以传取值函数
     let agentEntryPort = 0;
-    const provider: VmProvider = options.provider ?? hypervProvider(options.hyperv, {
-      dataDir,
-      caPem: certs.ca,
-      agentEntryPort: () => agentEntryPort,
-      logger: log,
-    });
+    const hv =
+      options.provider !== undefined
+        ? { provider: options.provider, infra: undefined }
+        : hypervSetup(settings['hyperv.enabled'] ? options.hyperv : undefined, {
+            dataDir,
+            caPem: certs.ca,
+            agentEntryPort: () => agentEntryPort,
+            logger: log,
+            store,
+            clock,
+          });
+    const provider: VmProvider = hv.provider;
+    if (hv.infra !== undefined) {
+      const infra = hv.infra;
+      adminApi.register(infraRoutes({ infra, logger: log, audit }));
+      closers.push(() => infra.close());
+    }
     const vms = new VmLifecycle({
       store,
       clock,
@@ -424,6 +448,8 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     );
     const [agentEntry, clientEntry] = gateway.addresses as [ListenAddress, ListenAddress];
     agentEntryPort = agentEntry.port;
+    // 启动准备在监听起来之后在后台跑，不挡住启动（决策 3）
+    hv.infra?.start();
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
     adminApi.setPort(admin.port);
     log.info('listening', { agentEntry, clientEntry, admin });
@@ -472,24 +498,44 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
   }
 }
 
-/** 按选项决定建 VM 的接口：给了 hyperv.runner 和 infra 时是 Hyper-V 的实现，否则 UnavailableProvider（第 9 组接上启动准备）。 */
-function hypervProvider(
+/**
+ * 按选项决定建 VM 的接口（决策 2、3）：没给 hyperv 选项（或设置 hyperv.enabled 为假）时是 UnavailableProvider；
+ * 给了就是 Hyper-V 的实现，runner 默认真的启动 PowerShell。没注入 infra 时走真实的启动准备（infra/prepare.ts），
+ * 由调用方在监听起来之后 start()。
+ */
+function hypervSetup(
   hv: ManagerHyperVOptions | undefined,
-  ctx: { dataDir: string; caPem: string; agentEntryPort: () => number; logger: Logger },
-): VmProvider {
-  if (hv?.runner === undefined || hv.infra === undefined) return new UnavailableProvider();
+  ctx: { dataDir: string; caPem: string; agentEntryPort: () => number; logger: Logger; store: Store; clock: Clock },
+): { provider: VmProvider; infra: InfraPreparer | undefined } {
+  if (hv === undefined) return { provider: new UnavailableProvider(), infra: undefined };
+  const runner = runnerOf(hv.runner === undefined ? {} : { runner: hv.runner });
+  const preparer =
+    hv.infra === undefined
+      ? createInfraPreparer({
+          store: ctx.store,
+          clock: ctx.clock,
+          logger: ctx.logger,
+          cacheDir: path.join(ctx.dataDir, 'images'),
+          ...(hv.repoRoot === undefined ? {} : { repoRoot: hv.repoRoot }),
+          ...(hv.build === undefined ? {} : { build: hv.build }),
+          ...(hv.pidAlive === undefined ? {} : { pidAlive: hv.pidAlive }),
+          ...(hv.hypervAvailable === undefined ? {} : { hypervAvailable: hv.hypervAvailable }),
+        })
+      : undefined;
+  const infra: InfraView = hv.infra ?? preparer!;
   // VM 根目录默认 <数据目录>\vms（决策 2），P3a 的 createVm 要求它已经存在
   const vmRoot = path.join(ctx.dataDir, 'vms');
   mkdirSync(vmRoot, { recursive: true });
-  return createHyperVProvider({
-    runner: hv.runner,
+  const provider = createHyperVProvider({
+    runner,
     names: { ...DEFAULT_HYPERV_NAMES, ...hv.names },
     vmRoot,
     agentEntryPort: ctx.agentEntryPort,
     caPem: ctx.caPem,
-    infra: hv.infra,
+    infra,
     ...(hv.logicalCpus === undefined ? {} : { logicalCpus: hv.logicalCpus }),
     ...(hv.imageVirtualSizeBytes === undefined ? {} : { imageVirtualSizeBytes: hv.imageVirtualSizeBytes }),
     logger: ctx.logger,
   });
+  return { provider, infra: preparer };
 }

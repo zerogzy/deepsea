@@ -83,9 +83,16 @@ export interface VmRow {
 }
 
 /**
- * 告警的种类：登录失效、接了 claude.ai 连接器、重复账号（决策 13），订阅凭据外泄（决策 11，第 13 组）。
+ * 告警的种类：登录失效、接了 claude.ai 连接器、重复账号（决策 13），订阅凭据外泄（决策 11，第 13 组）；
+ * P3b 的镜像构建失败、网络安装失败（p3b-vm-access 决策 3）。
  */
-export type AlertKind = 'login_invalid' | 'connectors' | 'duplicate_account' | 'credential_leak';
+export type AlertKind =
+  | 'login_invalid'
+  | 'connectors'
+  | 'duplicate_account'
+  | 'credential_leak'
+  | 'image_build_failed'
+  | 'network_failed';
 
 export interface AlertRow {
   id: number;

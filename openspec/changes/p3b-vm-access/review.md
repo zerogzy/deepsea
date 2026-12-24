@@ -19,3 +19,5 @@
 11. 第 6 组：端到端「管理端看到的版本」要以 cid mgr 调 `agent.health`，子代理给 `manager/test/hyperv/vm-gateway.ts` 加了直通的 `requestAgent`（只加不改）。
 12. 第 7 组收包的细节（规格没写的）：收包期间的文件固定叫 `incoming.part`；commit 成功（apply 返回）之后 idleMs（默认 10 分钟）内再 begin 回 busy，之后放开（脚本没把中转端重启的话，管理端可以再试）；commit 时暂存目录里别的 `.tar` 删掉，只留这一个包；apply 失败删掉这个包，可以重新 begin；base64 只认标准字母表、必须带填充。
 13. 第 8 组：VLAN 没有空号时以 `HyperVOpError('createVm', 'hyperv')` 失败（新建标 `provider_error`）；providerData 形状不对时，弹出 seed、重启、查状态以 `not_found` 失败，销毁按 `<前缀><vmId>` 删。规格「之后的操作按保存的名字」里的"查状态"在管理端里还没有调用方（第 11 组的核对会用），测试直接调 provider。
+14. 第 9 组启动准备的细节：构建锁在 buildImages 发出第一个进度事件（说明缓存没命中、要构建）时才拿，缓存命中时不碰锁；锁里的 PID 是自己时按留下的旧锁接管；`building` 的 `kind`、`phase` 跟着最后一个进度事件走，`startedAt` 是这次构建开始的时间；重新构建在检查缓存期间也回 busy；关闭管理端时不等正在跑的构建（真的构建停不下来），之后的结果不再写库；`infra.image`、`infra.imageSalt` 存在 settings 表里，但不是后台的设置项（resolveSettings 不认识它们）。
+15. `hyperv.enabled` 提前到第 9 组：`serve` 在 Windows 上接上 Hyper-V 以后，起 `serve` 子进程的测试会在后台下载 Ubuntu ISO、建 `moor-build-` 开头的构建 VM（不是 `moor-test-` 前缀）。这两个测试在 init 之后把它设成假。测试脚手架 `startTestManager` 不走 serve，不受影响。

@@ -161,7 +161,8 @@ async function runServe(args: string[]): Promise<void> {
   const log = createLogger();
   let app;
   try {
-    app = await startManager({ dataDir: parsed.dataDir, logger: log });
+    // Windows 上用 Hyper-V 的实现（设置 hyperv.enabled 为假时不用，p3b-vm-access 决策 2）：真的 PowerShell、真的镜像构建
+    app = await startManager({ dataDir: parsed.dataDir, logger: log, ...(process.platform === 'win32' ? { hyperv: {} } : {}) });
   } catch (err) {
     if (err instanceof StartError) {
       console.error(err.message);

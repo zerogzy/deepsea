@@ -42,7 +42,7 @@ export interface TestManagerOptions {
    */
   recordRpcs?: boolean;
   /**
-   * 假的 Hyper-V（p3b-vm-access design.md 决策 16）：runner 用 createFakeHyperV().runner，stageRunner 是可控的镜像构建，
+   * 假的 Hyper-V（p3b-vm-access design.md 决策 16）：runner 用 createFakeHyperV().runner，build.stageRunner 是可控的镜像构建，
    * networkInterfaces 是注入的网卡列表。原样交给 startManager。
    */
   hyperv?: ManagerHyperVOptions;
