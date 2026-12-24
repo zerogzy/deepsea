@@ -1,266 +1,108 @@
 // 摘自 orca src/main/claude-usage/transcript-record-parser.ts @ cb8c17e9（MIT）
-// 改动：原样摘入，下一个提交改写（只留逐行解析和去重，去掉断点续读）。
-import { basename } from 'node:path'
-import { readJsonlFileSnapshot } from '../usage/source-input/jsonl/jsonl-file-snapshot'
-import { createReadStream } from 'node:fs'
-import { createInterface } from 'node:readline'
-import type {
-  ClaudeUsageParseResumeState,
-  ClaudeUsageParsedTurn,
-  ClaudeUsageProcessedFile
-} from './types'
-import { readJsonlLinesFromOffset } from '../usage/source-input/jsonl/jsonl-line-offsets'
-import {
-  buildJsonlFileCheckpoint,
-  jsonlPhysicalFileId,
-  openJsonlFileReader,
-  resolveJsonlFileCheckpoint,
-  validateJsonlFileReader,
-  type JsonlFileCheckpoint
-} from '../usage/source-input/jsonl/jsonl-file-checkpoint'
-import { buildClaudeUsageDedupeKey } from './claude-usage-dedupe-key'
+// 改动：只留逐行解析（parseClaudeUsageSourceRecord）和去重（dedupeClaudeUsageTurns）；断点续读、文件快照、
+// cwd/gitBranch/sessionId 这些本仓库不用的字段去掉；token 数不是非负有限数的当 0（VM 里的文件谁都能写，
+// 不让一行坏数据把汇总变成 NaN 或负数）；时间解析不了的行跳过；去重改成可以跨文件累积（Map 由调用方持有）。
+// 代码风格改成本仓库的。
+import { buildClaudeUsageDedupeKey } from './claude-usage-dedupe-key.ts';
 
-type ClaudeUsageSourceRecord = {
-  type?: string
-  sessionId?: string
-  timestamp?: string
-  cwd?: string
-  gitBranch?: string
-  requestId?: string
+/** 会话记录里的一条回应（去重之前）。 */
+export interface UsageTurn {
+  dedupeKey: string | null;
+  /** 记录里的 ISO 时间（已确认能解析）。 */
+  timestamp: string;
+  model: string | null;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  cacheWrite1hTokens: number;
+}
+
+interface ClaudeUsageSourceRecord {
+  type?: unknown;
+  timestamp?: unknown;
+  requestId?: unknown;
   /** Stable row id when present; preserved across fork-copied history. */
-  uuid?: string
-  isSidechain?: boolean
-  agentId?: string
-  message?: {
-    id?: string
-    model?: string
-    usage?: {
-      input_tokens?: number
-      output_tokens?: number
-      cache_read_input_tokens?: number
-      cache_creation_input_tokens?: number
-      /** TTL split of `cache_creation_input_tokens`; 1h writes bill at 2x base input. */
-      cache_creation?: {
-        ephemeral_5m_input_tokens?: number
-        ephemeral_1h_input_tokens?: number
-      }
-    }
-  }
+  uuid?: unknown;
+  message?: unknown;
 }
 
-export type ClaudeUsageParsedSourceTurn = ClaudeUsageParsedTurn & {
-  dedupeKey: string | null
+function asObject(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
 }
 
-export function stripClaudeSourceMetadata(
-  turn: ClaudeUsageParsedSourceTurn
-): ClaudeUsageParsedTurn {
-  return {
-    sessionId: turn.sessionId,
-    timestamp: turn.timestamp,
-    model: turn.model,
-    cwd: turn.cwd,
-    gitBranch: turn.gitBranch,
-    inputTokens: turn.inputTokens,
-    outputTokens: turn.outputTokens,
-    cacheReadTokens: turn.cacheReadTokens,
-    cacheWriteTokens: turn.cacheWriteTokens,
-    cacheWrite1hTokens: turn.cacheWrite1hTokens
-  }
+function tokenCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 }
 
-function dedupeClaudeUsageTurns(
-  turns: ClaudeUsageParsedSourceTurn[]
-): ClaudeUsageParsedSourceTurn[] {
-  const dedupeIndexByKey = new Map<string, number>()
-  const deduped: ClaudeUsageParsedSourceTurn[] = []
-
-  for (const turn of turns) {
-    if (turn.dedupeKey) {
-      const existingIndex = dedupeIndexByKey.get(turn.dedupeKey)
-      if (existingIndex !== undefined) {
-        const existing = deduped[existingIndex]
-        // Later streaming rows can contain more complete usage for the same turn.
-        existing.inputTokens = Math.max(existing.inputTokens, turn.inputTokens)
-        existing.outputTokens = Math.max(existing.outputTokens, turn.outputTokens)
-        existing.cacheReadTokens = Math.max(existing.cacheReadTokens, turn.cacheReadTokens)
-        existing.cacheWriteTokens = Math.max(existing.cacheWriteTokens, turn.cacheWriteTokens)
-        existing.cacheWrite1hTokens = Math.max(existing.cacheWrite1hTokens, turn.cacheWrite1hTokens)
-        continue
-      }
-    }
-
-    deduped.push(turn)
-    if (turn.dedupeKey) {
-      dedupeIndexByKey.set(turn.dedupeKey, deduped.length - 1)
-    }
-  }
-
-  return deduped
+function stringOrNull(value: unknown): string | null {
+  return typeof value === 'string' ? value : null;
 }
 
-// Assumes serializers spell ASCII `assistant` literally; parsed.type remains authoritative.
-function mayEncodeAssistantType(line: string): boolean {
-  return line.includes('assistant')
-}
-
-function parseClaudeUsageSourceRecord(
-  line: string,
-  fallbackSessionId: string | null = null
-): ClaudeUsageParsedSourceTurn | null {
+/** 一行会话记录里的用量；不是带用量的 assistant 行时为 null。 */
+export function parseUsageLine(line: string): UsageTurn | null {
   // Skip large user/tool-result payloads before parsing; only assistant records carry usage.
-  if (!mayEncodeAssistantType(line)) {
-    return null
-  }
-  let parsed: ClaudeUsageSourceRecord
+  // Assumes serializers spell ASCII `assistant` literally; parsed.type remains authoritative.
+  if (!line.includes('assistant')) return null;
+  let parsed: ClaudeUsageSourceRecord | null;
   try {
-    parsed = JSON.parse(line) as ClaudeUsageSourceRecord
+    parsed = asObject(JSON.parse(line));
   } catch {
-    return null
+    return null;
   }
+  if (parsed === null || parsed.type !== 'assistant') return null;
+  const timestamp = parsed.timestamp;
+  if (typeof timestamp !== 'string' || Number.isNaN(Date.parse(timestamp))) return null;
 
-  if (parsed.type !== 'assistant') {
-    return null
-  }
-  const sessionId = parsed.sessionId ?? fallbackSessionId
-  if (!sessionId || !parsed.timestamp) {
-    return null
-  }
-
-  const usage = parsed.message?.usage
-  const inputTokens = usage?.input_tokens ?? 0
-  const outputTokens = usage?.output_tokens ?? 0
-  const cacheReadTokens = usage?.cache_read_input_tokens ?? 0
-  const cacheWriteTokens = usage?.cache_creation_input_tokens ?? 0
+  const message = asObject(parsed.message);
+  const usage = asObject(message?.usage);
+  const inputTokens = tokenCount(usage?.input_tokens);
+  const outputTokens = tokenCount(usage?.output_tokens);
+  const cacheReadTokens = tokenCount(usage?.cache_read_input_tokens);
+  const cacheWriteTokens = tokenCount(usage?.cache_creation_input_tokens);
   // Keep the implied 5m remainder nonnegative on partial rows.
-  const cacheWrite1hTokens = Math.min(
-    usage?.cache_creation?.ephemeral_1h_input_tokens ?? 0,
-    cacheWriteTokens
-  )
-
-  if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens <= 0) {
-    return null
-  }
+  const cacheWrite1hTokens = Math.min(tokenCount(asObject(usage?.cache_creation)?.ephemeral_1h_input_tokens), cacheWriteTokens);
+  if (inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens <= 0) return null;
 
   return {
-    sessionId,
-    timestamp: parsed.timestamp,
-    model: parsed.message?.model ?? null,
-    cwd: parsed.cwd ?? null,
-    gitBranch: parsed.gitBranch ?? null,
     // Forks rewrite sessionId; message IDs and UUID fallbacks preserve ownership across files.
-    dedupeKey: buildClaudeUsageDedupeKey(parsed),
+    dedupeKey: buildClaudeUsageDedupeKey({
+      uuid: stringOrNull(parsed.uuid),
+      requestId: stringOrNull(parsed.requestId),
+      message: { id: stringOrNull(message?.id) },
+    }),
+    timestamp,
+    model: stringOrNull(message?.model),
     inputTokens,
     outputTokens,
     cacheReadTokens,
     cacheWriteTokens,
-    cacheWrite1hTokens
-  }
+    cacheWrite1hTokens,
+  };
 }
 
-export function parseClaudeUsageRecord(line: string): ClaudeUsageParsedTurn | null {
-  const parsed = parseClaudeUsageSourceRecord(line)
-  return parsed ? stripClaudeSourceMetadata(parsed) : null
-}
-
-export async function parseClaudeUsageFile(filePath: string): Promise<ClaudeUsageParsedTurn[]> {
-  const turns: ClaudeUsageParsedSourceTurn[] = []
-  const fallbackSessionId = basename(filePath, '.jsonl')
-  const lines = createInterface({
-    input: createReadStream(filePath, { encoding: 'utf-8' }),
-    crlfDelay: Infinity
-  })
-
-  for await (const line of lines) {
-    const parsed = parseClaudeUsageSourceRecord(line, fallbackSessionId)
-    if (parsed) {
-      turns.push(parsed)
+/**
+ * 把 turns 并进 out：同一个 dedupeKey 的只留第一条，各项 token 取最大（流式写出的后几行用量更全）；没有键的照收。
+ * byKey 记着 out 里带键的那条，跨文件去重时由调用方在几次调用之间共用。
+ */
+export function dedupeUsageTurns(turns: readonly UsageTurn[], out: UsageTurn[], byKey: Map<string, UsageTurn>): void {
+  for (const turn of turns) {
+    if (turn.dedupeKey === null) {
+      out.push(turn);
+      continue;
     }
-  }
-
-  return dedupeClaudeUsageTurns(turns).map(stripClaudeSourceMetadata)
-}
-
-export type ClaudeUsageScanFile = {
-  processedFile: ClaudeUsageProcessedFile
-  turns: ClaudeUsageParsedSourceTurn[]
-  resumed: boolean
-  checkpoint: JsonlFileCheckpoint | null
-  committedLineCount: number
-}
-
-export async function readClaudeUsageScanFile(
-  filePath: string,
-  resume?: ClaudeUsageParseResumeState | null
-): Promise<ClaudeUsageScanFile> {
-  let candidate = resume
-  while (true) {
-    const reader = await openJsonlFileReader(filePath)
-    let read: ClaudeUsageScanFile
-    try {
-      const verifiedResume =
-        candidate && (await resolveJsonlFileCheckpoint(filePath, candidate, reader))
-      const startOffset = verifiedResume?.parsedBytes ?? 0
-      let lineCount = verifiedResume && candidate ? candidate.lineCount : 0
-      let committedLineCount = lineCount
-      let parsedBytes = startOffset
-      let partialTailProducedTurn = false
-      const turns: ClaudeUsageParsedSourceTurn[] = []
-      const fallbackSessionId = basename(filePath, '.jsonl')
-      for await (const { line, endOffset, terminated } of readJsonlLinesFromOffset(
-        filePath,
-        startOffset,
-        reader
-      )) {
-        lineCount++
-        const parsed = parseClaudeUsageSourceRecord(line, fallbackSessionId)
-        if (terminated) {
-          parsedBytes = endOffset
-          committedLineCount = lineCount
-        } else if (parsed) {
-          partialTailProducedTurn = true
-        }
-        if (parsed) {
-          turns.push(parsed)
-        }
-      }
-      const checkpoint = partialTailProducedTurn
-        ? null
-        : await buildJsonlFileCheckpoint(filePath, parsedBytes, null, reader)
-      if (!(await validateJsonlFileReader(reader, verifiedResume))) {
-        candidate = null
-        continue
-      }
-      read = {
-        processedFile: {
-          path: filePath,
-          mtimeMs: reader.stats.mtimeMs,
-          size: reader.stats.size,
-          lineCount,
-          physicalFileId: jsonlPhysicalFileId(reader.stats),
-          ctimeMs: reader.stats.ctimeMs
-        },
-        turns,
-        resumed: Boolean(verifiedResume),
-        checkpoint,
-        committedLineCount
-      }
-    } finally {
-      await reader.handle.close()
+    const existing = byKey.get(turn.dedupeKey);
+    if (existing === undefined) {
+      const copy = { ...turn };
+      byKey.set(turn.dedupeKey, copy);
+      out.push(copy);
+      continue;
     }
-    return { ...read, turns: dedupeClaudeUsageTurns(read.turns) }
-  }
-}
-
-export async function getClaudeUsageProcessedFileStat(
-  filePath: string
-): Promise<Omit<ClaudeUsageProcessedFile, 'lineCount'> & { physicalFileId: string | null }> {
-  const fileStat = await readJsonlFileSnapshot(filePath)
-  return {
-    path: filePath,
-    mtimeMs: fileStat.mtimeMs,
-    size: fileStat.size,
-    physicalFileId: jsonlPhysicalFileId(fileStat),
-    ctimeMs: fileStat.ctimeMs
+    // Later streaming rows can contain more complete usage for the same turn.
+    existing.inputTokens = Math.max(existing.inputTokens, turn.inputTokens);
+    existing.outputTokens = Math.max(existing.outputTokens, turn.outputTokens);
+    existing.cacheReadTokens = Math.max(existing.cacheReadTokens, turn.cacheReadTokens);
+    existing.cacheWriteTokens = Math.max(existing.cacheWriteTokens, turn.cacheWriteTokens);
+    existing.cacheWrite1hTokens = Math.max(existing.cacheWrite1hTokens, turn.cacheWrite1hTokens);
   }
 }
