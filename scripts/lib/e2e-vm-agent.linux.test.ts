@@ -3,7 +3,7 @@
 // 收尾的测试把中转端换成假的（MOOR_E2E_VM_AGENT_MAIN），假中转端把自己和子进程的 PID 写进文件。
 import { spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
@@ -263,6 +263,88 @@ test.each([
     const config = JSON.parse(readFileSync(copy, 'utf8')) as Record<string, unknown>;
     expect(config['reclaim']).toEqual(expected);
     expect(JSON.stringify(config)).not.toContain(FAKE_TOKEN);
+  } finally {
+    r.child.stdin!.end();
+    await r.exited;
+  }
+}, 30_000);
+
+/** 假中转端：把配置文件和自己的参数拷出来（先写临时文件再改名），然后一直运行。 */
+function argsRecordingAgent(root: string): { main: string; config: string; args: string } {
+  const config = path.join(root, 'agent-config.json');
+  const args = path.join(root, 'agent-args.json');
+  const main = path.join(root, 'fake-agent.mjs');
+  writeFileSync(
+    main,
+    [
+      "import { copyFileSync, renameSync, writeFileSync } from 'node:fs';",
+      "const i = process.argv.indexOf('--config');",
+      `writeFileSync(${JSON.stringify(args + '.tmp')}, JSON.stringify(process.argv.slice(2)));`,
+      `renameSync(${JSON.stringify(args + '.tmp')}, ${JSON.stringify(args)});`,
+      `copyFileSync(process.argv[i + 1], ${JSON.stringify(config + '.tmp')});`,
+      `renameSync(${JSON.stringify(config + '.tmp')}, ${JSON.stringify(config)});`,
+      'setInterval(() => {}, 1000);',
+    ].join('\n'),
+  );
+  return { main, config, args };
+}
+
+// p2-manager 19.1：isolatedClaudeConfig 在临时目录里建空的 claude 配置目录（0700）写进配置，started 事件报告目录，结束后一并删掉
+test('isolatedClaudeConfig：配置的 claudeConfigDir 是临时目录里新建的 0700 空目录，started 报告它，结束后删掉', async () => {
+  const root = makeTempDir('e2evmiso');
+  const fake = argsRecordingAgent(root);
+  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main }, undefined, { isolatedClaudeConfig: true });
+  let configDir = '';
+  try {
+    await expect.poll(() => existsSync(fake.config), { timeout: 10_000 }).toBe(true);
+    const config = JSON.parse(readFileSync(fake.config, 'utf8')) as Record<string, unknown>;
+    configDir = String(config['claudeConfigDir']);
+    expect(path.dirname(configDir).startsWith(path.join(root, `moor-test-${getRunId()}-e2eagent-`))).toBe(true);
+    expect(path.basename(configDir)).toBe('claude-config');
+    expect(statSync(configDir).mode & 0o777).toBe(0o700);
+    expect(readdirSync(configDir)).toEqual([]);
+    await expect.poll(() => r.stdout(), { timeout: 10_000 }).toContain('"event":"started"');
+    const started = JSON.parse(r.stdout().split('\n').find((l) => l.includes('"event":"started"'))!) as Record<string, unknown>;
+    expect(started['claudeConfigDir']).toBe(configDir);
+    expect(started['dir']).toBe(path.dirname(configDir));
+  } finally {
+    r.child.stdin!.end();
+    await r.exited;
+  }
+  expect(existsSync(path.dirname(configDir))).toBe(false);
+}, 30_000);
+
+test('不给 isolatedClaudeConfig：配置里没有 claudeConfigDir，started 的 claudeConfigDir 为 null', async () => {
+  const root = makeTempDir('e2evmnoiso');
+  const fake = argsRecordingAgent(root);
+  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main });
+  try {
+    await expect.poll(() => existsSync(fake.config), { timeout: 10_000 }).toBe(true);
+    const config = JSON.parse(readFileSync(fake.config, 'utf8')) as Record<string, unknown>;
+    expect('claudeConfigDir' in config).toBe(false);
+    await expect.poll(() => r.stdout(), { timeout: 10_000 }).toContain('"event":"started"');
+    expect(r.stdout()).toContain('"claudeConfigDir":null');
+  } finally {
+    r.child.stdin!.end();
+    await r.exited;
+  }
+}, 30_000);
+
+// p2-manager 19.1：授权期限经参数交给 e2e-agent-main.ts（配置文件里没有这一项）
+test.each([
+  ['给了 signInLoginMs', { signInLoginMs: 30_000 }, ['--sign-in-login-ms', '30000']],
+  ['没给 signInLoginMs', {}, []],
+])('%s：中转端的参数和输入一致', async (_n, extraInput, extraArgs) => {
+  const root = makeTempDir('e2evmargs');
+  const fake = argsRecordingAgent(root);
+  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main }, undefined, extraInput);
+  try {
+    await expect.poll(() => existsSync(fake.args), { timeout: 10_000 }).toBe(true);
+    const args = JSON.parse(readFileSync(fake.args, 'utf8')) as string[];
+    expect(args[0]).toBe('--config');
+    expect(args.slice(2)).toEqual(extraArgs);
+    const config = JSON.parse(readFileSync(fake.config, 'utf8')) as Record<string, unknown>;
+    expect(JSON.stringify(config)).not.toContain('signIn');
   } finally {
     r.child.stdin!.end();
     await r.exited;

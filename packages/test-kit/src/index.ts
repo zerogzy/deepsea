@@ -51,5 +51,7 @@ export { startTestAgent } from './agent.ts';
 export type { LogEntry, TestAgent, TestAgentOptions } from './agent.ts';
 export { E2E_VM_WORK, isLoopbackOnlyListen, startVmAgent, syncToVm, vmAgentCommand, vmExec } from './vm.ts';
 export type { VmAgent, VmAgentOptions, VmExecResult } from './vm.ts';
+export { createDevVmProvider, isOwnAgentDir } from './dev-vm-provider.ts';
+export type { DevVmClaudeConfig, DevVmCreateOptions, DevVmInstance, DevVmProvider, DevVmProviderDeps, DevVmProviderMethod, DevVmTarget } from './dev-vm-provider.ts';
 export { readSlowly, underlyingSocket } from './slow.ts';
 export type { ReadSlowlyOptions } from './slow.ts';
