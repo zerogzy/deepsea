@@ -406,12 +406,15 @@ export function createClient(options: ClientOptions): MoorClient {
     emit({ type: 'token_unavailable', reason });
   };
 
-  /** 每次连接前取凭据：字符串直接用；函数每次调一次（决策 16）。 */
-  function connect(): void {
+  /**
+   * 每次连接前取凭据：字符串直接用；函数每次调一次（决策 16）。immediate 为 true 表示这是被 4002、4003 关闭后的
+   * 立即重连：这样建立的连接再被 4002、4003 关闭时改走退避，不连着立即重连。
+   */
+  function connect(immediate = false): void {
     if (stopped) return;
     const token = options.token;
     if (typeof token === 'string') {
-      open(token);
+      open(token, immediate);
       return;
     }
     let p: Promise<string>;
@@ -422,7 +425,7 @@ export function createClient(options: ClientOptions): MoorClient {
     }
     p.then(
       (t) => {
-        if (!stopped) open(t);
+        if (!stopped) open(t, immediate);
       },
       (err: unknown) => {
         if (stopped) return;
@@ -433,7 +436,7 @@ export function createClient(options: ClientOptions): MoorClient {
     );
   }
 
-  function open(bearer: string): void {
+  function open(bearer: string, immediate: boolean): void {
     // 只信任配置的 CA，按地址里的主机名校验证书；没有关闭校验的选项
     const sock = new WebSocket(options.url, {
       ca: options.ca,
@@ -518,9 +521,9 @@ export function createClient(options: ClientOptions): MoorClient {
         // 调用方自己 close() 的不算断线，不发状态（命令行客户端会据此提示"断线，重连中"）
         if (endReason?.kind !== 'closed') emit({ type: 'disconnected', code: code || null });
       }
-      if (byManager === 4002 || byManager === 4003) {
-        // 不等退避；这一次失败后才按退避走
-        connect();
+      if ((byManager === 4002 || byManager === 4003) && !immediate) {
+        // 不等退避；这一次失败后才按退避走。这条连接本身就是立即重连建立的，就不再立即重连（走下面的退避）
+        connect(true);
         return;
       }
       scheduleReconnect();

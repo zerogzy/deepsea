@@ -301,6 +301,39 @@ describe('管理端的关闭码', () => {
     await waitUntil(() => c.connected && s.conns.length === 2, 5000, 'reconnect after backoff');
   });
 
+  // 第 1 轮审查 C10：立即重连建立的连接又被 4002、4003 关掉时不再立即重连，否则管理端一直这样关就是无间隔的重连循环
+  test('立即重连建立的连接又被 4002 关闭：这次按退避，不再立即重连', async () => {
+    const s = await startServer();
+    const t = countingTokenFn();
+    const { c, statuses } = client(s, t.fn, LONG_BACKOFF);
+    await c.waitConnected(5000);
+    s.last().close(4002, 'vm reclaimed');
+    await waitUntil(() => s.conns.length === 2 && c.connected, 2000, 'immediate reconnect');
+    expect(statuses.some((x) => x.type === 'reconnect_scheduled')).toBe(false);
+    s.last().close(4002, 'vm reclaimed');
+    await waitUntil(() => statuses.some((x) => x.type === 'reconnect_scheduled'), 2000, 'backoff after the second 4002');
+    await sleep(300);
+    // 退避是 60 秒：期间没有第三次握手
+    expect(s.handshakes).toHaveLength(2);
+    expect(statuses.filter((x) => x.type === 'closed_by_manager')).toHaveLength(2);
+  });
+
+  test('按退避重连建立的连接被 4003 关闭：照常立即重连一次', async () => {
+    const s = await startServer();
+    const t = countingTokenFn();
+    const { c, statuses } = client(s, t.fn);
+    await c.waitConnected(5000);
+    s.last().close(4003, 'password changed');
+    await waitUntil(() => s.conns.length === 2 && c.connected, 2000, 'immediate reconnect');
+    s.last().close(4003, 'password changed');
+    // 第二次走退避（20 毫秒）
+    await waitUntil(() => s.conns.length === 3 && c.connected, 2000, 'reconnect after backoff');
+    expect(statuses.filter((x) => x.type === 'reconnect_scheduled')).toHaveLength(1);
+    s.last().close(4003, 'password changed');
+    await waitUntil(() => s.conns.length === 4 && c.connected, 2000, 'immediate reconnect again');
+    expect(statuses.filter((x) => x.type === 'reconnect_scheduled')).toHaveLength(1);
+  });
+
   test('别的关闭码（4004、1011）不发 closed_by_manager，按退避重连', async () => {
     const s = await startServer();
     const t = countingTokenFn();
