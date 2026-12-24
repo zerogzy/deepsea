@@ -42,12 +42,13 @@ export interface SharedUiOptions extends UiBackendOptions {
   launch?: Omit<LaunchOptions, 'stubs'>;
 }
 
-/** 在登录页填地址、token，选 CA，登录，等到"已连接"。 */
+/** 在登录页填地址、子账号的用户名和密码，选 CA，登录，等到"已连接"。 */
 export async function loginMoor(moor: MoorApp, be: UiBackend): Promise<void> {
   const w = moor.window;
   await w.getByTestId(ids.login.page).waitFor({ state: 'visible', timeout: LOGIN_WAIT_MS });
   await w.getByTestId(ids.login.url).fill(be.url, { timeout: LOGIN_WAIT_MS });
-  await w.getByTestId(ids.login.token).fill(be.token, { timeout: LOGIN_WAIT_MS });
+  await w.getByTestId(ids.login.username).fill(be.username, { timeout: LOGIN_WAIT_MS });
+  await w.getByTestId(ids.login.password).fill(be.password, { timeout: LOGIN_WAIT_MS });
   await w.getByTestId(ids.login.caPick).click({ timeout: LOGIN_WAIT_MS });
   await w.getByTestId(ids.login.caPath).getByText(be.caPath).waitFor({ state: 'visible', timeout: LOGIN_WAIT_MS });
   await w.getByTestId(ids.login.submit).click({ timeout: LOGIN_WAIT_MS });
@@ -72,17 +73,17 @@ export async function startSharedUi(options: SharedUiOptions): Promise<SharedUi>
     throw err;
   }
   const app = moor;
-  let from = be.gateway.rpcs.length;
+  let from = be.manager.rpcs.length;
   return {
     be,
     moor: app,
     w: app.window,
     beginCase(claude) {
       be.useClaude(claude);
-      from = be.gateway.rpcs.length;
+      from = be.manager.rpcs.length;
     },
     rpcs(method) {
-      return be.gateway.rpcs
+      return be.manager.rpcs
         .slice(from)
         .filter((r) => method === undefined || r.method === method)
         .map((r) => ({ method: r.method, params: (r.params ?? {}) as Record<string, unknown> }));

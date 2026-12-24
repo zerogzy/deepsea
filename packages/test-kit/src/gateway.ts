@@ -23,8 +23,8 @@
 // 端口由系统分配（监听 0）。
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
-import { decodeStreamFrame, encodeStreamFrame } from '../../protocol/src/index.ts';
-import type { AgentStreamFrame, StreamFrame } from '../../protocol/src/index.ts';
+import { FORWARDED_FRAME_MAX_BYTES, RESERVED_CID, decodeAtAgent, decodeStreamFrame, encodeStreamFrame } from '../../protocol/src/index.ts';
+import type { AgentHealth, AgentStreamFrame, AgentUsageDay, StreamFrame } from '../../protocol/src/index.ts';
 import { DEFAULT_HEARTBEAT, DEFAULT_LIMITS, parseConfig } from '../../../manager/src/config.ts';
 import type { ClientLimits, Heartbeat, Limits, ManagerConfig, RateLimit } from '../../../manager/src/config.ts';
 import { startGateway } from '../../../manager/src/gateway.ts';
@@ -72,6 +72,25 @@ const DEFAULT_TIMEOUT_MS = 5000;
 /** 测试连接收到的流帧：/agent 上的带 cid。 */
 export type ReceivedStreamFrame = StreamFrame & { cid?: string };
 
+function isMgrRequest(f: ReceivedFrame, method: string): f is { ch: 'rpc'; id: string; method: string; cid: string } {
+  if (typeof f !== 'object' || f === null || Buffer.isBuffer(f)) return false;
+  const o = f as Record<string, unknown>;
+  return o.ch === 'rpc' && o.method === method && o.cid === RESERVED_CID && typeof o.id === 'string';
+}
+
+/** 一份各项都取不到的健康信息（测试管理端的 connectAgent 默认拿它回 agent.health）。 */
+export const EMPTY_HEALTH: AgentHealth = {
+  claudeVersion: null,
+  auth: null,
+  disk: null,
+  memory: null,
+  connectors: null,
+  connectorsCheckedAt: null,
+  quota: null,
+  quotaError: null,
+  quotaCheckedAt: null,
+};
+
 /** 一条测试用的 WebSocket 连接（模拟中转端或使用端）。 */
 export class TestConnection {
   readonly ws: WebSocket;
@@ -79,15 +98,35 @@ export class TestConnection {
   readonly streamWithCid: boolean;
   /** 收到的全部帧，按到达顺序，不受 next() 消费影响。 */
   readonly frames: ReceivedFrame[] = [];
+  /** answerSetReclaim 开着时自动回掉的 agent.setReclaim 请求（不进 frames）。 */
+  readonly answeredSetReclaim: ReceivedFrame[] = [];
+  /** answerHealth 给出时自动回掉的 agent.health 请求（不进 frames）。 */
+  readonly answeredHealth: ReceivedFrame[] = [];
+  /** answerAudit 开着时自动回掉的审计订阅请求（cid 为 mgr 的 session.list、session.subscribe，不进 frames）。 */
+  readonly answeredAudit: ReceivedFrame[] = [];
+  /** answerUsage 给出时自动回掉的 agent.usage 请求（不进 frames）。 */
+  readonly answeredUsage: ReceivedFrame[] = [];
+  /**
+   * 该自动回、但按中转端的解码不合格（参数不对等）的请求：回了 BAD_REQUEST，不进 frames 和 answered*。
+   * TestManager.stop() 时它开的连接里有这样的请求就报错。
+   */
+  readonly rejectedAutoRequests: ReceivedFrame[] = [];
   /** 连接关闭时 resolve，带关闭码和原因。 */
   readonly closed: Promise<CloseInfo>;
   private readonly pending: ReceivedFrame[] = [];
   private readonly waiters = new Set<() => void>();
   private closeInfo: CloseInfo | undefined;
 
-  constructor(ws: WebSocket, options: { streamWithCid?: boolean } = {}) {
+  constructor(
+    ws: WebSocket,
+    options: { streamWithCid?: boolean; answerSetReclaim?: boolean; answerHealth?: AgentHealth; answerAudit?: boolean; answerUsage?: AgentUsageDay[] } = {},
+  ) {
     this.ws = ws;
     this.streamWithCid = options.streamWithCid === true;
+    const answerSetReclaim = options.answerSetReclaim === true;
+    const answerHealth = options.answerHealth;
+    const answerAudit = options.answerAudit === true;
+    const answerUsage = options.answerUsage;
     ws.on('message', (data: RawData, isBinary: boolean) => {
       const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
       let frame: ReceivedFrame;
@@ -99,6 +138,36 @@ export class TestConnection {
         } catch {
           frame = text;
         }
+      }
+      /**
+       * 替测试回一个请求：先照中转端的解码（decodeAtAgent）校验整帧，参数等不合格时回 BAD_REQUEST、记进
+       * rejectedAutoRequests（不进 answered*），说明管理端发了中转端不收的请求。
+       */
+      const autoReply = (answered: ReceivedFrame[], result: unknown): void => {
+        const decoded = decodeAtAgent({ data: buf.toString('utf8'), binary: false }, { maxBytes: FORWARDED_FRAME_MAX_BYTES });
+        if (decoded.kind !== 'ok') {
+          this.rejectedAutoRequests.push(frame);
+          this.send({ ch: 'rpc', id: frame.id, error: { code: 'BAD_REQUEST', message: 'invalid request (test connection auto-reply)' } });
+          return;
+        }
+        answered.push(frame);
+        this.send({ ch: 'rpc', id: frame.id, result });
+      };
+      if (answerSetReclaim && isMgrRequest(frame, 'agent.setReclaim')) {
+        autoReply(this.answeredSetReclaim, {});
+        return;
+      }
+      if (answerHealth !== undefined && isMgrRequest(frame, 'agent.health')) {
+        autoReply(this.answeredHealth, answerHealth);
+        return;
+      }
+      if (answerAudit && (isMgrRequest(frame, 'session.list') || isMgrRequest(frame, 'session.subscribe'))) {
+        autoReply(this.answeredAudit, frame.method === 'session.list' ? { sessions: [] } : {});
+        return;
+      }
+      if (answerUsage !== undefined && isMgrRequest(frame, 'agent.usage')) {
+        autoReply(this.answeredUsage, { days: answerUsage });
+        return;
       }
       this.frames.push(frame);
       this.pending.push(frame);
@@ -230,6 +299,30 @@ export class TestConnection {
 export interface ConnectOptions {
   header?: string;
   autoPong?: boolean;
+  /**
+   * 为 true 时，收到 cid 为 mgr 的 agent.setReclaim 请求就自动回 {}，这帧只记进 answeredSetReclaim，不进 frames，
+   * 也不交给 next、expectNoFrame（下发的时机和测试的步骤无关，进了 frames 会让"某段时间内没收到帧"的断言时好时坏）。
+   * 测试管理端的 connectAgent 默认开（见那里的说明），其他连接默认关。
+   */
+  answerSetReclaim?: boolean;
+  /**
+   * 给出时，收到 cid 为 mgr 的 agent.health 请求就自动回这份健康信息，这帧只记进 answeredHealth，不进 frames
+   * （管理端每 60 秒取一次，时机和测试步骤无关，理由同 answerSetReclaim）。测试管理端的 connectAgent 默认给 EMPTY_HEALTH；
+   * 要自己读、自己回的传 false。
+   */
+  answerHealth?: AgentHealth | false;
+  /**
+   * 为 true 时，收到 cid 为 mgr 的 session.list（回 {sessions: []}）和 session.subscribe（回 {}）就自动回掉，这帧只记进
+   * answeredAudit，不进 frames（管理端的审计订阅在中转端连上、转发的 session.open 成功时发，理由同 answerSetReclaim）。
+   * 测试管理端的 connectAgent 默认开；要自己读、自己回（测审计订阅）的传 false。
+   */
+  answerAudit?: boolean;
+  /**
+   * 给出时，收到 cid 为 mgr 的 agent.usage 请求就自动回 {days: 这份}，这帧只记进 answeredUsage，不进 frames
+   * （管理端在中转端连上 5 分钟后、之后每小时取一次，推进假时钟的测试会碰到，理由同 answerSetReclaim）。
+   * 测试管理端的 connectAgent 默认给 []；要自己读、自己回的传 false。
+   */
+  answerUsage?: AgentUsageDay[] | false;
 }
 
 export interface TestGateway {
@@ -268,6 +361,53 @@ export interface TestGateway {
    */
   restart(downMs?: number, options?: { revokeClients?: string[] }): Promise<void>;
   close(): Promise<void>;
+}
+
+/**
+ * 连 `<baseUrl><path>`（baseUrl 如 wss://localhost:1234），只信任给定的 CA。token 为 undefined 时不带 Authorization 头；
+ * options.header 给出时原样作为 Authorization 头。连上后调 onOpen（调用方据此登记，收尾时断开）。
+ * 测试网关和测试管理端共用。
+ */
+export function openTestConnection(
+  baseUrl: string,
+  path: string,
+  ca: string,
+  token: string | undefined,
+  opts: ConnectOptions = {},
+  onOpen?: (conn: TestConnection) => void,
+): Promise<ConnectResult> {
+  return new Promise((resolve) => {
+    const headers: Record<string, string> = {};
+    if (opts.header !== undefined) headers.authorization = opts.header;
+    else if (token !== undefined) headers.authorization = `Bearer ${token}`;
+    // 只信任测试 CA；不关 TLS 校验
+    const ws = new WebSocket(`${baseUrl}${path}`, { ca, headers, maxPayload: 64 * 1024 * 1024, autoPong: opts.autoPong ?? true });
+    const conn = new TestConnection(ws, {
+      streamWithCid: path === '/agent',
+      answerSetReclaim: opts.answerSetReclaim === true,
+      ...(opts.answerHealth === undefined || opts.answerHealth === false ? {} : { answerHealth: opts.answerHealth }),
+      answerAudit: opts.answerAudit === true,
+      ...(opts.answerUsage === undefined || opts.answerUsage === false ? {} : { answerUsage: opts.answerUsage }),
+    });
+    let settled = false;
+    ws.once('open', () => {
+      settled = true;
+      onOpen?.(conn);
+      resolve({ ok: true, conn });
+    });
+    ws.once('unexpected-response', (_req, res) => {
+      settled = true;
+      resolve({ ok: false, status: res.statusCode ?? 0 });
+      res.resume();
+      ws.terminate();
+    });
+    ws.once('error', (err: NodeJS.ErrnoException) => {
+      if (!settled) {
+        settled = true;
+        resolve({ ok: false, error: err.code ?? err.message });
+      }
+    });
+  });
 }
 
 function mergeLimits(over: TestGatewayOptions['limits']): Limits {
@@ -333,32 +473,7 @@ export async function startTestGateway(options: TestGatewayOptions = {}): Promis
   const parseLogs = (): Array<Record<string, unknown>> => logLines.map((l) => JSON.parse(l) as Record<string, unknown>);
 
   const connect = (path: string, token: string | undefined, opts: ConnectOptions = {}): Promise<ConnectResult> =>
-    new Promise((resolve) => {
-      const headers: Record<string, string> = {};
-      if (opts.header !== undefined) headers.authorization = opts.header;
-      else if (token !== undefined) headers.authorization = `Bearer ${token}`;
-      // 只信任测试 CA；不关 TLS 校验
-      const ws = new WebSocket(`${url}${path}`, { ca: ca.certPem, headers, maxPayload: 64 * 1024 * 1024, autoPong: opts.autoPong ?? true });
-      const conn = new TestConnection(ws, { streamWithCid: path === '/agent' });
-      let settled = false;
-      ws.once('open', () => {
-        settled = true;
-        conns.add(conn);
-        resolve({ ok: true, conn });
-      });
-      ws.once('unexpected-response', (_req, res) => {
-        settled = true;
-        resolve({ ok: false, status: res.statusCode ?? 0 });
-        res.resume();
-        ws.terminate();
-      });
-      ws.once('error', (err: NodeJS.ErrnoException) => {
-        if (!settled) {
-          settled = true;
-          resolve({ ok: false, error: err.code ?? err.message });
-        }
-      });
-    });
+    openTestConnection(url, path, ca.certPem, token, opts, (conn) => conns.add(conn));
 
   const must = async (path: string, token: string, opts: { autoPong?: boolean } = {}): Promise<TestConnection> => {
     const r = await connect(path, token, opts);

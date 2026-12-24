@@ -36,6 +36,16 @@
 //                                                把第 line 行的 rate_limit_event 的 rate_limit_info.status 改成
 //                                                rejected、resetsAt 改成给定值，其余字段不变（p1c design.md 决策 14）
 // 行号是录制文件里的行号（从 1 数，第 1 行是 meta）。
+//
+// claude 命令行的回放（p2-manager design.md 决策 18「claude 命令行的回放」）：createCliReplay(scripts) 按启动参数
+// 选录制（第一份 meta.args 和启动参数完全相同的），录制格式同上。和 SDK 回放的不同：
+// - 录制里 err 的行写到 stderr（SDK 回放不吐 err 行）；
+// - 录制里的输入都收到、输出都吐完后，录制以退出码结束的，不等 stdin 关上就按退出码退出（claude 命令行自己会退出）；
+//   录制时由录制脚本结束进程的（退出记录带 killed: true），一直等到被 kill，stdin 关上也不退出
+//   （中转端跑不需要输入的命令时会马上关上 stdin，真的 claude 照样运行，p2-manager review.md 第 69 条）；
+// - 每次启动记下参数和环境变量（ReplaySpawnRecord.env）；参数对不上任何录制时记错误，假进程以 1 退出；
+// - 写进 stdin 的内容不和录制比较：命令行的输入（如授权 code）不是 JSON，只按"第几行输入"推进回放，写错了也照样往下放。
+//   要断言写进去的是什么，测试自己看 proc.inputs（每一行原文）。
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -68,7 +78,8 @@ export interface ReplayScript {
   /** 录制时 claude 的启动参数（meta 行）。 */
   args: string[];
   lines: RecordLine[];
-  exit: { code: number | null; signal: NodeJS.Signals | null };
+  /** killed：录制时这个进程是被录制脚本结束的，不是自己退出的。 */
+  exit: { code: number | null; signal: NodeJS.Signals | null; killed?: boolean };
   faults: ReplayFault[];
 }
 
@@ -86,6 +97,7 @@ export function parseRecording(text: string, name: string): ReplayScript {
     }
     if (rec.kind === 'exit') {
       exit = { code: (rec.code as number | null) ?? null, signal: (rec.signal as NodeJS.Signals | null) ?? null };
+      if (rec.killed === true) exit.killed = true;
       return;
     }
     if (rec.dir === 'in' || rec.dir === 'out' || rec.dir === 'err') {
@@ -205,6 +217,8 @@ export interface ReplayOptions {
 export class ReplayProcess extends EventEmitter implements SpawnedProcess {
   readonly stdin = new PassThrough();
   readonly stdout = new PassThrough();
+  /** 命令行回放时吐录制里 err 的行；SDK 回放时不写。 */
+  readonly stderr = new PassThrough();
   killed = false;
   exitCode: number | null = null;
   signalCode: NodeJS.Signals | null = null;
@@ -222,6 +236,8 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
 
   private readonly script: ReplayScript;
   private readonly timeScale: number;
+  /** 命令行回放：吐 err 行，输入收齐、输出吐完就按录制的退出码退出。 */
+  private readonly cli: boolean;
   private readonly expectedInputs: Array<{ line: RecordLine; obj: Record<string, any> | undefined }>;
   private readonly outs: Array<{ line: RecordLine; trigger: number }>;
   private received = 0;
@@ -234,12 +250,13 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
   /** 录制里的 Claude 对话 ID 和这次启动的，不需要替换时为 undefined。 */
   private readonly sessionSwap: { from: string; to: string } | undefined;
 
-  constructor(script: ReplayScript, spawnOptions: SpawnOptions, timeScale: number) {
+  constructor(script: ReplayScript, spawnOptions: SpawnOptions, timeScale: number, cli = false) {
     super();
     this.script = script;
     this.spawnOptions = spawnOptions;
     this.args = [...(spawnOptions.args ?? [])];
     this.timeScale = timeScale;
+    this.cli = cli;
     const from = recordedSessionId(script);
     const to = sessionIdArg(this.args);
     this.sessionSwap = from !== undefined && to !== undefined && from !== to ? { from, to } : undefined;
@@ -253,7 +270,7 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
     let lastIn = -1;
     for (const line of script.lines) {
       if (line.dir === 'in') lastIn++;
-      if (line.dir !== 'out') continue;
+      if (line.dir !== 'out' && !(cli && line.dir === 'err')) continue;
       const obj = parse(line.line);
       const rid = obj?.type === 'control_response' ? obj.response?.request_id : undefined;
       const trigger = typeof rid === 'string' && controlIndex.has(rid) ? controlIndex.get(rid)! : lastIn;
@@ -268,6 +285,7 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
       this.pump();
     });
     this.stdout.on('error', () => {});
+    this.stderr.on('error', () => {});
     setImmediate(() => this.pump());
   }
 
@@ -367,10 +385,17 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
         if (this.exited) return;
         const rendered = this.render(line);
         this.outputs.push(rendered);
-        this.stdout.write(`${rendered}\n`);
+        (line.dir === 'err' ? this.stderr : this.stdout).write(`${rendered}\n`);
         this.next++;
       }
-      if (this.stdinEnded && !this.exited) this.exit(this.script.exit.code, this.script.exit.signal);
+      const selfExit =
+        this.cli &&
+        this.script.exit.killed !== true &&
+        this.received >= this.expectedInputs.length &&
+        this.next >= this.outs.length;
+      // 命令行回放里录制时被结束的（killed）：真的进程 stdin 关上也不退出（如 auth-logout-hang），只等 kill
+      const stdinEnds = this.stdinEnded && !(this.cli && this.script.exit.killed === true);
+      if ((stdinEnds || selfExit) && !this.exited) this.exit(this.script.exit.code, this.script.exit.signal);
     } finally {
       this.pumping = false;
     }
@@ -382,6 +407,7 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
     this.exitCode = code;
     this.signalCode = signal;
     this.stdout.end();
+    this.stderr.end();
     setImmediate(() => {
       this.emit('exit', code, signal);
       this.emit('close', code, signal);
@@ -402,6 +428,8 @@ export function createReplaySpawn(script: ReplayScript, options: ReplayOptions =
 export interface ReplaySpawnRecord {
   /** SDK 传给 spawnClaudeCodeProcess 的参数。 */
   args: string[];
+  /** 启动时传入的环境变量（没传时为 undefined）。 */
+  env: Record<string, string | undefined> | undefined;
   proc: ReplayProcess;
 }
 
@@ -429,12 +457,63 @@ export function createReplaySpawnSequence(scripts: ReplayScript[], options: Repl
     const n = spawns.length;
     const script = scripts[n] ?? BEYOND_SEQUENCE;
     const proc = new ReplayProcess(script, spawnOptions, options.timeScale ?? 0);
-    spawns.push({ args: proc.args, proc });
+    spawns.push({ args: proc.args, env: spawnOptions.env, proc });
     options.onSpawn?.(proc);
     if (n >= scripts.length) {
       const message = `spawn #${n + 1} exceeds the ${scripts.length} recording(s) of the sequence`;
       errors.push(message);
       // 等 SDK 接好监听再退出。
+      setImmediate(() => proc.abort(message));
+    }
+    return proc;
+  };
+  return { spawn, spawns, errors };
+}
+
+/**
+ * test-kit/fixtures/claude-cli/manager 下的 claude 命令行录制（p2-manager 决策 18），给管理端和中转端的测试用。
+ * 和上一层给使用端假 claude 的录制分开放：那边按参数取排序后第一个匹配的录制，
+ * 同参数的 mcp-list-vm、mcp-list-connectors 放在一起会抢掉 mcp-list。
+ */
+export const MANAGER_CLI_FIXTURES_DIR = fileURLToPath(new URL('../fixtures/claude-cli/manager/', import.meta.url));
+
+/** 读 test-kit/fixtures/claude-cli/manager 下的命令行录制，name 不带扩展名，如 'auth-status'。 */
+export function loadCliRecording(name: string): ReplayScript {
+  if (!/^[a-z0-9-]+$/.test(name)) throw new Error('invalid recording name');
+  return parseRecording(readFileSync(path.join(MANAGER_CLI_FIXTURES_DIR, `${name}.jsonl`), 'utf8'), name);
+}
+
+export interface CliReplay {
+  /** 启动一次"claude <args>"。交给中转端的 spawnClaudeCli。 */
+  spawn: (args: readonly string[], options?: { env?: Record<string, string | undefined>; cwd?: string }) => ReplayProcess;
+  /** 每次启动的记录，按启动顺序。 */
+  readonly spawns: ReplaySpawnRecord[];
+  /** 参数对不上任何录制等错误。各假进程自己的错误在 spawns[i].proc.errors。 */
+  readonly errors: string[];
+}
+
+/**
+ * claude 命令行的回放（见文件头）：每次启动按参数选第一份 meta.args 完全相同的录制。
+ * 一份录制可以被选中多次，每次都从头回放。不比较写进 stdin 的内容，要断言它用 spawns[i].proc.inputs。
+ */
+export function createCliReplay(scripts: ReplayScript[], options: ReplayOptions = {}): CliReplay {
+  const spawns: ReplaySpawnRecord[] = [];
+  const errors: string[] = [];
+  const spawn: CliReplay['spawn'] = (args, opts = {}) => {
+    const script = scripts.find((s) => s.args.length === args.length && s.args.every((a, i) => a === args[i]));
+    const spawnOptions = {
+      command: 'claude',
+      args: [...args],
+      cwd: opts.cwd ?? process.cwd(),
+      env: opts.env ?? {},
+      signal: new AbortController().signal,
+    } as SpawnOptions;
+    const proc = new ReplayProcess(script ?? BEYOND_SEQUENCE, spawnOptions, options.timeScale ?? 0, true);
+    spawns.push({ args: proc.args, env: opts.env, proc });
+    options.onSpawn?.(proc);
+    if (script === undefined) {
+      const message = `no recording for claude ${args.join(' ')}`;
+      errors.push(message);
       setImmediate(() => proc.abort(message));
     }
     return proc;

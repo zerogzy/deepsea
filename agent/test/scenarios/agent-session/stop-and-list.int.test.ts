@@ -188,7 +188,7 @@ describe('agent-session / 停止时一并停掉后台任务 / 停止指令被拒
     const arrivals = trackInputs(proc);
     await startTwoBackgroundTasks(client, sid);
 
-    await controlFails(client, 'session.interrupt', { sid, stopTasks: true }, 'rejected');
+    await controlFails(client, 'session.interrupt', { sid, stopTasks: true }, 'rejected', 5000, 'stop_task');
 
     const stops = controlLinesGiven(proc, 'stop_task');
     expect(stops).toHaveLength(2);

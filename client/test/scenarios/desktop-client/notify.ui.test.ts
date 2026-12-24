@@ -78,7 +78,7 @@ async function notifyScenario(scripts: ReplayScript[], notificationFails: boolea
       moor: app,
       w: app.window,
       replay,
-      rpcs: (method) => be.gateway.rpcs.filter((r) => method === undefined || r.method === method).map((r) => ({ method: r.method, params: (r.params ?? {}) as Json })),
+      rpcs: (method) => be.manager.rpcs.filter((r) => method === undefined || r.method === method).map((r) => ({ method: r.method, params: (r.params ?? {}) as Json })),
       async other() {
         otherClient ??= await be.connectOtherClient();
         return otherClient;

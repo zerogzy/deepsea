@@ -293,6 +293,151 @@ test('其中一个文件脱敏后有残留时，一个输出都不写', () => {
   expect(existsSync(badOut)).toBe(false);
 });
 
+// ---------- 按字段的规则（p2-manager design.md 决策 18「录制」、任务 2.2） ----------
+
+const AUTH_STATUS = {
+  loggedIn: true,
+  authMethod: 'claude.ai',
+  apiProvider: 'firstParty',
+  email: 'alice.real@corp-example.org',
+  orgId: '7c1d2e3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f',
+  orgName: 'Acme Robotics',
+  subscriptionType: 'max',
+};
+
+/** 写一个录制文件：meta 加上给定的 stdout 行，最后是退出记录。 */
+function recordingWithOut(dir: string, outLines: string[], args: string[] = ['auth', 'status', '--json']): string {
+  const file = path.join(dir, 'raw.jsonl');
+  const recs = [
+    { kind: 'meta', format: 1, args },
+    ...outLines.map((line, i) => ({ t: i, dir: 'out', line })),
+    { t: 99, kind: 'exit', code: 0, signal: null },
+  ];
+  writeFileSync(file, `${recs.map((r) => JSON.stringify(r)).join('\n')}\n`);
+  return file;
+}
+
+/** 运行脚本脱敏，返回输出里 stdout 行。 */
+function redactOut(input: string): string[] {
+  const out = path.join(path.dirname(input), 'out.jsonl');
+  const r = run(input, out);
+  expect(r.status, r.stderr).toBe(0);
+  return readFileSync(out, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l) as { dir?: string; line?: string })
+    .filter((rec) => rec.dir === 'out')
+    .map((rec) => rec.line!);
+}
+
+test('auth status（一行 JSON）：email、orgId、orgName 换成固定假值，其余字段不变', () => {
+  const lines = redactOut(recordingWithOut(makeTempDir('redact'), [JSON.stringify(AUTH_STATUS)]));
+  expect(lines).toHaveLength(1);
+  expect(JSON.parse(lines[0]!)).toEqual({
+    ...AUTH_STATUS,
+    email: 'moor-test@example.invalid',
+    orgId: '00000000-0000-0000-0000-000000000000',
+    orgName: 'Moor Test Org',
+  });
+});
+
+test('auth status（缩进 2 格的多行 JSON）：换成固定假值，行数不变', () => {
+  const pretty = JSON.stringify(AUTH_STATUS, null, 2).split('\n');
+  const lines = redactOut(recordingWithOut(makeTempDir('redact'), [...pretty, '']));
+  expect(lines).toHaveLength(pretty.length + 1);
+  const parsed = JSON.parse(lines.join('\n')) as Record<string, unknown>;
+  expect(parsed.email).toBe('moor-test@example.invalid');
+  expect(parsed.orgId).toBe('00000000-0000-0000-0000-000000000000');
+  expect(parsed.orgName).toBe('Moor Test Org');
+  expect(parsed.subscriptionType).toBe('max');
+});
+
+test('已脱敏的 auth status 录制再脱敏一遍，内容不变', () => {
+  const dir = makeTempDir('redact');
+  const first = path.join(dir, 'first.jsonl');
+  expect(run(recordingWithOut(dir, JSON.stringify(AUTH_STATUS, null, 2).split('\n')), first).status).toBe(0);
+  const second = path.join(dir, 'second.jsonl');
+  const r = run(first, second);
+  expect(r.status, r.stderr).toBe(0);
+  expect(readFileSync(second, 'utf8')).toBe(readFileSync(first, 'utf8'));
+});
+
+test('授权链接（claude.ai 短链接、claude.com 的 /cai 路径）的查询部分换成固定假值', () => {
+  const lines = redactOut(
+    recordingWithOut(
+      makeTempDir('redact'),
+      [
+        "Browser didn't open? Use the url below to sign in (c to copy)",
+        'https://claude.ai/oauth/authorize?Xq7pLm2Rt9vZk4Wb8NcYd3Hs',
+        'https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&state=Pq8Rs7Tu6Vw5Xy4Za3',
+      ],
+      ['auth', 'login', '--claudeai'],
+    ),
+  );
+  expect(lines[1]).toBe('https://claude.ai/oauth/authorize?moor-test-query');
+  expect(lines[2]).toBe('https://claude.com/cai/oauth/authorize?moor-test-query');
+});
+
+test('授权链接里的 redirect_uri 保留，其余参数换掉；再脱敏一遍不变', () => {
+  const dir = makeTempDir('redact');
+  const link = 'https://claude.ai/oauth/authorize?code=true&state=Pq8Rs7Tu6Vw5Xy4Za3&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback&scope=user';
+  const first = path.join(dir, 'first.jsonl');
+  expect(run(recordingWithOut(dir, [link], ['auth', 'login', '--claudeai']), first).status).toBe(0);
+  const text = readFileSync(first, 'utf8');
+  expect(text).toContain('https://claude.ai/oauth/authorize?moor-test-query&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback');
+  expect(text).not.toContain('Pq8Rs7Tu6Vw5Xy4Za3');
+  const second = path.join(dir, 'second.jsonl');
+  expect(run(first, second).status).toBe(0);
+  expect(readFileSync(second, 'utf8')).toBe(text);
+});
+
+test('反例：JSON 原文里字段名相同、但不是 auth status 结构的值，不换成固定假值', () => {
+  const notStatus = { type: 'result', email: 'bob.real@corp-example.org', orgId: AUTH_STATUS.orgId, orgName: 'Foo Corp' };
+  const lines = redactOut(recordingWithOut(makeTempDir('redact'), [JSON.stringify(notStatus)], ['-p']));
+  const parsed = JSON.parse(lines[0]!) as Record<string, unknown>;
+  // 通用规则照样换掉了原值，只是不用 auth status 的固定假值。
+  expect(parsed.email).not.toBe('moor-test@example.invalid');
+  expect(parsed.email).not.toBe(notStatus.email);
+  expect(parsed.orgName).not.toBe('Moor Test Org');
+  expect(parsed.orgId).not.toBe('00000000-0000-0000-0000-000000000000');
+  expect(parsed.orgId).not.toBe(notStatus.orgId);
+});
+
+test('反例：别的主机和路径上的链接，查询部分不换成固定假值', () => {
+  const lines = redactOut(
+    recordingWithOut(
+      makeTempDir('redact'),
+      ['https://claude.ai.example.invalid/oauth/authorize?abc=1', 'https://claude.ai/settings?tab=usage', 'http://claude.ai/oauth/authorize?abc=1'],
+      ['auth', 'login', '--claudeai'],
+    ),
+  );
+  for (const l of lines) expect(l).not.toContain('moor-test-query');
+});
+
+test('--json：按 JSON 值脱敏，写成一行', () => {
+  const dir = makeTempDir('redact');
+  const input = path.join(dir, 'quota.json');
+  writeFileSync(input, JSON.stringify({ kind: 'quota', status: 200, body: { five_hour: { resets_at: '2026-12-24T05:00:00Z' }, owner: SECRET_EMAIL } }));
+  const out = path.join(dir, 'quota.out.json');
+  const r = run('--json', input, out);
+  expect(r.status, r.stderr).toBe(0);
+  const text = readFileSync(out, 'utf8');
+  expect(text).not.toContain(SECRET_EMAIL);
+  expect(text).toBe(`${JSON.stringify(JSON.parse(text))}\n`);
+  expect((JSON.parse(text) as { body: { five_hour: unknown } }).body.five_hour).toEqual({ resets_at: '2026-12-24T05:00:00Z' });
+});
+
+test('--json：不是 JSON 时以 1 退出，不写输出', () => {
+  const dir = makeTempDir('redact');
+  const input = path.join(dir, 'quota.json');
+  writeFileSync(input, `not json ${SECRET_EMAIL}`);
+  const out = path.join(dir, 'quota.out.json');
+  const r = run('--json', input, out);
+  expect(r.status).toBe(1);
+  expect(r.stderr).not.toContain(SECRET_EMAIL);
+  expect(existsSync(out)).toBe(false);
+});
+
 test('会话记录里有一行不是 JSON 时报错，错误信息不带原文', () => {
   const dir = makeTempDir('redact');
   const input = path.join(dir, 'bad.jsonl');

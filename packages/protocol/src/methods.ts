@@ -293,6 +293,11 @@ export type EventOmittedEvent =
 export interface ControlFailedData {
   /** timeout：claude 在期限内没有回应；rejected：claude 拒绝；no_process：会话已休眠，没有 claude 进程（stopTask）。 */
   reason: 'timeout' | 'rejected' | 'no_process';
+  /**
+   * 失败在哪一步（p2-manager design.md 决策 15）：只有 session.interrupt 带。interrupt：中断本身失败；
+   * stop_task：中断之后停后台任务失败（stopTasks 为 true 时）。
+   */
+  step?: 'interrupt' | 'stop_task';
 }
 
 /**

@@ -164,6 +164,31 @@ export function stopTimeoutMs(tasks: number): number {
   return AGENT_CONTROL_TIMEOUT_MS * (1 + Math.max(0, tasks)) + 10_000;
 }
 
+/** 停止的结果（p2-manager 决策 17）：没成时 message 是给界面的中文提示，stopped 表示中断已成、已按停止收尾。 */
+export type StopOutcome = { ok: true } | { ok: false; message: string; stopped: boolean };
+
+/**
+ * 停止失败的错误 → 提示和这一轮怎么办（决策 17 的表）：
+ * - ClientError('disconnected')：连接断了，停止没有完成；
+ * - ClientError('timeout')：VM 没有回应，停止没有完成；
+ * - CONTROL_FAILED、data.step 为 interrupt：这一轮没能中断；
+ * - CONTROL_FAILED、data.step 为 stop_task：有后台任务没能停掉（stopped 为 true，中断已成）；
+ * - 其他：停止没有完成。
+ */
+export function stopFailure(err: unknown): { message: string; stopped: boolean } {
+  const e = err as { name?: unknown; kind?: unknown; code?: unknown; data?: unknown } | null;
+  if (e?.name === 'ClientError') {
+    if (e.kind === 'disconnected') return { message: '连接断了，停止没有完成', stopped: false };
+    if (e.kind === 'timeout') return { message: 'VM 没有回应，停止没有完成', stopped: false };
+  }
+  if (e?.code === 'CONTROL_FAILED') {
+    const step = (e.data as { step?: unknown } | null | undefined)?.step;
+    if (step === 'interrupt') return { message: '这一轮没能中断', stopped: false };
+    if (step === 'stop_task') return { message: '有后台任务没能停掉', stopped: true };
+  }
+  return { message: '停止没有完成', stopped: false };
+}
+
 /** 后台任务结束的状态（暂停的任务之后还会接着跑，不算结束）。 */
 const TASK_DONE_RE = /^(completed|failed|stopped|killed|cancelled|canceled|error|done)$/i;
 const DRAFT_HINT_RE = /"(?:file_path|notebook_path|description|command|pattern|url|query)"\s*:\s*"((?:[^"\\]|\\.){1,160})/;
@@ -969,15 +994,19 @@ export class SessionBridge extends EventEmitter {
     }
   }
 
-  /** 停止：session.interrupt 带 stopTasks，返回后发 stopped。会话不在一轮中时直接收尾。 */
-  async stop(sessionId: string): Promise<void> {
+  /**
+   * 停止：session.interrupt 带 stopTasks，返回后发 stopped。会话不在一轮中时直接收尾。
+   * 没成时按 stopFailure 返回提示（p2-manager 决策 17）：stopped 为 true（CONTROL_FAILED、step 为 stop_task）时
+   * 中断已成，照样发 stopped 收尾；其余这一轮照常进行。
+   */
+  async stop(sessionId: string): Promise<StopOutcome> {
     const s = this.session(sessionId);
     if (s === null || !s.conv.tracker.inTurn) {
       // 主进程这边没有这一轮了（会话已结束、刚启动还没发出去）：让界面强制收尾
       const conv = this.convs.get(sessionId);
       if (conv !== undefined) conv.tracker.abort();
       this.options.emit({ sessionId, ev: { type: 'forceEnd' } });
-      return;
+      return { ok: true };
     }
     s.conv.translator.stopped = true;
     try {
@@ -990,13 +1019,20 @@ export class SessionBridge extends EventEmitter {
       if (isSessionGone(err)) {
         this.send(s.conv, { type: 'stopped' });
         this.endConv(s.conv);
-        return;
+        return { ok: true };
+      }
+      const f = stopFailure(err);
+      if (f.stopped) {
+        // 中断已成、只是有后台任务没停掉：按已停止收尾
+        this.send(s.conv, { type: 'stopped' });
+        return { ok: false, message: f.message, stopped: true };
       }
       // 停止没成：这一轮照常进行，之后的出错结果照常显示
       s.conv.translator.stopped = false;
-      throw err;
+      return { ok: false, message: f.message, stopped: false };
     }
     this.send(s.conv, { type: 'stopped' });
+    return { ok: true };
   }
 
   async setModel(sessionId: string, model: string | null): Promise<void> {

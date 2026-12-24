@@ -1,167 +1,92 @@
-// 场景测试：desktop-client「必须先登录」「登录信息加密保存」（p1c design.md 决策 3、14）。
+// 场景测试（界面层）：desktop-client「必须用子账号登录」「记住登录的凭据加密保存」（p2-manager design.md 决策 17，tasks.md 18.4）。
+// 取代 p1c 的「必须先登录」「登录信息加密保存」（REMOVED）：原来的首次启动、登录成功、地址不对、证书校验失败和五个保存的场景
+// 按新需求改写（token 换成子账号的用户名、密码和记住登录的凭据），"token 不对"换成"密码不对""被锁定""账号已停用"。
 //
-// - 每个用例各自启动后端（test-kit 网关 + 进程内中转端）和应用，finally 里关掉；
-// - 只按 ids.ts 找元素；提示文字用 agent-remote.ts 里的规格原文常量；
-// - 应用连 be.url（经 appLink 代理），token 是 be.token，CA 文件是 be.caPath，CA 经 stubs.openDialog 选中；
-// - 测试网关的 token 每次随机生成、是假凭据：规格里的 `moor-test-token-plain` 用 be.token 代替；
-// - "没有保存登录信息"：关掉应用后数据目录下没有 AUTH_FILE，并且递归扫描数据目录的所有文件都不含 token 原文；
-// - "不发起连接"：网关日志里没有新增 client_connected，也没有新增 /client 的 auth_failed。
-import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
-import path from 'node:path';
+// - 每个用例各自启动后端（测试管理端 + 子账号，默认分到 vm-a + 进程内中转端）和应用（login-helpers.ts 的 scenario）；
+// - 只按 ids.ts 找元素；提示按规格原文（SPEC_TEXT）断言；
+// - "没有保存登录信息"：关掉应用后数据目录下没有 AUTH_FILE；
+// - "被锁定"：管理端用假时钟（startUiBackend 的 managerClock），测试直接对管理端连错 MAX_FAILURES 次锁上，再把时钟拨到
+//   离解锁还有 600 秒，先断言管理端对登录确实回 423、retryAfterSec 为 600；
+// - "账号已停用"：经后台 API 停用子账号，先断言管理端对登录确实回 403 disabled；
+// - "地址不对"：地址指向测试自己起的一个只数连接的 TCP 监听（端口 0），之后断言它一个连接也没收到；
+// - "保存的凭据被拒绝"：经后台 API 重置这个子账号的密码（它的记住登录凭据全部作废），先断言保存的凭据换票据回 401；
+// - "退出登录"的"管理端收到 POST /client/api/logout"：管理端数据库里这个子账号唯一的一条记住登录凭据被作废
+//   （logout 是唯一会只作废这一条、不发新凭据的请求）。
+import net from 'node:net';
 import { expect, test } from 'vitest';
-import type { Locator } from 'playwright';
-import { loadRecording } from '../../../../packages/test-kit/src/index.ts';
+import { accountApi } from '../../../../packages/client-core/src/index.ts';
+import { createFakeClock } from '../../../../packages/test-kit/src/index.ts';
+import { LOCK_MS, MAX_FAILURES } from '../../../../manager/src/accounts/throttle.ts';
 import { AUTH_FILE } from '../../../src/main/auth-store.ts';
-import { CONNECTION_STATE_TEXT, LOGIN_FAILURE_TEXT } from '../../../src/main/agent-remote.ts';
-import { launchMoor, startUiBackend } from '../../ui-kit/index.ts';
-import type { LaunchOptions, MoorApp, UiBackend } from '../../ui-kit/index.ts';
-import { ids } from '../../ui/ids.ts';
+import { filesContaining, ids, listFiles, UI_WAIT_MS, visible } from './chat-helpers.ts';
+import {
+  expectConnected,
+  expectLoginError,
+  expectOnLoginPage,
+  inputValue,
+  logCount,
+  loginOk,
+  refreshRows,
+  savedAuth,
+  savedRefreshToken,
+  scenario,
+  SETTLE_MS,
+  sleep,
+  SPEC_TEXT,
+  submitBackendLogin,
+  submitLogin,
+} from './login-helpers.ts';
 
-/** 等界面元素出现的期限：要比单个用例的 60 秒短很多，多次启动的用例也放得下。 */
-const UI_WAIT_MS = 15_000;
-/** 断言"某件事没有发生"之前多等一会儿：若会发生（自动连接、多余的连接），这段时间足够它发生。 */
-const SETTLE_MS = 1_500;
+/** 错的密码（假凭据）。 */
+const WRONG_PASSWORD = 'moor-test-pass-wrong';
+/** 规格「保存的文件里没有凭据和密码原文」里的密码。 */
+const PLAIN_PASSWORD = 'moor-test-pass-plain';
+/** 管理员重置后的密码（假凭据）。 */
+const RESET_PASSWORD = 'moor-test-pass-reset';
+/** 规格「被锁定」的 retryAfterSec。 */
+const RETRY_AFTER_SEC = 600;
 
-function backend(): Promise<UiBackend> {
-  return startUiBackend({ claude: loadRecording('single') });
-}
-
-async function visible(locator: Locator): Promise<void> {
-  await locator.first().waitFor({ state: 'visible', timeout: UI_WAIT_MS });
-}
-
-/** 等元素出现后，轮询它的文字直到满足条件。 */
-async function expectText(locator: Locator, check: (text: string) => boolean, what: string): Promise<void> {
-  await visible(locator);
-  await expect
-    .poll(async () => {
-      const text = (await locator.first().textContent({ timeout: 1_000 })) ?? '';
-      return check(text) ? 'ok' : `${what}，实际是：${text}`;
-    }, { timeout: UI_WAIT_MS })
-    .toBe('ok');
-}
-
-async function expectConnected(moor: MoorApp): Promise<void> {
-  const w = moor.window;
-  await visible(w.getByTestId(ids.main.shell));
-  await expectText(w.getByTestId(ids.main.connectionStatus), (t) => t.trim() === CONNECTION_STATE_TEXT.connected, `连接状态应为"${CONNECTION_STATE_TEXT.connected}"`);
-}
-
-async function expectLoginError(moor: MoorApp, text: string): Promise<void> {
-  await expectText(moor.window.getByTestId(ids.login.error), (t) => t.includes(text), `登录页应提示"${text}"`);
-}
-
-/** 停在登录页：登录页可见，主界面不存在，对话列表和输入框不显示。 */
-async function expectOnLoginPage(moor: MoorApp): Promise<void> {
-  const w = moor.window;
-  await visible(w.getByTestId(ids.login.page));
-  expect(await w.getByTestId(ids.main.shell).count()).toBe(0);
-  expect(await w.getByTestId(ids.conversations.list).isVisible()).toBe(false);
-  expect(await w.getByTestId(ids.composer.input).isVisible()).toBe(false);
-}
-
-interface LoginInput {
-  url: string;
-  token: string;
-  /** 要选中的 CA 文件；null 表示不选 CA（不点选 CA 的按钮）。 */
-  caPath: string | null;
-}
-
-/** 在登录页填好并点登录（不等结果）。 */
-async function submitLogin(moor: MoorApp, input: LoginInput): Promise<void> {
-  const w = moor.window;
-  await visible(w.getByTestId(ids.login.page));
-  await w.getByTestId(ids.login.url).fill(input.url, { timeout: UI_WAIT_MS });
-  await w.getByTestId(ids.login.token).fill(input.token, { timeout: UI_WAIT_MS });
-  if (input.caPath !== null) {
-    const caPath = input.caPath;
-    await w.getByTestId(ids.login.caPick).click({ timeout: UI_WAIT_MS });
-    await expectText(w.getByTestId(ids.login.caPath), (t) => t.includes(caPath), `应显示选中的 CA 文件 ${caPath}`);
-  }
-  await w.getByTestId(ids.login.submit).click({ timeout: UI_WAIT_MS });
-}
-
-/** 用正确的地址、token 和 CA 登录，等到主界面显示"已连接"。 */
-async function loginOk(moor: MoorApp, be: UiBackend): Promise<void> {
-  await submitLogin(moor, { url: be.url, token: be.token, caPath: be.caPath });
-  await expectConnected(moor);
-}
-
-/** 递归列出目录下的所有普通文件：跳过符号链接（用 lstat，不跟随）。 */
-function listFiles(dir: string): string[] {
-  const out: string[] = [];
-  const walk = (d: string): void => {
-    for (const name of readdirSync(d)) {
-      const p = path.join(d, name);
-      const st = lstatSync(p);
-      if (st.isSymbolicLink()) continue;
-      if (st.isDirectory()) walk(p);
-      else if (st.isFile()) out.push(p);
-    }
-  };
-  walk(dir);
-  return out;
-}
-
-/** 数据目录里含有 secret 原文的文件（按字节搜 UTF-8 和 UTF-16LE 两种编码：Chromium 的存储有用 UTF-16 的）。 */
-function filesContaining(dir: string, secret: string): string[] {
-  const needles = [Buffer.from(secret, 'utf8'), Buffer.from(secret, 'utf16le')];
-  return listFiles(dir).filter((f) => {
-    const bytes = readFileSync(f);
-    return needles.some((n) => bytes.includes(n));
+/** 一个只数连接、什么也不回的 TCP 监听（127.0.0.1，端口 0）。 */
+async function countingListener(): Promise<{ port: number; connections: () => number; close: () => Promise<void> }> {
+  let n = 0;
+  const sockets = new Set<net.Socket>();
+  const server = net.createServer((s) => {
+    n++;
+    sockets.add(s);
+    s.on('close', () => sockets.delete(s));
+    s.on('error', () => {});
   });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => resolve());
+  });
+  const port = (server.address() as net.AddressInfo).port;
+  return {
+    port,
+    connections: () => n,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const s of sockets) s.destroy();
+        server.close(() => resolve());
+      }),
+  };
 }
 
-/** 没有保存登录信息：没有 AUTH_FILE，任何文件里都没有 token 原文。应用要先关掉（文件落盘、不被占用）。 */
-function expectNothingSaved(userData: string, token: string): void {
-  expect(existsSync(path.join(userData, AUTH_FILE))).toBe(false);
-  expect(filesContaining(userData, token)).toEqual([]);
-}
+// ---------- 必须用子账号登录 ----------
 
-function countLogs(be: UiBackend, match: (e: Record<string, unknown>) => boolean): number {
-  return be.gateway.logs().filter(match).length;
-}
-const isClientConnected = (e: Record<string, unknown>): boolean => e.event === 'client_connected';
-const isClientAuthFailed = (e: Record<string, unknown>): boolean => e.event === 'auth_failed' && e.path === '/client';
-
-/** 每个用例的应用和后端：finally 里先关应用（若还开着）再关后端。 */
-async function scenario(body: (ctx: { be: UiBackend; launch: (o?: LaunchOptions) => Promise<MoorApp>; close: (m: MoorApp) => Promise<void> }) => Promise<void>): Promise<void> {
-  const be = await backend();
-  let open: MoorApp | undefined;
-  try {
-    await body({
-      be,
-      async launch(o) {
-        if (open !== undefined) throw new Error('上一个应用还没关');
-        open = await launchMoor(o);
-        return open;
-      },
-      async close(m) {
-        open = undefined;
-        await m.close();
-      },
-    });
-  } finally {
-    try {
-      if (open !== undefined) await open.close();
-    } finally {
-      await be.close();
-    }
-  }
-}
-
-// ---------- 必须先登录 ----------
-
-test('必须先登录 / 首次启动', async () => {
+test('必须用子账号登录 / 首次启动', async () => {
   await scenario(async ({ launch }) => {
     const moor = await launch();
     // 数据目录是新建的临时目录，没有保存的登录信息
-    expect(existsSync(path.join(moor.userData, AUTH_FILE))).toBe(false);
+    expect(savedAuth(moor.userData)).toBeNull();
     await expectOnLoginPage(moor);
+    const notice = moor.window.getByTestId(ids.login.recordNotice);
+    await visible(notice);
+    expect(await notice.first().textContent()).toContain(SPEC_TEXT.recordNotice);
   });
 });
 
-test('必须先登录 / 登录成功', async () => {
+test('必须用子账号登录 / 登录成功', async () => {
   await scenario(async ({ be, launch }) => {
     const moor = await launch({ stubs: { openDialog: [be.caPath] } });
     await loginOk(moor, be);
@@ -169,67 +94,118 @@ test('必须先登录 / 登录成功', async () => {
   });
 });
 
-test('必须先登录 / token 不对', async () => {
+test('必须用子账号登录 / 密码不对', async () => {
   await scenario(async ({ be, launch, close }) => {
-    // 错误的 token 也是假凭据
-    const wrongToken = `moor-test-wrong-${be.token}`;
     const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    await submitLogin(moor, { url: be.url, token: wrongToken, caPath: be.caPath });
-    await expectLoginError(moor, LOGIN_FAILURE_TEXT.auth_failed);
+    await submitBackendLogin(moor, be, { password: WRONG_PASSWORD });
+    await expectLoginError(moor, SPEC_TEXT.badPassword);
     await expectOnLoginPage(moor);
     await close(moor);
-    expectNothingSaved(moor.userData, wrongToken);
-    expect(filesContaining(moor.userData, be.token)).toEqual([]);
+    expect(savedAuth(moor.userData), '数据目录里不应保存登录信息').toBeNull();
+    expect(filesContaining(moor.userData, WRONG_PASSWORD)).toEqual([]);
   });
 });
 
-test('必须先登录 / 地址不对', async () => {
-  await scenario(async ({ be, launch }) => {
-    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    const connectedBefore = countLogs(be, isClientConnected);
-    const authFailedBefore = countLogs(be, isClientAuthFailed);
-    const badUrls = [be.url.replace(/^wss:\/\//, 'ws://'), be.url.replace(/^wss:\/\//, 'https://')];
-    expect(badUrls.every((u) => !u.startsWith('wss://'))).toBe(true);
-    for (const [i, url] of badUrls.entries()) {
-      // 第一次填时选 CA；之后 CA 还在，只改地址
-      await submitLogin(moor, { url, token: be.token, caPath: i === 0 ? be.caPath : null });
-      await expectLoginError(moor, LOGIN_FAILURE_TEXT.bad_url);
+test('必须用子账号登录 / 被锁定', async () => {
+  const clock = createFakeClock();
+  await scenario(
+    async ({ be, launch, close }) => {
+      // 直接对管理端连错 MAX_FAILURES 次锁上，再把时钟拨到离解锁还有 RETRY_AFTER_SEC 秒
+      const ep = { base: be.manager.clientApiBase, ca: be.ca };
+      for (let i = 0; i < MAX_FAILURES; i++) await accountApi.login(ep, { username: be.username, password: WRONG_PASSWORD });
+      await clock.advanceAsync(LOCK_MS - RETRY_AFTER_SEC * 1000);
+      // 前提：管理端对登录（密码对也一样）回 423、retryAfterSec 为 600
+      expect(await accountApi.login(ep, { username: be.username, password: be.password })).toMatchObject({ ok: false, status: 423, retryAfterSec: RETRY_AFTER_SEC });
+
+      const moor = await launch({ stubs: { openDialog: [be.caPath] } });
+      await submitBackendLogin(moor, be);
+      await expectLoginError(moor, SPEC_TEXT.locked600);
       await expectOnLoginPage(moor);
-      await new Promise((r) => setTimeout(r, SETTLE_MS));
-      expect(countLogs(be, isClientConnected)).toBe(connectedBefore);
-      expect(countLogs(be, isClientAuthFailed)).toBe(authFailedBefore);
+      await close(moor);
+      expect(savedAuth(moor.userData), '数据目录里不应保存登录信息').toBeNull();
+    },
+    { withVm: false, managerClock: clock },
+  );
+});
+
+test('必须用子账号登录 / 账号已停用', async () => {
+  await scenario(
+    async ({ be, launch, close }) => {
+      const s = await be.manager.adminSession();
+      expect((await s.post(`/admin/api/sub-accounts/${be.subAccountId}/disable`)).status).toBe(204);
+      // 前提：管理端对登录回 403 disabled
+      expect(await accountApi.login({ base: be.manager.clientApiBase, ca: be.ca }, { username: be.username, password: be.password })).toMatchObject({ ok: false, status: 403, error: 'disabled' });
+
+      const moor = await launch({ stubs: { openDialog: [be.caPath] } });
+      await submitBackendLogin(moor, be);
+      await expectLoginError(moor, SPEC_TEXT.disabled);
+      await expectOnLoginPage(moor);
+      await close(moor);
+      expect(savedAuth(moor.userData), '数据目录里不应保存登录信息').toBeNull();
+    },
+    { withVm: false },
+  );
+});
+
+test('必须用子账号登录 / 地址不对', async () => {
+  await scenario(async ({ be, launch }) => {
+    const listener = await countingListener();
+    try {
+      const moor = await launch({ stubs: { openDialog: [be.caPath] } });
+      const loginsBefore = logCount(be, 'sub_account_login');
+      const badUrls = [`ws://localhost:${listener.port}/client`, `https://localhost:${listener.port}/client`];
+      for (const [i, url] of badUrls.entries()) {
+        // 第一次填时选 CA；之后 CA 还在，只改地址
+        await submitLogin(moor, { url, username: be.username, password: be.password, caPath: i === 0 ? be.caPath : null });
+        await expectLoginError(moor, SPEC_TEXT.badUrl);
+        await expectOnLoginPage(moor);
+        await sleep(SETTLE_MS);
+        // 不发起连接：这个地址上一个连接也没有，管理端也没有登录
+        expect(listener.connections(), `填 ${url} 后不应发起连接`).toBe(0);
+        expect(logCount(be, 'sub_account_login')).toBe(loginsBefore);
+      }
+    } finally {
+      await listener.close();
     }
   });
 });
 
-test('必须先登录 / 证书校验失败', async () => {
+test('必须用子账号登录 / 证书校验失败', async () => {
   await scenario(async ({ be, launch, close }) => {
     // 不给 openDialog 桩、不点选 CA：用系统自带的根证书，测试 CA 签的证书校验不过
     const moor = await launch();
-    await submitLogin(moor, { url: be.url, token: be.token, caPath: null });
-    await expectLoginError(moor, LOGIN_FAILURE_TEXT.tls);
+    await submitBackendLogin(moor, be, { caPath: null });
+    await expectLoginError(moor, SPEC_TEXT.tls);
     await expectOnLoginPage(moor);
     await close(moor);
-    expectNothingSaved(moor.userData, be.token);
+    expect(savedAuth(moor.userData), '数据目录里不应保存登录信息').toBeNull();
+    expect(filesContaining(moor.userData, be.password)).toEqual([]);
   });
 });
 
-// ---------- 登录信息加密保存 ----------
+// ---------- 记住登录的凭据加密保存 ----------
 
-test('登录信息加密保存 / 保存的文件里没有 token 原文', async () => {
-  await scenario(async ({ be, launch, close }) => {
-    // 规格里的 moor-test-token-plain 用 be.token 代替（测试网关每次随机生成的假凭据）
-    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    await loginOk(moor, be);
-    await close(moor);
-    // 登录信息确实保存了（否则"找不到 token"不说明问题）
-    expect(existsSync(path.join(moor.userData, AUTH_FILE))).toBe(true);
-    expect(listFiles(moor.userData).length).toBeGreaterThan(0);
-    expect(filesContaining(moor.userData, be.token)).toEqual([]);
-  });
+test('记住登录的凭据加密保存 / 保存的文件里没有凭据和密码原文', async () => {
+  await scenario(
+    async ({ be, launch, close }) => {
+      expect(be.password).toBe(PLAIN_PASSWORD);
+      const moor = await launch({ stubs: { openDialog: [be.caPath] } });
+      await loginOk(moor, be);
+      // 管理端发给它的凭据原文（在应用里解开 auth.json 保存的那份），用来在文件里找
+      const refresh = await savedRefreshToken(moor);
+      await close(moor);
+      // 登录信息确实保存了（否则"找不到"不说明问题）
+      expect(savedAuth(moor.userData)).not.toBeNull();
+      expect(listFiles(moor.userData).length).toBeGreaterThan(0);
+      expect(filesContaining(moor.userData, PLAIN_PASSWORD), '数据目录里有密码原文').toEqual([]);
+      expect(filesContaining(moor.userData, refresh), '数据目录里有凭据原文').toEqual([]);
+      expect(filesContaining(moor.userData, 'moor_rt_'), '数据目录里有 moor_rt_ 开头的串').toEqual([]);
+    },
+    { password: PLAIN_PASSWORD },
+  );
 });
 
-test('登录信息加密保存 / 重启后自动连接', async () => {
+test('记住登录的凭据加密保存 / 重启后自动连接', async () => {
   await scenario(async ({ be, launch, close }) => {
     const first = await launch({ stubs: { openDialog: [be.caPath] } });
     await loginOk(first, be);
@@ -241,82 +217,95 @@ test('登录信息加密保存 / 重启后自动连接', async () => {
   });
 });
 
-test('登录信息加密保存 / 退出登录', async () => {
+test('记住登录的凭据加密保存 / 退出登录', async () => {
   await scenario(async ({ be, launch, close }) => {
     const first = await launch({ stubs: { openDialog: [be.caPath] } });
     await loginOk(first, be);
+    // 前提：管理端只有这一条记住登录凭据，还没作废
+    expect(refreshRows(be)).toEqual([{ revoked: false }]);
+
     await first.window.getByTestId(ids.main.logout).click({ timeout: UI_WAIT_MS });
     await expectOnLoginPage(first);
+    // 管理端收到了 logout：这条凭据被作废，也没有发新的
+    await expect.poll(() => JSON.stringify(refreshRows(be)), { timeout: UI_WAIT_MS }).toBe(JSON.stringify([{ revoked: true }]));
+    // 地址和用户名已填好、密码为空
+    const w = first.window;
+    expect(await inputValue(w, ids.login.url)).toBe(be.url);
+    expect(await inputValue(w, ids.login.username)).toBe(be.username);
+    expect(await inputValue(w, ids.login.password)).toBe('');
     await close(first);
+    expect(savedAuth(first.userData), `${AUTH_FILE} 里不应再有凭据`).not.toHaveProperty('refreshEnc');
 
+    const connectedBefore = logCount(be, 'client_connected');
     const second = await launch({ userData: first.userData });
     await expectOnLoginPage(second);
     // 不会过一会儿自动连上进入主界面
-    await new Promise((r) => setTimeout(r, SETTLE_MS));
+    await sleep(SETTLE_MS);
     await expectOnLoginPage(second);
+    expect(logCount(be, 'client_connected')).toBe(connectedBefore);
   });
 });
 
-test('登录信息加密保存 / 保存的 token 被拒绝', async () => {
+test('记住登录的凭据加密保存 / 保存的凭据被拒绝', async () => {
   await scenario(async ({ be, launch, close }) => {
     const first = await launch({ stubs: { openDialog: [be.caPath] } });
     await loginOk(first, be);
+    const refresh = await savedRefreshToken(first);
     await close(first);
-    expect(existsSync(path.join(first.userData, AUTH_FILE))).toBe(true);
 
-    // 管理员删了这个使用端的 token：重启后的网关对它的握手回 401
-    await be.gateway.restart(0, { revokeClients: ['client-agent-a'] });
-    const authFailedBefore = countLogs(be, isClientAuthFailed);
+    // 管理员重置了这个子账号的密码：它的记住登录凭据全部作废
+    const s = await be.manager.adminSession();
+    expect((await s.post(`/admin/api/sub-accounts/${be.subAccountId}/reset-password`, { password: RESET_PASSWORD })).status).toBe(204);
+    // 前提：保存的凭据换票据回 401
+    const t = await accountApi.ticket({ base: be.manager.clientApiBase, ca: be.ca }, refresh);
+    expect(t.ok ? 'ok' : t.status).toBe(401);
+
     const second = await launch({ userData: first.userData });
-    await expectLoginError(second, LOGIN_FAILURE_TEXT.auth_failed);
+    await expectLoginError(second, SPEC_TEXT.loginExpired);
     await expectOnLoginPage(second);
-    // 应用确实用保存的 token 自动连接过，被网关拒绝
-    expect(countLogs(be, isClientAuthFailed)).toBeGreaterThan(authFailedBefore);
     await close(second);
+    // 保存的凭据被删掉（地址、用户名留着）
+    const saved = savedAuth(first.userData);
+    expect(saved, `${AUTH_FILE} 应还在（地址和用户名照常保存）`).not.toBeNull();
+    expect(saved).not.toHaveProperty('refreshEnc');
+    expect(saved).not.toHaveProperty('expiresAt');
 
-    // 保存的 token 被删掉：再启动时直接显示登录页，不再拿旧 token 去握手
-    const authFailedAfterSecond = countLogs(be, isClientAuthFailed);
-    const connectedAfterSecond = countLogs(be, isClientConnected);
+    // 再启动时直接显示登录页，不再自动连接
+    const connectedBefore = logCount(be, 'client_connected');
     const third = await launch({ userData: first.userData });
     await expectOnLoginPage(third);
-    await new Promise((r) => setTimeout(r, SETTLE_MS));
+    await sleep(SETTLE_MS);
     await expectOnLoginPage(third);
-    expect(countLogs(be, isClientAuthFailed)).toBe(authFailedAfterSecond);
-    expect(countLogs(be, isClientConnected)).toBe(connectedAfterSecond);
+    expect(logCount(be, 'client_connected')).toBe(connectedBefore);
   });
 });
 
-test('登录信息加密保存 / 系统加密存储不可用', async () => {
+test('记住登录的凭据加密保存 / 系统加密存储不可用', async () => {
   await scenario(async ({ be, launch, close }) => {
     const first = await launch({ stubs: { encryptionAvailable: false, openDialog: [be.caPath] } });
     await loginOk(first, be);
     await close(first);
-    // 数据目录里没有保存 token（加密不可用时 encryptString 也不能用，只可能存原文；原文不能出现）
-    expect(filesContaining(first.userData, be.token)).toEqual([]);
-    // 登录信息照常保存（地址），只是没有 token 字段（auth.json 的格式见 auth-store.ts 文件头：token 只以 tokenEnc 保存）
-    const authFile = path.join(first.userData, AUTH_FILE);
-    expect(existsSync(authFile), `数据目录下应有 ${AUTH_FILE}（地址和 CA 照常保存）`).toBe(true);
-    const saved = JSON.parse(readFileSync(authFile, 'utf8')) as Record<string, unknown>;
-    expect(saved.url).toBe(be.url);
-    expect(saved, 'auth.json 里不应有保存的 token').not.toHaveProperty('tokenEnc');
+    // 登录信息照常保存（地址），只是没有凭据字段；任何文件里都没有凭据原文（加密不可用时只可能存原文）
+    const saved = savedAuth(first.userData);
+    expect(saved, `数据目录下应有 ${AUTH_FILE}（地址和用户名照常保存）`).not.toBeNull();
+    expect(saved!.url).toBe(be.url);
+    expect(saved, `${AUTH_FILE} 里不应有保存的凭据`).not.toHaveProperty('refreshEnc');
+    expect(filesContaining(first.userData, 'moor_rt_'), '数据目录里有 moor_rt_ 开头的串').toEqual([]);
+    expect(filesContaining(first.userData, be.password), '数据目录里有密码原文').toEqual([]);
 
-    const connectedBefore = countLogs(be, isClientConnected);
-    const authFailedBefore = countLogs(be, isClientAuthFailed);
+    const connectedBefore = logCount(be, 'client_connected');
     const second = await launch({ userData: first.userData, stubs: { encryptionAvailable: false } });
     await expectOnLoginPage(second);
-    await new Promise((r) => setTimeout(r, SETTLE_MS));
+    await sleep(SETTLE_MS);
     await expectOnLoginPage(second);
-    // 没有 token 可用，不会自动连接，也不会拿别的东西去握手
-    expect(countLogs(be, isClientConnected)).toBe(connectedBefore);
-    expect(countLogs(be, isClientAuthFailed)).toBe(authFailedBefore);
+    expect(logCount(be, 'client_connected')).toBe(connectedBefore);
     await close(second);
 
-    // 加密存储恢复可用后再启动，仍然显示登录页、不连接：数据目录里确实没有任何能用的 token（不只是解不开）
+    // 加密存储恢复可用后再启动，仍然显示登录页、不连接：数据目录里确实没有任何能用的凭据（不只是解不开）
     const third = await launch({ userData: first.userData });
     await expectOnLoginPage(third);
-    await new Promise((r) => setTimeout(r, SETTLE_MS));
+    await sleep(SETTLE_MS);
     await expectOnLoginPage(third);
-    expect(countLogs(be, isClientConnected)).toBe(connectedBefore);
-    expect(countLogs(be, isClientAuthFailed)).toBe(authFailedBefore);
+    expect(logCount(be, 'client_connected')).toBe(connectedBefore);
   });
 });

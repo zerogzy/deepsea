@@ -8,9 +8,10 @@
 // Electron（client/test/ui-kit/launch.ts，和界面层一样只在 Windows 上用）。端到端层只在 MOOR_E2E=1 时收集
 // （scripts/lib/test-layers.ts），本文件在 client/ 下，按 *.e2e.test.ts 收进端到端层。
 //
-// 拓扑：宿主机上跑测试网关（startTestGateway，假凭据，recordRpcs 记下转发给中转端的请求）和应用（launchMoor，经测试 CA
-// 连网关的 /client）；开发 VM 里跑真实中转端和真实 claude（startVmAgent）。登录页填的 token 是测试网关现生成的。
-// 测试另开一条原始协议连接（gw.connectClient，和应用是同一个使用端身份）：订阅应用开的会话看事件（result、assistant 的模型），
+// 拓扑：宿主机上跑测试管理端（startTestManager，假凭据，recordRpcs 记下转发给中转端的请求；p2-manager tasks.md 18.3 起
+// 照 ui-kit 改用测试管理端）和应用（launchMoor，经测试 CA 连使用端入口的 /client）；开发 VM 里跑真实中转端和真实 claude
+// （startVmAgent，以 vm-a 的接入凭据连中转端入口）。登录页填子账号的用户名和密码（假凭据），vm-a 用 markReady 跳过授权。
+// 测试另开一条原始协议连接（tm.connectClient，用同一个子账号换的票据）：订阅应用开的会话看事件（result、assistant 的模型），
 // 查 session.list；「继续一个历史对话」用它先在 VM 上造一个对话。
 //
 // 应用的选择框、保存框在主进程里替换（launchMoor 的 stubs、files-ui-helpers.ts 的 setDialogs），不弹系统对话框。
@@ -30,9 +31,9 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, onTestFailed, test } from 'vitest';
 import type { Locator, Page } from 'playwright';
-import { getRunId, makeTempDir, startTestGateway, startVmAgent, syncToVm, vmExec } from '../../../packages/test-kit/src/index.ts';
-import type { ReceivedFrame, TestConnection, TestGateway, VmAgent } from '../../../packages/test-kit/src/index.ts';
-import { call, Cleanups, CLIENT, ok, userMessage, waitUntil, writeCaFile } from '../../../packages/cli/test/scenarios/cli-client/helpers.ts';
+import { getRunId, makeTempDir, startTestManager, startVmAgent, syncToVm, vmExec } from '../../../packages/test-kit/src/index.ts';
+import type { ReceivedFrame, TestConnection, TestManager, VmAgent } from '../../../packages/test-kit/src/index.ts';
+import { call, Cleanups, ok, userMessage, waitUntil, writeCaFile } from '../../../packages/cli/test/scenarios/cli-client/helpers.ts';
 import { launchMoor } from '../ui-kit/index.ts';
 import type { MoorApp } from '../ui-kit/index.ts';
 import { ATTRS, byAttr, CONNECTION_STATE_TEXT, hidden, ids, newChat, send, UI_WAIT_MS, visible } from '../scenarios/desktop-client/chat-helpers.ts';
@@ -50,6 +51,10 @@ const SHOW_TIMEOUT = 60_000;
 const CONNECT_TIMEOUT = 30_000;
 
 const MODEL = 'haiku';
+
+/** 子账号（假凭据，只对本次的测试管理端有效）。 */
+const USERNAME = 'moor-test-alice';
+const PASSWORD = 'moor-test-pass-e2e';
 
 const REMOTE = `/tmp/moor-test-${getRunId()}-e2edesk-${randomUUID().slice(0, 8)}`;
 const DIR_D = `${REMOTE}/d`;
@@ -150,7 +155,7 @@ function forkButton(w: Page, uuid: string): Locator {
 
 describe('P1c 端到端：桌面应用', () => {
   const cleanups = new Cleanups();
-  let gw: TestGateway;
+  let tm: TestManager;
   let agent: VmAgent;
   let raw: TestConnection;
   let caPath: string;
@@ -167,20 +172,28 @@ describe('P1c 端到端：桌面应用', () => {
 
   beforeAll(async () => {
     await syncToVm();
-    gw = await startTestGateway({ recordRpcs: true });
-    cleanups.add(() => gw.close());
+    tm = await startTestManager({ recordRpcs: true });
+    cleanups.add(() => tm.stop());
+    const subId = await tm.createSubAccount(USERNAME, PASSWORD);
+    const { vmId, agentToken } = await tm.createVm('vm-a');
+    tm.markReady(vmId);
+    const assigned = await tm.assign(vmId, subId);
+    expect(assigned.status, assigned.text).toBe(200);
     // 登记在 startVmAgent 和启动应用之前：清理按登记的倒序执行，删 VM 上的目录和会话记录排在关应用、
     // 停中转端（连同它的 claude）之后，不会删到 claude 还在写的文件
     cleanups.add(async () => void (await vmExec(`rm -rf -- ${REMOTE}`).catch(() => {})));
     cleanups.add(async () => void (await vmExec(`rm -rf -- "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/"${TRANSCRIPT_PREFIX}-*`).catch(() => {})));
-    agent = await startVmAgent(gw);
+    // 中转端入口当作 startVmAgent 的目标：agent_online 日志里的 agentId 是 vmId
+    agent = await startVmAgent({ port: tm.app.agentEntry.port, ca: tm.ca, agentToken: () => agentToken, waitForLog: tm.waitForLog }, { agentId: vmId });
     cleanups.add(() => agent.stop());
-    raw = await gw.connectClient(CLIENT);
+    const conn = await tm.connectClient(await tm.loginTicket(USERNAME, PASSWORD));
+    if (!conn.ok) throw new Error(`raw /client connection failed: ${conn.status ?? conn.error}`);
+    raw = conn.conn;
     cleanups.add(async () => void (await raw.close()));
     cleanups.add(async () => {
       for (const sid of rawSids) await call(raw, 'session.close', { sid }, RPC_TIMEOUT).catch(() => {});
     });
-    caPath = writeCaFile(gw.ca);
+    caPath = writeCaFile(tm.ca);
     userData = makeTempDir('e2edeskdata');
     cleanups.add(async () => void (await moor?.close().catch(() => {})));
 
@@ -197,8 +210,8 @@ describe('P1c 端到端：桌面应用', () => {
     await fn(moor!.window, moor!);
   };
 
-  const mark = (): number => gw.rpcs.length;
-  const rpcsFrom = (from: number, method: string): any[] => gw.rpcs.slice(from).filter((r) => r.method === method).map((r) => r.params as any);
+  const mark = (): number => tm.rpcs.length;
+  const rpcsFrom = (from: number, method: string): any[] => tm.rpcs.slice(from).filter((r) => r.method === method).map((r) => r.params as any);
   async function waitRpcFrom(from: number, method: string, pred: (p: any) => boolean, what: string, timeoutMs = OPEN_TIMEOUT): Promise<any> {
     await waitUntil(() => rpcsFrom(from, method).some(pred), timeoutMs, what);
     return rpcsFrom(from, method).find(pred);
@@ -231,12 +244,13 @@ describe('P1c 端到端：桌面应用', () => {
     return find()!;
   }
 
-  /** 在登录页填地址、token，选 CA（选择框换成了 caPath），登录，等到"已连接"。 */
+  /** 在登录页填地址、子账号的用户名和密码，选 CA（选择框换成了 caPath），登录，等到"已连接"。 */
   async function login(app: MoorApp): Promise<void> {
     const w = app.window;
     await visible(w.getByTestId(ids.login.page), CONNECT_TIMEOUT);
-    await w.getByTestId(ids.login.url).fill(`${gw.url}/client`, { timeout: UI_WAIT_MS });
-    await w.getByTestId(ids.login.token).fill(gw.clientToken(CLIENT), { timeout: UI_WAIT_MS });
+    await w.getByTestId(ids.login.url).fill(tm.clientUrl, { timeout: UI_WAIT_MS });
+    await w.getByTestId(ids.login.username).fill(USERNAME, { timeout: UI_WAIT_MS });
+    await w.getByTestId(ids.login.password).fill(PASSWORD, { timeout: UI_WAIT_MS });
     await w.getByTestId(ids.login.caPick).click({ timeout: UI_WAIT_MS });
     await visible(w.getByTestId(ids.login.caPath).getByText(caPath), UI_WAIT_MS);
     await w.getByTestId(ids.login.submit).click({ timeout: UI_WAIT_MS });

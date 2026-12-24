@@ -34,7 +34,7 @@ export const plainObjectSchema = z.custom<Record<string, unknown>>(
  * 帧上限内塞几百万个非法元素就能让解码卡十几秒、占几 GB 内存。先逐个预检、遇错即停，
  * 全部合格后再交给 z.array 生成输出（照常去掉 __proto__ 这类键）。
  */
-function failFastArray<T extends z.ZodType>(item: T, maxLength = Infinity) {
+export function failFastArray<T extends z.ZodType>(item: T, maxLength = Infinity) {
   return z
     .custom<unknown[]>((v) => {
       if (!Array.isArray(v) || v.length > maxLength) return false;

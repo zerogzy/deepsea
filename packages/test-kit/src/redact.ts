@@ -28,8 +28,9 @@
 //   - {"name": <秘密键名>, "value": …} 这种键值对，value 按秘密键处理
 //   - 键名按同样的规则替换（有的对象以 tool_use ID 作键）
 //   - 账号配置（用户决定不进仓库）：commands、skills、plugins、mcp_servers、agents、slash_commands
-//     这几个键的数组清空；tools 里 mcp__ 开头的工具（来自账号连接器）去掉；utilization 的数值换成 0；
-//     credential_expires_at 换成固定值
+//     这几个键的数组清空；tools 里 mcp__ 开头的工具（来自账号连接器）去掉；
+//     用量百分比：键名含 utilization 或 percent（不分大小写，如 utilization_precise、percent_of_limit）的数值换成 0，
+//     不是数字的值（null 等）不动；credential_expires_at 换成固定值
 //
 // 录制里 SDK 和 claude 之间的每一行通常是 JSON。先解析成对象，对每个字符串值做替换再重新编码，
 // 不在编码后的文本上直接替换：那样会把 `\n` 这类转义的一半替换掉，弄坏 JSON。
@@ -44,6 +45,8 @@ const PLACEHOLDER_UUID = /^00000000-0000-4000-8000-\d{12}$/;
 const TOKEN_PREFIX = /^(?:msg_|toolu_|srvtoolu_|req_|file_|sk-)/;
 /** 驼峰标识符：小写单词开头，后面是首字母大写的单词（至少 3 个字母）或 1–2 位数字（可带一个小写后缀，如 1h），且至少有一个大写字母。 */
 const CAMEL_IDENTIFIER = /^(?=.*[A-Z])[a-z]{2,}(?:[A-Z][a-z]{2,}|[0-9]{1,2}[a-z]?)+$/;
+/** 用量百分比的键名（P0 用户决定：用量百分比换成 0）：含 utilization 或 percent，不分大小写。 */
+const USAGE_PERCENT_KEY = /utilization|percent/i;
 
 /**
  * 账号信息字段：值整个换掉，不管格式。键名比较时忽略大小写和下划线。
@@ -133,6 +136,63 @@ const AUTH_HEADER =
 const BEARER = /\b((?:[Bb]earer|BEARER|Basic)\s+)[^\s"']+/g;
 /** URL 查询参数里的 code（登录回调带的授权码，CLAUDE.md 列为凭据）。只认 ?、&、# 后面的，不碰任意键名 code。 */
 const URL_CODE = /([?&#]code=)[^&#\s"'\\]+/g;
+
+/**
+ * `claude auth status --json` 的账号字段换成的固定假值（p2-manager design.md 决策 18「录制」）。
+ * 回放时中转端照常解析出邮箱和组织，测试才能断言健康信息和重复账号。邮箱用保留的 .invalid 域名，不会是真的。
+ * 扫描（findSecrets）只放过和这几个值完全相同的字符串。
+ */
+export const AUTH_STATUS_PLACEHOLDERS = {
+  email: 'moor-test@example.invalid',
+  orgId: '00000000-0000-0000-0000-000000000000',
+  orgName: 'Moor Test Org',
+} as const;
+const AUTH_PLACEHOLDER_VALUES: ReadonlySet<string> = new Set(Object.values(AUTH_STATUS_PLACEHOLDERS));
+
+/** 授权链接的查询部分换成的固定假值：stdout 里的短链接带的是不透明的 ID（p2-manager design.md 决策 18）。 */
+export const SIGN_IN_LINK_QUERY = 'moor-test-query';
+/**
+ * claude.ai、claude.com 的授权链接，查询部分换成固定假值。只认这两个主机和两条授权路径。
+ * 原来有 redirect_uri 的保留它（回调地址不是秘密，链接校验要看它是不是本机），其余参数（state、code_challenge 等）都去掉。
+ */
+const SIGN_IN_LINK = /(https:\/\/claude\.(?:ai|com)(?:\/cai)?\/oauth\/authorize)\?([^\s"'<>\\]*)/g;
+
+function signInLinkQuery(query: string): string {
+  const redirect = /(?:^|&)(redirect_uri=[^&#]*)/.exec(query)?.[1];
+  return redirect === undefined ? SIGN_IN_LINK_QUERY : `${SIGN_IN_LINK_QUERY}&${redirect}`;
+}
+
+/** auth status 的结构：有布尔的 loggedIn，也有 authMethod 这个键。 */
+const isAuthStatusObject = (v: unknown): v is JsonObject => isObject(v) && typeof v.loggedIn === 'boolean' && 'authMethod' in v;
+
+/**
+ * 录制里 stdout 拼起来是一个 auth status 对象时，把 email、orgId、orgName 的字符串值换成固定假值。
+ * 在通用规则之后做：通用规则已经把它们换成了 redacted 之类，这里整个覆盖，所以再脱敏一遍结果不变。
+ * 原文是多行（缩进 2 格）的就按多行写回，行数对不上时不动。直接改 records 里的 line。
+ */
+function applyAuthStatusFields(records: JsonObject[]): void {
+  const outs = records.filter((r) => r.dir === 'out' && typeof r.line === 'string');
+  // 结尾的空行不算 JSON 的一部分。
+  while (outs.length > 0 && (outs.at(-1)!.line as string).trim() === '') outs.pop();
+  if (outs.length === 0) return;
+  const joined = outs.map((r) => r.line as string).join('\n');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(joined);
+  } catch {
+    return;
+  }
+  if (!isAuthStatusObject(parsed)) return;
+  for (const k of ['email', 'orgId', 'orgName'] as const) {
+    if (typeof parsed[k] === 'string') parsed[k] = AUTH_STATUS_PLACEHOLDERS[k];
+  }
+  const multi = outs.length > 1;
+  const lines = (multi ? JSON.stringify(parsed, null, 2) : JSON.stringify(parsed)).split('\n');
+  if (lines.length !== outs.length) return;
+  outs.forEach((r, i) => {
+    r.line = lines[i];
+  });
+}
 
 /** 从 claude.ai 同步来的账号配置列表，值是数组时整个清空。按原样比较键名。 */
 const ACCOUNT_LIST_KEYS = new Set(['commands', 'skills', 'plugins', 'mcp_servers', 'agents', 'slash_commands']);
@@ -299,6 +359,7 @@ export class Redactor {
   /** 第二层：按格式替换。键名只过这一层（决策 15：第一层不替换键名）。 */
   private formatRules(s: string): string {
     return s
+      .replace(SIGN_IN_LINK, (_m, head: string, query: string) => `${head}?${signInLinkQuery(query)}`)
       .replace(
         AUTH_HEADER,
         (m, name: string, sep: string, quote?: string, qScheme?: string, qRest?: string, scheme?: string, rest?: string) => {
@@ -336,7 +397,7 @@ export class Redactor {
       if (key === 'tools' && Array.isArray(v)) {
         return v.filter((t) => !(typeof t === 'string' && t.startsWith('mcp__'))).map((e) => this.value(e));
       }
-      if (key === 'utilization' && typeof v === 'number') return 0;
+      if (USAGE_PERCENT_KEY.test(key) && typeof v === 'number') return 0;
       if (key === 'credential_expires_at' && typeof v === 'string') return FIXED_CREDENTIAL_EXPIRY;
     }
     if (typeof v === 'string') {
@@ -499,9 +560,10 @@ export function redactRecording(jsonl: string, accountValues: readonly string[] 
         next[k] = r.value(v, k);
       }
     }
-    return JSON.stringify(next);
+    return next;
   });
-  return out.length === 0 ? '' : `${out.join('\n')}\n`;
+  applyAuthStatusFields(out);
+  return out.length === 0 ? '' : `${out.map((r) => JSON.stringify(r)).join('\n')}\n`;
 }
 
 /**
@@ -618,6 +680,9 @@ const SCAN_ACCOUNT_KEY = /email|organization|org_?name|full_?name|account_?name/
 function isHarmlessSecretValue(v: string): boolean {
   return (
     v === 'redacted' ||
+    AUTH_PLACEHOLDER_VALUES.has(v) ||
+    // auth status 的 "authMethod": "claude.ai"：键名里有 auth（p2-manager 任务 2.3）；只放过完全相同的值。
+    v === 'claude.ai' ||
     /^redacted-email-\d+$/.test(v) ||
     PLACEHOLDER_UUID.test(v) ||
     v.length < 8 ||
@@ -636,8 +701,8 @@ function secretFieldValues(text: string): string[] {
   const displayNames = (s: string): void => {
     for (const m of s.matchAll(SCAN_ACCOUNT_NAME_TEXT)) {
       const value = (m[1] ?? m[2] ?? '').trim();
-      // 显示名可能很短，不按长度放过。
-      if (value !== '' && !/^(?:redacted|REDACTED)/.test(value)) found.push(value);
+      // 显示名可能很短，不按长度放过。auth status 的固定假组织名只放过完全相同的。
+      if (value !== '' && !/^(?:redacted|REDACTED)/.test(value) && !AUTH_PLACEHOLDER_VALUES.has(value)) found.push(value);
     }
   };
   const walk = (v: unknown, key?: string, accountObject = false): void => {
@@ -690,8 +755,9 @@ function scanText(text: string, accountValues: readonly string[]): string[] {
   const found: string[] = [];
   // 第一层的真实值一处都不能留。
   for (const re of knownValuePatterns(accountValues)) for (const m of text.matchAll(re)) found.push(m[0]);
-  for (const m of text.matchAll(EMAIL)) found.push(m[0]);
-  for (const m of text.matchAll(UUID)) if (!PLACEHOLDER_UUID.test(m[0])) found.push(m[0]);
+  // auth status 的固定假邮箱和全零的组织 ID 只放过完全相同的（AUTH_STATUS_PLACEHOLDERS）。
+  for (const m of text.matchAll(EMAIL)) if (m[0] !== AUTH_STATUS_PLACEHOLDERS.email) found.push(m[0]);
+  for (const m of text.matchAll(UUID)) if (!PLACEHOLDER_UUID.test(m[0]) && m[0] !== AUTH_STATUS_PLACEHOLDERS.orgId) found.push(m[0]);
   for (const m of text.matchAll(TOKEN_RUN)) if (looksLikeToken(m[0])) found.push(m[0]);
   for (const m of text.matchAll(KNOWN_SECRET_PREFIX)) found.push(m[0]);
   for (const m of text.matchAll(BEARER_LEFTOVER)) found.push(m[0]);

@@ -18,6 +18,13 @@ fd6ea913e7214ffb86ba25b3a873f70a7e8f2b29:packages/test-kit/test/redact.test.ts:c
 # 脱敏测试的输入：第 43 行是一组手写的假值（AbCdEf0123456789GhIjKlMnOp、msg_01AbCdEfGhIjKlMnOpQrStUv12 等字母表式的占位），用来测脱敏。
 9b0af06a59424f2d203eca0a1291cd1eab2a4f3b:packages/test-kit/test/redact.test.ts:generic-api-key:43
 
+# 脱敏测试的反例：第 1067 行 "authMethod": "claude.ai-Xq7pLm2Rt9" 是手写的假值，用来测扫描只放过值恰好是 claude.ai 的赋值（p2-manager 任务 2.2）。
+627b95982655146b415a3f19ec1f6c4df30e03ab:packages/test-kit/test/redact.test.ts:generic-api-key:1067
+
+# 上一条注释本身：放行说明里照抄了那个手写的假值，generic-api-key 在本文件第 21 行又命中一次（提交 b93c955 加这条说明时）。
+# 指纹里的提交号是 p2-manager 改写历史（review.md「改写历史」）之后的号。
+b93c955d58e53ced419d89a1a6cdcee231142566:.gitleaksignore:generic-api-key:21
+
 # 场景测试的输入：第 118 行 token 是手写的假值 moor_at_SECRETPART1 SECRETPART2 SECRETPART3（中间带空白），
 # 用来测"含空白的 token 以参数错误失败、错误信息里不回显 token 的任何部分"（p3a-vm-infra vm-provisioning）。
 6b813470be037af5fc55a80d7d35a4093a3ef560:manager/test/scenarios/vm-provisioning/params.test.ts:generic-api-key:118

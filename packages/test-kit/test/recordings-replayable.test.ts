@@ -3,7 +3,7 @@
 // 这里不经过 SDK，直接写进假进程：顺序表里的每一项只比类型和控制请求的 subtype，和 SDK 写入时一样。
 import type { SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
 import { describe, expect, test } from 'vitest';
-import { createReplaySpawn, loadRecording } from '../src/replay.ts';
+import { createCliReplay, createReplaySpawn, loadCliRecording, loadRecording } from '../src/replay.ts';
 import type { ReplayProcess } from '../src/replay.ts';
 
 /** 和 README「SDK 依次写入」表一致。 */
@@ -49,5 +49,41 @@ describe.each(TABLE)('$name', ({ name, writes, exitCode }) => {
     proc.stdin.end();
     await exited;
     expect(proc.outputs.length).toBeLessThan(outCount);
+  });
+});
+
+// P2 的命令行录制（p2-manager 任务 2.4）：写入录制里的输入后吐完全部输出；自己退出的以录制的退出码结束，
+// 被录制脚本结束的（killed）一直等到 kill。
+const CLI_TABLE: { name: string; exit: number | 'killed' }[] = [
+  { name: 'auth-login-incomplete', exit: 'killed' },
+  { name: 'auth-login-rejected', exit: 1 },
+  { name: 'auth-login-link-localhost', exit: 1 },
+  { name: 'auth-status-logged-out', exit: 1 },
+  { name: 'auth-logout', exit: 0 },
+  { name: 'auth-logout-hang', exit: 'killed' },
+  { name: 'auth-status', exit: 0 },
+  { name: 'mcp-list-vm', exit: 0 },
+  { name: 'mcp-list-connectors', exit: 0 },
+];
+
+describe.each(CLI_TABLE)('命令行录制 $name', ({ name, exit }) => {
+  test(`写入录制里的输入后吐完全部输出，${exit === 'killed' ? '等到 kill 才退出' : `以 ${exit} 退出`}`, async () => {
+    const script = loadCliRecording(name);
+    const proc = createCliReplay([script]).spawn(script.args);
+    const exited = new Promise<number | null>((resolve) => proc.once('exit', (code: number | null) => resolve(code)));
+    proc.stdout.resume();
+    proc.stderr.resume();
+    for (const l of script.lines.filter((x) => x.dir === 'in')) proc.stdin.write(`${l.line}\n`);
+    const outCount = script.lines.filter((l) => l.dir !== 'in').length;
+    if (exit === 'killed') {
+      for (let i = 0; i < 20 && proc.outputs.length < outCount; i++) await new Promise((r) => setImmediate(r));
+      expect(proc.exitCode).toBeNull();
+      proc.kill();
+      await exited;
+    } else {
+      expect(await exited).toBe(exit);
+    }
+    expect(proc.outputs).toHaveLength(outCount);
+    expect(proc.errors).toEqual([]);
   });
 });

@@ -34,6 +34,8 @@ export interface ExecOptions {
   shell: string;
   /** 放在命令前面的 shell 参数，默认 ['-lc']。 */
   shellArgs?: string[];
+  /** 子进程的环境（p2-manager 决策 15 的 childEnv）；不给时继承中转端进程的。 */
+  env?: Record<string, string | undefined>;
   /** 每一路输出的上限（字节），默认 EXEC_MAX_OUTPUT_BYTES。测试里可以调小。 */
   maxOutputBytes?: number;
   /** 整条响应帧的上限（字节），默认 MAX_FRAME_BYTES。测试里可以调小。 */
@@ -144,6 +146,7 @@ export async function runExec(params: ParamsOf<'exec'>, options: ExecOptions): P
     // 命令作为单个参数交给 shell，不经过任何拼接；Linux 上自成进程组，超时时整组结束
     const child = spawn(options.shell, [...(options.shellArgs ?? ['-lc']), params.command], {
       cwd,
+      ...(options.env === undefined ? {} : { env: options.env }),
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: useGroup,
       windowsHide: true,

@@ -1,6 +1,15 @@
 // 录制脱敏的规则（design.md 决策 15）。下面的值都是编出来的假数据，不是真的凭据。
 import { describe, expect, test } from 'vitest';
-import { AccountFileError, filterTranscriptEntries, findSecrets, loadAccountValues, redactRecording, redactTranscript, Redactor } from '../src/redact.ts';
+import {
+  AccountFileError,
+  filterTranscriptEntries,
+  findSecrets,
+  loadAccountValues,
+  redactRecording,
+  redactTranscript,
+  Redactor,
+  SIGN_IN_LINK_QUERY,
+} from '../src/redact.ts';
 
 const SESSION = '3f2b9c1e-7a4d-4e8b-9c0f-1a2b3c4d5e6f';
 const ORG = 'a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d';
@@ -188,6 +197,48 @@ describe('账号配置不进录制（design.md 决策 15）', () => {
   });
 });
 
+describe('用量百分比：键名含 utilization 或 percent 的数值换成 0（P0 用户决定；p2-manager 第 1 轮审查 E1）', () => {
+  // 额度接口回应的形状（数值是编出来的）
+  const quota = {
+    five_hour: { utilization: 31, utilization_precise: 31.4, resets_at: '2031-05-06T07:00:00+00:00' },
+    limits: [
+      { kind: 'session', percent: 31, percent_precise: 31.4, Percent_Of_Limit: 7 },
+      { kind: 'weekly', percent: [12, 13.5], scope: { USED_PERCENT_OF_WEEKLY: 44 } },
+    ],
+    seven_day_breakdown: { rows: [{ key: 'chat', percent_of_limit: 9 }] },
+    weekly_scoped_shares: [{ limit_index: 2, used_percent_of_weekly: 18, allowance_percent_of_weekly: 50 }],
+    meter: { show_from: 70, warning: 75, critical: 90 },
+    spend: { used: { amount_minor: 120, exponent: 2 }, percent: 3 },
+    extra_usage: { utilization: null, percent: 'n/a', percent_flags: [true, false], utilization_note: { a: 1 } },
+  };
+  const out = new Redactor().value(quota) as typeof quota;
+
+  test('正例：utilization_precise、percent、percent_precise、percent_of_limit、used_percent_of_weekly 嵌在数组和对象里都换成 0', () => {
+    expect(out.five_hour).toEqual({ utilization: 0, utilization_precise: 0, resets_at: '2031-05-06T07:00:00+00:00' });
+    expect(out.limits[0]).toEqual({ kind: 'session', percent: 0, percent_precise: 0, Percent_Of_Limit: 0 });
+    expect(out.limits[1]).toEqual({ kind: 'weekly', percent: [0, 0], scope: { USED_PERCENT_OF_WEEKLY: 0 } });
+    expect(out.seven_day_breakdown.rows[0]).toEqual({ key: 'chat', percent_of_limit: 0 });
+    expect(out.weekly_scoped_shares[0]).toEqual({ limit_index: 2, used_percent_of_weekly: 0, allowance_percent_of_weekly: 0 });
+    expect(out.spend.percent).toBe(0);
+  });
+
+  test('反例：键名不含这两个词的数值不动（show_from、exponent、limit_index 等）', () => {
+    expect(out.meter).toEqual({ show_from: 70, warning: 75, critical: 90 });
+    expect(out.spend.used).toEqual({ amount_minor: 120, exponent: 2 });
+    expect(out.weekly_scoped_shares[0]!.limit_index).toBe(2);
+  });
+
+  test('反例：键名含这两个词但值不是数字的不动（null、字符串、布尔、对象里键名不含这两个词的数值）', () => {
+    expect(out.extra_usage).toEqual({ utilization: null, percent: 'n/a', percent_flags: [true, false], utilization_note: { a: 1 } });
+  });
+
+  test('录制里一行 JSON 中的用量百分比同样换成 0', () => {
+    const o = redactRecording(rec('out', { type: 'result', rate: { limits: [{ percent_precise: 61.2, limit_index: 1 }] } }));
+    const l = JSON.parse((JSON.parse(o) as { line: string }).line) as { rate: { limits: unknown[] } };
+    expect(l.rate.limits).toEqual([{ percent_precise: 0, limit_index: 1 }]);
+  });
+});
+
 describe('全小写的字母数字 token 不能被当成驼峰标识符放过（第 2 组第 1 轮审查）', () => {
   const TOKENS = [
     'deadbeef0123456789abcdef01234567', // 字母开头的十六进制
@@ -222,6 +273,42 @@ describe('全小写的字母数字 token 不能被当成驼峰标识符放过（
       expect(r.text(t), t).not.toBe(t);
       expect(findSecrets(t).length, t).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('别的主机上的授权链接（p2-manager 第 1 轮审查 E13）', () => {
+  // 固定查询值的规则只认 claude.ai、claude.com 的两条授权路径；别的主机、路径上的链接不走它，
+  // 里面的 state、code_challenge（43 个字符的 base64url，和真实 OAuth 的一样）要靠通用规则换掉，或被扫描报出。
+  const STATE = 'Xq7pLm2Rt9vZk4Wb8NcYd3Hs0aBcDeFgHiJkLmNoPqR';
+  const CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
+  const LINKS = [
+    `https://claude.ai.example.invalid/oauth/authorize?code=true&client_id=x&state=${STATE}&code_challenge=${CHALLENGE}&code_challenge_method=S256`,
+    `https://evil.example.invalid/cai/oauth/authorize?state=${STATE}&code_challenge=${CHALLENGE}`,
+    `http://claude.ai/oauth/authorize?state=${STATE}&code_challenge=${CHALLENGE}`,
+    `https://claude.ai/login?state=${STATE}&code_challenge=${CHALLENGE}`,
+  ];
+
+  test.each(LINKS)('%s：state、code_challenge 被换掉，也被扫描报出；不换成固定的查询值', (link) => {
+    const r = new Redactor();
+    const out = r.text(`visit ${link} now`);
+    expect(out).not.toContain(STATE);
+    expect(out).not.toContain(CHALLENGE);
+    expect(out).not.toContain(SIGN_IN_LINK_QUERY);
+    const found = findSecrets(`visit ${link} now`);
+    expect(found).toContain(STATE);
+    expect(found).toContain(CHALLENGE);
+  });
+
+  test('录制里 stdout 的这种链接同样被换掉，脱敏结果扫描不出秘密', () => {
+    const jsonl = [
+      JSON.stringify({ kind: 'meta', format: 1, args: ['auth', 'login', '--claudeai'] }),
+      ...LINKS.map((l) => rec('out', l)),
+      JSON.stringify({ t: 9, kind: 'exit', code: 1, signal: null }),
+    ].join('\n');
+    const out = redactRecording(jsonl);
+    expect(out).not.toContain(STATE);
+    expect(out).not.toContain(CHALLENGE);
+    expect(findSecrets(out)).toEqual([]);
   });
 });
 
@@ -1042,5 +1129,34 @@ describe('findSecrets：数字后面只跟收尾括号的值不算凭据（p1c /
     ['括号在前', 'api_key=}}12345678abc'],
   ])('%s：仍然报出', (_name, text) => {
     expect(findSecrets(text).length).toBeGreaterThan(0);
+  });
+});
+
+describe('findSecrets：auth status 的固定假值只放过完全相同的（p2-manager 任务 2.2）', () => {
+  test('固定假邮箱、全零的组织 ID、固定假组织名不报', () => {
+    const status = { loggedIn: true, authMethod: 'claude.ai', email: 'moor-test@example.invalid', orgId: '00000000-0000-0000-0000-000000000000', orgName: 'Moor Test Org' };
+    expect(findSecrets(rec('out', status))).toEqual([]);
+    // 多行的 auth status：每一行是不带 JSON 结构的文本
+    expect(findSecrets(JSON.stringify(status, null, 2).split('\n').map((l) => rec('out', l)).join('\n'))).toEqual([]);
+  });
+
+  test.each([
+    ['别的域名的同名邮箱', 'moor-test@example.com'],
+    ['前面多了字符的邮箱', 'xmoor-test@example.invalid'],
+    ['.invalid 下的别的邮箱', 'alice@example.invalid'],
+    ['最后一位不是 0 的组织 ID', '00000000-0000-0000-0000-000000000001'],
+  ])('反例：%s 仍然报出', (_name, value) => {
+    expect(findSecrets(`id ${value} here`)).toContain(value);
+  });
+
+  test('多行 auth status 里的 "authMethod": "claude.ai" 不报；值不同的 auth 赋值仍然报出', () => {
+    expect(findSecrets(rec('out', '  "authMethod": "claude.ai",'))).toEqual([]);
+    expect(findSecrets(rec('out', '  "authMethod": "claude.ai-Xq7pLm2Rt9",')).length).toBeGreaterThan(0);
+    expect(findSecrets(rec('out', '  "authToken": "claude.aiclaude.ai",')).length).toBeGreaterThan(0);
+  });
+
+  test('反例：组织名多了字符仍然报出', () => {
+    expect(findSecrets(rec('out', { orgName: 'Moor Test Org Inc' })).length).toBeGreaterThan(0);
+    expect(findSecrets(rec('out', '  "orgName": "Moor Test Orgs",')).length).toBeGreaterThan(0);
   });
 });

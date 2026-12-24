@@ -119,7 +119,40 @@ marked.use({
     },
   }],
 });
+// 回复里的图片只显示本地的（data:、本机 file:）。http(s) 图片换成指向它的链接，点击走 shell.openExternal；
+// 其他地址（file://主机 这类 UNC 路径、协议相对地址等）只留文字，不加载也不给链接。
+// Markdown 图片和 HTML <img> 都经 marked 变成 <img>，这里一处统一处理（DOMPurify 解析在惰性文档里，不会先发请求）
+function imageReplacement(node) {
+  const src = node.getAttribute('src') || '';
+  let url = null;
+  try { url = new URL(src, document.baseURI); } catch { url = null; }
+  if (url && (url.protocol === 'data:' || (url.protocol === 'file:' && url.hostname === '' && !src.startsWith('//')))) return null;
+  const label = `[图片] ${node.getAttribute('alt') || ''}`.trimEnd();
+  if (url && (url.protocol === 'http:' || url.protocol === 'https:')) {
+    const a = document.createElement('a');
+    a.setAttribute('href', url.href);
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer');
+    a.setAttribute('data-testid', 'message-link');
+    a.textContent = label;
+    return a;
+  }
+  return document.createTextNode(label);
+}
+// img 的 src 之外，还能引用 file://主机/ 这类地址的写法（CSP 的 img-src、media-src 放行 file:）：style 里的 url()、
+// srcset、background、poster 属性，video、audio、source、picture、input 标签，一律去掉（p2-manager 第 1 轮审查 D2）。
+// marked 产出的 Markdown 不用这些（表格对齐用 align 属性）；表格列宽、代码块按钮的样式都是消毒之后由脚本加的
+const MD_PURIFY = {
+  FORBID_ATTR: ['style', 'srcset', 'background', 'poster'],
+  // svg、math：DOMPurify 默认放行 svg 里的 <image href>、<use href>，相对地址 //主机/ 同样会解析成 file://主机/
+  FORBID_TAGS: ['video', 'audio', 'source', 'picture', 'input', 'svg', 'math'],
+};
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.tagName === 'IMG') {
+    const r = imageReplacement(node);
+    if (r) node.replaceWith(r);
+    return;
+  }
   if (node.tagName === 'A') {
     node.setAttribute('target', '_blank');
     node.setAttribute('rel', 'noopener noreferrer');
@@ -140,7 +173,7 @@ function mdHtml(text) {
     mdCache.set(text, html);
     return html;
   }
-  html = DOMPurify.sanitize(marked.parse(text));
+  html = DOMPurify.sanitize(marked.parse(text), MD_PURIFY);
   const n = text.length + html.length;
   if (n > MD_CACHE_MAX / 4) return html;
   // 正在流式输出的那段每次都比上次长一点：上一版没用了，不留着占地方
@@ -2796,12 +2829,14 @@ async function stopRun(sid) {
   if (!sid) return false;
   const run = live[sid];
   const r = await api.stop(sid);
+  // 没成时主进程按原因给出提示（p2-manager 决策 17）；stopped 为 true 是中断已成、只有后台任务没停掉：照已停止收尾
+  const partial = r && r.ok === false && r.stopped === true;
   if (r && r.ok === false) {
-    if (run && live[sid] === run) toast(`停止没有完成：${r.message || '未知原因'}。可以再点一次停止`, 6000);
-    return false;
+    if (run && live[sid] === run) toast(partial ? r.message : `${r.message || '停止没有完成'}，可以再点一次停止`, 6000);
+    if (!partial) return false;
   }
   setTimeout(() => { if (run && live[sid] === run) forceEndRun(sid, { stopped: true }); }, 12000);
-  return true;
+  return !partial;
 }
 
 // 核对「思考中」的对话是不是真的还在跑：主进程那边已经没有它（连接断了、电脑睡眠醒来、程序卡过）就强制结束，
@@ -3120,6 +3155,49 @@ function confirmModal(title, text, okText, okTestId) {
   }).then((v) => !!v);
 }
 
+// 改密码（p2-manager 决策 17）：两次新密码不一致由主进程在本地挡下、不发请求；密码只在点确定时交给主进程，不留在页面里
+function changePasswordModal() {
+  const body = el('div');
+  body.dataset.testid = 'password-dialog';
+  body.innerHTML = `
+    <div class="field"><label>原密码</label><input type="password" data-testid="password-old" autocomplete="off" /></div>
+    <div class="field"><label>新密码</label><input type="password" data-testid="password-new" autocomplete="off" /><div class="help">至少 8 位</div></div>
+    <div class="field"><label>确认新密码</label><input type="password" data-testid="password-confirm" autocomplete="off" /></div>
+    <div class="login-error hidden" data-testid="password-error" role="alert"></div>`;
+  const input = (id) => body.querySelector(`[data-testid="${id}"]`);
+  const err = input('password-error');
+  let busy = false;
+  return modal({
+    title: '改密码',
+    body,
+    buttons: [
+      { text: '取消', value: null, testid: 'password-cancel' },
+      {
+        text: '确定',
+        cls: 'primary',
+        testid: 'password-submit',
+        onClick: async () => {
+          if (busy) return undefined;
+          busy = true;
+          try {
+            const r = await api.authChangePassword(input('password-old').value, input('password-new').value, input('password-confirm').value);
+            if (!r.ok) {
+              err.textContent = r.error;
+              err.classList.remove('hidden');
+              return undefined;
+            }
+            for (const id of ['password-old', 'password-new', 'password-confirm']) input(id).value = '';
+            toast('密码已修改');
+            return true;
+          } finally {
+            busy = false;
+          }
+        },
+      },
+    ],
+  });
+}
+
 // ---------- 设置 ----------
 const PERM_DEFAULTS = [['auto', '自动', '自动：Claude 自己判断，拿不准才问你'], ['manual', '默认', '默认：改文件、运行命令前都先问你'], ['bypass', '危险', '危险：全部放行，什么都不问']];
 const SETTINGS_NAV = [
@@ -3140,6 +3218,8 @@ async function openSettings(tab) {
   const body = el('div');
   body.innerHTML = `
     <div class="st-about"><div><b>Moor</b><span id="st-ver"></span></div></div>
+    <div class="st-row"><div class="st-rt"><b>登录密码</b><span>改密码后，别的电脑上的登录会失效，要用新密码重新登录</span></div>
+      <button class="btn" id="st-password" data-testid="password-open">改密码</button></div>
     <div class="st-row"><div class="st-rt"><b>关闭窗口后在后台继续运行</b><span>点窗口的关闭按钮只是收起来，回复和后台任务照常进行；${api.platform === 'darwin' ? '点程序坞图标打开，⌘Q 退出' : '点屏幕右下角托盘里的图标打开，右键托盘图标退出'}。关掉后，点关闭就直接退出软件</span></div><label class="st-sw"><input type="checkbox" id="st-closebg" ${s.closeToBg === false ? '' : 'checked'} /></label></div>
     <div class="st-row"><div class="st-rt"><b>新对话默认权限模式</b><span id="st-perm-desc"></span></div>
       <select id="st-perm">${PERM_DEFAULTS.map(([k, t]) => `<option value="${k}"${(['auto', 'manual', 'bypass'].includes(s.defaultPermMode) ? s.defaultPermMode : 'auto') === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
@@ -3161,6 +3241,7 @@ async function openSettings(tab) {
     appendPrompt: body.querySelector('#st-prompt').value,
   });
   api.appVersion().then((v) => { body.querySelector('#st-ver').textContent = '当前版本 ' + v; });
+  body.querySelector('#st-password').onclick = () => changePasswordModal();
   body.querySelectorAll('.reveal').forEach((b) => (b.onclick = () => b.previousElementSibling.classList.toggle('secret')));
   const hl = body.querySelector('#st-haptic');
   if (hl) {

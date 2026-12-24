@@ -5,7 +5,9 @@
 // 第二层：按格式把会话 ID、邮箱和形似 token 的字符串换成占位符。规则见 packages/test-kit/src/redact.ts。
 // 一次给多对文件时共用一套占位符（p1c-desktop-client design.md 决策 14）：同一个 UUID 在录制和会话记录里换成同一个
 // 占位 UUID，分叉的录制和它的会话记录才对得上。--transcript 后面的一对是 claude 的会话记录（每行一个 JSON），
-// 其余是录制旁路写出的录制文件。
+// 其余是录制旁路写出的录制文件。--json 后面的一对是一个 JSON 文件（额度接口的回应 quota.json），按 JSON 值处理，写成一行。
+// 录制里 stdout 拼起来是 `claude auth status --json` 的结构时，email、orgId、orgName 换成固定假值；
+// claude.ai、claude.com 授权链接的查询部分换成固定假值（p2-manager design.md 决策 18，规则在 redact.ts）。
 // 脱敏后再用两层规则扫描一遍，任何一个文件还有残留就报错，一个输出都不写。输出文件已存在时报错，不覆盖。
 // 读出的真实值只在内存里，不打印、不写文件，错误信息里也不带。
 import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -13,7 +15,7 @@ import path from 'node:path';
 import { AccountFileError, findSecrets, loadAccountValues, redactRecording, redactTranscript, Redactor } from '../packages/test-kit/src/redact.ts';
 
 const USAGE =
-  '用法：node scripts/redact-recording.ts --claude-json <.claude.json> --credentials <.credentials.json> <原始录制.jsonl> <输出.jsonl> [<原始录制> <输出> ...] [--transcript <原始会话记录.jsonl> <输出.jsonl> ...]';
+  '用法：node scripts/redact-recording.ts --claude-json <.claude.json> --credentials <.credentials.json> <原始录制.jsonl> <输出.jsonl> [<原始录制> <输出> ...] [--transcript <原始会话记录.jsonl> <输出.jsonl> ...] [--json <原始.json> <输出.json> ...]';
 
 /** 带退出码的失败，由 main 外层转成 process.exitCode。 */
 class Failure extends Error {
@@ -31,7 +33,7 @@ function fail(message: string, code = 2): never {
 interface Job {
   input: string;
   output: string;
-  kind: 'recording' | 'transcript';
+  kind: 'recording' | 'transcript' | 'json';
 }
 
 function parseCli(args: string[]): { claudeJson: string; credentials: string; jobs: Job[] } {
@@ -49,11 +51,11 @@ function parseCli(args: string[]): { claudeJson: string; credentials: string; jo
       const v = args[++i];
       if (v === undefined || options.has(a)) fail(`参数不对\n${USAGE}`);
       options.set(a, v);
-    } else if (a === '--transcript') {
+    } else if (a === '--transcript' || a === '--json') {
       const input = args[++i];
       const output = args[++i];
       if (input === undefined || output === undefined || input.startsWith('-') || output.startsWith('-')) fail(`参数不对\n${USAGE}`);
-      jobs.push({ input, output, kind: 'transcript' });
+      jobs.push({ input, output, kind: a === '--json' ? 'json' : 'transcript' });
     } else if (a.startsWith('-')) {
       fail(`参数不对\n${USAGE}`);
     } else {
@@ -94,10 +96,14 @@ function main(): void {
     let redacted: string;
     try {
       const raw = readFileSync(input, 'utf8');
-      redacted = kind === 'transcript' ? redactTranscript(raw, accountValues, redactor) : redactRecording(raw, accountValues, redactor);
+      if (kind === 'transcript') redacted = redactTranscript(raw, accountValues, redactor);
+      // 写成一行：扫描（findSecrets）按行解析 JSON，多行时只能按文本看，会把模型的 display_name 当成账号名。
+      else if (kind === 'json') redacted = raw.trim() === '' ? '' : `${JSON.stringify(redactor.value(JSON.parse(raw)))}\n`;
+      else redacted = redactRecording(raw, accountValues, redactor);
     } catch (err) {
       // 只报错误类型，不报 message：JSON 解析错误的 message 里会带上原文片段。
-      fail(`${input} 不是合法的${kind === 'transcript' ? '会话记录' : '录制文件'}（${err instanceof Error ? err.name : 'Error'}）`, 1);
+      const what = kind === 'transcript' ? '会话记录' : kind === 'json' ? 'JSON 文件' : '录制文件';
+      fail(`${input} 不是合法的${what}（${err instanceof Error ? err.name : 'Error'}）`, 1);
     }
     if (redacted === '') fail(`输入文件 ${input} 是空的`, 1);
 

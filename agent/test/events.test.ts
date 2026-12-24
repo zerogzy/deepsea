@@ -328,3 +328,35 @@ describe('SessionEvents 按积压分批补发', () => {
     expect(sent).toEqual([]);
   });
 });
+
+describe('订阅者数不算审计订阅（p2-manager 任务 10.3，决策 15）', () => {
+  test('cid 为 mgr 的订阅不算；它来去不触发 onSubscribersChanged，普通订阅照常算', async () => {
+    const ev = new SessionEvents('sid-1', 10, () => {});
+    const changes: number[] = [];
+    ev.onSubscribersChanged = (n) => changes.push(n);
+    await ev.subscribe('mgr', 0);
+    expect(ev.stateOf('mgr')).toBe('live');
+    expect(ev.subscriberCount).toBe(0);
+    expect(changes).toEqual([]);
+    await ev.subscribe('c1', 0);
+    expect(ev.subscriberCount).toBe(1);
+    ev.unsubscribe('mgr');
+    expect(ev.subscriberCount).toBe(1);
+    ev.unsubscribe('c1');
+    expect(ev.subscriberCount).toBe(0);
+    expect(changes).toEqual([1, 0]);
+  });
+
+  test('补发中的 mgr 订阅（游标）也不算', async () => {
+    const sent: AgentSessionEvent[] = [];
+    let backlog = REPLAY_PAUSE_BYTES; // 积压超限：订阅停在补发中
+    const ev = new SessionEvents('sid-1', 10, (e) => sent.push(e), backlogOnlyFlow(() => backlog));
+    ev.publish({ type: 'x' });
+    const p = ev.subscribe('mgr', 0);
+    expect(ev.stateOf('mgr')).toBe('replaying');
+    expect(ev.subscriberCount).toBe(0);
+    backlog = 0;
+    ev.unsubscribe('mgr');
+    await p.catch(() => {});
+  });
+});

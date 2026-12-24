@@ -3,6 +3,8 @@
 // 每条日志是一行 JSON：{"time":"<ISO 时间>","level":"info|warn|error","event":"<事件名>", ...字段}。
 // 输出前删掉名字像凭据的字段（token、authorization、password、secret、cookie、key 等，不分大小写，
 // 嵌套对象里的也删），所以调用方即使误把这些字段传进来也不会写出去。帧内容不进日志。
+// 留下的每个字符串值再过一遍审计的两条打码规则（audit/redact.ts 的 redactText，p2-manager design.md 决策 11 的第二道防线）。
+import { redactText } from './audit/redact.ts';
 //
 // 网关写的事件（场景测试按 event 名查找）：
 //   auth_failed    鉴权失败：remote（来源地址）、path（接入路径 /agent 或 /client）
@@ -36,6 +38,7 @@ export interface Logger {
 const SECRET_FIELD = /token|authorization|password|passwd|secret|cookie|credential|(?:^|_)key$|privatekey|apikey/i;
 
 function scrub(value: unknown, depth: number): unknown {
+  if (typeof value === 'string') return redactText(value);
   if (typeof value !== 'object' || value === null) return value;
   if (depth > 8) return '[nested]';
   if (Array.isArray(value)) return value.map((v) => scrub(v, depth + 1));

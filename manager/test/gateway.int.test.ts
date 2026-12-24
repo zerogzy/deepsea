@@ -49,8 +49,10 @@ test('使用端不回 pong、也不发数据时，心跳超时后关闭连接', 
     ws.on('close', (c) => resolve(c));
     ws.on('error', reject);
   });
-  // 管理端先发关闭帧再断开；客户端收到的是 4001，或者没收到关闭帧时是 1006
+  // 管理端先发关闭帧再断开；客户端收到的是心跳超时的关闭码，或者没收到关闭帧时是 1006
   expect([CLOSE_CODES.heartbeatTimeout, 1006]).toContain(code);
+  // 4001 是"账号已停用"，使用端收到会删掉保存的凭据，心跳超时不能用它（p2-manager design.md 决策 5）
+  expect(CLOSE_CODES.heartbeatTimeout).toBe(4004);
 });
 
 test('正常回 pong 的连接不会因心跳断开', async () => {

@@ -9,6 +9,21 @@ test('一个秘密包含另一个时，整段换掉，不留下外面那段的�
   expect(r.redact('x moor-abc-long-secret y moor-abc z')).toBe(`x ${REDACTED} y ${REDACTED} z`);
 });
 
+test('removeSecret 之后不再按它精确替换，别的秘密照旧（第 1 轮审查 D5：过期的票据移出集合）', () => {
+  const r = createRedactor();
+  r.addSecret('moor-test-expired-ticket');
+  r.addSecret('moor-test-password');
+  r.removeSecret('moor-test-expired-ticket');
+  expect(r.redact('a moor-test-expired-ticket b moor-test-password c')).toBe(`a moor-test-expired-ticket b ${REDACTED} c`);
+  const out: string[] = [];
+  const w = r.writer((t) => out.push(t));
+  // 末尾不再当成已移除秘密的开头留着等下一次写入
+  w.write('x moor-test-exp');
+  expect(out.join('')).toBe('x moor-test-exp');
+  r.removeSecret('moor-test-not-added');
+  expect(r.redact('moor-test-password')).toBe(REDACTED);
+});
+
 test('空串不算秘密，不会把每个字符之间都换掉', () => {
   const r = createRedactor();
   r.addSecret('');
@@ -26,6 +41,59 @@ test('留下的末尾按最长的可能开头算：两个秘密开头相同时�
   w.flush();
   expect(out.join('')).toBe(`a ${REDACTED} b\n`);
   for (const c of out) expect(c).not.toContain('moor-key');
+});
+
+// p2-manager 决策 17：没登记到的记住登录的凭据、票据，按格式兜住。下面的串只是格式像，都是假的。
+const FAKE_RT = `moor_rt_${'A'.repeat(20)}-_${'b'.repeat(21)}`;
+const FAKE_TK = `moor_tk_${'9'.repeat(43)}`;
+
+test('格式规则：moor_rt_、moor_tk_ 开头的串没登记也整段换掉', () => {
+  const r = createRedactor();
+  expect(r.redact(`refresh=${FAKE_RT} ticket="${FAKE_TK}"`)).toBe(`refresh=${REDACTED} ticket="${REDACTED}"`);
+  // 只是前缀、或者只是单词里有 moor 的，不动
+  expect(r.redact('moorland moor_ moor_rx_abc')).toBe('moorland moor_ moor_rx_abc');
+});
+
+test('格式规则：切在两次写入之间的凭据，在任何位置切开都整段换掉，不漏出片段', () => {
+  for (const secret of [FAKE_RT, FAKE_TK]) {
+    const line = `a ${secret} b\n`;
+    for (let cut = 1; cut < line.length; cut++) {
+      const r = createRedactor();
+      const out: string[] = [];
+      const w = r.writer((t) => out.push(t));
+      w.write(line.slice(0, cut));
+      w.write(line.slice(cut));
+      w.flush();
+      expect(out.join(''), `cut at ${cut}`).toBe(`a ${REDACTED} b\n`);
+      for (const c of out) expect(c, `cut at ${cut}`).not.toMatch(/[A9b]{6,}/);
+    }
+  }
+});
+
+test('格式规则：写入以凭据结尾时先留着，flush 时换掉再写出', () => {
+  const r = createRedactor();
+  const out: string[] = [];
+  const w = r.writer((t) => out.push(t));
+  w.write(`token ${FAKE_TK}`);
+  expect(out.join('')).toBe('token ');
+  w.flush();
+  expect(out.join('')).toBe(`token ${REDACTED}`);
+});
+
+test('末尾是普通的 m、mo 时也只是暂留，下一次写入或 flush 时原样写出', () => {
+  const r = createRedactor();
+  const out: string[] = [];
+  const w = r.writer((t) => out.push(t));
+  w.write('hello m');
+  w.write('o and more');
+  w.flush();
+  expect(out.join('')).toBe('hello mo and more');
+});
+
+test('已知秘密和格式规则一起：已知的先精确替换', () => {
+  const r = createRedactor();
+  r.addSecret('moor-test-pass-plain');
+  expect(r.redact(`pw=moor-test-pass-plain rt=${FAKE_RT}`)).toBe(`pw=${REDACTED} rt=${REDACTED}`);
 });
 
 test('一行写完（以换行结尾）就整段写出，不留在缓冲里', () => {

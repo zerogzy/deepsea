@@ -1,0 +1,12 @@
+{"kind":"meta","format":1,"args":["auth","status","--json"],"command":"claude auth status --json","recordedAt":"2026-12-23T16:18:03.829Z","claudeVersion":"2.1.330 (Claude Code)","config":"temp"}
+{"t":160,"dir":"out","line":"{"}
+{"t":160,"dir":"out","line":"  \"loggedIn\": false,"}
+{"t":160,"dir":"out","line":"  \"authMethod\": \"none\","}
+{"t":160,"dir":"out","line":"  \"apiProvider\": \"firstParty\","}
+{"t":160,"dir":"out","line":"  \"analyticsDisabled\": false,"}
+{"t":160,"dir":"out","line":"  \"projectsDirectory\": \"/tmp/REDACTED_1/projects\","}
+{"t":160,"dir":"out","line":"  \"configDirectory\": \"/tmp/REDACTED_1\","}
+{"t":160,"dir":"out","line":"  \"loginExpiresAt\": null,"}
+{"t":160,"dir":"out","line":"  \"REDACTED_2\": true"}
+{"t":161,"dir":"out","line":"}"}
+{"t":166,"kind":"exit","code":1,"signal":null}

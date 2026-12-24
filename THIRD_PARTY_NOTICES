@@ -10,6 +10,23 @@ orca
     → agent/src/sdk/control.ts
   - src/main/filesystem/windows-entry-name.ts（部分：isWindowsUnusableEntryName、WINDOWS_RESERVED_DEVICE_NAME）
     → packages/client-core/src/local-name.ts
+  - src/main/claude-accounts/sign-in/claude-pasted-code-login.ts
+    → agent/src/sign-in/claude-pasted-code-login.ts
+  - src/main/claude-accounts/sign-in/claude-command-process.ts（只用 Linux 分支）
+    src/main/claude-accounts/sign-in/claude-login-process-termination.ts（部分：POSIX 进程组的结束）
+    → agent/src/sign-in/claude-command-process.ts
+  - src/main/claude-accounts/sign-in/claude-sign-in-browser.ts
+    → agent/src/sign-in/claude-sign-in-browser.ts
+  - src/main/rate-limits/providers/claude/claude-oauth-credentials.ts（部分：读 .credentials.json 的 accessToken）
+    src/main/rate-limits/providers/claude/claude-oauth-usage-request.ts（部分：地址和请求头）
+    src/main/rate-limits/providers/claude/claude-usage-window.ts（部分：窗口的映射、重置时间的解析）
+    → agent/src/quota.ts
+  - src/main/claude-usage/transcript-record-parser.ts
+    → agent/src/usage/transcript-record-parser.ts
+  - src/main/claude-usage/claude-usage-dedupe-key.ts
+    → agent/src/usage/claude-usage-dedupe-key.ts
+  - src/main/claude-usage/claude-model-pricing.ts
+    → agent/src/usage/claude-model-pricing.ts
 许可证：MIT
 
 MIT License

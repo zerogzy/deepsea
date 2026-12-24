@@ -24,22 +24,40 @@
 // - subscription_lost：cid 连在这台中转端上、并且订阅过（或正在订阅）这个会话时，去掉 cid 转给使用端，
 //   并把这个会话从这条连接的订阅里去掉；其余丢弃。
 // - client_flow：由网关调 sendClientFlow 发给使用端连接绑定的在线中转端；连接已断开时不发。
+//
+// 管理端自己的请求（p2-manager design.md 决策 9，cid 为保留的 mgr）：
+// - requestAgent 发 agent.* 或审计用的 session.list、session.subscribe。请求 ID 也是 m<n>，和转发的请求共用一个计数器，
+//   放在另一张表里，所以两边的 ID 不会相同；响应按 ID 找回，结果用 protocol 的 schema 校验。
+// - 结局：结果合格 → ok；中转端回错误 → rpc；结果不合格 → bad_result；不在线、连接断开或被替换 → agent_offline；
+//   timeoutMs 内没回（时钟计时）→ timeout，之后到的响应按"未知请求"丢弃。
+// - 中转端发来 cid 为 mgr 的会话事件、subscription_lost 只交给 observer.mgr，不投递给任何使用端；流帧直接丢弃（管理端不开流）。
 import {
   FORWARDED_FRAME_MAX_BYTES,
   MAX_FRAME_BYTES,
   MAX_STREAMS_PER_CONNECTION,
+  RESERVED_CID,
+  WS_CLOSE_CODES,
   decodeFromAgent,
   decodeFromClient,
   encodeFrame,
   encodeStreamFrame,
   errorFrame,
   internalError,
+  isManagerMethod,
   isStreamMethod,
+  parseManagerResult,
+  parseResult,
   resultFrame,
   rpcError,
   streamErrorFrame,
 } from '@moor/protocol';
 import type {
+  ManagerMethod,
+  ManagerParamsOf,
+  ManagerResultOf,
+  ParamsOf,
+  ResultOf,
+  RpcError,
   AgentStatusCtl,
   AgentStreamFrame,
   AgentSubscriptionLostCtl,
@@ -54,7 +72,27 @@ import type {
   StreamOp,
   SubscriptionLostCtl,
 } from '@moor/protocol';
+import type { Clock, TimerHandle } from './clock.ts';
+import { systemClock } from './clock.ts';
 import type { Logger } from './log.ts';
+
+/** 管理端以 mgr 发给中转端的方法：管理端专用的 agent.*，加上审计订阅用的两个（决策 10）。 */
+export type MgrMethod = ManagerMethod | 'session.list' | 'session.subscribe';
+export type MgrParamsOf<M extends MgrMethod> = M extends ManagerMethod ? ManagerParamsOf<M> : M extends Method ? ParamsOf<M> : never;
+export type MgrResultOf<M extends MgrMethod> = M extends ManagerMethod ? ManagerResultOf<M> : M extends Method ? ResultOf<M> : never;
+
+/** requestAgent 的结局（见文件头"管理端自己的请求"）。 */
+export type AgentRequestResult<M extends MgrMethod> =
+  | { ok: true; result: MgrResultOf<M> }
+  | { ok: false; error: 'agent_offline' | 'timeout' | 'bad_result' }
+  | { ok: false; error: 'rpc'; rpc: RpcError };
+
+interface MgrPending {
+  agent: AgentState;
+  method: MgrMethod;
+  timer: TimerHandle;
+  resolve(r: AgentRequestResult<MgrMethod>): void;
+}
 
 /** 一条连接的发送端。 */
 export interface Peer {
@@ -67,8 +105,8 @@ export interface Peer {
 
 /** WebSocket 关闭码：帧超过大小上限（RFC 6455 的 1009）。 */
 export const CLOSE_TOO_LARGE = 1009;
-/** 同一台中转端的新连接替换旧连接。 */
-export const CLOSE_REPLACED = 4000;
+/** 同一台中转端的新连接替换旧连接（protocol 的 WS_CLOSE_CODES.replaced，4000）。 */
+export const CLOSE_REPLACED = WS_CLOSE_CODES.replaced;
 
 export interface AgentConn {
   readonly agentId: string;
@@ -77,9 +115,58 @@ export interface AgentConn {
 
 export interface ClientConn {
   readonly cid: string;
+  /** 日志里的名字：客户端名或子账号用户名。 */
   readonly name: string;
+  /** 限速、连接数、断开和 ownsNow 的单位（p2-manager design.md 决策 5）：`cfg:<客户端名>` 或 `sub:<子账号 ID>`。 */
+  readonly identity: string;
   readonly agentId: string;
   readonly peer: Peer;
+}
+
+/** 路由转发的一个使用端请求（审计用）。 */
+export interface ObservedRequest {
+  /** 管理端换成的请求 ID（m<n>），request 和 outcome 用它对上。 */
+  requestId: string;
+  agentId: string;
+  cid: string;
+  identity: string;
+  /** 使用端连接的显示名（子账号用户名或客户端名）。 */
+  name: string;
+  method: Method;
+  params: unknown;
+}
+
+/** 一个流因连接断开而结束（使用端断开或中转端离线），没有 END、ERROR、CANCEL 帧。 */
+export interface ObservedStreamClosed {
+  agentId: string;
+  cid: string;
+  streamId: number;
+  reason: 'client_gone' | 'agent_offline';
+}
+
+/**
+ * 审计的接入点（p2-manager design.md 决策 5、10）。每个回调都在路由里接住异常，记 internal_error，不影响转发。
+ * 都是可选的：第 8 组只定义接口，调用点在用到它的组里接上（mgr 在第 9 组，其余在第 13 组）。
+ */
+export interface RouterObserver {
+  /** 转发了一个使用端请求。 */
+  request?(e: ObservedRequest): void;
+  /** 转发的请求有了结局：响应回来（result 或 error），或作废（连接断开、中转端离线）。 */
+  outcome?(e: ObservedRequest & ({ result: unknown } | { error: { code: string } } | { abandoned: true })): void;
+  /** 转发了一个流帧。up 是使用端到中转端。 */
+  stream?(e: { agentId: string; cid: string; identity: string; direction: 'up' | 'down'; frame: StreamFrame }): void;
+  /** 中转端发来 cid 为 mgr 的帧（解码后的帧或流帧）。 */
+  mgr?(agentId: string, frame: unknown): void;
+  /** 一个已登记的流因连接断开而结束。 */
+  streamClosed?(e: ObservedStreamClosed): void;
+}
+
+export interface RouterOptions {
+  /** 转发使用端的每一帧前调；为假时不转发，以 4002 关闭这条连接（决策 5）。默认总为真。 */
+  ownsNow?: (identity: string, agentId: string) => boolean;
+  observer?: RouterObserver;
+  /** requestAgent 的超时计时，默认 systemClock。 */
+  clock?: Clock;
 }
 
 interface AgentState extends AgentConn {
@@ -119,6 +206,8 @@ interface Pending {
   sid: string | undefined;
   /** 打开流的请求：登记的流（打开失败时据此注销，成功时标为已打开）。 */
   stream: StreamEntry | undefined;
+  /** 交给审计的请求（决策 10）。 */
+  observed: ObservedRequest;
 }
 
 function utf8Length(text: string): number {
@@ -136,15 +225,20 @@ export class Router {
   private readonly agents = new Map<string, AgentState>();
   private readonly clients = new Map<string, ClientState>();
   private readonly pending = new Map<string, Pending>();
+  /** 管理端自己发的请求；ID 和 pending 共用 nextRequest。 */
+  private readonly mgrPending = new Map<string, MgrPending>();
   private nextRequest = 0;
   private nextClient = 0;
 
   private readonly log: Logger;
   private readonly onForward: ((r: ForwardedRequest) => void) | undefined;
 
-  constructor(log: Logger, onForward?: (r: ForwardedRequest) => void) {
+  private readonly options: RouterOptions;
+
+  constructor(log: Logger, onForward?: (r: ForwardedRequest) => void, options: RouterOptions = {}) {
     this.log = log;
     this.onForward = onForward;
+    this.options = options;
   }
 
   /** 中转端上线。已有同一台中转端的连接时，关闭旧连接，以新连接为准。 */
@@ -185,11 +279,12 @@ export class Router {
     }
   }
 
-  attachClient(name: string, agentId: string, peer: Peer): ClientConn {
+  /** identity 默认 `cfg:<name>`（配置文件模式）。cid 是 `c<n>`，不会是保留的 `mgr`。 */
+  attachClient(name: string, agentId: string, peer: Peer, identity = `cfg:${name}`): ClientConn {
     const cid = `c${++this.nextClient}`;
-    const conn: ClientState = { cid, name, agentId, peer, open: true, subscribed: new Set(), subscribing: new Map(), streams: new Map() };
+    const conn: ClientState = { cid, name, identity, agentId, peer, open: true, subscribed: new Set(), subscribing: new Map(), streams: new Map() };
     this.clients.set(cid, conn);
-    this.log.info('client_connected', { cid, client: name });
+    this.log.info('client_connected', { cid, client: name, identity, vm: agentId });
     return conn;
   }
 
@@ -199,8 +294,18 @@ export class Router {
     if (!state.open) return;
     state.open = false;
     this.clients.delete(state.cid);
-    for (const [id, p] of this.pending) if (p.client === state) this.pending.delete(id);
+    for (const [id, p] of [...this.pending]) {
+      if (p.client !== state) continue;
+      this.pending.delete(id);
+      this.observe('outcome', () => this.options.observer?.outcome?.({ ...p.observed, abandoned: true }));
+    }
     // 中转端收到 client_gone 后自己结束这条连接上的流，不发帧
+    for (const entry of state.streams.values()) {
+      if (!entry.opened) continue;
+      this.observe('streamClosed', () =>
+        this.options.observer?.streamClosed?.({ agentId: state.agentId, cid: state.cid, streamId: entry.streamId, reason: 'client_gone' }),
+      );
+    }
     state.streams.clear();
     this.log.info('client_disconnected', { cid: state.cid, client: state.name });
     const agent = this.agents.get(state.agentId);
@@ -222,6 +327,41 @@ export class Router {
     const ctl: ClientFlowCtl = { ch: 'ctl', type: 'client_flow', cid: state.cid, paused };
     agent.peer.send(encodeFrame(ctl));
     return true;
+  }
+
+  /**
+   * 管理端以 cid mgr 向中转端发一个请求（决策 9）。总是 resolve，结局见 AgentRequestResult。
+   * 中转端不在线时立即以 agent_offline 结束，不发帧。
+   */
+  requestAgent<M extends MgrMethod>(agentId: string, method: M, params: MgrParamsOf<M>, opts: { timeoutMs: number }): Promise<AgentRequestResult<M>> {
+    const agent = this.agents.get(agentId);
+    if (agent === undefined) return Promise.resolve({ ok: false, error: 'agent_offline' });
+    const id = `m${++this.nextRequest}`;
+    const clock = this.options.clock ?? systemClock;
+    return new Promise<AgentRequestResult<M>>((resolve) => {
+      const timer = clock.setTimeout(() => {
+        if (this.mgrPending.get(id)?.timer !== timer) return;
+        this.mgrPending.delete(id);
+        this.log.warn('mgr_request_timeout', { agentId, method });
+        resolve({ ok: false, error: 'timeout' });
+      }, opts.timeoutMs);
+      this.mgrPending.set(id, { agent, method, timer, resolve: resolve as (r: AgentRequestResult<MgrMethod>) => void });
+      try {
+        agent.peer.send(encodeFrame({ ch: 'rpc', id, method, params, cid: RESERVED_CID }));
+      } catch (err) {
+        this.log.error('internal_error', { path: '/agent', agentId, errorName: errorName(err) });
+        this.finishMgr(id, { ok: false, error: 'agent_offline' });
+      }
+    });
+  }
+
+  /** 结束一个管理端自己的请求（停掉计时器、从表里去掉）。 */
+  private finishMgr(id: string, r: AgentRequestResult<MgrMethod>): void {
+    const p = this.mgrPending.get(id);
+    if (p === undefined) return;
+    this.mgrPending.delete(id);
+    (this.options.clock ?? systemClock).clearTimeout(p.timer);
+    p.resolve(r);
   }
 
   /** 是否在线（测试和状态查询用）。 */
@@ -258,6 +398,13 @@ export class Router {
         client.peer.send(encodeFrame(errorFrame(decoded.id, decoded.error)));
         return;
       }
+      // 要转给中转端的帧（请求和流帧）：先查这个身份此刻是否仍拥有这台中转端（决策 5）
+      if (this.options.ownsNow !== undefined && !this.options.ownsNow(client.identity, client.agentId)) {
+        this.log.warn('ownership_lost', { cid: client.cid, identity: client.identity, vm: client.agentId });
+        this.detachClient(client);
+        client.peer.close(WS_CLOSE_CODES.vmReclaimed, 'reclaimed');
+        return;
+      }
       if (decoded.kind === 'stream') {
         this.routeClientStream(client, decoded.frame);
         return;
@@ -287,10 +434,20 @@ export class Router {
         client.streams.set(streamId, stream);
       }
       const sid = req.method === 'session.subscribe' ? req.params.sid : undefined;
-      this.pending.set(id, { agent, client, originalId: req.id, method: req.method, sid, stream });
+      const observed: ObservedRequest = {
+        requestId: id,
+        agentId: client.agentId,
+        cid: client.cid,
+        identity: client.identity,
+        name: client.name,
+        method: req.method,
+        params: req.params,
+      };
+      this.pending.set(id, { agent, client, originalId: req.id, method: req.method, sid, stream, observed });
       forwardedId = id;
       if (sid !== undefined) client.subscribing.set(sid, (client.subscribing.get(sid) ?? 0) + 1);
       agent.peer.send(text);
+      this.observe('request', () => this.options.observer?.request?.(observed));
       if (this.onForward !== undefined) {
         try {
           this.onForward({ agentId: client.agentId, method: req.method, params: req.params });
@@ -301,9 +458,10 @@ export class Router {
     } catch (err) {
       this.log.error('internal_error', { path: '/client', cid: client.cid, errorName: errorName(err) });
       if (forwardedId !== undefined) {
-        const stream = this.pending.get(forwardedId)?.stream;
-        if (stream !== undefined) this.unregisterStream(client, stream);
+        const p = this.pending.get(forwardedId);
+        if (p?.stream !== undefined) this.unregisterStream(client, p.stream);
         this.completePending(forwardedId);
+        if (p !== undefined) this.observe('outcome', () => this.options.observer?.outcome?.({ ...p.observed, abandoned: true }));
       }
       if (requestId !== undefined && client.open) {
         try {
@@ -347,6 +505,17 @@ export class Router {
   }
 
   private routeResponse(agent: AgentState, frame: RpcResponse): void {
+    const m = this.mgrPending.get(frame.id);
+    if (m !== undefined && m.agent === agent) {
+      if (!('result' in frame)) {
+        this.finishMgr(frame.id, { ok: false, error: 'rpc', rpc: frame.error });
+        return;
+      }
+      const parsed = isManagerMethod(m.method) ? parseManagerResult(m.method, frame.result) : parseResult(m.method, frame.result);
+      if (!parsed.ok) this.log.warn('mgr_bad_result', { agentId: agent.agentId, method: m.method });
+      this.finishMgr(frame.id, parsed.ok ? { ok: true, result: parsed.result as MgrResultOf<MgrMethod> } : { ok: false, error: 'bad_result' });
+      return;
+    }
     const p = this.pending.get(frame.id);
     if (p === undefined || p.agent !== agent) {
       this.log.warn('frame_dropped', { path: '/agent', agentId: agent.agentId, reason: 'response to unknown request' });
@@ -354,6 +523,9 @@ export class Router {
     }
     this.completePending(frame.id);
     const ok = 'result' in frame;
+    this.observe('outcome', () =>
+      this.options.observer?.outcome?.('result' in frame ? { ...p.observed, result: frame.result } : { ...p.observed, error: { code: frame.error.code } }),
+    );
     if (p.stream !== undefined) {
       // 打开失败：注销（这个 streamId 之后可以再用）；成功：标为已打开
       if (!ok) this.unregisterStream(p.client, p.stream);
@@ -377,7 +549,20 @@ export class Router {
     p.client.peer.send(text);
   }
 
+  /** cid 为 mgr 的帧只交给审计（决策 9），观察者的异常接住记日志。 */
+  private toMgr(agent: AgentState, frame: unknown): void {
+    try {
+      this.options.observer?.mgr?.(agent.agentId, frame);
+    } catch (err) {
+      this.log.error('internal_error', { path: '/agent', agentId: agent.agentId, what: 'observer.mgr', errorName: errorName(err) });
+    }
+  }
+
   private routeEvent(agent: AgentState, frame: ClientSessionEvent & { cid: string }): void {
+    if (frame.cid === RESERVED_CID) {
+      this.toMgr(agent, frame);
+      return;
+    }
     const client = this.clients.get(frame.cid);
     if (
       client === undefined ||
@@ -406,10 +591,14 @@ export class Router {
     // 没登记的流：悄悄丢弃（流结束前后帧在路上交错是正常的）
     if (entry === undefined || this.agents.get(client.agentId) !== entry.agent) return;
     entry.agent.peer.send(encodeStreamFrame(frame, client.cid));
+    this.observe('stream', () =>
+      this.options.observer?.stream?.({ agentId: client.agentId, cid: client.cid, identity: client.identity, direction: 'up', frame }),
+    );
   }
 
   /** 中转端的流帧：方向对、cid 连在这台中转端上、这条连接登记了这个流并且是经这条中转端连接打开的，去掉 cid 转给使用端。 */
   private routeAgentStream(agent: AgentState, frame: AgentStreamFrame): void {
+    if (frame.cid === RESERVED_CID) return; // 管理端不开流，cid 为 mgr 的流帧直接丢弃
     if (!AGENT_STREAM_OPS.has(frame.op)) {
       this.log.warn('frame_dropped', { path: '/agent', agentId: agent.agentId, reason: 'stream opcode not allowed from agent' });
       return;
@@ -421,6 +610,28 @@ export class Router {
     if (frame.op === 'end' || frame.op === 'error') this.unregisterStream(client, entry);
     const { cid: _cid, ...out } = frame;
     client.peer.send(encodeStreamFrame(out as StreamFrame));
+    this.observe('stream', () =>
+      this.options.observer?.stream?.({ agentId: agent.agentId, cid: client.cid, identity: client.identity, direction: 'down', frame: out as StreamFrame }),
+    );
+  }
+
+  /** 调审计的回调；异常接住记 internal_error，不影响转发（决策 5）。 */
+  private observe(what: string, fn: () => void): void {
+    if (this.options.observer === undefined) return;
+    try {
+      fn();
+    } catch (err) {
+      this.log.error('internal_error', { what: `observer.${what}`, errorName: errorName(err) });
+    }
+  }
+
+  /** 管理端以 cid mgr 给中转端发 client_flow（审计订阅的背压，决策 10）。中转端不在线时不发，返回是否发出。 */
+  sendMgrFlow(agentId: string, paused: boolean): boolean {
+    const agent = this.agents.get(agentId);
+    if (agent === undefined) return false;
+    const ctl: ClientFlowCtl = { ch: 'ctl', type: 'client_flow', cid: RESERVED_CID, paused };
+    agent.peer.send(encodeFrame(ctl));
+    return true;
   }
 
   private unregisterStream(client: ClientState, entry: StreamEntry): void {
@@ -433,6 +644,11 @@ export class Router {
       for (const entry of [...c.streams.values()]) {
         if (entry.agent !== agent) continue;
         c.streams.delete(entry.streamId);
+        if (entry.opened) {
+          this.observe('streamClosed', () =>
+            this.options.observer?.streamClosed?.({ agentId: agent.agentId, cid: c.cid, streamId: entry.streamId, reason: 'agent_offline' }),
+          );
+        }
         if (entry.opened) c.peer.send(encodeStreamFrame(streamErrorFrame(entry.streamId, rpcError('AGENT_OFFLINE', 'agent offline'))));
       }
     }
@@ -440,6 +656,10 @@ export class Router {
 
   /** subscription_lost：只转给连在这台中转端上、订阅过（或正在订阅）这个会话的连接，并去掉这个订阅。 */
   private routeLost(agent: AgentState, frame: AgentSubscriptionLostCtl): void {
+    if (frame.cid === RESERVED_CID) {
+      this.toMgr(agent, frame);
+      return;
+    }
     const client = this.clients.get(frame.cid);
     if (
       client === undefined ||
@@ -472,8 +692,10 @@ export class Router {
     for (const [id, p] of [...this.pending]) {
       if (p.agent !== agent) continue;
       this.completePending(id);
+      this.observe('outcome', () => this.options.observer?.outcome?.({ ...p.observed, abandoned: true }));
       if (p.client.open) p.client.peer.send(encodeFrame(errorFrame(p.originalId, rpcError('AGENT_OFFLINE', 'agent offline'))));
     }
+    for (const [id, m] of [...this.mgrPending]) if (m.agent === agent) this.finishMgr(id, { ok: false, error: 'agent_offline' });
   }
 
   private boundClients(agentId: string): ClientState[] {

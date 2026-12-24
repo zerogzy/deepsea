@@ -15,6 +15,8 @@
 // 凭据：接入 token 和 CA 经 ssh 的标准输入交给 VM 里的 scripts/lib/e2e-vm-agent.ts，不出现在任何命令行里；
 // VM 里写到 /tmp/moor-test-<运行编号>-e2eagent-*（0600），中转端退出后删除。token 是测试网关现生成的假凭据。
 // 进程：宿主机上的 ssh 经 spawnTracked 启动、按 PID 清理；VM 里只结束 e2e-vm-agent.ts 自己启动的中转端。
+// claude 的登录：默认用开发 VM 原有的登录；isolatedClaudeConfig 时用临时目录里新建的空配置目录（p2-manager 19.1）。
+// 管理端数据库模式下"建 VM 就起一个中转端"的接口见 dev-vm-provider.ts。
 import { spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -150,6 +152,12 @@ export interface VmAgent {
    * 但这条报告送不回来，exited 保持 false：false 不保证中转端还活着，要确认时用 vmExec 查 pid。
    */
   readonly exited: boolean;
+  /** 辅助脚本报告的中转端退出码和信号（{"event":"exited"}）；还没收到这条报告时为 undefined。 */
+  readonly exit: { code: number | null; signal: string | null } | undefined;
+  /** VM 里辅助脚本的临时目录（/tmp/moor-test-<运行编号>-e2eagent-*），中转端退出后由辅助脚本删除。 */
+  readonly dir: string;
+  /** 独立的 claude 配置目录（options.isolatedClaudeConfig），在 dir 里面；用开发 VM 原有的登录时为 null。 */
+  readonly claudeConfigDir: string | null;
   /**
    * 结束 VM 里的中转端（SIGTERM，5 秒后按进程组 SIGKILL；退出后再清它的进程组，最多 2 秒，见 e2e-vm-agent.ts）
    * 和隧道，等它们退出。可重复调用。
@@ -164,13 +172,22 @@ export interface VmAgentOptions {
   timeoutMs?: number;
   /** 中转端配置的空闲回收时长（p1a design.md 决策 9），省略时用中转端的默认值。 */
   reclaim?: { idleMs?: number; unattendedMs?: number };
+  /**
+   * 为 true 时中转端用一个新建的空 claude 配置目录（claudeConfigDir，在辅助脚本的临时目录里，随它删除；p2-manager 19.1），
+   * 不碰开发 VM 原有的登录。默认 false：用开发 VM 原有的登录。
+   */
+  isolatedClaudeConfig?: boolean;
+  /** 中转端的授权期限（毫秒），省略时用中转端的默认值。给了时 VM 里改用 scripts/lib/e2e-agent-main.ts 启动中转端。 */
+  signInLoginMs?: number;
 }
 
 /**
  * 在开发 VM 里启动真实中转端，经反向隧道连到 gw，等到网关记下这台中转端的 agent_online。
  * 先调 syncToVm()。失败时结束已经启动的部分再抛错。
+ * gw 也可以是测试管理端改出的目标：{ port: 中转端入口的端口, ca, agentToken: () => 接入凭据, waitForLog }，
+ * 这时 options.agentId 传 vmId（管理端的 agent_online 日志里 agentId 是 vmId）。
  */
-export async function startVmAgent(gw: TestGateway, options: VmAgentOptions = {}): Promise<VmAgent> {
+export async function startVmAgent(gw: Pick<TestGateway, 'port' | 'ca' | 'agentToken' | 'waitForLog'>, options: VmAgentOptions = {}): Promise<VmAgent> {
   const agentId = options.agentId ?? 'agent-a';
   const timeoutMs = options.timeoutMs ?? 60_000;
   const deadline = Date.now() + timeoutMs;
@@ -190,6 +207,9 @@ export async function startVmAgent(gw: TestGateway, options: VmAgentOptions = {}
   const logLines: string[] = [];
   let tunnelPort: number | undefined;
   let pid: number | undefined;
+  let dir: string | undefined;
+  let claudeConfigDir: string | null = null;
+  let exit: { code: number | null; signal: string | null } | undefined;
   let agentExited = false;
   let sshExited = false;
   const waiters = new Set<() => void>();
@@ -216,9 +236,16 @@ export async function startVmAgent(gw: TestGateway, options: VmAgentOptions = {}
   });
   lines(child.stdout!, (line) => {
     try {
-      const ev = JSON.parse(line) as { event?: string; pid?: number };
-      if (ev.event === 'started' && typeof ev.pid === 'number') pid = ev.pid;
-      if (ev.event === 'exited') agentExited = true;
+      const ev = JSON.parse(line) as { event?: string; pid?: unknown; dir?: unknown; claudeConfigDir?: unknown; code?: unknown; signal?: unknown };
+      if (ev.event === 'started' && typeof ev.pid === 'number') {
+        if (typeof ev.dir === 'string') dir = ev.dir;
+        if (typeof ev.claudeConfigDir === 'string') claudeConfigDir = ev.claudeConfigDir;
+        pid = ev.pid;
+      }
+      if (ev.event === 'exited') {
+        exit = { code: typeof ev.code === 'number' ? ev.code : null, signal: typeof ev.signal === 'string' ? ev.signal : null };
+        agentExited = true;
+      }
     } catch {
       // 不是本脚本的输出，忽略
     }
@@ -282,9 +309,13 @@ export async function startVmAgent(gw: TestGateway, options: VmAgentOptions = {}
       ca: gw.ca,
       token: gw.agentToken(agentId),
       ...(options.reclaim === undefined ? {} : { reclaim: options.reclaim }),
+      ...(options.isolatedClaudeConfig === true ? { isolatedClaudeConfig: true } : {}),
+      ...(options.signInLoginMs === undefined ? {} : { signInLoginMs: options.signInLoginMs }),
     };
     child.stdin!.write(`${JSON.stringify(input)}\n`);
     await waitFor(() => pid !== undefined, '中转端启动');
+    if (dir === undefined) throw new Error('辅助脚本的 started 事件里没有临时目录');
+    if (options.isolatedClaudeConfig === true && claudeConfigDir === null) throw new Error('要求独立的 claude 配置目录，但辅助脚本没有报告它');
     const online = gw.waitForLog('agent_online', (e) => e['agentId'] === agentId, Math.max(1, deadline - Date.now()));
     await Promise.race([online, waitFor(() => agentExited, '中转端上线').then(() => Promise.reject(new Error(`中转端在上线前退出\n${logLines.join('\n')}`)))]);
   } catch (err) {
@@ -298,6 +329,11 @@ export async function startVmAgent(gw: TestGateway, options: VmAgentOptions = {}
     get exited() {
       return agentExited;
     },
+    get exit() {
+      return exit;
+    },
+    dir: dir!,
+    claudeConfigDir,
     stop,
   };
 }

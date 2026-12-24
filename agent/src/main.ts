@@ -42,6 +42,9 @@ function main(): void {
     token: config.token,
     shell: config.shell,
     ...(config.claudePath === undefined ? {} : { claudePath: config.claudePath }),
+    ...(config.claudeConfigDir === undefined ? {} : { claudeConfigDir: config.claudeConfigDir }),
+    // 连接器和额度的后台检查（决策 13）：startAgent 默认不跑，这里显式打开
+    health: { background: true },
     eventBufferSize: config.eventBufferSize,
     heartbeat: config.heartbeat,
     reclaim: config.reclaim,

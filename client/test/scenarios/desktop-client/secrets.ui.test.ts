@@ -1,21 +1,23 @@
-// 场景测试（界面层）：desktop-client「凭据不进日志和数据文件」，以及 tasks 15.0 的安全项 T1、T2（p1c design.md 决策 3、12、14）。
+// 场景测试（界面层）：desktop-client「凭据不进日志和数据文件」，以及 tasks 15.0 的安全项 T1、T2（p1c design.md 决策 3、12、14；
+// p2-manager design.md 决策 17「日志脱敏」：token 换成子账号的密码、记住登录的凭据和票据，场景加了改密码一步）。
 // 放在界面层：要看的是真实运行的应用写下的数据目录、error.log 和主进程的 stdout/stderr；脱敏层的判定本身在 log-redact.test.ts（单元层）。
 //
-// 一个文件只启动一次应用（beforeAll），三个用例按顺序接着用它（vitest 在一个文件里按顺序跑用例；后一个依赖前一个的状态）：
-//   1. 错的 token 登录失败一次，主进程往 stdout/stderr 写带错 token 的文字；
-//   2. 用正确的 token 登录，主进程往 stdout/stderr 写带 token 的文字（含 token 跨两次 write 的一行），
-//      再 emit 一个带 token 的 uncaughtException（写进 error.log）；
-//   3. 对话一轮、添加 MCP、退出应用，然后扫描数据目录、error.log 和应用的全部输出；
-//   4. 在同一个数据目录重启（第二次启动），不登录、等自动连接，主进程往 stdout/stderr 写带 token 的文字。
-// 第 1、2、4 个用例守住主进程的脱敏层接线：stdout/stderr 的 write 和 error.log 都经过脱敏层，登录时（错 token 也）登记 token，
-// 自动连接读出保存的 token 时也登记（第 4 个：新进程里没有走过登录，token 只能从这里登记）。
-// 只看界面行为的第 3 个用例在实现之前就能通过（应用本来就不往日志里写 token），守不住这条接线。
-// 耗时超过界面层 10 秒的预算：一次启动里要走完登录失败、登录、一轮对话和添加 MCP。
+// 一个文件只启动一次应用（beforeAll），四个用例按顺序接着用它（vitest 在一个文件里按顺序跑用例；后一个依赖前一个的状态）：
+//   1. 错的密码登录失败一次，主进程往 stdout/stderr 写带错密码的文字；
+//   2. 用正确的密码登录，主进程往 stdout/stderr 写带密码、带记住登录凭据的文字（含跨两次 write 的一行），
+//      再 emit 一个带密码和凭据的 uncaughtException（写进 error.log）；
+//   3. 对话一轮、添加 MCP、改一次密码、退出应用，然后扫描数据目录、error.log 和应用的全部输出；
+//   4. 在同一个数据目录重启（第二次启动），不登录、等自动连接，主进程往 stdout/stderr 写带保存的凭据的文字。
+// 第 1、2、4 个用例守住主进程的脱敏层接线：stdout/stderr 的 write 和 error.log 都经过脱敏层，登录时（错密码也）登记密码。
+// 凭据有 moor_rt_ 的格式规则兜底，第 2、4 个用例分不出是精确登记还是格式规则替换的，只守住"凭据不出现"。
+// 只看界面行为的第 3 个用例守不住这条接线（应用本来就不往日志里写这些）。
+// 耗时超过界面层 10 秒的预算：一次启动里要走完登录失败、登录、一轮对话、添加 MCP 和改密码。
 //
 // 造数据：
-// - 后端用 startUiBackend，claude 用回放 single；沙箱的 bin/claude 换成 useCapsFixtures 的（mcp add-json 之后改沙箱里 claude 的配置）；
-// - 测试网关的 token 每次随机生成、是假凭据：规格里的 `moor-test-token-plain` 用 be.token 代替（同 login.ui.test.ts）；
-// - 错的 token 是假凭据 WRONG_TOKEN（规格外，T1：错 token 也是凭据，连接错误的文字也要走脱敏层）；
+// - 后端用 startUiBackend（子账号的密码是规格里的 moor-test-pass-plain），claude 用回放 single；沙箱的 bin/claude 换成
+//   useCapsFixtures 的（mcp add-json 之后改沙箱里 claude 的配置）；
+// - 错的密码是假凭据 WRONG_PASSWORD（规格外，T1：错密码也是凭据，登录失败的文字也要走脱敏层）；新密码是 NEW_PASSWORD；
+// - 记住登录的凭据：测试在应用主进程里用 safeStorage 解开 auth.json 保存的那份（login-helpers.ts 的 savedRefreshToken）；
 // - MCP 的 env 值是 caps-fixtures 的 MCP_SECRET（moor-mcp-secret），env 名 ENV_NAME（API_KEY）；
 // - "应用的日志"：数据目录下的 error.log（主进程写的）和主进程的 stdout/stderr（launchMoor 的 output()）；
 //   数据目录整个递归扫描，error.log 也在里面；按 UTF-8 和 UTF-16LE 两种编码找（filesContaining）；
@@ -25,18 +27,22 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { CONNECTION_STATE_TEXT, LOGIN_FAILURE_TEXT } from '../../../src/main/agent-remote.ts';
-import { AUTH_FILE } from '../../../src/main/auth-store.ts';
 import { assertSandboxPython, launchMoor, loginMoor, startUiBackend } from '../../ui-kit/index.ts';
 import type { MoorApp, UiBackend } from '../../ui-kit/index.ts';
 import { ENV_NAME, MCP_NAME, MCP_SECRET, useCapsFixtures } from './caps-fixtures.ts';
-import { ATTRS, byAttr, expectConnectionState, expectText, filesContaining, ids, listFiles, newChat, recording, send, UI_WAIT_MS, userInputText, visible, waitTurnEnd } from './chat-helpers.ts';
+import { ATTRS, byAttr, CONNECTION_STATE_TEXT, expectConnectionState, expectToast, filesContaining, ids, listFiles, newChat, recording, send, UI_WAIT_MS, userInputText, visible, waitTurnEnd } from './chat-helpers.ts';
 import { callsFrom } from './exec-fixtures.ts';
 import { closeSettings, openSettings } from './files-ui-helpers.ts';
+import { changePasswordInUi, expectLoginError, savedAuth, savedRefreshToken, SPEC_TEXT, submitBackendLogin, waitDisconnectedWith } from './login-helpers.ts';
 
-const WRONG_TOKEN = 'moor-test-token-wrong';
+/** 规格里登录用的密码。 */
+const PLAIN_PASSWORD = 'moor-test-pass-plain';
+const WRONG_PASSWORD = 'moor-test-pass-wrong';
+const NEW_PASSWORD = 'moor-test-pass-new2';
 /** 脱敏层替换成的文字（tasks 15.0 定的接口）。 */
 const REDACTED = '[REDACTED]';
+/** 记住登录的凭据、连接票据的前缀：数据目录和日志里一个都不能有。 */
+const SECRET_PREFIXES = ['moor_rt_', 'moor_tk_'];
 
 const script = recording('single');
 let be: UiBackend | undefined;
@@ -45,7 +51,7 @@ let moor: MoorApp | undefined;
 let closed: MoorApp | undefined;
 
 beforeAll(async () => {
-  be = await startUiBackend({ claude: script });
+  be = await startUiBackend({ claude: script, password: PLAIN_PASSWORD });
   assertSandboxPython(be.sandbox);
   useCapsFixtures(be.sandbox);
   moor = await launchMoor({ stubs: { openDialog: [be.caPath] } });
@@ -69,25 +75,13 @@ function bytesContain(bytes: Buffer, needle: string): boolean {
   return [Buffer.from(needle, 'utf8'), Buffer.from(needle, 'utf16le')].some((n) => bytes.includes(n));
 }
 
-/** 在登录页用错的 token 登录，等到提示"token 不对"。 */
-async function loginWithWrongToken(app: MoorApp, backend: UiBackend): Promise<void> {
-  const w = app.window;
-  await visible(w.getByTestId(ids.login.page));
-  await w.getByTestId(ids.login.url).fill(backend.url, { timeout: UI_WAIT_MS });
-  await w.getByTestId(ids.login.token).fill(WRONG_TOKEN, { timeout: UI_WAIT_MS });
-  await w.getByTestId(ids.login.caPick).click({ timeout: UI_WAIT_MS });
-  await expectText(w.getByTestId(ids.login.caPath), (t) => t.includes(backend.caPath), `应显示选中的 CA 文件 ${backend.caPath}`);
-  await w.getByTestId(ids.login.submit).click({ timeout: UI_WAIT_MS });
-  await expectText(w.getByTestId(ids.login.error), (t) => t.includes(LOGIN_FAILURE_TEXT.auth_failed), `登录页应提示"${LOGIN_FAILURE_TEXT.auth_failed}"`);
-}
-
 /**
  * 在主进程里往 stdout、stderr 各写一行带 secret 的文字，再往 stdout 写一行 secret 跨在两次 write 之间的文字。
  * 每行前后带 `<tag>-<位置>-before`、`-after` 标记。等三行的标记都出现在应用的输出里，断言：
  * 每行都是"标记 [REDACTED] 标记"，输出里没有 secret，也没有被切开的前半截。
  */
 async function writeSecretLines(app: MoorApp, secret: string, tag: string): Promise<void> {
-  // 切在 token 靠后的地方：前半截够长，不会碰巧出现在标记或别的输出里
+  // 切在靠后的地方：前半截够长，不会碰巧出现在标记或别的输出里
   const cut = secret.length - 4;
   expect(cut).toBeGreaterThan(8);
   const lines = {
@@ -96,7 +90,7 @@ async function writeSecretLines(app: MoorApp, secret: string, tag: string): Prom
     split1: `${tag}-split-before ${secret.slice(0, cut)}`,
     split2: `${secret.slice(cut)} ${tag}-split-after\n`,
   };
-  // 前提：标记里没有 token 的前半截（否则"输出里没有前半截"不成立）
+  // 前提：标记里没有 secret 的前半截（否则"输出里没有前半截"不成立）
   expect(`${tag}-stdout-before ${tag}-split-after`).not.toContain(secret.slice(0, cut));
   await app.app.evaluate((_electron, l) => {
     process.stdout.write(l.out);
@@ -125,25 +119,28 @@ async function writeSecretLines(app: MoorApp, secret: string, tag: string): Prom
     expect(x.stream().toString('utf8'), `${x.name} 里应有"${line}"`).toContain(line);
   }
   const output = app.output();
-  expect(bytesContain(output, secret), '应用的输出里有 token 原文').toBe(false);
-  expect(bytesContain(output, secret.slice(0, cut)), '应用的输出里有切开的 token 前半截').toBe(false);
+  expect(bytesContain(output, secret), '应用的输出里有原文').toBe(false);
+  expect(bytesContain(output, secret.slice(0, cut)), '应用的输出里有切开的前半截').toBe(false);
 }
 
-test('凭据不进日志和数据文件 / 登录失败的 token 写进主进程输出时被替换', async () => {
+test('凭据不进日志和数据文件 / 登录失败的密码写进主进程输出时被替换', async () => {
   const { be: backend, moor: app } = started();
-  // 错的 token 登录失败一次（网关确实拒绝了它）
-  await loginWithWrongToken(app, backend);
-  await writeSecretLines(app, WRONG_TOKEN, 'moor-test-wrong');
+  // 错的密码登录失败一次（管理端确实拒绝了它）
+  await submitBackendLogin(app, backend, { password: WRONG_PASSWORD });
+  await expectLoginError(app, SPEC_TEXT.badPassword);
+  await writeSecretLines(app, WRONG_PASSWORD, 'moor-test-wrong');
 });
 
-test('凭据不进日志和数据文件 / 登录后 token 写进主进程输出和 error.log 时被替换', async () => {
+test('凭据不进日志和数据文件 / 登录后密码和凭据写进主进程输出和 error.log 时被替换', async () => {
   const { be: backend, moor: app } = started();
   await loginMoor(app, backend);
   await expectConnectionState(app.window, CONNECTION_STATE_TEXT.connected);
-  await writeSecretLines(app, backend.token, 'moor-test-token');
+  const refresh = await savedRefreshToken(app);
+  await writeSecretLines(app, PLAIN_PASSWORD, 'moor-test-pass');
+  await writeSecretLines(app, refresh, 'moor-test-refresh');
 
-  // error.log：主进程收到一个带 token 的 uncaughtException（BENIGN 的文字，只记日志）
-  const message = `write after end moor-test-errlog-before ${backend.token} moor-test-errlog-after`;
+  // error.log：主进程收到一个带密码和凭据的 uncaughtException（BENIGN 的文字，只记日志）
+  const message = `write after end moor-test-errlog-before ${PLAIN_PASSWORD} moor-test-errlog-middle ${refresh} moor-test-errlog-after`;
   await app.app.evaluate((_electron, m) => {
     (process.emit as (event: string, ...args: unknown[]) => boolean)('uncaughtException', new Error(m));
   }, message);
@@ -153,15 +150,16 @@ test('凭据不进日志和数据文件 / 登录后 token 写进主进程输出�
     .poll(() => (existsSync(errorLog) && readFileSync(errorLog, 'utf8').includes('moor-test-errlog-after') ? 'ok' : 'error.log 里还没有这一条'), { timeout: UI_WAIT_MS })
     .toBe('ok');
   const log = readFileSync(errorLog);
-  expect(log.toString('utf8')).toContain(`moor-test-errlog-before ${REDACTED} moor-test-errlog-after`);
-  expect(bytesContain(log, backend.token), 'error.log 里有 token 原文').toBe(false);
+  expect(log.toString('utf8')).toContain(`moor-test-errlog-before ${REDACTED} moor-test-errlog-middle ${REDACTED} moor-test-errlog-after`);
+  expect(bytesContain(log, PLAIN_PASSWORD), 'error.log 里有密码原文').toBe(false);
+  expect(bytesContain(log, refresh), 'error.log 里有凭据原文').toBe(false);
 });
 
 test('凭据不进日志和数据文件 / 登录并添加 MCP 后', async () => {
   const { be: backend, moor: app } = started();
   const w = app.window;
   const calls = callsFrom(backend.claudeCalls);
-  // 前两个用例已经登录失败一次、用正确的 token 登录
+  // 前两个用例已经登录失败一次、用 moor-test-pass-plain 登录
   await expectConnectionState(w, CONNECTION_STATE_TEXT.connected);
 
   // 对话一轮
@@ -183,6 +181,12 @@ test('凭据不进日志和数据文件 / 登录并添加 MCP 后', async () => 
   expect(adds[0]!.stdin).toContain(MCP_SECRET);
   await closeSettings(w);
 
+  // 改一次密码（应用随后用新凭据重连）
+  await changePasswordInUi(w, PLAIN_PASSWORD, NEW_PASSWORD, NEW_PASSWORD);
+  await expectToast(w, SPEC_TEXT.passwordChanged, `应提示"${SPEC_TEXT.passwordChanged}"`);
+  await waitDisconnectedWith(backend, 4003);
+  await expectConnectionState(w, CONNECTION_STATE_TEXT.connected);
+
   // 退出应用（文件落盘、不被占用；stdout/stderr 收完）
   moor = undefined;
   closed = app;
@@ -193,28 +197,27 @@ test('凭据不进日志和数据文件 / 登录并添加 MCP 后', async () => 
   expect(listFiles(userData).length).toBeGreaterThan(0);
   expect(filesContaining(userData, backend.url).length).toBeGreaterThan(0);
 
-  const secrets = [backend.token, WRONG_TOKEN, MCP_SECRET];
+  const secrets = [PLAIN_PASSWORD, NEW_PASSWORD, WRONG_PASSWORD, MCP_SECRET, ...SECRET_PREFIXES];
   const output = closed.output();
   const errorLog = path.join(userData, 'error.log');
   const errorLogText = existsSync(errorLog) ? readFileSync(errorLog) : Buffer.alloc(0);
   for (const secret of secrets) {
-    const what = secret === backend.token ? '正确的 token' : secret;
     // 数据目录下的所有文件（含 error.log）
-    expect(filesContaining(userData, secret), `数据目录里有 ${what}`).toEqual([]);
-    expect(bytesContain(errorLogText, secret), `error.log 里有 ${what}`).toBe(false);
+    expect(filesContaining(userData, secret), `数据目录里有 ${secret}`).toEqual([]);
+    expect(bytesContain(errorLogText, secret), `error.log 里有 ${secret}`).toBe(false);
     // 主进程的 stdout/stderr（整个运行期间的）
-    expect(bytesContain(output, secret), `应用的输出里有 ${what}`).toBe(false);
+    expect(bytesContain(output, secret), `应用的输出里有 ${secret}`).toBe(false);
   }
 });
 
-test('凭据不进日志和数据文件 / 重启后自动连接，保存的 token 写进主进程输出时被替换', async () => {
+test('凭据不进日志和数据文件 / 重启后自动连接，保存的凭据写进主进程输出时被替换', async () => {
   const backend = be;
   if (backend === undefined) throw new Error('后端没有启动');
   if (closed === undefined || moor !== undefined) throw new Error('上一个用例没有关掉应用');
   const userData = closed.userData;
-  // 前提：上一次已经登录成功，token 加密保存在 auth.json 里
-  const saved = JSON.parse(readFileSync(path.join(userData, AUTH_FILE), 'utf8')) as { tokenEnc?: unknown };
-  expect(typeof saved.tokenEnc === 'string' && saved.tokenEnc !== '', 'auth.json 里没有保存的 token').toBe(true);
+  // 前提：上一次已经登录成功，凭据加密保存在 auth.json 里
+  const saved = savedAuth(userData);
+  expect(typeof saved?.refreshEnc === 'string' && saved.refreshEnc !== '', 'auth.json 里没有保存的凭据').toBe(true);
 
   // 同一个数据目录重启：不登录，等自动连接（判定同 login.ui「重启后自动连接」）
   const app = await launchMoor({ userData, stubs: { openDialog: [backend.caPath] } });
@@ -223,6 +226,7 @@ test('凭据不进日志和数据文件 / 重启后自动连接，保存的 toke
   await expectConnectionState(app.window, CONNECTION_STATE_TEXT.connected);
   expect(await app.window.getByTestId(ids.login.page).count()).toBe(0);
 
-  // 这个进程里没有登录过（没走 auth:login）：token 只可能是自动连接读出保存的 token 时登记的
-  await writeSecretLines(app, backend.token, 'moor-test-relaunch');
+  // 这个进程里没有登录过（没走 auth:login）：保存的凭据是自动连接时读出来的
+  const refresh = await savedRefreshToken(app);
+  await writeSecretLines(app, refresh, 'moor-test-relaunch');
 });

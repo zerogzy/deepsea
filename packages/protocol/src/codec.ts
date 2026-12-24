@@ -4,6 +4,7 @@ import { rpcError } from './errors.ts';
 import type { RpcError } from './errors.ts';
 import type {
   AgentInbound,
+  AgentMgrRequest,
   AgentRpcRequest,
   ClientInbound,
   DecodeOptions,
@@ -14,6 +15,7 @@ import type {
   RpcRequest,
   RpcResponse,
 } from './frames.ts';
+import { MANAGER_METHOD_PREFIX, RESERVED_CID, isManagerMethod, parseManagerParams } from './manager-methods.ts';
 import { MAX_FRAME_BYTES, MAX_JSON_DEPTH, isMethod } from './methods.ts';
 import type { FsFailedData, Method, ParamsOf, ResultOf, StreamEndSpec, StreamGapData, StreamMethod } from './methods.ts';
 import { decodeStreamFrame } from './stream-frames.ts';
@@ -131,11 +133,23 @@ function badRequest(id: string, message: string): Fail {
 }
 
 /** 解码 rpc 请求；withCid 为 true 时要求 cid（中转端收到的请求）。 */
-function decodeRequest(obj: Obj, withCid: boolean): { kind: 'ok'; frame: AgentRpcRequest | RpcRequest } | Fail {
+function decodeRequest(obj: Obj, withCid: boolean): { kind: 'ok'; frame: AgentRpcRequest | AgentMgrRequest | RpcRequest } | Fail {
   const id = idSchema.safeParse(obj.id);
   if (!id.success) return { kind: 'drop', reason: 'request without valid id' };
   const { method } = obj;
   if (typeof method !== 'string') return badRequest(id.data, 'missing method');
+  // 使用端发来的管理端专用方法：在 METHODS 校验之前就回 UNKNOWN_METHOD（p2-manager design.md 决策 5），
+  // 以后有人把 agent.* 加进 METHODS 也不会转给中转端
+  if (!withCid && method.startsWith(MANAGER_METHOD_PREFIX)) return { kind: 'reply', id: id.data, error: rpcError('UNKNOWN_METHOD', 'unknown method') };
+  // 中转端收到的管理端专用方法（决策 9）：cid 必须是保留的 mgr，否则当作未知方法、不执行；参数多余的字段不通过
+  if (withCid && isManagerMethod(method)) {
+    const c = idSchema.safeParse(obj.cid);
+    if (!c.success) return badRequest(id.data, 'missing or invalid cid');
+    if (c.data !== RESERVED_CID) return { kind: 'reply', id: id.data, error: rpcError('UNKNOWN_METHOD', 'unknown method') };
+    const p = parseManagerParams(method, obj.params);
+    if (!p.ok) return badRequest(id.data, 'invalid params');
+    return { kind: 'ok', frame: { ch: 'rpc', id: id.data, method, params: p.params, cid: RESERVED_CID } as AgentMgrRequest };
+  }
   if (!isMethod(method)) return { kind: 'reply', id: id.data, error: rpcError('UNKNOWN_METHOD', 'unknown method') };
   let cid: string | undefined;
   if (withCid) {

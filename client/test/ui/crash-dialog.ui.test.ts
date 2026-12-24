@@ -1,12 +1,13 @@
-// 主进程出错时的错误框也走日志脱敏层（p1c 审查意见 M8）：堆栈里的 token 不出现在框里。
+// 主进程出错时的错误框也走日志脱敏层（p1c 审查意见 M8）：堆栈里的密码不出现在框里。
+// p2-manager 起登录用子账号的用户名和密码（tasks.md 18.3 清单：authLogin(url, username, password)，断言的秘密换成密码）。
 // 测试替身的 showErrorBox 会让应用退出，这里在主进程里换成只记下内容的版本。
 import { expect, test } from 'vitest';
 import { launchMoor } from '../ui-kit/index.ts';
 
-/** 假 token：登录时注册进脱敏层（连不上没关系，login 一开始就注册）。 */
-const TOKEN = 'moor-test-crash-dialog-token-5f1c9a';
+/** 假密码：登录时注册进脱敏层（连不上没关系，login 一开始就注册）。 */
+const PASSWORD = 'moor-test-crash-dialog-pass-5f1c9a';
 
-test('错误框里的堆栈没有 token 原文', async () => {
+test('错误框里的堆栈没有密码原文', async () => {
   const moor = await launchMoor();
   try {
     await moor.app.evaluate(({ dialog }) => {
@@ -14,16 +15,19 @@ test('错误框里的堆栈没有 token 原文', async () => {
       g.__boxes = [];
       dialog.showErrorBox = (_title: string, content: string) => void g.__boxes.push(content);
     });
-    // 地址连不上（端口 1），登录失败；token 在这之前已经注册
-    await moor.window.evaluate((t) => (globalThis as unknown as { api: { authLogin(u: string, t: string): Promise<unknown> } }).api.authLogin('wss://127.0.0.1:1/client', t), TOKEN);
-    await moor.app.evaluate((_e, t) => {
-      (process.emit as (event: string, ...args: unknown[]) => boolean)('uncaughtException', new Error(`moor-test-crash-before ${t} moor-test-crash-after`));
-    }, TOKEN);
+    // 地址连不上（端口 1），登录失败；密码在这之前已经注册
+    await moor.window.evaluate(
+      (p) => (globalThis as unknown as { api: { authLogin(u: string, n: string, p: string): Promise<unknown> } }).api.authLogin('wss://127.0.0.1:1/client', 'moor-test-user', p),
+      PASSWORD,
+    );
+    await moor.app.evaluate((_e, p) => {
+      (process.emit as (event: string, ...args: unknown[]) => boolean)('uncaughtException', new Error(`moor-test-crash-before ${p} moor-test-crash-after`));
+    }, PASSWORD);
     const boxes = await moor.app.evaluate(() => (globalThis as unknown as { __boxes: string[] }).__boxes);
     // 前提：错误框确实弹了，内容是这个错误
     expect(boxes).toHaveLength(1);
     expect(boxes[0]).toContain('moor-test-crash-before [REDACTED] moor-test-crash-after');
-    expect(boxes[0]).not.toContain(TOKEN);
+    expect(boxes[0]).not.toContain(PASSWORD);
   } finally {
     await moor.close();
   }

@@ -16,11 +16,16 @@ import type { Agent } from '../../../agent/src/agent.ts';
 import type { AgentLogger } from '../../../agent/src/connection.ts';
 import type { TestGateway } from './gateway.ts';
 import type { TcpProxy } from './net.ts';
-import { createReplaySpawn } from './replay.ts';
-import type { ReplayProcess, ReplayScript, ReplaySpawnSequence } from './replay.ts';
+import { createCliReplay, createReplaySpawn } from './replay.ts';
+import type { CliReplay, ReplayProcess, ReplayScript, ReplaySpawnSequence } from './replay.ts';
 import type { FindConversation, FindMessage, ReclaimOptions } from '../../../agent/src/sessions.ts';
 import { sandboxShell } from './sandbox.ts';
 import { testShell } from './shell.ts';
+import { makeTempDir } from './temp.ts';
+import type { SignInTimeouts } from '../../../agent/src/sign-in/sign-in-manager.ts';
+import type { HealthTimeouts } from '../../../agent/src/health.ts';
+import type { QuotaFetch } from '../../../agent/src/quota.ts';
+import path from 'node:path';
 
 export interface TestAgentOptions {
   /** 以哪台中转端的身份连接，默认 'agent-a'。 */
@@ -52,7 +57,30 @@ export interface TestAgentOptions {
    * CLAUDE_CONFIG_DIR 都在沙箱里，PATH 最前面是 <沙箱>/bin；homeDir 没给时也用它。
    */
   sandbox?: string;
+  /**
+   * claude 命令行的回放（createCliReplay，p2-manager 决策 15、18）。不给时用一份没有录制的回放：
+   * 任何 claude 命令行都以 1 退出、记进 TestAgent.cli.errors，测试里绝不启动真的 claude。
+   */
+  cli?: CliReplay;
+  /**
+   * Claude 授权（p2-manager 决策 12）：期限用短时长测；BROWSER 临时目录的父目录不给时用一个 moor-test- 开头的临时目录
+   * （测试只碰 moor-test- 开头的资源）。
+   */
+  signIn?: { timeouts?: Partial<SignInTimeouts>; browserParentDir?: string };
+  /**
+   * claude 的配置目录（p2-manager 决策 15）。不给时用 <沙箱>/.claude（给了 sandbox 时），否则一个 moor-test- 开头的空临时目录：
+   * 测试里的中转端绝不读本机真实的 ~/.claude。
+   */
+  claudeConfigDir?: string;
+  /**
+   * 健康信息（p2-manager 决策 13）。background 默认 false：后台检查会启动 claude 命令行，打乱按 cli.spawns 个数断言的测试；
+   * 测后台检查的用例显式打开。fetchQuota 默认是一个总是失败的假实现（额度记为 network 失败），测试绝不访问真实网络。
+   */
+  health?: { fetchQuota?: QuotaFetch; background?: boolean; backgroundIntervalMs?: number; timeouts?: Partial<HealthTimeouts> };
 }
+
+/** 默认的额度请求：不访问网络，直接失败。 */
+const offlineQuotaFetch: QuotaFetch = () => Promise.reject(new Error('moor-test: network disabled'));
 
 export interface LogEntry {
   level: 'info' | 'warn' | 'error';
@@ -66,12 +94,21 @@ export interface TestAgent {
   readonly claudes: ReplayProcess[];
   /** 中转端写的日志。 */
   readonly logs: LogEntry[];
+  /** claude 命令行的回放（传入的那份，或默认的空回放）：spawns 记下每次启动的参数和环境变量。 */
+  readonly cli: CliReplay;
+  /** 中转端用的 claude 配置目录（会话记录在它下面的 projects；测用量扫描的用例往这里放文件）。 */
+  readonly claudeConfigDir: string;
   /** 等到中转端连上（管理端已登记上线）。 */
   waitConnected(timeoutMs?: number): Promise<void>;
   close(): Promise<void>;
 }
 
-export async function startTestAgent(gw: TestGateway, options: TestAgentOptions): Promise<TestAgent> {
+/**
+ * 中转端连到哪里：测试网关本身，或测试管理端的 agentTarget(凭据)（中转端入口的端口、CA，agentToken 总是回那个凭据）。
+ */
+export type AgentTarget = Pick<TestGateway, 'port' | 'ca' | 'agentToken'>;
+
+export async function startTestAgent(gw: AgentTarget, options: TestAgentOptions): Promise<TestAgent> {
   const agentId = options.agentId ?? 'agent-a';
   const sequence = 'spawn' in options.claude ? options.claude : undefined;
   const scripts = sequence !== undefined ? [] : Array.isArray(options.claude) ? options.claude : [options.claude as ReplayScript];
@@ -95,7 +132,13 @@ export async function startTestAgent(gw: TestGateway, options: TestAgentOptions)
   const port = options.via?.port ?? gw.port;
   const sh = options.sandbox !== undefined ? (({ shell, shellArgs }) => ({ path: shell, args: shellArgs }))(sandboxShell(options.sandbox)) : testShell();
   const homeDir = options.homeDir ?? options.sandbox;
+  const cli = options.cli ?? createCliReplay([]);
+  const claudeConfigDir = options.claudeConfigDir ?? (options.sandbox !== undefined ? path.join(options.sandbox, '.claude') : makeTempDir('claude-config'));
   const agent = startAgent({
+    spawnClaudeCli: cli.spawn,
+    signIn: { ...options.signIn, browserParentDir: options.signIn?.browserParentDir ?? makeTempDir('sign-in') },
+    claudeConfigDir,
+    health: { background: false, fetchQuota: offlineQuotaFetch, ...options.health },
     managerUrl: `wss://localhost:${port}/agent`,
     ca: gw.ca,
     token: gw.agentToken(agentId),
@@ -122,5 +165,5 @@ export async function startTestAgent(gw: TestGateway, options: TestAgentOptions)
     }
   };
   await waitConnected();
-  return { agent, claudes, logs, waitConnected, close: () => agent.close() };
+  return { agent, claudes, logs, cli, claudeConfigDir, waitConnected, close: () => agent.close() };
 }

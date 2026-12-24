@@ -54,6 +54,8 @@
 // - 收到 client_gone(cid) 时取消该 cid 的全部订阅；与管理端的连接断开时取消全部订阅
 //   （管理端重启后 cid 会被重新分配，旧订阅不能留到新连接上）。
 // exec：交给 runExec，shell 和 shellArgs 来自选项；exec.stream 交给 runExecStream，同样的 shell。
+// 管理端专用方法（mgr-methods.ts，p2-manager design.md 决策 9、15）：agent.logout 跑 `claude auth logout`；claude 命令行
+// 由 spawnClaudeCli 启动（默认按 claudePath 真的启动，测试注入回放），关闭中转端时结束还在跑的命令行进程。
 // 流（streams.ts）：流帧交给 StreamManager；使用端断开（client_gone）、和管理端断开时结束对应的流。
 // 文件操作（files.ts）：fs.* 交给 files.ts，相对路径按 homeDir（默认 os.homedir()）解析；fs.download、fs.upload
 // 和 exec.stream 一样在处理函数一开始登记流。
@@ -62,8 +64,18 @@
 // 正式运行的中转端不会因为某个环境变量就把对话原文写到磁盘上（review.md 第 2 组第 1 轮的待办）。
 import os from 'node:os';
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
-import type { BackoffOptions } from '@moor/protocol';
+import type { AgentUsageDay, BackoffOptions } from '@moor/protocol';
+import { realSpawnClaudeCli } from './claude-cli.ts';
+import type { CliProcess, SpawnClaudeCli } from './claude-cli.ts';
 import { startAgentConnection } from './connection.ts';
+import { createMgrHandlers } from './mgr-methods.ts';
+import { SignInManager } from './sign-in/sign-in-manager.ts';
+import { buildChildEnv, resolveClaudeConfigDir } from './child-env.ts';
+import { HealthMonitor } from './health.ts';
+import type { HealthTimeouts } from './health.ts';
+import type { QuotaFetch } from './quota.ts';
+import { UsageScanner } from './usage/scan.ts';
+import type { SignInTimeouts } from './sign-in/sign-in-manager.ts';
 import type { AgentConnection, AgentLogger } from './connection.ts';
 import { runExec } from './exec.ts';
 import { runExecStream } from './exec-stream.ts';
@@ -87,6 +99,21 @@ export interface AgentOptions {
   claudePath?: string;
   /** 测试时注入的模拟 claude（test-kit 的 createReplaySpawn）。 */
   spawnClaudeCodeProcess?: (options: SpawnOptions) => SpawnedProcess;
+  /** 测试时注入的 claude 命令行回放（test-kit 的 createCliReplay().spawn，p2-manager design.md 决策 15）。 */
+  spawnClaudeCli?: SpawnClaudeCli;
+  /** Claude 授权（p2-manager design.md 决策 12）：期限（测试用短时长）、BROWSER 临时目录的父目录。 */
+  signIn?: { timeouts?: Partial<SignInTimeouts>; browserParentDir?: string };
+  /**
+   * claude 的配置目录（p2-manager 决策 15），绝对路径。设了就放进子进程环境的 CLAUDE_CONFIG_DIR，读额度凭据也用它；
+   * 没设时用继承来的 CLAUDE_CONFIG_DIR，再没有就用 ~/.claude。
+   */
+  claudeConfigDir?: string;
+  /**
+   * 健康信息（决策 13）：额度请求函数（测试注入）、后台检查的开关和间隔、各项的期限。
+   * background 默认 false：后台检查会启动 `claude mcp list`、拿配置目录里的凭据请求额度接口，直接调 startAgent 的测试
+   * 不该碰到这些；生产入口 main.ts 显式传 true。
+   */
+  health?: { fetchQuota?: QuotaFetch; background?: boolean; backgroundIntervalMs?: number; timeouts?: Partial<HealthTimeouts> };
   eventBufferSize?: number;
   /** 中断的超时，默认 30000。 */
   interruptTimeoutMs?: number;
@@ -120,7 +147,11 @@ export function startAgent(options: AgentOptions): Agent {
   let connection: AgentConnection | undefined;
   // 整个中转端共用的流控（p1b design.md 决策 10）：连接层按 client_flow 更新，client_gone、断开时清除
   const flow = createFlowControl(() => connection?.bufferedAmount ?? 0);
+  // 子进程的环境（p2-manager 决策 15）：每次启动子进程时由当前的 process.env 算出，显式传给 SDK、exec 和 claude 命令行；
+  // 不改 process.env
+  const childEnv = (): Record<string, string | undefined> => buildChildEnv(process.env, options.claudeConfigDir);
   const sessions = new SessionManager({
+    env: childEnv,
     ...(options.claudePath === undefined ? {} : { claudePath: options.claudePath }),
     ...(options.spawnClaudeCodeProcess === undefined ? {} : { spawnClaudeCodeProcess: options.spawnClaudeCodeProcess }),
     eventBufferSize: options.eventBufferSize ?? 10_000,
@@ -147,6 +178,50 @@ export function startAgent(options: AgentOptions): Agent {
     logger,
   });
   const files: FilesOptions = { homeDir: options.homeDir ?? os.homedir() };
+  // 还在跑的 claude 命令行进程：关闭中转端时结束它们
+  const cliProcs = new Set<CliProcess>();
+  const spawnCli = options.spawnClaudeCli ?? realSpawnClaudeCli(options.claudePath);
+  const track = (proc: CliProcess): void => {
+    cliProcs.add(proc);
+    proc.once('exit', () => cliProcs.delete(proc));
+  };
+  const signIn = new SignInManager({
+    spawnCli,
+    env: childEnv,
+    ...(options.signIn?.timeouts === undefined ? {} : { timeouts: options.signIn.timeouts }),
+    ...(options.signIn?.browserParentDir === undefined ? {} : { browserParentDir: options.signIn.browserParentDir }),
+    logger,
+  });
+  // 健康信息（决策 13）：连接器和额度在后台每 10 分钟查一次
+  const health = new HealthMonitor({
+    spawnCli,
+    env: childEnv,
+    homeDir: files.homeDir,
+    claudeConfigDir: resolveClaudeConfigDir(process.env, options.claudeConfigDir),
+    track,
+    logger,
+    ...(options.health?.fetchQuota === undefined ? {} : { fetchQuota: options.health.fetchQuota }),
+    // 不给时不跑：只有 main.ts 显式打开（见 AgentOptions.health）
+    background: options.health?.background ?? false,
+    ...(options.health?.backgroundIntervalMs === undefined ? {} : { backgroundIntervalMs: options.health.backgroundIntervalMs }),
+    ...(options.health?.timeouts === undefined ? {} : { timeouts: options.health.timeouts }),
+  });
+  health.start();
+  // 上报的用量（决策 14）：管理端每小时来取一次；同时来的几次共用一遍扫描
+  const usageScanner = new UsageScanner({ configDir: resolveClaudeConfigDir(process.env, options.claudeConfigDir) });
+  let usageScan: Promise<AgentUsageDay[]> | null = null;
+  const mgrHandlers = createMgrHandlers({
+    spawnCli,
+    env: childEnv,
+    signIn,
+    health: () => health.health(),
+    usage: () =>
+      (usageScan ??= usageScanner.scan().finally(() => {
+        usageScan = null;
+      })),
+    track,
+    setReclaim: (r) => sessions.setReclaim(r),
+  });
   connection = startAgentConnection({
     url: options.managerUrl,
     ca: options.ca,
@@ -164,9 +239,9 @@ export function startAgent(options: AgentOptions): Agent {
       'session.list': () => sessions.list(),
       'session.pendingRequests': (p) => sessions.pendingRequests(p),
       'session.subscribe': (p, ctx) => sessions.subscribe(p, ctx.cid),
-      exec: (p) => runExec(p, { shell: options.shell, shellArgs }),
+      exec: (p) => runExec(p, { shell: options.shell, shellArgs, env: childEnv() }),
       // 流在处理函数一开始同步登记（register 在调用 runExecStream 之前求值）
-      'exec.stream': (p, ctx) => runExecStream(p, streams.register(ctx.cid, p.streamId, 'out', ctx.openToken), { shell: options.shell, shellArgs }),
+      'exec.stream': (p, ctx) => runExecStream(p, streams.register(ctx.cid, p.streamId, 'out', ctx.openToken), { shell: options.shell, shellArgs, env: childEnv() }),
       'fs.download': (p, ctx) => openDownload(p, streams.register(ctx.cid, p.streamId, 'out', ctx.openToken), files),
       'fs.upload': (p, ctx) => openUpload(p, streams.register(ctx.cid, p.streamId, 'in', ctx.openToken), files),
       'fs.list': (p) => fsList(p, files),
@@ -176,6 +251,7 @@ export function startAgent(options: AgentOptions): Agent {
       'fs.remove': (p) => fsRemove(p, files),
       'fs.realpath': (p) => fsRealpath(p, files),
     },
+    mgrHandlers,
     onClientGone: (cid) => {
       streams.dropClient(cid);
       sessions.dropClient(cid);
@@ -200,6 +276,9 @@ export function startAgent(options: AgentOptions): Agent {
     connection: conn,
     close() {
       closing ??= (async () => {
+        health.close();
+        for (const proc of cliProcs) proc.kill('SIGKILL');
+        await signIn.close();
         await sessions.closeAll();
         await conn.close();
       })();

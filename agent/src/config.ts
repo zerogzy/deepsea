@@ -9,6 +9,7 @@
 //     "shell": "/bin/bash"
 //   }
 // 相对路径相对配置文件所在目录。claudePath 可省略（用 SDK 自带的查找）；shell 默认 /bin/bash；
+// claudeConfigDir 可省略，给了必须是绝对路径（p2-manager 决策 15，见 child-env.ts）；
 // heartbeat、eventBufferSize、reclaim 可省略。reclaim 是空闲回收的时长（p1a-session-interaction design.md 决策 9）：
 // {"idleMs": 1800000, "unattendedMs": 86400000}，两项都可省略，取值为 0 到 2^31−1 的整数，0 表示永不。token 文件的内容去掉首尾空白后就是 token。
 // 校验失败抛 AgentConfigError，信息只写字段路径或文件的角色，不回显 token。
@@ -25,6 +26,8 @@ export interface AgentConfig {
   token: string;
   /** claude 可执行文件的绝对路径；未配置时为 undefined。 */
   claudePath: string | undefined;
+  /** claude 的配置目录，绝对路径（p2-manager 决策 15）；未配置时为 undefined。 */
+  claudeConfigDir: string | undefined;
   /** exec 用的 shell，绝对路径。 */
   shell: string;
   heartbeat: { intervalMs: number; timeoutMs: number };
@@ -47,6 +50,7 @@ const fileSchema = z.strictObject({
   ca: z.string().min(1),
   tokenFile: z.string().min(1),
   claudePath: z.string().min(1).optional(),
+  claudeConfigDir: z.string().min(1).optional(),
   shell: z.string().min(1).optional(),
   heartbeat: z.strictObject({ intervalMs: positive, timeoutMs: positive }).optional(),
   eventBufferSize: z.number().int().positive().optional(),
@@ -77,6 +81,12 @@ function checkHeartbeat(hb: { intervalMs: number; timeoutMs: number }): { interv
   return hb;
 }
 
+/** 必须是绝对路径（p2-manager 决策 15：claudeConfigDir 是绝对路径），信息不回显路径。 */
+function checkAbsolute(p: string, field: string): string {
+  if (!path.isAbsolute(p)) throw new AgentConfigError(`${field} must be an absolute path`);
+  return path.normalize(p);
+}
+
 function readText(file: string, role: string): string {
   try {
     return readFileSync(file, 'utf8');
@@ -101,6 +111,7 @@ export function parseAgentConfig(value: unknown, baseDir: string): AgentConfig {
     ca,
     token,
     claudePath: c.claudePath === undefined ? undefined : path.resolve(baseDir, c.claudePath),
+    claudeConfigDir: c.claudeConfigDir === undefined ? undefined : checkAbsolute(c.claudeConfigDir, 'claudeConfigDir'),
     shell: path.resolve(baseDir, c.shell ?? '/bin/bash'),
     heartbeat: checkHeartbeat(c.heartbeat ?? { intervalMs: 15_000, timeoutMs: 30_000 }),
     eventBufferSize: c.eventBufferSize ?? 10_000,

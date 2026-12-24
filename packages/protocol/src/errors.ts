@@ -16,6 +16,8 @@ export const ERROR_CODES = [
   // P1b
   'FS_FAILED',
   'CANCELLED',
+  // P2：Claude 授权失败，data 见 manager-methods.ts 的 SignInFailedData
+  'SIGN_IN_FAILED',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

@@ -8,6 +8,7 @@
 //   中转端 → 管理端：RpcResponse、AgentSessionEvent（带 cid）、AgentSubscriptionLostCtl（带 cid）、AgentStreamFrame（带 cid）
 
 import type { RpcError } from './errors.ts';
+import type { ManagerMethod, ManagerParamsOf, RESERVED_CID } from './manager-methods.ts';
 import type { Method, ParamsOf } from './methods.ts';
 import type { AgentStreamFrame, StreamFrame } from './stream-frames.ts';
 
@@ -17,6 +18,11 @@ export type RpcRequest<M extends Method = Method> = {
 
 /** 管理端转给中转端的请求：id 已换成管理端生成的 ID，cid 是发起请求的客户端连接。 */
 export type AgentRpcRequest<M extends Method = Method> = RpcRequest<M> & { cid: string };
+
+/** 管理端自己发给中转端的专用方法（p2-manager design.md 决策 9）：cid 固定为保留的 'mgr'。 */
+export type AgentMgrRequest<M extends ManagerMethod = ManagerMethod> = {
+  [K in M]: { ch: 'rpc'; id: string; method: K; params: ManagerParamsOf<K>; cid: typeof RESERVED_CID };
+}[M];
 
 /** 响应只带 result 或 error 两者之一。 */
 export type RpcResponse =
@@ -71,7 +77,7 @@ export interface AgentSubscriptionLostCtl extends SubscriptionLostCtl {
 export type ClientInbound = RpcResponse | ClientSessionEvent | AgentStatusCtl | SubscriptionLostCtl; // 客户端收到的 JSON 帧
 export type ManagerFromClient = RpcRequest; // 管理端从客户端收到的 JSON 帧
 export type ManagerFromAgent = RpcResponse | AgentSessionEvent | AgentSubscriptionLostCtl; // 管理端从中转端收到的 JSON 帧
-export type AgentInbound = AgentRpcRequest | ClientGoneCtl | ClientFlowCtl; // 中转端收到的 JSON 帧
+export type AgentInbound = AgentRpcRequest | AgentMgrRequest | ClientGoneCtl | ClientFlowCtl; // 中转端收到的 JSON 帧
 
 /** 一条收到的 WebSocket 消息。binary 为 true 表示二进制消息。 */
 export interface RawMessage {

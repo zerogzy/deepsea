@@ -1,0 +1,418 @@
+// 管理端的组装（p2-manager design.md 决策 1、2）：打开数据库、检查证书、起三个入口和调度。serve 和测试都调它。
+//
+// 三个入口：
+//   中转端入口  HTTPS，设置 agentEntry.host/port，证书 agent-entry.crt；只有 /agent
+//   使用端入口  HTTPS，设置 clientEntry.host/port，证书 client-entry.crt；/client、/client/api/*
+//   管理后台    HTTP，固定 127.0.0.1，设置 admin.port；/、/admin/api/*、静态文件
+// 不在表里的路径一律 404。两个 HTTPS 入口由网关起（gateway.ts 的 entries，决策 5），身份经 DbDirectory 查：
+// 中转端用 VM 的接入凭据，使用端用连接票据。子账号停用时以 4001、改密码和重置密码时以 4003 断开它的所有连接；
+// 使用端限速的设置改了立即生效。
+//
+// 启动后写一条 listening 日志：agentEntry、clientEntry、admin 三个入口实际的 {host, port}。
+// close()：不再接新连接，关闭现有连接（网关），写回 last_seen_at，关数据库。
+import type { Server, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
+import type { Duplex } from 'node:stream';
+import { WS_CLOSE_CODES } from '@moor/protocol';
+import { CLIENT_API_PREFIX, createClientApi } from './accounts/client-api.ts';
+import { DbDirectory, subIdentity } from './accounts/directory.ts';
+import { SubAccountService } from './accounts/sub-accounts.ts';
+import { LoginThrottle, ScryptGate } from './accounts/throttle.ts';
+import { TicketTable } from './accounts/tickets.ts';
+import { adminAccountRoutes } from './admin/api-admins.ts';
+import { auditRoutes } from './admin/api-audit.ts';
+import { createAudit } from './audit/index.ts';
+import { usageRoutes } from './admin/api-usage.ts';
+import { recordResult } from './usage/manager-usage.ts';
+import { UsagePoller } from './usage/poller.ts';
+import type { Audit } from './audit/index.ts';
+import { subAccountRoutes } from './admin/api-sub-accounts.ts';
+import { vmRoutes } from './admin/api-vms.ts';
+import { settingsRoutes } from './admin/api-settings.ts';
+import { ReclaimPusher } from './agent-ops/reclaim.ts';
+import { SignInOps } from './agent-ops/sign-in.ts';
+import { HealthPoller } from './agent-ops/health.ts';
+import { alertRoutes } from './admin/api-alerts.ts';
+import { createAdminServer } from './admin/server.ts';
+import { AdminSessions } from './admin/session.ts';
+import { systemClock } from './clock.ts';
+import type { Clock, TimerHandle } from './clock.ts';
+import { DEFAULT_HEARTBEAT, DEFAULT_LIMITS } from './config.ts';
+import type { ClientLimits } from './config.ts';
+import { DB_FILE, ensureEntryCerts, isInitialized } from './data-dir.ts';
+import { startGateway } from './gateway.ts';
+import type { Gateway } from './gateway.ts';
+import type { ForwardedRequest } from './router.ts';
+import { createLogger } from './log.ts';
+import type { Logger } from './log.ts';
+import { resolveSettings } from './settings.ts';
+import type { Settings } from './settings.ts';
+import { openStore, StoreVersionError } from './store/index.ts';
+import type { Store } from './store/index.ts';
+import { VmLifecycle } from './vm/lifecycle.ts';
+import { UnavailableProvider } from './vm/provider.ts';
+import type { VmProvider } from './vm/provider.ts';
+
+export interface StartManagerOptions {
+  dataDir: string;
+  logger?: Logger;
+  /** 建 VM 的接口，默认 UnavailableProvider（新建 VM 回 503 no_provider）。 */
+  provider?: VmProvider;
+  /** 默认 systemClock。 */
+  clock?: Clock;
+  /**
+   * 每个转发给中转端的使用端请求发出后调用（测试管理端的 RPC 记录器用，同 GatewayOptions.onForwardRequest）。
+   * 只交给调用方，不写日志；调用方抛错不影响转发。管理端自己以 cid mgr 发的请求不经过它。
+   */
+  onForwardRequest?: (r: ForwardedRequest) => void;
+}
+
+export interface ListenAddress {
+  host: string;
+  port: number;
+}
+
+export interface ManagerApp {
+  readonly agentEntry: ListenAddress;
+  readonly clientEntry: ListenAddress;
+  readonly admin: ListenAddress;
+  /** 数据目录里 CA 证书的 PEM。 */
+  readonly ca: string;
+  /** 数据库（测试的进程内句柄用）。 */
+  readonly store: Store;
+  /** VM 生命周期（测试的进程内句柄用：dropOwnerInMemory）。 */
+  readonly vms: VmLifecycle;
+  /** 审计（测试的进程内句柄用：writer.flush、dir）。 */
+  readonly audit: Audit;
+  /** 中转端上报的用量（测试的进程内句柄用：pollNow）。 */
+  readonly usage: UsagePoller;
+  /** 管理端以 mgr 向中转端发请求（决策 9；测试的进程内句柄用）。 */
+  readonly requestAgent: Gateway['requestAgent'];
+  close(): Promise<void>;
+}
+
+/** 数据库版本比代码新、数据目录没初始化等，serve 要以退出码 2 结束的情况。 */
+export class StartError extends Error {
+  override name = 'StartError';
+  readonly exitCode: number;
+  constructor(message: string, exitCode: number) {
+    super(message);
+    this.exitCode = exitCode;
+  }
+}
+
+/** 后台固定只监听这个地址（规格 admin-console「后台只监听本机」），不看设置里的值。 */
+export const ADMIN_HOST = '127.0.0.1';
+
+/** 清理过期的记住登录凭据的间隔。 */
+const PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+function clientLimitsOf(s: Settings): ClientLimits {
+  return {
+    bytesPerSec: s['limits.client.bytesPerSec'],
+    bytesBurst: s['limits.client.bytesBurst'],
+    framesPerSec: s['limits.client.framesPerSec'],
+    framesBurst: s['limits.client.framesBurst'],
+    maxConnections: s['limits.client.maxConnections'],
+  };
+}
+
+function notFound(res: ServerResponse): void {
+  res.writeHead(404, { 'content-length': '0', connection: 'close' });
+  res.end();
+}
+
+/** 后台上没有 WebSocket：升级请求一律 404。 */
+function rejectUpgrade(socket: Duplex): void {
+  socket.on('error', () => socket.destroy());
+  socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+  socket.destroy();
+}
+
+function listen(server: Server, host: string, port: number): Promise<ListenAddress> {
+  return new Promise((resolve, reject) => {
+    const onError = (err: Error): void => reject(err);
+    server.once('error', onError);
+    server.listen(port, host, () => {
+      server.off('error', onError);
+      const a = server.address() as AddressInfo;
+      resolve({ host: a.address, port: a.port });
+    });
+  });
+}
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise((resolve) => {
+    if (!server.listening) {
+      resolve();
+      return;
+    }
+    server.close(() => resolve());
+    server.closeAllConnections();
+  });
+}
+
+export async function startManager(options: StartManagerOptions): Promise<ManagerApp> {
+  const dataDir = path.resolve(options.dataDir);
+  const log = options.logger ?? createLogger();
+  const clock = options.clock ?? systemClock;
+  if (!isInitialized(dataDir)) throw new StartError('数据目录还没有初始化，先运行 init', 2);
+  let store: Store;
+  try {
+    store = openStore(path.join(dataDir, DB_FILE));
+  } catch (err) {
+    if (err instanceof StoreVersionError) throw new StartError('数据库的版本比这个管理端新，请升级管理端', 2);
+    throw err;
+  }
+  const servers: Server[] = [];
+  /**
+   * 关闭时依次执行：网关（断开所有连接）在前；审计等 VM 的操作队列跑完再关；VM 生命周期（写回 last_seen_at）在后，最后才关数据库。
+   */
+  const closers: Array<() => void | Promise<void>> = [];
+  const runClosers = async (): Promise<void> => {
+    for (const c of closers.splice(0)) {
+      try {
+        await c();
+      } catch (err) {
+        log.error('close_failed', { errorName: err instanceof Error ? err.name : typeof err });
+      }
+    }
+  };
+  try {
+    const settings = resolveSettings(store.settings.all());
+    const certs = await ensureEntryCerts(dataDir, settings, () => clock.now());
+    if (certs.reissued.length > 0) log.info('entry_certs_reissued', { files: certs.reissued });
+
+    // 审计（决策 10、11）：先恢复索引、清理一次，再起入口；保留天数每次清理时从设置现取。网关关掉之后才关审计，
+    // 网关关闭时作废的请求还能记下来
+    const audit = createAudit({
+      dataDir,
+      store,
+      clock,
+      logger: log,
+      retentionDays: () => resolveSettings(store.settings.all())['audit.retentionDays'],
+      // 管理端自己统计用量（决策 14）：审计订阅收到的 result，按（VM、会话、序号）只算一次
+      onResult: (vmId, sid, seq, msg) => recordResult({ store, clock, logger: log }, vmId, sid, seq, msg),
+    });
+    // 关审计之前先等 VM 的操作队列跑完（收回到一半时关闭，后面几步的记录不丢；第 1 轮审查 B13）。VM 生命周期在后面才建
+    let drainVms = (): Promise<void> => Promise.resolve();
+    closers.push(async () => {
+      await drainVms();
+      await audit.close();
+    });
+    await audit.start();
+
+    // scrypt 的并发上限是整个管理端的（决策 4），后台和子账号共用一个队列；锁定各一份
+    const gate = new ScryptGate();
+    const tickets = new TicketTable(clock);
+    // 网关在后面才起来；停用、改密码、重置密码时以 4001 / 4003 断开这个子账号的所有连接（决策 5、6）
+    let gateway: Gateway | undefined;
+    const accounts = new SubAccountService({
+      store,
+      clock,
+      logger: log,
+      throttle: new LoginThrottle(clock),
+      gate,
+      tickets,
+      events: {
+        onLoginsRevoked: (id, reason) => {
+          gateway?.disconnectIdentity(subIdentity(id), reason === 'disabled' ? WS_CLOSE_CODES.accountDisabled : WS_CLOSE_CODES.loginInvalid);
+        },
+        // 子账号的登录、失败、锁定和退出：记来源地址和使用端版本，不记密码
+        onLoginAttempt: (a) =>
+          audit.login({
+            who: 'sub',
+            action: a.ok ? 'login' : a.lockedNow === true ? 'locked' : 'login_failed',
+            username: a.username,
+            accountId: a.subAccountId ?? null,
+            error: a.ok ? null : (a.error ?? null),
+            remote: a.remote ?? null,
+            clientVersion: a.clientVersion ?? null,
+          }),
+        onLogout: (e) =>
+          audit.login({ who: 'sub', action: 'logout', username: e.username, accountId: e.subAccountId, remote: e.remote ?? null, clientVersion: e.clientVersion ?? null }),
+      },
+    });
+    const clientApi = createClientApi({ accounts, logger: log });
+    const sessions = new AdminSessions(store, clock);
+    const adminApi = createAdminServer({ logger: log, authenticate: (cookie) => sessions.authenticate(cookie) });
+    adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate, audit }));
+    adminApi.register(auditRoutes({ query: audit.query }));
+    adminApi.register(usageRoutes({ store }));
+    // 健康信息（决策 13）：中转端连上后每 60 秒取一次，授权成功后立即取一次；网关起来后接上 requestAgent
+    const health = new HealthPoller({ store, clock, logger: log });
+    closers.push(() => health.close());
+    const vms = new VmLifecycle({
+      store,
+      clock,
+      logger: log,
+      provider: options.provider ?? new UnavailableProvider(),
+      audit,
+      // 销毁成功后重算重复账号，剩下的那台不再标着（第 1 轮审查 B11）
+      onDestroyed: () => health.recomputeDuplicates(),
+    });
+    closers.push(() => vms.close());
+    drainVms = () => vms.drain();
+    adminApi.register(
+      subAccountRoutes({
+        accounts,
+        logger: log,
+        audit,
+        // 删除子账号时按收回的流程销毁它的 VM（决策 7、8）；数据库里查，含上次没销毁成功、还在 destroying 的
+        destroyVmOf: async (subId) => {
+          const vmId = vms.liveVmOf(subId);
+          if (vmId === undefined) return true;
+          const r = await vms.destroyForDeletion(vmId);
+          return r.ok || r.error === 'destroyed';
+        },
+      }),
+    );
+    // 回收时长：中转端连上时和改设置时下发（决策 7、15）；值每次从数据库读当前设置
+    const reclaim = new ReclaimPusher({
+      values: () => {
+        const s = resolveSettings(store.settings.all());
+        return { idleMs: s['reclaim.idleMs'], unattendedMs: s['reclaim.unattendedMs'] };
+      },
+      online: () => vms.onlineIds(),
+      logger: log,
+    });
+    adminApi.register(
+      settingsRoutes({
+        store,
+        running: settings,
+        caPem: certs.ca,
+        audit,
+        // 使用端的限速改了立即生效：已有的令牌桶截到新上限（决策 5）；回收时长改了下发给在线的中转端
+        onChange: (changed, after) => {
+          if (changed.some((k) => k.startsWith('limits.client.'))) gateway?.setClientLimits(clientLimitsOf(after));
+          if (changed.some((k) => k.startsWith('reclaim.'))) void reclaim.pushAll();
+        },
+      }),
+    );
+    // 中转端上报的用量（决策 14）：连上 5 分钟后取第一次，之后每小时；网关起来后接上 requestAgent
+    const usage = new UsagePoller({ store, clock, logger: log });
+    closers.push(() => usage.close());
+    adminApi.register(alertRoutes({ store, clock, logger: log, audit }));
+    // Claude 授权（决策 12）：网关起来后接上 requestAgent
+    const signIn = new SignInOps({
+      get: (id) => store.vms.get(id),
+      isOnline: (id) => vms.isOnline(id),
+      signedIn: (id) => vms.signedIn(id),
+      onSignedIn: (id) => void health.pollNow(id),
+      clock,
+      logger: log,
+    });
+    adminApi.register(
+      vmRoutes({ vms, get: (id) => store.vms.get(id), list: () => store.vms.list(), logger: log, isOnline: (id) => vms.isOnline(id), signIn, audit }),
+    );
+
+    const adminServer = adminApi.server;
+    adminServer.on('upgrade', (_req, socket: Duplex) => rejectUpgrade(socket));
+    servers.push(adminServer);
+
+    // 两个 HTTPS 入口由网关起（决策 2、5）：中转端入口只有 /agent，使用端入口有 /client 和 /client/api/*，其余 404
+    gateway = await startGateway({
+      config: { limits: { client: clientLimitsOf(settings), agent: DEFAULT_LIMITS.agent }, heartbeat: DEFAULT_HEARTBEAT },
+      logger: log,
+      clock,
+      directory: new DbDirectory({ accounts, vms }),
+      observer: audit.observer,
+      ...(options.onForwardRequest === undefined ? {} : { onForwardRequest: options.onForwardRequest }),
+      entries: [
+        {
+          name: 'agentEntry',
+          host: settings['agentEntry.host'],
+          port: settings['agentEntry.port'],
+          tls: certs.agentEntry,
+          paths: ['/agent'],
+        },
+        {
+          name: 'clientEntry',
+          host: settings['clientEntry.host'],
+          port: settings['clientEntry.port'],
+          tls: certs.clientEntry,
+          paths: ['/client'],
+          onRequest: (req, res) => {
+            if ((req.url ?? '').startsWith(CLIENT_API_PREFIX)) clientApi(req, res);
+            else notFound(res);
+          },
+        },
+      ],
+      agentEvents: {
+        connected: (id) => {
+          vms.agentConnected(id);
+          void reclaim.pushTo(id);
+          health.connected(id);
+          usage.connected(id);
+          audit.subscriber.connected(id).catch((err: unknown) => {
+            log.error('internal_error', { what: 'audit.connected', errorName: err instanceof Error ? err.name : typeof err });
+          });
+        },
+        disconnected: (id) => {
+          audit.subscriber.disconnected(id);
+          health.disconnected(id);
+          usage.disconnected(id);
+          vms.agentDisconnected(id);
+        },
+        seen: (id) => vms.agentSeen(id),
+      },
+    });
+    const gw = gateway;
+    closers.unshift(() => gw.close());
+    vms.attachAgents(gw);
+    reclaim.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
+    signIn.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
+    health.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
+    usage.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
+    audit.subscriber.attach(
+      (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
+      (agentId, paused) => gw.sendMgrFlow(agentId, paused),
+    );
+    const [agentEntry, clientEntry] = gateway.addresses as [ListenAddress, ListenAddress];
+    const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
+    adminApi.setPort(admin.port);
+    log.info('listening', { agentEntry, clientEntry, admin });
+
+    // 过期超过 7 天的记住登录凭据，启动时和之后每天清理一次（决策 6）
+    let pruneTimer: TimerHandle | undefined;
+    const prune = (): void => {
+      try {
+        const n = accounts.pruneRefreshTokens();
+        if (n > 0) log.info('refresh_tokens_pruned', { count: n });
+      } catch (err) {
+        log.error('refresh_tokens_prune_failed', { errorName: err instanceof Error ? err.name : typeof err });
+      }
+      pruneTimer = clock.setTimeout(prune, PRUNE_INTERVAL_MS);
+    };
+    prune();
+
+    let closing: Promise<void> | undefined;
+    return {
+      agentEntry,
+      clientEntry,
+      admin,
+      ca: certs.ca,
+      store,
+      vms,
+      audit,
+      usage,
+      requestAgent: (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
+      close() {
+        closing ??= (async () => {
+          if (pruneTimer !== undefined) clock.clearTimeout(pruneTimer);
+          await runClosers();
+          await Promise.all(servers.map(closeServer));
+          store.close();
+          log.info('stopped');
+        })();
+        return closing;
+      },
+    };
+  } catch (err) {
+    await runClosers();
+    await Promise.all(servers.map(closeServer));
+    store.close();
+    throw err;
+  }
+}

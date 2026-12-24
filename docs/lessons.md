@@ -293,6 +293,54 @@
 - 原因：`node_modules/` 不进仓库，新 worktree 里没有依赖；dev-init 要 import manager 的代码，依赖没装就加载失败。
 - 做法：新 worktree 先 `pnpm install --frozen-lockfile`，再 `node scripts/dev-init.ts`。删 worktree 时 `git worktree remove` 删不掉被忽略的 `node_modules`，目录会留下，确认里面的 junction 都指向自己之后再手动删。
 
+## 2026-12-24 加了"中转端一连上管理端就发请求"，用原始连接模拟中转端的测试成片失败
+
+- 现象：p2-manager 第 10 组让管理端在中转端连上时发 `agent.setReclaim`。实现和本组场景测试都过了，test:related 里第 7–9 组十几个场景测试失败：「中转端没有收到任何请求」的 `expectNoFrame(isRequest)` 收到了这条，`autoReply` 记下的请求多一条（101 条而不是 100 条）、第一条的 cid 是 `mgr`；断言 `frames.slice(mark)` 为空的用例在负载下时好时坏。
+- 原因：这些测试的前提是"中转端连上后，管理端不主动发东西"。新增连上即发的消息改了这个前提，写实现时只想到了本组的测试，没先搜依赖这个前提的旧测试。
+- 做法：给某条连接加"连上就发"的消息前，先 grep 用原始连接模拟这一端的测试（`connectAgent`、`ws.on('message')`、`expectNoFrame`、`frames.slice`），列出受影响的。能在测试脚手架里替测试应答的，就在脚手架里默认应答并且不放进 `frames`、`next`（时机和测试步骤无关，放进去会让"一段时间内没收到帧"的断言时好时坏），测这条消息本身的用例显式关掉；不逐个改断言。
+
+## 2026-12-24 中转端启动时就跑的后台检查，让直接调 startAgent 的测试碰到真 claude 和真凭据
+
+- 现象：p2-manager 第 12 组给中转端加了连接器和额度的后台检查（启动时跑一次 `claude mcp list`、读配置目录的 `.credentials.json` 请求额度接口），默认开着。test-kit 的 `startTestAgent` 关掉了它，本组测试都过；test:related 里 `mgr-methods.int` 断言"命令行一次都没启动"失败。再搜才发现 `sessions.int`、`client-gone.int`、`agent-open-token.int` 直接调 `startAgent`、没注入命令行回放，`main.int` 起真的 `main.ts`：它们照样通过，但会在宿主机上启动真的 `claude`，并拿本机 `~/.claude` 里的真凭据访问外网。
+- 原因：只给测试脚手架加了"测试里关掉"，没考虑绕过脚手架直接调库函数、直接起入口进程的测试；会碰外部资源的行为放在库的默认值里，任何漏配的调用方都会触发，而且不报错。
+- 做法：会启动外部程序、读本机凭据、访问网络的后台工作，库函数默认关，只在生产入口（`main.ts`）显式打开，并在起入口进程的测试里给假的路径（不存在的 `claudePath`、空的 `claudeConfigDir`）、断言它确实跑了一轮。加这类行为前先 grep 库函数的所有直接调用方（`startAgent(`、`spawnTracked(...MAIN`），逐个确认它们不会碰到真资源。
+
+## 2026-12-24 派出写场景测试的子代理后主代理接着接线，没看到"因为未实现而失败"
+
+- 现象：p2-manager 第 13 组，子代理按规格写审计的场景测试（任务要求"能运行，并且因为还没有实现而失败"），主代理同时把审计接进 `app.ts` 和各处理函数。子代理跑测试时接线已经完成，58 个用例第一次跑就全部通过，无从知道它们在没实现时会不会失败（断言写松了也会直接通过）。
+- 原因：为了不等子代理，把"接线"当成和写场景测试无关的工作并行做了；但场景测试走的正是这些接线，先接线就提前满足了测试。
+- 做法：派出写场景测试的子代理后，只做不会让场景测试通过的事（纯函数的单元测试、内部模块），接线（入口装配、处理函数里的调用）等子代理报告"因未实现而失败"之后再做。已经错过了，就对每条主要接线做一次变异检查（去掉它，确认对应的场景测试失败），结果写进任务。
+
+## 2026-12-24 test:related 在后台跑的时候顺手改了命令行客户端和 test-kit，整轮结果作废
+
+- 现象：p2-manager 第 17 组，client-core 的 test:related（范围含 `packages/cli/test/`）在后台跑了约 15 分钟。等结果时想到命令行客户端要跟着改，直接改了 `packages/cli/src/main.ts`，又为新测试改了 `packages/test-kit/src/index.ts`。这两处都在那轮测试的范围里，后启动的测试文件加载的是改过的代码，那轮结果不作数，只好整轮重跑。
+- 原因：把"等测试"的时间当成空闲，想到的改动马上动手；`docs/review-and-testing.md` 写了"后台跑测试时不改被测代码"，但没有在动手前对照正在跑的范围。
+- 做法：后台有测试在跑时，只改不在它范围里的东西：新的测试文件（运行开始时已经定了文件列表）、tasks.md 和 review.md。要改源代码、test-kit、已有测试的，先把要改什么记进 scratchpad，等完成通知到了再改，改完整组重跑。
+
+## 2026-12-24 列受影响的旧测试时只 grep 了改名的标识符，漏了断言旧提示文字和旧抛错行为的测试
+
+- 现象：p2-manager 第 18 组的 18.3 按任务写的词（`token`、`auth.json`、"token 不对"、`connect-src`、`img-src`）grep 出受影响的旧测试。实现停止提示后，`session-bridge.test` 的「停止失败：抛出错误……」（断言 `stop()` 抛错）在单项测试里失败；全量界面测试时 `chat-turn.ui` 的「停止没有完成」「没连上时停止」（断言旧文字"停止没有完成：<原因>""没连上 VM"）失败。三个都不在清单里，只好在组末另派子代理改。
+- 原因：MODIFIED 的需求改的是提示文字和函数的返回方式（抛错改成返回值），清单只 grep 了任务里点名的标识符，没按"本组改了哪些可见文字和函数契约"去搜。
+- 做法：列受影响的测试时，先从本组的 MODIFIED、REMOVED 需求里摘出要换掉的旧文字（规格和旧实现里的提示原文）和要改契约的函数名（`stop(`、`rejects.toThrow`），连同任务点名的词一起 grep `client/test/`、`packages/*/test/`，逐个写进清单。
+
+## 2026-12-24 往临时检出里接 node_modules 时漏了根目录那个，pnpm exec 自动安装，把主工作区的链接改指到临时目录
+
+- 现象：p2-manager 19.2 为了在临时 worktree 里试跑测试，用 PowerShell 循环把主工作区的 8 个 `node_modules` 用 junction 接过去。根目录那一项的路径是空字符串，`Join-Path` 报错没接上。随后 `pnpm exec vitest` 发现根目录没有 `node_modules`，自动装了一份，顺带重建各子包的链接。子包的 `node_modules` 是指向主工作区的 junction，结果主工作区 29 个依赖链接和 `.bin` 里的脚本都改指到了临时目录。`pnpm install --force`、`pnpm rebuild` 都报"已是最新"，不修。
+- 原因：循环里的错误只打印、不中断，后面照样运行 pnpm；pnpm 在缺依赖时会自动安装，写穿 junction 改到了别的工作区。
+- 做法：
+  - 接 junction 的脚本遇错就停（`$ErrorActionPreference = 'Stop'`），接完先逐个确认 8 个都是指向主工作区的 junction，再跑命令；
+  - 临时检出里不用 `pnpm exec`，直接用 `node node_modules/vitest/vitest.mjs` 之类的路径，不给 pnpm 自动安装的机会；
+  - 已经被改坏时：找出主工作区里指向临时目录的 junction，按相同的相对路径改指回主工作区的 `node_modules/.pnpm`；`.bin` 从同一份锁文件的另一个 worktree 复制，把路径里的目录名换掉；删临时目录前先确认里面没有指向外面的链接。
+
+## 2026-12-24 录制把账号的用量百分比和插件、连接器名单带进了仓库
+
+- 现象：p2-manager 第 2 组录的 `quota.json`（额度接口的回应）和 `mcp-list-vm.jsonl`、`mcp-list-connectors.jsonl`（`claude mcp list` 的输出），带着开发账号真实的用量百分比（`utilization_precise`、`percent`、`percent_of_limit` 等）、16 条插件和账号接的连接器名。P0 用户定过"账号配置、用量百分比不进仓库"，统一审查才查出来。分支还没推送，只好改写历史。
+- 原因：脱敏规则只认凭据格式和几个固定键名（`utilization`、`mcp_servers`、`plugins`）。额度接口回应里的新键、命令行的纯文本输出都不经过这些规则；录完只跑了凭据扫描，没有对照 P0 的那条决定逐项核对账号数据。
+- 做法：
+  - 录新类型的回应（新的接口、新的命令）时，先把回应里所有和账号有关的内容列出来（用量、额度、插件、连接器、组织、计划），按 P0 的决定换成固定假值，写进录制的 README；
+  - 测试里加一道自动检查（`packages/test-kit/test/recordings.test.ts`）：管理端录制里的插件只能是 `plugin:moor-test:` 开头，`claude.ai ` 连接器只能是假名单里的名字，名字里带 `percent`、`utilization` 的键只能是规定的假值；新录制不符合就失败；
+  - 推送前发现了：先把原来的历史留在本地备份引用上，再改写，最后在分支全部提交里搜一遍真实值，确认搜不到。
+
 ## 2026-12-24 Hyper-V 虚拟键盘的 TypeText 返回成功，安装器什么也没收到
 
 - 现象：p3a 首次构建镜像，第一阶段要经虚拟键盘回答 `Continue with autoinstall?`。`Msvm_Keyboard.TypeText("yes")` 返回 0，安装器每 15 秒重问一次，一直卡住。
@@ -352,3 +400,27 @@
 - 现象：fix/dev-scripts 提交 pnpm check 时把 `package.json`（只加了一行命令）和代码一起交给 `pnpm check`，跑了约 10 分钟、2820 个用例，中途起了 Electron。同一条命令还写成了 `node scripts/check.ts … | head -3 && git commit`，`head` 的退出码盖住了 check 的，失败也会照样提交（已有的"不接管道"那条又犯了一次）。
 - 原因：`vitest related` 遇到 `package.json` 这类配置文件就认为全部测试都受影响；`test:related` 只排除端到端层，界面层也在里面。
 - 做法：只改了 `package.json` 的脚本行、`.md` 文档这类不影响被测代码的文件时，`pnpm check` 只带改动的 `.ts` 文件，在提交说明里写明；确实改了依赖或测试配置的，就让它跑全部，放后台等。靠 check 决定是否提交时，先把输出重定向到文件、取 `$?`，不接管道。
+
+## 2026-12-24 P0 端到端断言"先增量、后完整消息"，claude 先想的时候必败
+
+- 现象：p2-manager 跑全量端到端时，p0-acceptance 的"第一条 assistant 消息在第一条文字增量之后"3 次失败 2 次，main 上偶尔也会这样。在失败说明里加上事件类型摘要以后看清了：`16:assistant[thinking]` 在第一条 `text_delta`（19）之前。
+- 原因：会话开着 `thinking: adaptive`。claude 先想的时候，SDK 先发 thinking 的增量，再发只含 thinking 块的完整 assistant 消息，之后才开始文字块。测试把"第一条 assistant 消息"当成了文字回复的完整消息。
+- 做法：断言真实 claude 的事件顺序时按内容块类型分，不假设第一条 assistant 消息就是文字：比"第一条含 text 块的 assistant 消息"，另外断言第一条文字增量之前没有含 text 块的消息。顺序类断言的失败说明里放上事件类型摘要（不含正文），失败一次就能看出原因。
+
+## 2026-12-24 测试工具的准备函数每步都重新登录，加了 scrypt 以后在 CI 上超时
+
+- 现象：p2-manager 第一次推上 CI，host 和 linux 的 job 里有六七个用例超过 5 秒的期限，每次挂的不一样；本机大多能过。同一个 backend.int 用例在 main 上 527ms，分支上 4.4 到 5 秒。
+- 原因：test-kit 的 createSubAccount、createVm、assign 每次都重新登录后台，P2 的登录要算一次 scrypt（N=2^15，空闲时约 110ms，负载下 700ms）。startUiBackend 这类准备函数加上初始化和子账号登录，一共六次左右 scrypt，CI 的 runner 上就到了 5 秒。另一个用例是 503 条逐条自动提交的插入，每条落盘一次。
+- 做法：给登录、哈希这类刻意做慢的操作加了代价之后，查一遍测试工具里每次都走这条路的函数：共用一个会话，回 401 时重新登录；批量插入放进一个事务。看分支和 main 上同一用例的耗时对比，不把"每次挂的不一样"当偶发。
+
+## 2026-12-24 新 worktree 里跑全量端到端，Hyper-V 的测试从头构建镜像
+
+- 现象：p2-manager 合入 P3a 后第一次跑 `MOOR_E2E=1 pnpm test:e2e`，Hyper-V 的两个文件准备约 400 秒后失败，第三个开始构建 base 镜像（P3a 构建一次约 2 小时），只好停掉重跑。
+- 原因：镜像缓存在 `<仓库根>/.dev/vm-images`，按 worktree 分开；这个 worktree 里没有，构建输入的哈希和主仓库那份一样，却还是要从头建。
+- 做法：新 worktree 要跑 Hyper-V 端到端，先把主仓库 `.dev/vm-images/` 里哈希对得上的 `*.vhdx` 和 `*.manifest.json` 复制过来。停掉跑到一半的端到端以后，残留的 `moor-test-` VM 和锁由下一次运行的 cleanupStaleResources 清理，不用手动删。
+
+## 2026-12-24 宿主机上别的工作区在编译 Rust，Electron 退出慢到分钟级，端到端前提不成立
+
+- 现象：p2-manager 跑 desktop.e2e，「退出后重开接回」的 `app.close()` 用了 148 秒（main）和 243 秒（分支），超过 claude 前台等待的 30 秒，前提"关掉应用时这一轮还没结束"不成立，后面两个用例跟着失败。主代理先怀疑分支改了退出路径，又在 main 上对照了一次，才去看宿主机。
+- 原因：没查明。只知道慢的几次宿主机上都有别的工作区在编译 Rust（4 个左右 rustc），而总 CPU 只有 23% 到 31%。rustc 停了以后，加探针看到主进程和子进程几秒内退完，单独跑 2 次都是 9/9；shared.ui 整个文件从 85 到 95 秒回到 37 秒。
+- 做法：跑端到端之前先单独跑一次 `client/test/ui-kit/shared.ui.test.ts`，明显比平时的 40 秒左右慢，就先看宿主机上别的进程（`Get-Process` 前后各取一次，比 CPU 时间），别急着跑端到端。Electron 慢到分钟级时先查宿主机，不先怀疑退出路径；要查退出路径时，在 `MoorApp.close()` 里先调 close，再同时记进程树（先列树会让 close 晚几秒，可能掩盖竞争）。

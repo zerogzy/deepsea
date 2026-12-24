@@ -1,0 +1,9 @@
+{"kind":"meta","format":1,"args":["mcp","list"],"command":"claude mcp list","recordedAt":"2026-12-23T16:18:03.829Z","claudeVersion":"2.1.330 (Claude Code)","config":"vm-login","basis":"在真实录制 mcp-list-vm 上修改（p2-manager design.md 决策 18）：在 claude.ai Moor Test Docs 那一行后面多一条已连上的 claude.ai Gmail，格式照录制里的那一行，其余不变。开发 VM 的账号接了哪些连接器不固定，用来测多个连接器"}
+{"t":459,"dir":"out","line":"Checking MCP server health…"}
+{"t":459,"dir":"out","line":""}
+{"t":2885,"dir":"out","line":"claude.ai Moor Test Docs: https://example.invalid/moor-test-docs/mcp - ✔ Connected"}
+{"t":2885,"dir":"out","line":"claude.ai Gmail: https://gmail.mcp.claude.com/mcp - ✔ Connected"}
+{"t":2885,"dir":"out","line":"plugin:moor-test:alpha: https://example.invalid/moor-test-alpha/mcp (HTTP) - ! Needs authentication"}
+{"t":2885,"dir":"out","line":"plugin:moor-test:beta:  (HTTP) - - Not configured"}
+{"t":2885,"dir":"out","line":"plugin:moor-test:hex: https://example.invalid/moor-test-hex/mcp (HTTP) - ! Needs authentication"}
+{"t":3406,"kind":"exit","code":0,"signal":null}
