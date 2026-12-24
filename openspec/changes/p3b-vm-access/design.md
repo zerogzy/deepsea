@@ -179,7 +179,7 @@ P2（`p2-manager`）做完了管理端的账号、VM 生命周期、授权、审
   - 用系统自带的 `tar.exe -xf` 解到临时目录，取出 `frpc.exe`、`frps.exe`、`LICENSE`，各自的 SHA-256 再和写死的值比一遍，然后放进 `manager/vendor/frp/`（进 `.gitignore`）；
   - 已有且哈希正确时什么都不做；非 Windows 平台直接退出 0；
   - 失败以非 0 退出，错误写明是哪一步。
-- 根 `package.json` 加 `"postinstall": "node scripts/fetch-frp.ts --best-effort"`：`--best-effort` 时失败只打印警告、退出 0，离线装依赖不被它挡住。环境变量 `MOOR_SKIP_FRP=1` 时跳过。
+- `manager/package.json` 加 `"postinstall": "node ../scripts/fetch-frp.ts --best-effort"`（不放根 `package.json`：根 `package.json` 在中转端包里，pnpm 带 `--filter` 装依赖时也跑根项目的 `postinstall`，VM 里没有 `scripts/`，装包会失败；`manager` 不进中转端包）：`--best-effort` 时失败只打印警告、退出 0，离线装依赖不被它挡住。环境变量 `MOOR_SKIP_FRP=1` 时跳过。
 - `frps.exe` 只给测试用。
 - frp 是 Apache-2.0，登记进 `THIRD_PARTY_NOTICES`。
 - 没有"frpc 路径"这个设置（用户决定第 8 条）。

@@ -58,7 +58,7 @@ P2 做完了管理端的账号、VM 生命周期和后台，但建 VM 只有一�
   - `packages/protocol/`：四个升级方法、`UPGRADE_FAILED`、健康信息的两个字段；
   - `client/`：`scripts/dist.mts --connection`、登录页和主进程读连接文件；
   - `packages/test-kit/`：假的 Hyper-V、`startTestManager` 的新选项；
-  - `scripts/fetch-frp.ts`，根 `package.json` 的 `postinstall`。
+  - `scripts/fetch-frp.ts`，`manager/package.json` 的 `postinstall`。
 - **依赖**：frp 0.72.1（Apache-2.0）的 `frpc.exe`，装依赖时下载到 `manager/vendor/frp/`，不进仓库；登记进 `THIRD_PARTY_NOTICES`。没有新的 npm 依赖。
 - **数据**：数据库第 4 个迁移（子账号最近登录的两列、VM 的中转端版本和升级结果）；数据目录新增 `frp\`、`vms\`、`images\`、`client-package\`、`backups\`。
 - **镜像**：agent 镜像的输入变了，要重建一次（base 镜像不变）。
