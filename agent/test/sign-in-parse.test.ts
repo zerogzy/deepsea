@@ -46,6 +46,53 @@ describe('链接识别', () => {
     }
   });
 
+  // 第 1 轮审查 B7 前半、C5：按解析出的地址判断本机，各种写法都算；redirect_uri 只能出现一次
+  test.each([
+    'http://localhost./cb',
+    'http://LocalHost../cb',
+    'http://foo.localhost/cb',
+    'http://a.b.LOCALHOST./cb',
+    'http://127.0.0.2/cb',
+    'http://127.255.255.254:9/cb',
+    'http://127.1/cb',
+    'http://0x7f.0.0.1/cb',
+    'http://2130706433/cb',
+    'http://127.0.0.1./cb',
+    'http://0.0.0.0/cb',
+    'http://0/cb',
+    'http://[::]/cb',
+    'http://[0:0:0:0:0:0:0:1]/cb',
+    'http://[::ffff:127.0.0.1]/cb',
+    'http://[::ffff:7f00:2]/cb',
+    'http://[::ffff:0.0.0.0]/cb',
+    'myapp://localhost/cb',
+    'myapp://127.1/cb',
+    'myapp://[::1]/cb',
+    'file:///tmp/cb',
+  ])('回调 %s 算本机，不收', (cb) => {
+    expect(isSignInLink(`https://claude.com/cai/oauth/authorize?redirect_uri=${encodeURIComponent(cb)}`), cb).toBe(false);
+  });
+
+  test.each([
+    'https://platform.claude.com/oauth/code/callback',
+    'http://localhost.example.invalid/cb',
+    'http://notlocalhost/cb',
+    'http://128.0.0.1/cb',
+    'http://10.0.0.1/cb',
+    'http://[::2]/cb',
+    'http://[::ffff:8.8.8.8]/cb',
+    'http://[2001:db8::1]/cb',
+  ])('回调 %s 不是本机，收', (cb) => {
+    expect(isSignInLink(`https://claude.com/cai/oauth/authorize?redirect_uri=${encodeURIComponent(cb)}`), cb).toBe(true);
+  });
+
+  test('redirect_uri 出现两次不收（哪怕两个都不是本机）', () => {
+    const ok = encodeURIComponent('https://platform.claude.com/oauth/code/callback');
+    const local = encodeURIComponent('http://localhost:1/cb');
+    expect(isSignInLink(`https://claude.com/cai/oauth/authorize?redirect_uri=${ok}&redirect_uri=${local}`)).toBe(false);
+    expect(isSignInLink(`https://claude.com/cai/oauth/authorize?redirect_uri=${ok}&redirect_uri=${ok}`)).toBe(false);
+  });
+
   test('一行里有 ANSI 控制序列时照样识别；返回的链接不带控制序列', () => {
     const line = `\x1b[1m\x1b[36m${GOOD}\x1b[0m\x1b]8;;\x07 `;
     expect(parseSignInLink(line)).toBe(GOOD);
