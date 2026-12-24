@@ -13,6 +13,10 @@
 export const TEST_ROOTS = ['agent', 'client', 'manager', 'packages/*', 'scripts'];
 const COMMON_EXCLUDE = ['**/node_modules/**', 'reference/**', '.dev/**'];
 const LAYER_SUFFIXES = ['int', 'linux', 'e2e', 'ui'];
+/**
+ * 只在 Windows 上跑的集成测试：公网入口要真的 frpc.exe、frps.exe 和系统的 tar.exe（p3b-vm-access 决策 7、任务 15.3）。
+ */
+export const WINDOWS_ONLY_INTEGRATION = ['manager/test/scenarios/public-entry/**/*.int.test.ts'];
 /** 界面层单个用例（含启动应用的钩子）的超时。 */
 export const UI_TEST_TIMEOUT_MS = 60_000;
 
@@ -44,7 +48,7 @@ export function testLayers({ platform, env }: LayerEnv): Layer[] {
   const layers = [
     // 单元层：*.test.ts，但排除其他各层的后缀。
     layer('unit', '*.test.ts', LAYER_SUFFIXES.map((s) => `**/*.${s}.test.ts`)),
-    layer('integration', '*.int.test.ts'),
+    layer('integration', '*.int.test.ts', platform === 'win32' ? [] : WINDOWS_ONLY_INTEGRATION),
   ];
   if (platform === 'linux') layers.push(layer('linux', '*.linux.test.ts'));
   if (env.MOOR_E2E === '1') layers.push(layer('e2e', '*.e2e.test.ts'));

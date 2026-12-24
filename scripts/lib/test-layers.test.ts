@@ -61,6 +61,17 @@ describe('测试分层', () => {
     expect(layersOf(file, testLayers(ALL))).toEqual(expected);
   });
 
+  test('公网入口的集成测试只在 Windows 上收集，同目录的单元测试照常', () => {
+    const intFile = 'manager/test/scenarios/public-entry/frpc.int.test.ts';
+    const unitFile = 'manager/test/scenarios/public-entry/proxy-protocol.test.ts';
+    expect(layersOf(intFile, testLayers(WINDOWS))).toEqual(['integration']);
+    expect(layersOf(intFile, testLayers(LINUX))).toEqual([]);
+    expect(layersOf(intFile, testLayers({ platform: 'darwin', env: {} }))).toEqual([]);
+    expect(layersOf(unitFile, testLayers(LINUX))).toEqual(['unit']);
+    // 别的目录的集成测试在 Linux 上照常收集
+    expect(layersOf('manager/test/scenarios/gateway-routing/x.int.test.ts', testLayers(LINUX))).toEqual(['integration']);
+  });
+
   test.each([
     ['client/test/ui/smoke.ui.test.ts', ['ui']],
     ['client/test/scenarios/desktop-client/isolation.ui.test.ts', ['ui']],
