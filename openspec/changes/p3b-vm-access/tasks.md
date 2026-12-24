@@ -44,9 +44,9 @@
 
 ## 1. 测试工具：假的 Hyper-V 和 test-kit 的新选项（design 决策 16；不写场景测试：没有规格场景，是后面各组的脚手架）
 
-- [ ] 1.1 `packages/test-kit/src/fake-hyperv.ts`：实现 P3a 的 `OpRunner`，在内存里记 VM（名字、状态、目录、网卡的交换机和 VLAN）、交换机（名字、类型）；每个操作的参数先过 `validateOpParams`；能按操作名注入失败（给定错误码）和 hold（由测试放行）；记录收到的每个操作名和参数（参数里的 token 不记）。验证：`packages/test-kit/test/fake-hyperv.test.ts` 通过，覆盖建、删、开关机、查状态、重名、不存在、注入失败、hold。
-- [ ] 1.2 `startTestManager` 加选项 `hyperv`（假的 runner、假的镜像构建 `stageRunner`、注入的网卡列表）、`upgradePackage`（假的中转端包和版本）。先只加类型和透传，功能在后面各组接上。验证：`npx tsc --noEmit -p .` 通过；已有的 test-kit 测试通过。
-- [ ] 1.3 自查并提交。验证：`pnpm check packages/test-kit` 通过。
+- [x] 1.1 `packages/test-kit/src/fake-hyperv.ts`：实现 P3a 的 `OpRunner`，在内存里记 VM（名字、状态、目录、网卡的交换机和 VLAN）、交换机（名字、类型）；每个操作的参数先过 `validateOpParams`；能按操作名注入失败（给定错误码）和 hold（由测试放行）；记录收到的每个操作名和参数（参数里的 token 不记）。验证：`packages/test-kit/test/fake-hyperv.test.ts` 通过，覆盖建、删、开关机、查状态、重名、不存在、注入失败、hold。
+- [x] 1.2 `startTestManager` 加选项 `hyperv`（假的 runner、假的镜像构建 `stageRunner`、注入的网卡列表）、`upgradePackage`（假的中转端包和版本）。先只加类型和透传，功能在后面各组接上。验证：`npx tsc --noEmit -p .` 通过；已有的 test-kit 测试通过。
+- [x] 1.3 自查并提交。验证：`pnpm check packages/test-kit` 通过。
 
 ## 2. token 的字符范围和按对象接交换机（vm-provisioning「建 VM 的参数先校验」MODIFIED、「接交换机之前确认它是 Private」；design 决策 14 的 A14、R4-S-1）
 

@@ -11,7 +11,7 @@ import http from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
 import path from 'node:path';
 import { startManager } from '../../../manager/src/app.ts';
-import type { ManagerApp } from '../../../manager/src/app.ts';
+import type { AgentUpgradePackage, ManagerApp, ManagerHyperVOptions } from '../../../manager/src/app.ts';
 import type { Clock } from '../../../manager/src/clock.ts';
 import { initDataDir } from '../../../manager/src/data-dir.ts';
 import { createLogger } from '../../../manager/src/log.ts';
@@ -41,6 +41,13 @@ export interface TestManagerOptions {
    * 中转端的每个使用端请求（agentId 是 vmId，参数是深拷贝）；管理端自己以 cid mgr 发的请求不记。
    */
   recordRpcs?: boolean;
+  /**
+   * 假的 Hyper-V（p3b-vm-access design.md 决策 16）：runner 用 createFakeHyperV().runner，stageRunner 是可控的镜像构建，
+   * networkInterfaces 是注入的网卡列表。原样交给 startManager。
+   */
+  hyperv?: ManagerHyperVOptions;
+  /** 假的中转端升级包和版本（决策 9），原样交给 startManager。 */
+  upgradePackage?: () => Promise<AgentUpgradePackage | null>;
 }
 
 /** 后台的一次 HTTP 响应。body 是解析后的 JSON（不是 JSON 时为 undefined），text 是原文。 */
@@ -253,6 +260,8 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       provider,
       ...(opts.clock !== undefined ? { clock: opts.clock } : {}),
       ...(onForwardRequest !== undefined ? { onForwardRequest } : {}),
+      ...(opts.hyperv !== undefined ? { hyperv: opts.hyperv } : {}),
+      ...(opts.upgradePackage !== undefined ? { upgradePackage: opts.upgradePackage } : {}),
     });
 
   let app = await start();

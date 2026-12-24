@@ -12,6 +12,7 @@
 // close()：不再接新连接，关闭现有连接（网关），写回 last_seen_at，关数据库。
 import type { Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { NetworkInterfaceInfo } from 'node:os';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { WS_CLOSE_CODES } from '@moor/protocol';
@@ -43,6 +44,8 @@ import type { ClientLimits } from './config.ts';
 import { DB_FILE, ensureEntryCerts, isInitialized } from './data-dir.ts';
 import { startGateway } from './gateway.ts';
 import type { Gateway } from './gateway.ts';
+import type { StageRunner } from './hyperv/image/build.ts';
+import type { OpRunner } from './hyperv/vms.ts';
 import type { ForwardedRequest } from './router.ts';
 import { createLogger } from './log.ts';
 import type { Logger } from './log.ts';
@@ -66,6 +69,28 @@ export interface StartManagerOptions {
    * 只交给调用方，不写日志；调用方抛错不影响转发。管理端自己以 cid mgr 发的请求不经过它。
    */
   onForwardRequest?: (r: ForwardedRequest) => void;
+  /**
+   * Hyper-V 的实现用的可注入部分（p3b-vm-access design.md 决策 2、3、16）：测试换成假的 runner、假的镜像构建、注入的网卡列表。
+   * 给了 runner 时管理端用 Hyper-V 的实现（不看平台和 hyperv.enabled），没给时按 serve 的规则决定。
+   */
+  hyperv?: ManagerHyperVOptions;
+  /** 中转端升级包（决策 9）。默认从仓库现算；测试给假的包和版本，返回 null 表示升级功能关闭。 */
+  upgradePackage?: () => Promise<AgentUpgradePackage | null>;
+}
+
+/** 管理端这份代码对应的中转端包：版本是 tar 的 SHA-256 前 16 个十六进制字符（决策 9）。 */
+export interface AgentUpgradePackage {
+  version: string;
+  tar: Buffer;
+}
+
+export interface ManagerHyperVOptions {
+  /** P3a 的 OpRunner，默认真的启动 PowerShell。 */
+  runner?: OpRunner;
+  /** 镜像构建的阶段执行器（buildImages 的 stageRunner），默认 Hyper-V 的实现。 */
+  stageRunner?: StageRunner;
+  /** 宿主机的网卡列表，默认 os.networkInterfaces。 */
+  networkInterfaces?: () => NodeJS.Dict<NetworkInterfaceInfo[]>;
 }
 
 export interface ListenAddress {
