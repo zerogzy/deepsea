@@ -5,8 +5,10 @@
 // unauthorized，没有凭据 → no_credentials，网络错误 → network，响应不对 → bad_response；token 只在内存里组请求头，
 // 不进日志和错误信息；请求函数可以注入，测试用录制的回应）；tasks.md 12.1 清单第 1、2、3 项。
 //
-// 录制 fixtures/claude-cli/manager/quota.json 是开发 VM 上真实请求一次额度接口的回应（脱敏后），里面 five_hour、seven_day
-// 的 utilization 是 0、utilization_precise 是 12.5 和 25.5。规格要的 42%、10% 由 quotaBody42And10() 从它派生，见那里的注释。
+// 录制 fixtures/claude-cli/manager/quota.json 是开发 VM 上真实请求一次额度接口的回应（脱敏后）。按 P0 的用户决定
+// （archive/2026-12-21-p0-relay-poc/design.md，用量百分比换成 0），里面键名含 utilization、percent 的数值都是 0。
+// 规格要的 42%、10% 由 quotaBody42And10() 从它派生，"先取 utilization_precise"用的两字段不同的回应由
+// quotaBodyPreciseDiffers() 派生，见那里的注释。
 // 测试一律注入请求函数，不连外网。claudeConfigDir 是测试自己的 moor-test- 临时目录，里面写假的 .credentials.json。
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -40,6 +42,17 @@ function quotaBody42And10(): Record<string, any> {
   const body = structuredClone(recordedQuotaBody());
   body.five_hour = { ...body.five_hour, utilization: 42, utilization_precise: 42 };
   body.seven_day = { ...body.seven_day, utilization: 10, utilization_precise: 10 };
+  return body;
+}
+
+/**
+ * 决策 13"先取 utilization_precise"的回应：在录制 quota.json 上改，five_hour、seven_day 的 utilization 为 0，
+ * utilization_precise 为 12.5 和 25.5（两字段不同，取错字段就对不上），重置时间和其余字段原样保留。
+ */
+function quotaBodyPreciseDiffers(): Record<string, any> {
+  const body = structuredClone(recordedQuotaBody());
+  body.five_hour = { ...body.five_hour, utilization: 0, utilization_precise: 12.5 };
+  body.seven_day = { ...body.seven_day, utilization: 0, utilization_precise: 25.5 };
   return body;
 }
 
@@ -134,11 +147,13 @@ describe('vm-health / 额度 / 查到额度', () => {
     expectNoToken(e, h, dir);
   });
 
-  test('补充（决策 13）：原样的录制回应（utilization 为 0、utilization_precise 为 12.5 和 25.5）：百分比取 utilization_precise', async () => {
-    const body = recordedQuotaBody();
-    // 前提：录制里两个字段确实不同
+  test('补充（决策 13）：录制派生的回应（utilization 为 0、utilization_precise 为 12.5 和 25.5）：百分比取 utilization_precise', async () => {
+    const body = quotaBodyPreciseDiffers();
+    // 前提：两个窗口的两个字段确实不同
     expect(body.five_hour.utilization).toBe(0);
     expect(body.five_hour.utilization_precise).toBe(12.5);
+    expect(body.seven_day.utilization).toBe(0);
+    expect(body.seven_day.utilization_precise).toBe(25.5);
     const { fetch } = recordingFetch(() => Promise.resolve(jsonResponse(200, body)));
     const e = await setupQuota(fetch, configDirWith(GOOD_CREDENTIALS));
     const h = await quotaChecked(e);
