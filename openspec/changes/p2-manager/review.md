@@ -310,7 +310,9 @@
 - 第 2 次（20:15 起，2094 秒）：11 个文件 89 个用例，85 个通过、4 个失败。
   - desktop.e2e「退出后重开接回」：前提不成立（"the turn ended before the app finished closing"）。`app.close()` 用的时间超过了 claude 前台等待的 30 秒，没测到"回复中退出"；后面两个用例因为应用不能用了直接失败。P2 没改退出的路径。同一时间宿主机上别的工作区的 rustc 占着约 7 个核，同一个界面测试文件（shared.ui）在 main 上 85 秒、分支上 95 秒，Electron 一样慢。
   - p0-acceptance「发消息……」：第 1 轮里完整的 assistant 消息（第 24 条）先于第一条文字增量（第 27 条）。分支上 3 次失败 2 次，main 上跑 1 次通过；分支上第 3 次单独跑通过了。推测是 claude 先出了 thinking 块（thinking 的增量不算文字增量），还没验证。分支对会话的改动只有 childEnv（process.env 的拷贝加 ENABLE_CLAUDEAI_MCP_SERVERS=false）和停止的错误处理。
-- 按协调会话的规定，端到端失败就不合回，报告协调会话。
+- 按协调会话的规定，端到端失败就不合回，报告协调会话。协调会话定的做法和结果：
+  - p0-acceptance：失败说明里加上事件类型摘要（a901fe0），单独跑第 1 次就复现：`16:assistant[thinking]` 在第一条 `text_delta`（19）之前，之前没有含 text 块的消息。会话开着 `thinking: adaptive`（main 上也一样），是测试的前提写错了，不是分支引入的。按内容块类型比（49f4615）：第一条含 text 块的 assistant 消息仍要在第一条文字增量之后，并且之前没有含 text 块的消息，要求没放宽。单独跑 3 次，3 次都通过。
+  - desktop.e2e：单独跑这个文件，临时加计时（没提交，跑完 git diff 干净）。分支上 `app.close()` 用了 242.8 秒，main（aabb678）上 147.7 秒，两边都超过前台等待的 30 秒，同样前提不成立，6 过 3 败。两边都慢，按规定把数字报告协调会话，不合。
 
 ### 改写历史（第 1 轮审查 E1、E3）
 
