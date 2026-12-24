@@ -1,6 +1,6 @@
 // infra/firewall-check.ts 的纯函数：哪些规则算放行中转端口，preflight.ps1 输出的解析。
 import { describe, expect, test } from 'vitest';
-import { firewallAllows, firewallCommand, parseFirewallFacts } from '../src/infra/firewall-check.ts';
+import { createFirewallCheck, firewallAllows, firewallCommand, parseFirewallFacts } from '../src/infra/firewall-check.ts';
 import type { FirewallRuleFact } from '../src/infra/firewall-check.ts';
 
 const ALLOW: FirewallRuleFact = {
@@ -71,4 +71,22 @@ test('firewallCommand：只是给管理员看的文字，里面有端口和程�
   expect(cmd).toContain('-LocalPort 9443');
   expect(cmd).toContain('-Program "C:\\Program Files\\nodejs\\node.exe"');
   expect(cmd).toContain('-Direction Inbound');
+});
+
+// 审查意见 F15：关闭管理端时要能结束正在查的 PowerShell。查询把 AbortSignal 交给 execFile（execFile 收到 abort 时
+// 结束它自己起的子进程）。这里换掉 execFile，只看交给它的选项，不启动 PowerShell。
+describe('createFirewallCheck 的结束（审查意见 F15）', () => {
+  test('把调用方的 AbortSignal 交给 execFile；被结束时回 error', async () => {
+    const seen: Array<{ signal: AbortSignal | undefined }> = [];
+    const check = createFirewallCheck('C:\\moor-test\\node.exe', (_file, _args, options, cb) => {
+      seen.push({ signal: options.signal });
+      options.signal?.addEventListener('abort', () => cb(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }), ''), { once: true });
+    });
+    const ac = new AbortController();
+    const p = check(8443, ac.signal);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.signal, '交给 execFile 的就是调用方的 signal').toBe(ac.signal);
+    ac.abort();
+    expect((await p).state).toBe('error');
+  });
 });

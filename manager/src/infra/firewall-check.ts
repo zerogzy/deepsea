@@ -14,8 +14,23 @@ export type FirewallState =
   | { state: 'blocked'; command: string }
   | { state: 'error'; error: string };
 
-/** 查一次：relayPort 是中转端入口的端口。 */
-export type FirewallCheck = (relayPort: number) => Promise<FirewallState>;
+/**
+ * 查一次：relayPort 是中转端入口的端口。signal 触发时结束查询（真的查询结束它起的 PowerShell），回 error
+ * （审查意见 F15：关闭管理端时不留下子进程）。
+ */
+export type FirewallCheck = (relayPort: number, signal?: AbortSignal) => Promise<FirewallState>;
+
+/** createFirewallCheck 启动查询用的函数（execFile 的这一种调用；测试换掉它，不启动 PowerShell）。 */
+export type FirewallExec = (
+  file: string,
+  args: string[],
+  options: { encoding: 'utf8'; timeout: number; windowsHide: boolean; maxBuffer: number; signal?: AbortSignal },
+  callback: (err: Error | null, stdout: string) => void,
+) => void;
+
+const defaultExec: FirewallExec = (file, args, options, callback) => {
+  execFile(file, args, options, (err, stdout) => callback(err, stdout));
+};
 
 /** 没有放行时给管理员运行的命令（以管理员身份的 PowerShell）。 */
 export function firewallCommand(relayPort: number, nodePath: string): string {
@@ -105,13 +120,20 @@ export function parseFirewallFacts(stdout: string): { category: string; rules: F
  * 真的查询。nodePath 默认是 node.exe 的真实路径：防火墙按进程映像的真实路径匹配规则，经 nvm 这类目录联接启动时
  * process.execPath 是联接里的路径（同 preflight.ts 的 realNodePath）。
  */
-export function createFirewallCheck(nodePath: string = realpathSync.native(process.execPath)): FirewallCheck {
-  return (relayPort) =>
+export function createFirewallCheck(nodePath: string = realpathSync.native(process.execPath), exec: FirewallExec = defaultExec): FirewallCheck {
+  return (relayPort, signal) =>
     new Promise<FirewallState>((resolve) => {
-      execFile(
+      exec(
         defaultPowerShellPath(),
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', PREFLIGHT_SCRIPT, '-Program', nodePath],
-        { encoding: 'utf8', timeout: FIREWALL_CHECK_TIMEOUT_MS, windowsHide: true, maxBuffer: 4 * 1024 * 1024 },
+        // signal：execFile 在 abort 时结束它自己起的这个子进程（按句柄，不按名字找）
+        {
+          encoding: 'utf8',
+          timeout: FIREWALL_CHECK_TIMEOUT_MS,
+          windowsHide: true,
+          maxBuffer: 4 * 1024 * 1024,
+          ...(signal === undefined ? {} : { signal }),
+        },
         (err, stdout) => {
           if (err !== null) {
             resolve({ state: 'error', error: 'the read-only firewall query failed' });

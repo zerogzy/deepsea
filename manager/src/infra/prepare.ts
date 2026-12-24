@@ -20,7 +20,8 @@
 // - 宿主机公网地址（决策 5）：每 ADDRESS_CHECK_MS 比对一次；和 infra.router 里的不一样、并且连续两次查到的相同，
 //   就重建路由 VM（离上次因地址重建开始不到 ROUTER_REBUILD_MIN_INTERVAL_MS 就等到满了再建，失败的那次也算），记审计 infra.router_rebuilt
 //   （操作者为系统：actor null，带新旧地址）。
-// - 防火墙：网络 ready 之后、每次比对时只读检查一次（firewall-check.ts），不改防火墙。
+// - 防火墙：网络 ready 之后、每次比对时只读检查一次（firewall-check.ts），不改防火墙。上一次还没查完时跳过；
+//   关闭时结束正在查的那次（AbortSignal）。
 // - readiness()：镜像 ready 且网络 ready（没给 network 时不看网络）才是 {ok: true}；Hyper-V 不可用时 hyperv_unavailable；
 //   网络没 ready 时 network_not_ready。
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -319,13 +320,26 @@ export function createInfraPreparer(options: InfraPreparerOptions): InfraPrepare
     a.vmRoot !== undefined &&
     samePathText(a.vmRoot, b.vmRoot);
 
-  const checkFirewall = async (): Promise<void> => {
-    if (net === undefined) return;
-    try {
-      fw = await firewallCheck(net.agentEntryPort());
-    } catch (err) {
-      fw = { state: 'error', error: err instanceof Error ? err.message : String(err) };
-    }
+  /** 正在跑的防火墙查询；关闭时用 fwAbort 结束它（真的查询起了 PowerShell）。 */
+  let fwRunning: Promise<void> | undefined;
+  const fwAbort = new AbortController();
+  /** 查一次防火墙。上一次还没查完时不再起一个（审查意见 F15：真的查询每次起 PowerShell，期限 2 分钟，比对每分钟一次）。 */
+  const checkFirewall = (): Promise<void> => {
+    if (net === undefined || closed) return Promise.resolve();
+    if (fwRunning !== undefined) return fwRunning;
+    const n = net;
+    // 查询放到下一个微任务里开始：它同步抛错时，finally 也在 fwRunning 赋值之后才清掉它
+    fwRunning = Promise.resolve().then(async () => {
+      try {
+        const result = await firewallCheck(n.agentEntryPort(), fwAbort.signal);
+        if (!closed) fw = result;
+      } catch (err) {
+        if (!closed) fw = { state: 'error', error: err instanceof Error ? err.message : String(err) };
+      } finally {
+        fwRunning = undefined;
+      }
+    });
+    return fwRunning;
   };
 
   type NetReason = 'startup' | 'reinstall' | 'address';
@@ -525,6 +539,8 @@ export function createInfraPreparer(options: InfraPreparerOptions): InfraPrepare
       closed = true;
       if (addrTimer !== undefined) clock.clearTimeout(addrTimer);
       addrTimer = undefined;
+      // 结束正在跑的防火墙查询（真的查询结束它起的 PowerShell，审查意见 F15）
+      fwAbort.abort();
     },
   };
 }
