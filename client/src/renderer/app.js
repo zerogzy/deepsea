@@ -144,7 +144,8 @@ function imageReplacement(node) {
 // marked 产出的 Markdown 不用这些（表格对齐用 align 属性）；表格列宽、代码块按钮的样式都是消毒之后由脚本加的
 const MD_PURIFY = {
   FORBID_ATTR: ['style', 'srcset', 'background', 'poster'],
-  FORBID_TAGS: ['video', 'audio', 'source', 'picture', 'input'],
+  // svg、math：DOMPurify 默认放行 svg 里的 <image href>、<use href>，相对地址 //主机/ 同样会解析成 file://主机/
+  FORBID_TAGS: ['video', 'audio', 'source', 'picture', 'input', 'svg', 'math'],
 };
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   if (node.tagName === 'IMG') {

@@ -80,7 +80,7 @@ test('回复里的图片：http(s) 换成链接，data: 保留，本机 file: �
 // 这些属性和标签都要去掉；渲染时（renderMarkdown 在真实文档里建元素，图片、媒体会立即开始加载）主进程也记不到发往那里的请求。
 // 对照：页面里直接建的本机 file: 图片（应用自己的图标）会被记录器记下，说明 file: 的请求记得到。
 const FORBIDDEN_ATTRS = ['style', 'srcset', 'background', 'poster'];
-const FORBIDDEN_TAGS = ['video', 'audio', 'source', 'picture', 'input'];
+const FORBIDDEN_TAGS = ['video', 'audio', 'source', 'picture', 'input', 'svg', 'math'];
 const UNC = 'file://moor-test-host/share';
 /** 对照用的本机图片：应用自己的图标（renderer/img 下），地址后面加上 CONTROL_MARK 好在记录里认出来。 */
 const CONTROL_IMG = 'moor-icon.png';
@@ -88,7 +88,7 @@ const CONTROL_MARK = 'moor-test-markdown-images';
 /** 等对照请求出现在记录里的期限。 */
 const REQUEST_WAIT_MS = 10_000;
 
-test('回复里的图片（D2）：style、srcset、background、poster 属性和 video、audio、source、picture、input 标签都去掉，不发出 file://主机/ 的请求', async () => {
+test('回复里的图片（D2）：style、srcset、background、poster 属性和 video、audio、source、picture、input、svg、math 标签都去掉，不发出 file://主机/ 的请求', async () => {
   const moor = await launchMoor();
   try {
     await moor.app.evaluate(({ BrowserWindow }) => {
@@ -109,6 +109,11 @@ test('回复里的图片（D2）：style、srcset、background、poster 属性�
       `<audio src="${UNC}/a.mp3" autoplay></audio>`,
       `<picture><source srcset="${UNC}/pic.png"><img src="data:image/png;base64,iVBORw0KGgo=" alt="pic"></picture>`,
       `<input type="image" src="${UNC}/i.png" alt="i">`,
+      // 相对地址 //主机/：DOMPurify 的地址检查放行（不带协议），页面是 file: 时解析成 file://主机/
+      `<svg width="10" height="10"><image href="//moor-test-host/share/rel.png" width="10" height="10"/></svg>`,
+      `<svg width="10" height="10"><image href="${UNC}/svg.png" width="10" height="10"/></svg>`,
+      `<svg><use href="${UNC}/u.svg#a"/></svg>`,
+      `<math><mi>m</mi></math>`,
     ];
     for (const sample of samples) {
       const r = await render(moor, `x ${sample} y`);
