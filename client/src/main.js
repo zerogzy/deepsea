@@ -1138,8 +1138,11 @@ ipcMain.handle('auth:login', async (_e, url, username, password) => {
   return moorConnection().login(String(url || '').trim(), String(username || '').trim(), p);
 });
 ipcMain.handle('auth:changePassword', async (_e, oldPassword, newPassword, confirm) => {
-  const [o, n, c] = [passwordArg(oldPassword), passwordArg(newPassword), passwordArg(confirm)];
-  for (const s of [o, n, c]) if (s) logRedactor.addSecret(s);
+  // 新密码和确认不截断：截断后再比较，只差在上限之后的两次输入会被当成一样（第 1 轮审查 D4）；
+  // 超过 128 位的由 ConnectionManager 比较后直接拒绝，不送去管理端，也就不必登记给脱敏层
+  const [n, c] = [newPassword, confirm].map((s) => (typeof s === 'string' ? s : ''));
+  const o = passwordArg(oldPassword);
+  for (const s of [o, n, c]) if (s && s.length <= MAX_PASSWORD_CHARS) logRedactor.addSecret(s);
   return moorConnection().changePassword(o, n, c);
 });
 ipcMain.handle('auth:retry', async () => { await moorConnection().retry(); return { ok: true }; });

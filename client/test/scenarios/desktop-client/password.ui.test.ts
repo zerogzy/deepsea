@@ -86,3 +86,23 @@ test('改密码 / 两次新密码不一致', async () => {
     }
   });
 });
+
+test('改密码 / 两次新密码不一致（第 1 轮审查 D4：超长的两次输入只差在末尾，不截断后再比较）', async () => {
+  await scenario(async ({ be, launch }) => {
+    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
+    await loginOk(moor, be);
+    const w = moor.window;
+    const bearerChecks = vi.spyOn(be.manager.store.refreshTokens, 'get');
+    try {
+      // 主进程的密码参数上限是 1024 个字符：两次输入前 1100 个字符一样，只差最后一个
+      const common = 'moor-test-'.padEnd(1100, 'z');
+      await changePassword(w, be.password, `${common}a`, `${common}b`);
+      await expectPasswordError(w, SPEC_TEXT.passwordMismatch);
+      await sleep(SETTLE_MS);
+      expect(bearerChecks, '管理端查过记住登录的凭据（收到了带凭据的请求）').not.toHaveBeenCalled();
+      expect(logCount(be, 'sub_account_password_changed')).toBe(0);
+    } finally {
+      bearerChecks.mockRestore();
+    }
+  });
+});
