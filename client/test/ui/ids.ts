@@ -56,6 +56,16 @@ export const ids = {
     error: 'login-error',
   },
 
+  /**
+   * 安装包里的连接信息损坏（p3b-vm-access）：连接文件在但不合规时整页显示，不显示登录表单（login.page 不存在）。
+   * 带合规的连接文件时，登录页上的 login.url、login.caPick、login.caPath、login.caClear 都不存在（count 为 0）。
+   */
+  bundleBroken: {
+    page: 'bundle-broken-page',
+    /** 提示原文"安装包里的连接信息损坏，请向管理员重新要一份安装包"。 */
+    message: 'bundle-broken-message',
+  },
+
   /** 没有分配 VM（p2-manager）：登录后换票据的结果 vm 为 null 时显示，不显示主界面。 */
   noVm: {
     page: 'no-vm-page',

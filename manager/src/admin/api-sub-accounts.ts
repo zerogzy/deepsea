@@ -1,6 +1,7 @@
 // 后台的子账号 API（p2-manager design.md 决策 7；规格 sub-accounts「子账号的用户名和密码」「管理员停用、启用、重置密码和
 // 删除子账号」）。都在 /admin/api 下，要登录：
-//   GET  sub-accounts                       → 200 {subAccounts: [{id, username, disabled, createdAt(ISO), vm: {id, name}|null}]}
+//   GET  sub-accounts                       → 200 {subAccounts: [{id, username, disabled, createdAt(ISO), lastLoginAt(ISO)|null,
+//                                             lastLoginIp|null, vm: {id, name}|null}]}（最近登录只在后台，p3b-vm-access 决策 8）
 //   POST sub-accounts {username, password}  → 201 {id, username}；400 bad_username / weak_password；
 //                                             409 username_taken（和已有子账号同名，不分大小写；和管理员同名不算）；503 busy
 //   POST sub-accounts/:id/disable           → 204；没有这个 ID 404 not_found。已停用的再停用也是 204
@@ -77,7 +78,13 @@ export function subAccountRoutes(deps: SubAccountRoutesDeps): Route[] {
       pattern: '/admin/api/sub-accounts',
       handler: () => ({
         status: 200,
-        body: { subAccounts: accounts.list().map((a) => ({ ...a, createdAt: new Date(a.createdAt).toISOString() })) },
+        body: {
+          subAccounts: accounts.list().map((a) => ({
+            ...a,
+            createdAt: new Date(a.createdAt).toISOString(),
+            lastLoginAt: a.lastLoginAt === null ? null : new Date(a.lastLoginAt).toISOString(),
+          })),
+        },
       }),
     },
     {

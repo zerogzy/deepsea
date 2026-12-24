@@ -51,6 +51,22 @@ function Assert-MoorSwitchUnique([string]$Name) {
   if ($null -eq (Find-MoorSwitch $Name)) { throw (New-MoorError 'not_found' 'switch not found') }
 }
 
+# The one switch object with this name (same rules as Find-MoorSwitch; missing is not_found). Adapters are then
+# connected to this object with Connect-VMNetworkAdapter -VMSwitch, never by name (p3b-vm-access decision 14, R4-S-1).
+function Get-MoorSwitchObject([string]$Name) {
+  $sw = Find-MoorSwitch $Name
+  if ($null -eq $sw) { throw (New-MoorError 'not_found' 'switch not found') }
+  return $sw
+}
+
+# Relay VMs and the router's trunk adapter must sit on a Private switch: an Internal or External one would give
+# the VM a path to the host or the LAN that bypasses the router VM. Checked before anything is created.
+function Get-MoorPrivateSwitch([string]$Name) {
+  $sw = Get-MoorSwitchObject $Name
+  if ($sw.SwitchType.ToString() -ne 'Private') { throw (New-MoorError 'exists' 'the switch exists and is not Private') }
+  return $sw
+}
+
 # Case-insensitive: a VM whose name differs only in case also counts, so we never end up with two
 # names that people (and Hyper-V Manager) cannot tell apart.
 function Assert-MoorVmAbsent([string]$Name) {
@@ -85,16 +101,18 @@ function Invoke-MoorBuild([hashtable]$Built, [scriptblock]$Body) {
 # name (Hyper-V allows it) must not be changed.
 function New-MoorVm([object]$P) {
   Assert-MoorVmAbsent $P.name
-  Assert-MoorSwitchUnique $P.switchName
+  $sw = Get-MoorPrivateSwitch $P.switchName
   $vmDir = Join-Path $P.vmRoot $P.name
   $disk = Join-Path $vmDir 'disk.vhdx'
   $built = @{ vm = $null }
   Invoke-MoorBuild $built {
     Hyper-V\New-VHD -Path $disk -ParentPath $P.baseImage -Differencing | Out-Null
     Hyper-V\Resize-VHD -Path $disk -SizeBytes ([long]$P.diskGiB * 1GB)
+    # No -SwitchName: New-VM adds one unconnected adapter, connected below to the switch object checked above.
     $vm = Hyper-V\New-VM -Name $P.name -Generation 2 -Path $P.vmRoot -VHDPath $disk `
-      -MemoryStartupBytes ([long]$P.memoryMiB * 1MB) -SwitchName $P.switchName
+      -MemoryStartupBytes ([long]$P.memoryMiB * 1MB)
     $built.vm = $vm
+    Hyper-V\Connect-VMNetworkAdapter -VMNetworkAdapter (Hyper-V\Get-VMNetworkAdapter -VM $vm) -VMSwitch $sw
     Set-MoorVmBasics $vm $P.cpus ([long]$P.memoryMiB * 1MB) 'Start'
     Hyper-V\Set-VMNetworkAdapterVlan -VM $vm -Access -VlanId $P.vlan
     Hyper-V\Set-VMNetworkAdapter -VM $vm -DhcpGuard On -RouterGuard On -MacAddressSpoofing Off
@@ -107,8 +125,9 @@ function New-MoorVm([object]$P) {
 
 function New-MoorRouterVm([object]$P) {
   Assert-MoorVmAbsent $P.name
-  Assert-MoorSwitchUnique $P.switchName
-  Assert-MoorSwitchUnique $P.uplinkSwitch
+  $trunkSw = Get-MoorPrivateSwitch $P.switchName
+  # The uplink is the Default Switch (Internal): only taken as an object, its type is not checked.
+  $uplinkSw = Get-MoorSwitchObject $P.uplinkSwitch
   $vmDir = Join-Path $P.vmRoot $P.name
   $disk = Join-Path $vmDir 'disk.vhdx'
   $built = @{ vm = $null }
@@ -119,8 +138,10 @@ function New-MoorRouterVm([object]$P) {
     Set-MoorVmBasics $vm 1 1GB 'Start'
     # New-VM adds one unconnected adapter; replace it with two named adapters with fixed MACs.
     Hyper-V\Get-VMNetworkAdapter -VM $vm | Hyper-V\Remove-VMNetworkAdapter -Confirm:$false
-    $trunk = Hyper-V\Add-VMNetworkAdapter -VM $vm -Name 'trunk' -SwitchName $P.switchName -StaticMacAddress $P.trunkMac -Passthru
-    Hyper-V\Add-VMNetworkAdapter -VM $vm -Name 'uplink' -SwitchName $P.uplinkSwitch -StaticMacAddress $P.uplinkMac
+    $trunk = Hyper-V\Add-VMNetworkAdapter -VM $vm -Name 'trunk' -StaticMacAddress $P.trunkMac -Passthru
+    Hyper-V\Connect-VMNetworkAdapter -VMNetworkAdapter $trunk -VMSwitch $trunkSw
+    $uplink = Hyper-V\Add-VMNetworkAdapter -VM $vm -Name 'uplink' -StaticMacAddress $P.uplinkMac -Passthru
+    Hyper-V\Connect-VMNetworkAdapter -VMNetworkAdapter $uplink -VMSwitch $uplinkSw
     Hyper-V\Set-VMNetworkAdapterVlan -VMNetworkAdapter $trunk -Trunk -AllowedVlanIdList '2-4094' -NativeVlanId 1
     Hyper-V\Add-VMDvdDrive -VM $vm -Path $P.seedPath
     Hyper-V\Set-VMFirmware -VM $vm -FirstBootDevice (Hyper-V\Get-VMHardDiskDrive -VM $vm)
@@ -308,6 +329,21 @@ function Assert-MoorSwitchFree([object]$P) {
   return $null
 }
 
+# The access VLANs in use on a switch (p3b-vm-access design.md decision 2): every VM network adapter connected to
+# the switch (looked up by object, by Id) in Access mode with a non-zero VLAN. Trunk and untagged adapters (the router)
+# are skipped. A missing switch is not_found.
+function Get-MoorSwitchVlans([object]$P) {
+  $sw = Get-MoorSwitchObject $P.switchName
+  $out = @()
+  foreach ($a in @(Hyper-V\Get-VMNetworkAdapter -All | Where-Object { $_.SwitchId -eq $sw.Id })) {
+    $v = Hyper-V\Get-VMNetworkAdapterVlan -VMNetworkAdapter $a
+    if ($v.OperationMode.ToString() -eq 'Access' -and [int]$v.AccessVlanId -gt 0) {
+      $out += [ordered]@{ vmName = $a.VMName; vlan = [int]$v.AccessVlanId }
+    }
+  }
+  return , $out
+}
+
 # Types text on the VM's virtual keyboard (Msvm_Keyboard), one TypeKey per character.
 # TypeText is not used: on the Ubuntu 24.04.5 installer it returned 0 but no letters arrived
 # (only TypeKey reached the console). The keyboardText rule allows only a-z, CR and LF:
@@ -367,6 +403,7 @@ function Invoke-MoorHyperVOp {
     'createSwitch' { return New-MoorSwitch $Params }
     'removeSwitch' { return Remove-MoorSwitch $Params }
     'checkSwitchFree' { return Assert-MoorSwitchFree $Params }
+    'listSwitchVlans' { return , (Get-MoorSwitchVlans $Params) }
     'createRouterVm' { return New-MoorRouterVm $Params }
     'createBuildVm' { return New-MoorBuildVm $Params }
     'typeText' { return Send-MoorKeys $Params }

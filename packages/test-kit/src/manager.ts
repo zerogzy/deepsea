@@ -11,7 +11,7 @@ import http from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
 import path from 'node:path';
 import { startManager } from '../../../manager/src/app.ts';
-import type { ManagerApp } from '../../../manager/src/app.ts';
+import type { AgentUpgradePackage, ManagerApp, ManagerHyperVOptions, StartManagerOptions } from '../../../manager/src/app.ts';
 import type { Clock } from '../../../manager/src/clock.ts';
 import { initDataDir } from '../../../manager/src/data-dir.ts';
 import { createLogger } from '../../../manager/src/log.ts';
@@ -41,6 +41,23 @@ export interface TestManagerOptions {
    * 中转端的每个使用端请求（agentId 是 vmId，参数是深拷贝）；管理端自己以 cid mgr 发的请求不记。
    */
   recordRpcs?: boolean;
+  /**
+   * 假的 Hyper-V（p3b-vm-access design.md 决策 16）：runner 用 createFakeHyperV().runner，build.stageRunner 是可控的镜像构建，
+   * networkInterfaces 是注入的网卡列表。原样交给 startManager。
+   */
+  hyperv?: ManagerHyperVOptions;
+  /** 中转端入口来源限制的注入（网卡列表、连接的来源地址），原样交给 startManager。 */
+  agentEntrySource?: StartManagerOptions['agentEntrySource'];
+  /** 公网入口的注入（frpc.exe 所在目录、读状态的间隔），原样交给 startManager。 */
+  publicEntry?: StartManagerOptions['publicEntry'];
+  /** scrypt 两个限流器的参数（测试用 hold 占住名额），原样交给 startManager。 */
+  scryptGates?: StartManagerOptions['scryptGates'];
+  /** 假的中转端升级包和版本（决策 9），原样交给 startManager。 */
+  upgradePackage?: () => Promise<AgentUpgradePackage | null>;
+  /** 备份的注入（建硬链接、icacls、每一步开始前的钩子），原样交给 startManager；skipAcl 默认 true（测试只用临时目录）。 */
+  backup?: StartManagerOptions['backup'];
+  /** 使用端安装包的注入（假的构建脚本、Electron 的目录），原样交给 startManager。 */
+  clientPackage?: StartManagerOptions['clientPackage'];
 }
 
 /** 后台的一次 HTTP 响应。body 是解析后的 JSON（不是 JSON 时为 undefined），text 是原文。 */
@@ -86,7 +103,7 @@ export interface TestManager {
    * createSubAccount、createVm、assign 共用一个 admin 的后台会话（第一次用时登录，回 401 时重新登录再发一次）。
    */
   createSubAccount(username: string, password: string): Promise<number>;
-  /** 传给管理端的建 VM 接口：默认的假接口，或 opts.provider。 */
+  /** 管理端实际用的建 VM 接口：默认的假接口、opts.provider，或给了 hyperv.runner 时管理端自己装的 Hyper-V 实现。 */
   readonly provider: VmProvider;
   /**
    * 经后台 API 建一台 VM（默认 2 个 CPU、4096 MiB、64 GiB），返回 vmId 和假接口截下的接入凭据。
@@ -213,11 +230,14 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
   // makeTempDir 会在目录里写 pid 文件，数据目录用下面一层
   const dir = path.join(root, 'data');
   const admin = opts.admin ?? { username: TEST_ADMIN_USERNAME, password: TEST_ADMIN_PASSWORD };
-  const provider: VmProvider = opts.provider ?? createFakeProvider();
+  // 给了假的 Hyper-V runner 时管理端自己装 Hyper-V 的实现（p3b-vm-access 决策 2），这里不塞默认的假接口
+  const injected: VmProvider | undefined = opts.provider ?? (opts.hyperv?.runner !== undefined ? undefined : createFakeProvider());
   const settings: Partial<Settings> = {
     'agentEntry.host': '127.0.0.1',
     'agentEntry.port': 0,
     'agentEntry.extraHostnames': ['localhost'],
+    // 测试的连接都来自 127.0.0.1：默认不限制来源（p3b-vm-access 决策 6），测来源限制的用例自己设
+    'agentEntry.allowFrom': 'any',
     'clientEntry.host': '127.0.0.1',
     'clientEntry.port': 0,
     'admin.port': 0,
@@ -250,9 +270,16 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
     startManager({
       dataDir: dir,
       logger,
-      provider,
+      ...(injected !== undefined ? { provider: injected } : {}),
       ...(opts.clock !== undefined ? { clock: opts.clock } : {}),
       ...(onForwardRequest !== undefined ? { onForwardRequest } : {}),
+      ...(opts.hyperv !== undefined ? { hyperv: opts.hyperv } : {}),
+      ...(opts.agentEntrySource !== undefined ? { agentEntrySource: opts.agentEntrySource } : {}),
+      ...(opts.publicEntry !== undefined ? { publicEntry: opts.publicEntry } : {}),
+      ...(opts.scryptGates !== undefined ? { scryptGates: opts.scryptGates } : {}),
+      ...(opts.clientPackage !== undefined ? { clientPackage: opts.clientPackage } : {}),
+      upgradePackage: opts.upgradePackage ?? (async () => null),
+      backup: { skipAcl: true, ...opts.backup },
     });
 
   let app = await start();
@@ -293,9 +320,11 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       if (res.status !== 201) throw new Error(`create sub account failed: ${res.status} ${String(res.body?.error)}`);
       return res.body.id as number;
     },
-    provider,
+    get provider() {
+      return app.provider;
+    },
     async createVm(name, spec = {}) {
-      const fake = provider as Partial<FakeProvider>;
+      const fake = app.provider as Partial<FakeProvider>;
       if (fake.agentToken === undefined) throw new Error('createVm needs the default fake provider');
       const res = await helperPost('/admin/api/vms', { name, cpuCount: 2, memoryMiB: 4096, diskGiB: 64, ...spec });
       if (res.status !== 201) throw new Error(`create vm failed: ${res.status} ${String(res.body?.error)}`);

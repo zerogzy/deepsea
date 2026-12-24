@@ -1,7 +1,7 @@
 // Hyper-V 编排的命令行入口，给管理员和 P3b 用（p3a-vm-infra tasks 8.4；用法见 docs/hyperv.md）。
 //
 //   node manager/src/hyperv/cli.ts build-images --cache <目录> [--kinds agent,router]
-//   node manager/src/hyperv/cli.ts install-network --switch <名> --router <名> --router-image <vhdx> --vm-root <目录> --relay-port <端口> [--uplink <交换机>]
+//   node manager/src/hyperv/cli.ts install-network --switch <名> --router <名> --router-image <vhdx> --vm-root <目录> --relay-port <端口> [--uplink <交换机>] [--drop <IPv4>]...
 //   node manager/src/hyperv/cli.ts remove-network --switch <名> --router <名> --vm-root <目录> [--keep-switch]
 //   node manager/src/hyperv/cli.ts create-vm --name <名> --cpus <n> --memory-mib <n> --disk-gib <n> --vlan <n> --manager-url <url>
 //                                             --ca <PEM 文件> --switch <名> --base-image <vhdx> --vm-root <目录>   （token 从 stdin 读）
@@ -36,7 +36,8 @@ const USAGE = `usage: node manager/src/hyperv/cli.ts <command> [options]
 commands: build-images, install-network, remove-network, create-vm, remove-vm, state
 create-vm reads the agent token from stdin; it is never accepted on the command line.`;
 
-type Spec = Record<string, { type: 'string' | 'boolean' }>;
+type Spec = Record<string, { type: 'string' | 'boolean'; multiple?: boolean }>;
+type Values = Record<string, string | boolean | string[] | undefined>;
 
 const COMMANDS: Record<string, Spec> = {
   'build-images': { cache: { type: 'string' }, kinds: { type: 'string' } },
@@ -47,6 +48,7 @@ const COMMANDS: Record<string, Spec> = {
     'vm-root': { type: 'string' },
     'relay-port': { type: 'string' },
     uplink: { type: 'string' },
+    drop: { type: 'string', multiple: true },
   },
   'remove-network': { switch: { type: 'string' }, router: { type: 'string' }, 'vm-root': { type: 'string' }, 'keep-switch': { type: 'boolean' } },
   'create-vm': {
@@ -65,7 +67,7 @@ const COMMANDS: Record<string, Spec> = {
   state: { name: { type: 'string' } },
 };
 
-function parse(command: string, args: string[]): Record<string, string | boolean | undefined> {
+function parse(command: string, args: string[]): Values {
   const spec = COMMANDS[command];
   if (spec === undefined) throw new UsageError(`unknown command ${JSON.stringify(command.slice(0, 40))}`);
   // 不论哪个命令，命令行上出现 token 都拒绝，且不回显它
@@ -73,7 +75,7 @@ function parse(command: string, args: string[]): Record<string, string | boolean
     if (/^--?token(=|$)/i.test(a)) throw new UsageError('the token is read from stdin, not from the command line');
   }
   try {
-    return parseArgs({ args, options: spec, strict: true, allowPositionals: false }).values;
+    return parseArgs({ args, options: spec, strict: true, allowPositionals: false }).values as Values;
   } catch (err) {
     // parseArgs 的信息会原样带出参数（多余的位置参数可能就是 token），不用它，只按错误码给固定的说明
     const code = (err as NodeJS.ErrnoException).code;
@@ -84,14 +86,14 @@ function parse(command: string, args: string[]): Record<string, string | boolean
   }
 }
 
-function need(values: Record<string, string | boolean | undefined>, key: string): string {
+function need(values: Values, key: string): string {
   const v = values[key];
   if (typeof v !== 'string' || v === '') throw new UsageError(`missing --${key}`);
   return v;
 }
 
 /** 整数选项：不是十进制整数时原样交给 API 校验会报错，这里先转成数字，不合格的转成 NaN。 */
-function int(values: Record<string, string | boolean | undefined>, key: string): number {
+function int(values: Values, key: string): number {
   const v = need(values, key);
   return /^[0-9]{1,9}$/.test(v) ? Number(v) : Number.NaN;
 }
@@ -126,6 +128,7 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
             vmRoot: need(v, 'vm-root'),
             relayPort: int(v, 'relay-port'),
             ...(typeof v.uplink === 'string' ? { uplinkSwitch: v.uplink } : {}),
+            ...(Array.isArray(v.drop) ? { dropAddresses: v.drop } : {}),
           },
           opts,
         );

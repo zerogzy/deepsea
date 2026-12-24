@@ -2,14 +2,14 @@
 // （真实的子账号 API 和使用端入口），中转端用 connectAgent 的原始连接（默认替测试回掉管理端的请求）。
 // 规格场景的界面层、集成层测试在 scenarios/desktop-client/；这里测 ConnectionManager 自己的细节。
 import { afterEach, describe, expect, test } from 'vitest';
-import { accountApi } from '../../packages/client-core/src/index.ts';
+import { AccountApiError, accountApi } from '../../packages/client-core/src/index.ts';
 import type { ClientStatus } from '../../packages/client-core/src/index.ts';
 import { startTestManager } from '../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../packages/test-kit/src/index.ts';
 import { CONNECTION_STATE_TEXT, isGatewayUrl, nextConnectionState, trustedCa } from '../src/main/agent-remote.ts';
 import type { ConnectionState } from '../src/main/agent-remote.ts';
 import type { AuthStore, AuthToSave, SavedAuth } from '../src/main/auth-store.ts';
-import { ConnectionManager, loginFailureText, SAVED_CA_LABEL } from '../src/main/connection.ts';
+import { ConnectionManager, loginFailureText, SAVED_CA_LABEL, TLS_STATE_SUFFIX } from '../src/main/connection.ts';
 import type { AccountApiLike, ConnectionManagerOptions, ConnectionView } from '../src/main/connection.ts';
 
 const PASSWORD = 'moor-test-pass-1';
@@ -137,6 +137,8 @@ describe('loginFailureText', () => {
     expect(loginFailureText({ status: 423, error: 'locked', retryAfterSec: 601 })).toBe('尝试次数过多，请 11 分钟后再试');
     expect(loginFailureText({ status: 423, error: 'locked', retryAfterSec: 1 })).toBe('尝试次数过多，请 1 分钟后再试');
     expect(loginFailureText({ status: 403, error: 'disabled' })).toBe('账号已停用');
+    expect(loginFailureText({ status: 429, error: 'too_many_attempts', retryAfterSec: 6 })).toBe('尝试太频繁，请稍后再试');
+    expect(loginFailureText({ status: 503, error: 'busy' })).toBe('管理端忙，请稍后再试');
     expect(loginFailureText({ kind: 'tls' })).toBe('证书校验失败');
     expect(loginFailureText({ kind: 'network' })).toBe('连不上管理端');
     expect(loginFailureText({ kind: 'bad_url' })).toBe('地址必须以 wss:// 开头');
@@ -414,6 +416,33 @@ describe('ConnectionManager / 保存的凭据', () => {
     expect(views.some((v) => v.phase === 'login')).toBe(false);
   });
 
+  test('换票据先证书校验失败、再回 500：状态文字先带"（证书校验失败）"，管理端回了错误就去掉（p3b-vm-access 决策 11）', async () => {
+    const { tm } = await setup();
+    const refreshToken = await tm.login('alice', PASSWORD);
+    const api = countingApi();
+    const plan: Array<'tls' | 500> = ['tls', 500];
+    api.ticket = async (ep, refresh) => {
+      api.calls.ticket!++;
+      const step = plan.shift();
+      if (step === 'tls') throw new AccountApiError('tls', 'moor-test tls');
+      if (step === 500) return { ok: false, status: 500, error: 'internal' };
+      return accountApi.ticket(ep, refresh);
+    };
+    const store = memoryStore({ url: tm.clientUrl, caPem: tm.ca, username: 'alice', refreshToken, expiresAt: '2099-01-01T00:00:00.000Z' });
+    const { m, views } = manager(store, { accountApi: api });
+    m.start();
+    await until(() => views.at(-1)?.state === 'connected', 'connected after retries');
+    const texts = views.map((v) => v.stateText);
+    const tlsAt = texts.findIndex((t) => t.includes(TLS_STATE_SUFFIX));
+    expect(tlsAt, '证书校验失败时状态文字带说明').toBeGreaterThanOrEqual(0);
+    // 第二次换票据回 500（连上之前）：这一刻起状态文字里已经没有说明
+    expect(api.calls.ticket).toBe(3);
+    const cleared = views.findIndex((v, i) => i > tlsAt && !v.stateText.includes(TLS_STATE_SUFFIX));
+    expect(cleared, '换票据回了错误后说明消失').toBeGreaterThan(tlsAt);
+    expect(views[cleared]!.state, '说明是在连上之前去掉的').not.toBe('connected');
+    expect(store.cleared).toBe(0);
+  });
+
   test('保存的地址不合格（路径不是 /client、带查询串、不是 wss://）：回登录页，不连接，不换票据（第 1 轮审查 D6）', async () => {
     for (const url of ['wss://localhost:1/other', 'wss://localhost:1/client?x=1', 'ws://localhost:1/client', 'not a url']) {
       const api = countingApi();
@@ -654,6 +683,7 @@ describe('ConnectionManager / 改密码', () => {
     [{ ok: false, status: 423, error: 'locked', retryAfterSec: 600 }, '尝试次数过多，请 10 分钟后再试'],
     [{ ok: false, status: 423, error: 'locked' }, '尝试次数过多，请稍后再试'],
     [{ ok: false, status: 503, error: 'busy' }, '管理端忙，请稍后再试'],
+    [{ ok: false, status: 429, error: 'too_many_attempts', retryAfterSec: 6 }, '尝试太频繁，请稍后再试'],
   ] as const)('改密码回 %j：提示"%s"，仍保持登录（D4）', async (reply, text) => {
     const api = countingApi();
     api.changePassword = async () => (api.calls.changePassword!++, { ...reply });

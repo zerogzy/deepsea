@@ -1,7 +1,7 @@
 // 后台的 VM API（p2-manager design.md 决策 7、8；规格 vm-lifecycle）。都在 /admin/api 下，要登录：
 //   GET  vms                    → 200 {vms: [VmView]}（含已销毁的，按 createdAt 排）
 //   POST vms {name, cpuCount, memoryMiB, diskGiB}
-//                               → 201 VmView；400 bad_spec（带 field）；409 name_taken；503 no_provider
+//                               → 201 VmView；400 bad_spec（带 field）；409 name_taken；503 no_provider，或镜像、网络没就绪时的 image_building、image_failed、network_not_ready、hyperv_unavailable（p3b 决策 3）
 //   GET  vms/:id                → 200 VmView；404 not_found
 //   POST vms/:id/assign {subAccountId}
 //                               → 200 VmView；404 not_found / no_such_sub_account；400 bad_request（subAccountId 不是正整数）；
@@ -14,14 +14,19 @@
 //   POST vms/:id/sign-in/start  → 200 {url, expiresAt, warning?}（Claude 授权，agent-ops/sign-in.ts，决策 12）
 //   POST vms/:id/sign-in/submit {code} → 200 {}；400 bad_code / incomplete_code；409 / 502 / 504 见 sign-in.ts
 //   POST vms/:id/sign-in/cancel → 200 {}
+//   POST vms/:id/upgrade        → 202 {}（立即升级，不看有没有对话在跑，p3b-vm-access 决策 9）；404；
+//                                 409 agent_offline / up_to_date / upgrade_in_progress / unsupported；503 upgrade_unavailable
 //   probe 在后面的组。
 // ID 不是 `vm-` 加 12 个小写十六进制字符的，按没有这台 VM 回 404。
 //
 // VmView（时间都是 ISO 字符串或 null）：
 //   {id, name, cpuCount, memoryMiB, diskGiB, state, createFailed, destroying, online, lastSeenAt,
 //    subAccountId, subAccountName, createdAt, assignedAt, destroyedAt, seedEjected,
-//    health, healthAt, loginInvalid, duplicateAccount, connectors}
+//    health, healthAt, loginInvalid, duplicateAccount, connectors,
+//    agentVersion, upToDate, upgrade}（p3b-vm-access 决策 9：中转端版本、是否最新、最近一次升级）
 // 不含 providerData 和接入凭据的哈希。
+import { upgradeRecordOf } from '../upgrade/upgrader.ts';
+import type { UpgradePhase, Upgrader } from '../upgrade/upgrader.ts';
 import { noAudit } from '../audit/index.ts';
 import type { AuditSink } from '../audit/index.ts';
 import type { AdminAction, AuditSub } from '../audit/types.ts';
@@ -54,6 +59,20 @@ export interface VmView {
   loginInvalid: boolean;
   duplicateAccount: boolean;
   connectors: string[] | null;
+  /** 中转端最近一次报的版本（p3b-vm-access 决策 9）。 */
+  agentVersion: string | null;
+  /** 是不是管理端这份的版本；没报版本或升级功能关闭时为 null。 */
+  upToDate: boolean | null;
+  /** 最近一次升级（时间是 ISO 字符串）；没升级过为 null。 */
+  upgrade: {
+    target: string;
+    phase: UpgradePhase;
+    startedAt: string;
+    finishedAt: string | null;
+    ok: boolean | null;
+    reason: string | null;
+    failures: number;
+  } | null;
 }
 
 export interface VmRoutesDeps {
@@ -66,13 +85,16 @@ export interface VmRoutesDeps {
   isOnline?: (vmId: string) => boolean;
   /** Claude 授权；不给时没有 sign-in 的路由。 */
   signIn?: Pick<SignInOps, 'start' | 'submit' | 'cancel'>;
+  /** 中转端升级（p3b-vm-access 决策 9）；不给时 upgrade 路由回 503 upgrade_unavailable，upToDate 为 null。 */
+  upgrader?: Pick<Upgrader, 'upgradeNow' | 'version'>;
   /** 审计：新建、分配、重启、收回（删除）和授权的开始、成功、失败、取消各记一条管理操作（不记 code 和链接）。 */
   audit?: AuditSink;
 }
 
 const iso = (t: number | null): string | null => (t === null ? null : new Date(t).toISOString());
 
-export function toVmView(vm: VmRow, online: boolean): VmView {
+export function toVmView(vm: VmRow, online: boolean, currentVersion: string | null = null): VmView {
+  const rec = upgradeRecordOf(vm.upgrade);
   return {
     id: vm.id,
     name: vm.name,
@@ -95,6 +117,9 @@ export function toVmView(vm: VmRow, online: boolean): VmView {
     loginInvalid: vm.loginInvalid,
     duplicateAccount: vm.duplicateAccount,
     connectors: vm.connectors,
+    agentVersion: vm.agentVersion,
+    upToDate: currentVersion === null || vm.agentVersion === null ? null : vm.agentVersion === currentVersion,
+    upgrade: rec === null ? null : { ...rec, startedAt: new Date(rec.startedAt).toISOString(), finishedAt: iso(rec.finishedAt) },
   };
 }
 
@@ -109,6 +134,10 @@ const STATUS: Record<string, number> = {
   no_such_sub_account: 404,
   bad_spec: 400,
   no_provider: 503,
+  image_building: 503,
+  image_failed: 503,
+  network_not_ready: 503,
+  hyperv_unavailable: 503,
   restart_failed: 502,
   confirm_mismatch: 400,
   destroy_failed: 502,
@@ -121,7 +150,7 @@ function failed(error: string, extra: Record<string, unknown> = {}): ApiResponse
 export function vmRoutes(deps: VmRoutesDeps): Route[] {
   const { vms, logger } = deps;
   const online = (id: string): boolean => deps.isOnline?.(id) ?? false;
-  const view = (vm: VmRow): VmView => toVmView(vm, online(vm.id));
+  const view = (vm: VmRow): VmView => toVmView(vm, online(vm.id), deps.upgrader?.version ?? null);
   const audit = deps.audit ?? noAudit;
   /** 记一条对这台 VM 的管理操作；记录的 sub 由写入方按这一刻的分配关系填。 */
   const record = (
@@ -184,6 +213,18 @@ export function vmRoutes(deps: VmRoutesDeps): Route[] {
         const r = await vms.assign(id, sub);
         record(req, 'vm.assign', id, r.ok ? 'ok' : r.error, { subAccountId: sub });
         return r.ok ? { status: 200, body: view(r.vm) } : failed(r.error);
+      }),
+    },
+    {
+      method: 'POST',
+      pattern: '/admin/api/vms/:id/upgrade',
+      handler: withVm((id, req) => {
+        const upgrader = deps.upgrader;
+        if (upgrader === undefined) return apiError(503, 'upgrade_unavailable');
+        const r = upgrader.upgradeNow(id, { id: req.admin!.adminId, username: req.admin!.username });
+        if (r.ok) return { status: 202, body: {} };
+        if (r.error === 'not_found') return apiError(404, 'not_found');
+        return apiError(r.error === 'upgrade_unavailable' ? 503 : 409, r.error);
       }),
     },
     {

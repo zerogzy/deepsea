@@ -303,7 +303,8 @@ describe('parseManifestMarker', () => {
 
 const ISO = Buffer.from('iso');
 const NODE = Buffer.from('node');
-const MANIFEST_LINE = 'manifest {"claudeVersion":"2.1.9","nodeVersion":"v24.24.0"}';
+// p3b-vm-access：agent 镜像的清单行带 autoUpdatesChannel（vm-image「claude 走 stable 通道」），没有时构建失败
+const MANIFEST_LINE = 'manifest {"claudeVersion":"2.1.9","nodeVersion":"v24.24.0","autoUpdatesChannel":"stable"}';
 
 function setup(): { cacheDir: string; options: (runner: StageRunner) => BuildImagesOptions } {
   const cacheDir = makeTempDir('image-cache');

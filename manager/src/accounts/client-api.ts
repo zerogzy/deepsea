@@ -10,14 +10,17 @@
 //
 //   login    {username, password, clientVersion?}      → 200 {refreshToken, expiresAt(ISO)}
 //            401 {error:'bad_credentials'}（用户名不存在和密码不对逐字节相同）；403 {error:'disabled'}；
-//            423 {error:'locked', retryAfterSec}；503 {error:'busy'}
+//            423 {error:'locked', retryAfterSec}；503 {error:'busy'}；429 {error:'too_many_attempts', retryAfterSec}（按来源地址，
+//            login 和 password 都有，p3b-vm-access 决策 8）
 //   ticket   Authorization: Bearer <refreshToken>      → 200 {ticket, expiresInMs, vm:{name}|null}
 //            401 {error:'bad_credentials'|'expired'|'revoked'}
 //   logout   Authorization: Bearer <refreshToken>      → 204；401 {error:'bad_credentials'}
 //   password Authorization: Bearer <refreshToken> + {oldPassword, newPassword}
 //            → 200 {refreshToken, expiresAt}；401 凭据不对；423 锁定；403 {error:'bad_credentials'}（旧密码不对）；
 //              400 {error:'weak_password'}；503 busy
-// Bearer 缺失、方案不对、为空都按 bad_credentials。登录审计的来源地址取 socket 的 remoteAddress。
+// Bearer 缺失、方案不对、为空都按 bad_credentials。登录审计的来源地址取 clientAddress（公网入口启用时是 PROXY 头里的地址，p3b-vm-access 决策 7）。
+import type { IpThrottle } from './ip-throttle.ts';
+import { clientAddress } from '../frp/proxy-protocol.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { lingerOnClose } from '../http-linger.ts';
 import type { Logger } from '../log.ts';
@@ -30,6 +33,13 @@ export const MAX_CLIENT_BODY_BYTES = 16 * 1024;
 export interface ClientApiDeps {
   accounts: SubAccountService;
   logger: Logger;
+  /**
+   * 按来源地址限制 login 和 password（p3b-vm-access 决策 8）：没有令牌时回 429，在算 scrypt、记用户名的失败次数之前。
+   * 不给时不限制。
+   */
+  ipThrottles?: { login: IpThrottle; password: IpThrottle };
+  /** 被限制的请求（每个地址每分钟最多一次）：记登录审计 rate_limited。 */
+  onRateLimited?: (remote: string) => void;
 }
 
 type Reply = { status: number; body?: unknown };
@@ -128,13 +138,24 @@ export function createClientApi(deps: ClientApiDeps): (req: IncomingMessage, res
     if (!isJsonType(req.headers['content-type'])) throw new HttpError(415, 'unsupported_media_type');
     const raw = await readBody(req);
 
+    // 按来源地址限制（决策 8）：被限制的请求不看请求体、不校验密码、不计入按用户名的失败次数
+    const ipThrottle = name === 'login' ? deps.ipThrottles?.login : name === 'password' ? deps.ipThrottles?.password : undefined;
+    if (ipThrottle !== undefined) {
+      const remote = clientAddress(req.socket) ?? 'unknown';
+      const t = ipThrottle.take(remote);
+      if (!t.ok) {
+        if (t.audit) deps.onRateLimited?.(remote);
+        return err(429, 'too_many_attempts', { retryAfterSec: t.retryAfterSec });
+      }
+    }
+
     if (name === 'login') {
       const b = parseBody(raw, false);
       const { username, password, clientVersion } = b;
       if (typeof username !== 'string' || typeof password !== 'string') return err(400, 'bad_request');
       if (clientVersion !== undefined && typeof clientVersion !== 'string') return err(400, 'bad_request');
       const r = await accounts.login(username, password, {
-        ...(req.socket.remoteAddress !== undefined ? { remote: req.socket.remoteAddress } : {}),
+        ...(clientAddress(req.socket) !== undefined ? { remote: clientAddress(req.socket) } : {}),
         ...(clientVersion !== undefined ? { clientVersion } : {}),
       });
       if (r.ok) return { status: 200, body: { refreshToken: r.refreshToken, expiresAt: new Date(r.expiresAt).toISOString() } };
@@ -174,7 +195,8 @@ export function createClientApi(deps: ClientApiDeps): (req: IncomingMessage, res
       if (!r.ok) return err(401, r.error);
       return { status: 200, body: { ticket: r.ticket, expiresInMs: r.expiresInMs, vm: r.vm } };
     }
-    const r = accounts.logout(token, req.socket.remoteAddress !== undefined ? { remote: req.socket.remoteAddress } : {});
+    const remote = clientAddress(req.socket);
+    const r = accounts.logout(token, remote !== undefined ? { remote } : {});
     return r.ok ? { status: 204 } : err(401, r.error);
   };
 

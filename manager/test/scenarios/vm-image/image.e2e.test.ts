@@ -6,13 +6,19 @@
 //       「中转端作为系统服务运行」（起机后自动连回管理端、以 moor 运行、中转端进程被杀后自动重启、停止服务时结束 exec 留下的进程）、
 //       「claude 自动更新」（timer 已启用、claude update 不用交互、没有关闭自动更新）；
 //       tasks.md 10.1；design.md 决策 9（服务）、决策 10（测试网关、资源、锁、前提检查、期限）。
+//       p3b 加：openspec/changes/p3b-vm-access/specs/vm-image/spec.md「claude 走 stable 通道」「自动装安全补丁，不自动重启」
+//       （p3b 的 tasks.md 5.1、design.md 决策 10）。
 //
 // 拓扑：宿主机上跑测试网关（vm-gateway.ts，假 token）；网络安装建 Private 交换机和路由 VM；用 agent 黄金镜像建一台 VM，
 // VLAN 200。VM 里的命令都经网关的 exec 执行（moor 用户的 bash -lc），正式 VM 没有别的入口。
 // 准备和收尾见 ../hyperv-e2e.ts。只在 MOOR_E2E=1 时收集（scripts/lib/test-layers.ts）。
+import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
+import type { AgentHealth } from '@moor/protocol';
+import { agentPackageEntries } from '../../../src/hyperv/image/agent-package.ts';
 import { BUILD_DISK_GIB } from '../../../src/hyperv/image/build.ts';
+import { buildTar } from '../../../src/hyperv/image/tar.ts';
 import type { ImageManifest } from '../../../src/hyperv/image/build.ts';
 import { NODE_VERSION, UBUNTU_ISO } from '../../../src/hyperv/image/inputs.ts';
 import { vlanAddresses } from '../../../src/hyperv/vlan.ts';
@@ -267,6 +273,80 @@ describe('vm-image：claude 自动更新', () => {
   }, CLAUDE_UPDATE_MS + EXEC_OVERHEAD_MS + 10_000);
 });
 
+// p3b：openspec/changes/p3b-vm-access/specs/vm-image/spec.md「claude 走 stable 通道」「自动装安全补丁，不自动重启」；
+// design.md 决策 10；tasks.md 5.1。exec 本身就是 moor 用户的 bash -lc（见「以 moor 运行」），所以"以 moor 执行"直接跑。
+describe('vm-image / claude 走 stable 通道', () => {
+  test('vm-image / claude 走 stable 通道 / 设置里是 stable 通道', async () => {
+    const r = await vmExec(env, VM, 'cat /home/moor/.claude/settings.json');
+    expectExit0(r, 'cat /home/moor/.claude/settings.json');
+    const settings = JSON.parse(r.stdout) as Record<string, unknown>;
+    expect(settings.autoUpdatesChannel, `settings.json:\n${r.stdout}`).toBe('stable');
+  }, EXEC_MS + 10_000);
+
+  test('vm-image / claude 走 stable 通道 / 更新时查的是 stable 通道', async () => {
+    const who = await vmExec(env, VM, 'id -un');
+    expectExit0(who, 'id -un');
+    expect(who.stdout.trim(), '前提：exec 以 moor 执行').toBe('moor');
+    const r = await vmExec(env, VM, 'claude update', { stdin: '', timeoutMs: CLAUDE_UPDATE_MS + EXEC_OVERHEAD_MS });
+    expect(r.timedOut, `claude update did not finish within ${CLAUDE_UPDATE_MS} ms\nstdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(false);
+    expectExit0(r, 'claude update');
+    expect(`${r.stdout}\n${r.stderr}`, 'claude update 的输出应提到 stable').toContain('stable');
+  }, EXEC_MS + CLAUDE_UPDATE_MS + EXEC_OVERHEAD_MS + 10_000);
+});
+
+/** `apt-config dump` 里 `<key> "<value>";` 这种行的值（只认完全等于 key 的行，不认 key-xxx 或 key::子项）。 */
+function aptConfigValues(dump: string, key: string): string[] {
+  const out: string[] = [];
+  for (const line of dump.split('\n')) {
+    const t = line.trim();
+    if (!t.startsWith(`${key} `)) continue;
+    const m = /^\S+ "(.*)";$/.exec(t);
+    if (m) out.push(m[1]!);
+  }
+  return out;
+}
+
+describe('vm-image / 自动装安全补丁，不自动重启', () => {
+  test('vm-image / 自动装安全补丁，不自动重启 / 自动更新已打开', async () => {
+    const r = await vmExec(env, VM, "apt-config dump | grep -E '^(APT::Periodic::Unattended-Upgrade|Unattended-Upgrade::Automatic-Reboot) '");
+    expectExit0(r, 'apt-config dump | grep');
+    expect(aptConfigValues(r.stdout, 'APT::Periodic::Unattended-Upgrade'), `apt-config dump:\n${r.stdout}`).toEqual(['1']);
+    expect(aptConfigValues(r.stdout, 'Unattended-Upgrade::Automatic-Reboot'), `apt-config dump:\n${r.stdout}`).toEqual(['false']);
+  }, EXEC_MS + 10_000);
+
+  test('vm-image / 自动装安全补丁，不自动重启 / 只有安全源', async () => {
+    const r = await vmExec(env, VM, "apt-config dump | grep -E '^Unattended-Upgrade::Allowed-Origins'");
+    expectExit0(r, 'apt-config dump | grep Allowed-Origins');
+    // 列表的每一项是 `Unattended-Upgrade::Allowed-Origins:: "<来源>";`；父节点那行的值是空串，不算来源。
+    const origins = aptConfigValues(r.stdout, 'Unattended-Upgrade::Allowed-Origins::').filter((o) => o !== '');
+    expect(origins.length, `apt-config dump:\n${r.stdout}`).toBeGreaterThan(0);
+    for (const o of origins) {
+      expect(o, `origins:\n${r.stdout}`).not.toMatch(/-(updates|backports)$/);
+      // 以 -security 结尾，或是 ESM 的安全源（ESMApps / ESM 的 *-security）。
+      const ok = o.endsWith('-security') || (/ESM/.test(o) && /security/.test(o));
+      expect(ok, `origin ${o} is not a security origin\n${r.stdout}`).toBe(true);
+    }
+  }, EXEC_MS + 10_000);
+
+  test('vm-image / 自动装安全补丁，不自动重启 / 定时器已启用', async () => {
+    const r = await vmExec(env, VM, 'systemctl is-enabled apt-daily-upgrade.timer');
+    expectExit0(r, 'systemctl is-enabled apt-daily-upgrade.timer');
+    expect(r.stdout.trim()).toBe('enabled');
+  }, EXEC_MS + 10_000);
+
+  test('vm-image / 自动装安全补丁，不自动重启 / 装补丁后不重启中转端', async () => {
+    const r = await vmExec(env, VM, 'cat /etc/needrestart/conf.d/*.conf');
+    expectExit0(r, 'cat /etc/needrestart/conf.d/*.conf');
+    // 形如 `$nrconf{override_rc}{qr(^moor-agent\.service$)} = 0;`：没注释掉、提到 override_rc 和 moor-agent、值是 0（不重启）。
+    const lines = r.stdout
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => !l.startsWith('#') && l.includes('override_rc') && l.includes('moor-agent'));
+    expect(lines.length, `/etc/needrestart/conf.d:\n${r.stdout}`).toBeGreaterThan(0);
+    expect(lines.some((l) => /=\s*0\s*;/.test(l)), `override_rc for moor-agent should be 0:\n${lines.join('\n')}`).toBe(true);
+  }, EXEC_MS + 10_000);
+});
+
 /** systemd 记的中转端主进程号。 */
 async function agentMainPid(): Promise<number> {
   const r = await vmExec(env, VM, 'systemctl show -p MainPID --value moor-agent');
@@ -310,4 +390,93 @@ describe('vm-image：中转端进程被杀和服务重启', () => {
     const gone = await vmExec(env, VM, `pgrep -f '${pattern}'`);
     expect(gone.exitCode, `the setsid process is still there: ${gone.stdout}`).toBe(1);
   }, AGENT_OFFLINE_MS + AGENT_RESTART_MS + 4 * EXEC_MS + 10_000);
+});
+
+// p3b：openspec/changes/p3b-vm-access/specs/vm-image/spec.md「中转端按版本放目录」；design.md 决策 9「版本」「VM 里的布局」、
+// 决策 10；tasks.md 6.3。exec 是 moor 用户的 bash -lc（见「以 moor 运行」），`test -w` 判的就是 moor 的权限。
+// 放在文件最后：上一组重启过中转端，那里已经等它重新上线。
+
+/** agent.health 的期限：中转端要现跑 claude --version、claude auth status。 */
+const HEALTH_MS = 30_000;
+
+/**
+ * 构建这个镜像时中转端包的版本：`buildTar(await agentPackageEntries())` 的 SHA-256 前 16 个十六进制字符（决策 9）。
+ * 镜像按构建输入的内容哈希缓存，中转端包是输入之一，所以 setup 用到的镜像就是用本次检出的这份包建的。
+ */
+async function expectedAgentVersion(): Promise<string> {
+  return createHash('sha256')
+    .update(buildTar(await agentPackageEntries()))
+    .digest('hex')
+    .slice(0, 16);
+}
+
+/** 以 cid mgr 调一次 agent.health。 */
+async function agentHealth(): Promise<AgentHealth> {
+  const r = await env.gateway.requestAgent(VM, 'agent.health', {}, { timeoutMs: HEALTH_MS });
+  if (!r.ok) throw new Error(`agent.health failed: ${r.error}${r.error === 'rpc' ? ` ${r.rpc.code} ${r.rpc.message}` : ''}`);
+  return r.result;
+}
+
+describe('vm-image / 中转端按版本放目录', () => {
+  test('vm-image / 中转端按版本放目录 / 目录布局', async () => {
+    const link = await vmExec(env, VM, 'readlink /opt/moor/agent');
+    expectExit0(link, 'readlink /opt/moor/agent');
+    const target = link.stdout.trim();
+    // 链接指向 agent-<版本>：相对的 agent-<版本>，或绝对的 /opt/moor/agent-<版本>
+    const m = /^(?:\/opt\/moor\/)?agent-([0-9a-f]{16})$/.exec(target);
+    expect(m, `readlink /opt/moor/agent printed ${link.stdout}`).not.toBeNull();
+    const version = m![1]!;
+
+    const ver = await vmExec(env, VM, 'cat /opt/moor/agent/VERSION');
+    expectExit0(ver, 'cat /opt/moor/agent/VERSION');
+    // 一行，16 个十六进制字符，和链接指向的目录名是同一个版本
+    expect(ver.stdout, `VERSION: ${JSON.stringify(ver.stdout)}`).toMatch(/^[0-9a-f]{16}\n?$/);
+    expect(ver.stdout.trim()).toBe(version);
+
+    // /opt/moor/agent 是符号链接，指向的版本目录是真实目录
+    const kinds = await vmExec(env, VM, `test -L /opt/moor/agent && test -d /opt/moor/agent-${version} && test ! -L /opt/moor/agent-${version}`);
+    expectExit0(kinds, 'test -L /opt/moor/agent && test -d the version directory');
+  }, 3 * EXEC_MS + 10_000);
+
+  test('vm-image / 中转端按版本放目录 / 管理端看到的版本', async () => {
+    const want = await expectedAgentVersion();
+    expect(want, '前提：算出的版本是 16 个十六进制字符').toMatch(/^[0-9a-f]{16}$/);
+    const h = await agentHealth();
+    expect(h.agentVersion, `agent.health: ${JSON.stringify({ agentVersion: h.agentVersion, lastUpgrade: h.lastUpgrade })}`).toBe(want);
+    // 镜像里还没升级过
+    expect(h.lastUpgrade).toBeNull();
+    // 和 VM 里的版本文件是同一个
+    const ver = await vmExec(env, VM, 'cat /opt/moor/agent/VERSION');
+    expectExit0(ver, 'cat /opt/moor/agent/VERSION');
+    expect(ver.stdout.trim()).toBe(want);
+  }, HEALTH_MS + EXEC_MS + 10_000);
+
+  test('vm-image / 中转端按版本放目录 / 升级脚本和权限', async () => {
+    const who = await vmExec(env, VM, 'id -un');
+    expectExit0(who, 'id -un');
+    expect(who.stdout.trim(), '前提：exec 以 moor 执行').toBe('moor');
+
+    const st = await vmExec(env, VM, "stat -c '%U %a' /usr/local/sbin/moor-agent-upgrade /opt/moor");
+    expectExit0(st, 'stat moor-agent-upgrade /opt/moor');
+    const lines = st.stdout.split('\n').map((l) => l.trim()).filter((l) => l !== '');
+    expect(lines, `stat printed:\n${st.stdout}`).toHaveLength(2);
+    for (const [i, what] of ['/usr/local/sbin/moor-agent-upgrade', '/opt/moor'].entries()) {
+      const [owner, mode] = lines[i]!.split(/\s+/);
+      expect(owner, `${what}: ${lines[i]}`).toBe('root');
+      expect(mode, `${what}: ${lines[i]}`).toMatch(/^[0-7]{3,4}$/);
+      // 组和其他用户都没有写权限
+      expect(parseInt(mode!, 8) & 0o022, `${what}: ${lines[i]}`).toBe(0);
+    }
+    // 升级脚本能执行
+    const x = await vmExec(env, VM, 'test -x /usr/local/sbin/moor-agent-upgrade');
+    expectExit0(x, 'test -x /usr/local/sbin/moor-agent-upgrade');
+
+    // 暂存目录对 moor 可写
+    const w = await vmExec(env, VM, 'test -w /var/lib/moor/upgrade');
+    expectExit0(w, 'test -w /var/lib/moor/upgrade');
+
+    // 安装目录 moor 不可写（需求正文：安装目录属 root，moor 用户不可写）：当前版本的目录和里面的代码
+    const nw = await vmExec(env, VM, 'd=$(readlink -f /opt/moor/agent); test -w "$d" || test -w "$d/VERSION" || test -w /opt/moor');
+    expect(nw.exitCode, `moor can write into the install directory\nstdout: ${nw.stdout}\nstderr: ${nw.stderr}`).toBe(1);
+  }, 5 * EXEC_MS + 10_000);
 });

@@ -215,7 +215,13 @@ export interface EntryCertsResult {
  * serve 启动时检查两张入口证书：SAN 和设置不一致，或 ENTRY_CERT_RENEW_DAYS 天内过期，就用数据目录里的同一个 CA 重签
  * （先写临时文件再 rename，私钥 0600）。返回证书和私钥的 PEM。
  */
-export async function ensureEntryCerts(dataDir: string, settings: Settings, now: () => number = Date.now): Promise<EntryCertsResult> {
+export async function ensureEntryCerts(
+  dataDir: string,
+  settings: Settings,
+  now: () => number = Date.now,
+  /** 使用端入口证书额外要带的主机名：公网入口的 frps 地址（p3b-vm-access 决策 7）。 */
+  extra: { clientEntry?: readonly string[] } = {},
+): Promise<EntryCertsResult> {
   const dir = path.resolve(dataDir);
   const ca: CertAndKey = {
     certPem: readFileSync(path.join(dir, CA_CERT_FILE), 'utf8'),
@@ -240,7 +246,9 @@ export async function ensureEntryCerts(dataDir: string, settings: Settings, now:
     return { cert: issued.certPem, key: issued.keyPem };
   };
   const agentEntry = await check(AGENT_ENTRY_CERT_FILE, AGENT_ENTRY_KEY_FILE, agentEntryHostnames(settings));
-  const clientEntry = await check(CLIENT_ENTRY_CERT_FILE, CLIENT_ENTRY_KEY_FILE, clientEntryHostnames(settings));
+  const clientHosts = clientEntryHostnames(settings);
+  for (const h of extra.clientEntry ?? []) if (!clientHosts.some((x) => x.toLowerCase() === h.toLowerCase())) clientHosts.push(h);
+  const clientEntry = await check(CLIENT_ENTRY_CERT_FILE, CLIENT_ENTRY_KEY_FILE, clientHosts);
   return { reissued, ca: ca.certPem, agentEntry, clientEntry };
 }
 

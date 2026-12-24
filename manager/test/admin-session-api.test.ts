@@ -312,6 +312,8 @@ describe('设置 API', () => {
     'agentEntry.host': 'moor-manager',
     'agentEntry.port': 65536,
     'agentEntry.extraHostnames': ['bad host'],
+    'agentEntry.allowFrom': 'lan',
+    'login.ipAttemptsPerMinute': 0,
     'clientEntry.host': '',
     'clientEntry.port': -1,
     'clientEntry.hostnames': 'localhost',
@@ -325,6 +327,14 @@ describe('设置 API', () => {
     'limits.client.framesPerSec': Number.NaN,
     'limits.client.framesBurst': 0.5,
     'limits.client.maxConnections': 0,
+    'hyperv.enabled': 'yes',
+    'upgrade.auto': 'yes',
+    'hyperv.vmRoot': 'vms',
+    'hyperv.imageCache': 'images',
+    'hyperv.uplinkSwitch': '',
+    'backup.hour': 24,
+    'backup.keepDays': 0,
+    'backup.dir': 'backups',
   };
 
   test('每个键的不合规值都回 400 bad_setting，field 是这个键，什么都不改', async () => {

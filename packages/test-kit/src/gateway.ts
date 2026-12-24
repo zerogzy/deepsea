@@ -89,6 +89,8 @@ export const EMPTY_HEALTH: AgentHealth = {
   quota: null,
   quotaError: null,
   quotaCheckedAt: null,
+  agentVersion: null,
+  lastUpgrade: null,
 };
 
 /** 一条测试用的 WebSocket 连接（模拟中转端或使用端）。 */

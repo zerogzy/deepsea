@@ -117,6 +117,10 @@ function filesContaining(dir: string, needle: string): string[] {
 
 /** 起 serve，等到一条 event 为 listening 的 JSON 日志行。返回子进程和已收到的输出。 */
 async function startServe(dataDir: string): Promise<{ child: ChildProcess; output: () => string }> {
+  // serve 在 Windows 上默认用 Hyper-V（p3b-vm-access 决策 2），会在后台下载并构建镜像；这里只测后台，关掉它
+  const db = openStore(path.join(dataDir, DB_FILE));
+  db.settings.setMany({ 'hyperv.enabled': false });
+  db.close();
   const child = spawnTracked(process.execPath, [MAIN, 'serve', '--data-dir', dataDir], { stdio: ['ignore', 'pipe', 'pipe'] });
   const out = collect(child);
   await new Promise<void>((resolve, reject) => {

@@ -15,10 +15,19 @@ export const ALERT_LIST_LIMIT = 500;
 
 /** 每种告警的提示（规格 vm-health、claude-sign-in、audit-log 的原话）。 */
 export const ALERT_MESSAGES: Record<AlertKind, string> = {
+  upgrade_failed: '这台 VM 的中转端连续 3 次没升级成功，已停止自动重试；看 VM 详情里最近一次升级的原因，处理后点"立即升级"',
+  backup_failed: '备份失败，看备份页里最近一次的错误类别，处理后点"立即备份"，或等下一次到点',
   login_invalid: '这台 VM 的 Claude 登录已失效，请重新授权',
   connectors: '这个订阅账号接了 claude.ai 连接器，子账号能用到，请到 claude.ai 断开',
   duplicate_account: '这几台 VM 授权的是同一个 Claude 账号',
   credential_leak: '在子账号的操作里发现了 Claude 订阅凭据',
+  image_build_failed: '镜像构建失败，看基础设施页里的错误信息，处理后点"重新构建"',
+  network_failed: '隔离网络安装失败，看基础设施页里的错误信息',
+  vm_stopped_repeatedly: '这台 VM 一小时内被关机多次，已不再自动开机，请查看原因',
+  vm_missing: '这台 VM 在 Hyper-V 上找不到了',
+  vm_orphan: 'Hyper-V 上有一台 Moor 的 VM 在数据库里没有记录',
+  agent_entry_no_vm_network: '宿主机上找不到 VM 网络的网卡，中转端入口拒绝了所有连接',
+  frpc_invalid: 'frpc 不在或者被换过（SHA-256 对不上），公网入口没有启动；重新运行 node scripts/fetch-frp.ts',
 };
 
 export interface AlertView {

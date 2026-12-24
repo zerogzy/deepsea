@@ -215,12 +215,16 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 - **用户 API**（使用端入口，经 frp 对公网）：`POST /client/api/login`（用户名和密码换记住登录的凭据 `moor_rt_`，30 天）、`ticket`（换 60 秒、只能用一次的连接票据 `moor_tk_`）、`logout`、`password`；WSS 网关 `/client` 校验票据后接到这个子账号此刻分到的 VM。
 - **管理后台**：只监听 127.0.0.1（HTTP），校验 Host 头防 DNS 重绑定，改数据的请求校验 Origin 和自定义头防 CSRF；v1 不做双因素认证，也不对内网开放。用量报表按子账号、VM、模型、日期统计输入、输出、缓存读、缓存写。
 - **中转端接入**：中转端入口只有 `/agent`。每台 VM 用独立的接入凭据 `moor_at_`（管理端只存哈希，原文只在建 VM 时交给建 VM 的接口），只能声明自己的身份；管理端把中转端视为不可信。
-- **Hyper-V 编排**（P3a，`manager/src/hyperv/`、`manager/hyperv/`）：
+- **Hyper-V 编排**（P3a 做模块，P3b 接到管理端；`manager/src/hyperv/`、`manager/hyperv/`、`manager/src/vm/hyperv-provider.ts`、`manager/src/infra/`）：
   - PowerShell 只是调 Hyper-V cmdlet 的薄层：TS 用固定的脚本路径启动它，操作名和参数编成一个 JSON 经 stdin 传入，不拼命令字符串；参数的计算和校验、seed 和路由规则的生成都在 TS 里，脚本侧按同一套规则再校验一次。
   - 黄金镜像 VHDX 由固定版本的 Ubuntu Server ISO 两阶段构建（autoinstall 装基础系统，再 provisioning 装 Node、中转端和 claude），按构建输入的内容哈希命名和缓存；每台 VM 用以它为父盘的差分盘。
   - cloud-init 的 NoCloud seed ISO 由管理端自己生成（ISO9660 加 Joliet，不依赖外部工具），注入主机名、静态网络配置、中转端配置和凭据、`moor-manager` 的 hosts 记录和 CA 证书。
   - seed 在中转端第一次连上后弹出并删除，配置和凭据此时已写在 VM 的磁盘上。
-- **frpc**：内置并托管 frpc 进程，配置由管理端按管理员填写的 frps 参数生成。
+  - P3b：Hyper-V 的 `VmProvider` 接到 P2 的 VM 状态机。VM 名只由 vmId 生成（`moor-<vmId>`），管理员填的名字不到 Hyper-V；VLAN 由管理端分配；中转端 VM 和路由 VM 的 trunk 只按对象接 Private 交换机。
+  - P3b：管理端启动时在后台准备镜像（缓存命中直接用，否则构建；没就绪时不能新建 VM，后台可以重新构建）和隔离网络（交换机 `moor-sw`、路由 VM `moor-router`，宿主机的公网地址进路由 VM 的丢弃名单）；防火墙只做只读检查，管理端不执行任何改防火墙的命令。
+  - P3b：已分配的 VM 被关机后自动开机；和 Hyper-V 核对，对不上的只告警。
+  - P3b：中转端在线升级：管理端把这份代码的中转端包分块传给中转端（`agent.upgrade.*`），VM 里的升级脚本装到新的版本目录、换符号链接、重启服务，连不回就退回；管理端只在没有对话在跑时自动升级，一次一台，连续失败 3 次告警。
+- **frpc**（P3b，`manager/src/frp/`）：frpc 0.72.1 在装依赖时下载并校验 SHA-256，放进 `manager\vendor\frp`，每次启动前再校验一次。管理端按后台填写的 frps 地址、端口、token 和对外端口生成配置，token 经环境变量传给 frpc，不进配置文件和命令行；托管进程（退出后退避重启），经 frpc 的本机管理接口读连通状态。frp 只穿透使用端入口，frpc 以 PROXY v2 带上真实的来源地址：公网入口启用时，使用端入口前面加一层只监听本机、只认 PROXY v2 头的前端，登录审计和按地址限制登录都用头里的地址。
 
 ## 5. 使用端（client，claude-remote 改造）
 
@@ -238,8 +242,8 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 | `claude:input / setModel / stop / permAnswer / answer / planAnswer` | 原来写 stdin，改为发会话指令，格式不变；停止带 `stopTasks` |
 | 新增 | 登录页（必须登录才能用；P1c 用固定 token，token 用系统加密存储保存）、断线重连和补发。子账号登录、选择 VM 和票据刷新 P2 做 |
 | 删除 | 配置向导 `setup.js`、服务器列表（`servers.js` 改成只有一台 VM）、SSH（`ssh.js`、`hostexec.js`、`netpick.js`）、VPN（`vpn.js`、`vpn-ui.js`）、代理 `proxy.js`、本机模式 `localhost.js`、Claude 登录相关的 `setup:auth*`（改由管理员在后台完成）、快速输入、Webhook（`notify.js`）、预览插件和插件商店、软件更新（`updater.js`、`boot.js`）、额度显示（`usage.js`）、新手引导和更新说明（`tour.js`、`notes.js`）、汇率、防休眠、开机自启、读 OAuth token 的模型版本列表和额度探测。详见 p1c-desktop-client design.md 决策 11 |
-| v1 先不做 | tmux 模式和终端视图（需要中转端提供 PTY RPC）、手机遥控（`mobile/`、`relay/`、`renderer/remote.js`） |
-| 品牌 | 改名为 Moor、换图标，数据目录 `%APPDATA%\Moor`；只出 Windows 便携版 zip，不写注册表；不做自动更新（P4） |
+| 不做 | tmux 模式和终端视图（需要中转端提供 PTY RPC）、手机遥控（`mobile/`、`relay/`、`renderer/remote.js`）。原定放 P4，用户 2026-12-24、2026-12-25 决定都不做 |
+| 品牌 | 改名为 Moor、换图标，数据目录 `%APPDATA%\Moor`；只出 Windows 便携版 zip，不写注册表；不做自动更新：使用端要更新时，管理员在后台重新生成安装包再发（见 `docs/operations.md`） |
 | 安全加固 | 渲染进程开 sandbox、contextIsolation，不允许新窗口和跳出应用页面；主进程只上传本次运行中经文件选择框、拖放或粘贴得到的本地路径（上传白名单）；外链只开 `http`、`https` |
 
 ## 6. 网络隔离
@@ -269,8 +273,8 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 | P1c 使用端 | 导入 claude-remote，写 `agent-remote.ts`，替换 `runClaude`，加登录页（先用固定 token，P2 换成子账号登录），删掉多余模块，出 Windows 便携版 zip。中转端补上附加系统提示、按对话禁用 Skill 和 MCP、分叉、思考摘要、停止时一并停后台任务、列出待回答的请求，修正轮次判定并改用 Claude Code 默认系统提示 | 原有的聊天、上传下载、审批提问、切模型都正常；关掉应用后重开能接回进行中的对话 |
 | P2 管理端 | 子账号、VM 状态、分配、Claude 授权流程、审计、用量入库和报表、健康信息；中转端入口、使用端入口、管理后台三个入口分开监听（建 VM 只有测试用的假接口） | 管理员建子账号、完成授权、分配 VM，子账号登录即可使用；审计里查得到对话 |
 | P3a VM 基础设施 | 黄金镜像、生成 cloud-init seed、Hyper-V 编排的 PowerShell 模块、路由 VM 和 VLAN 隔离。中转端凭据、管理端地址和 CA 证书作为参数传入，不依赖 P2 的代码 | 用脚本建一台 VM，自动起机，中转端用注入的凭据连回管理端；隔离测试通过 |
-| P3b VM 接入 | 后台建 VM 走 P2 的 VM 状态机（把 P3a 的模块接到 `VmProvider`）；托管 frpc；定三个入口的监听地址和网络上的开放范围（分开监听已在 P2 做，见 8.4）；中转端的升级办法 | 后台建 VM 后自动起机并进入待授权；frp 只穿透使用端入口 |
-| P4 打磨 | 终端视图、手机端、自动更新、备份 | — |
+| P3b VM 接入 | 后台建 VM 走 P2 的 VM 状态机（把 P3a 的模块接到 `VmProvider`，镜像和隔离网络在启动时后台准备）；中转端入口只接受 VM 网络来的连接；托管 frpc，公网入口在后台配置，PROXY v2 取真实来源地址；按来源地址限制登录、后台和子账号的密码校验各用各的并发名额；中转端在线升级（也是 SDK 的升级办法）；agent 镜像的 claude 走 stable 通道、自动装安全补丁；使用端安装包自带连接信息；每天备份管理端的数据 | 后台建 VM 后自动起机并进入待授权；frp 只穿透使用端入口。场景测试和全量测试覆盖；真实 Hyper-V 和公网环境的端到端测试用户 2026-12-25 决定不做（见 p3b-vm-access 的 review.md） |
+| P4 | 不做：手机端、终端视图、使用端自动更新都不做（用户 2026-12-24、2026-12-25），备份已在 P3b 做。P3b 之后没有计划内的变更 | — |
 
 P1b 合回 main 后，P1c、P2、P3a 并行开发；P3b 等 P2 合回后再做。
 

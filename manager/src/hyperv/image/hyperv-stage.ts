@@ -223,6 +223,7 @@ export function hypervStageRunner(options: HyperVStageOptions = {}): StageRunner
         await sleep(Math.min(pollMs, Math.max(0, deadline - Date.now())));
       }
       log(`build ${spec.vmName}: powered off, converting disk`);
+      spec.onConvert?.();
       await run('convertVhd', { source: diskPath, dest: spec.outputDisk });
       return { markers: [...serial.markers] };
     } finally {

@@ -22,8 +22,11 @@ export const VLAN_MIN = 2;
 export const VLAN_MAX = 4094;
 /** managerUrl 只能是这个形状，端口另外检查 1–65535。 */
 export const MANAGER_URL_PATTERN = '^wss://moor-manager:([1-9][0-9]{0,4})/agent$';
-/** token：非空，不含空白。 */
-export const TOKEN_PATTERN = '^\\S+$';
+/**
+ * token：1–512 个 base64url 字符（p3b-vm-access design.md 决策 14 的 A14）。P2 签发的 `moor_at_` 加 base64url 在范围内；
+ * 只禁空白时 U+0085 这类字符经 YAML 会变样，所以收紧到不可能被 YAML、ISO 文件名或 shell 解释的字符。
+ */
+export const TOKEN_PATTERN = '^[A-Za-z0-9_-]{1,512}$';
 /**
  * Windows 绝对路径：盘符加至少一段；每段不含 Windows 不允许的字符，
  * 也不含 PowerShell -Path 参数当通配符解释的 `[`、`]`、`*`、`?` 和转义字符反引号。
@@ -34,6 +37,8 @@ export const ABS_PATH_PATTERN = '^[A-Za-z]:(\\\\[^\\\\/:*?"<>|\\[\\]`\\x00-\\x1f
 export const ABS_PATH_DOT_SEGMENT = '\\\\\\.{1,2}(\\\\|$)';
 /** MAC 地址：12 位大写十六进制，不带分隔符（Hyper-V 的写法）。 */
 export const MAC_PATTERN = '^[0-9A-F]{12}$';
+/** 点分十进制的 IPv4，每段 0-255、不带前导零（路由 VM 的 dropAddresses，p3b-vm-access design.md 决策 5）。 */
+export const IPV4_PATTERN = '^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$';
 /** 已有交换机的名字（上行交换机，如 `Default Switch`）：字母数字开头，只含字母、数字、空格、`.`、`_`、`(`、`)`、`-`。 */
 export const SWITCH_REF_PATTERN = '^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$';
 /** 构建 VM 的串口命名管道名（不含 `\\.\pipe\` 前缀）。 */
@@ -67,6 +72,7 @@ export const RULES = {
   /** 已有交换机的名字，比如上行用的 `Default Switch`。 */
   switchRef: { type: 'string', pattern: SWITCH_REF_PATTERN },
   mac: { type: 'string', pattern: MAC_PATTERN },
+  ipv4: { type: 'string', pattern: IPV4_PATTERN },
   pipeName: { type: 'string', pattern: PIPE_NAME_PATTERN },
   keyboardText: { type: 'string', pattern: KEYBOARD_TEXT_PATTERN },
   bool: { type: 'bool' },
@@ -104,6 +110,8 @@ export const OPS = {
   removeSwitch: { switchName: 'name' },
   /** 交换机上除了 exceptVm 这台 VM 之外还接着网卡就以 exists 失败（removeNetwork 删路由 VM 之前查，审查 R2-F-3）。 */
   checkSwitchFree: { switchName: 'name', exceptVm: 'name' },
+  // p3b-vm-access 决策 2：交换机上在用的 access VLAN，返回 [{vmName, vlan}]
+  listSwitchVlans: { switchName: 'name' },
   createRouterVm: {
     name: 'name',
     switchName: 'name',
@@ -237,10 +245,10 @@ export function validateCaPem(value: unknown, param = 'caPem'): string {
   return value;
 }
 
-/** 校验 token：非空、不含空白。错误信息不含 token。 */
+/** 校验 token：TOKEN_PATTERN。错误信息不含 token。 */
 export function validateToken(value: unknown, param = 'token'): string {
   if (typeof value !== 'string' || fullMatch(TOKEN_PATTERN, value) === null) {
-    throw new HyperVParamError(param, 'must be non-empty and contain no whitespace');
+    throw new HyperVParamError(param, 'must be 1-512 characters from A-Z a-z 0-9 _ -');
   }
   return value;
 }

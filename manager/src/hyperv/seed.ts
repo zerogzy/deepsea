@@ -83,6 +83,9 @@ export function seedFiles(params: SeedParams): SeedFiles & { addresses: VlanAddr
     preserve_hostname: false,
     manage_etc_hosts: false,
     bootcmd: [hostsCommand(addresses.gateway)],
+    // 只在第一次开机跑：把 /etc/resolv.conf（镜像里是指向 resolved 的符号链接）换成普通文件，带 options edns0
+    // （p3b-vm-access design.md 决策 10）。写下的文件留在盘上，seed 弹出、重启之后还在
+    runcmd: [resolvConfCommand(addresses.gateway)],
     write_files: [
       { path: `${AGENT_CONFIG_DIR}/agent.json`, owner: 'root:root', permissions: '0644', content: `${JSON.stringify(agentJson)}\n` },
       { path: `${AGENT_CONFIG_DIR}/ca.crt`, owner: 'root:root', permissions: '0644', content: params.caPem },
@@ -114,6 +117,18 @@ export function seedFiles(params: SeedParams): SeedFiles & { addresses: VlanAddr
     networkConfig: `${JSON.stringify(networkConfig, null, 2)}\n`,
     addresses,
   };
+}
+
+/**
+ * runcmd 里写 resolv.conf 的那条 shell 命令（p3b-vm-access design.md 决策 10）：把 `nameserver <gateway>` 和
+ * `options edns0` 两行写进 `<file>.moor`，再 `mv -T` 到 file（file 原来是符号链接时换成普通文件，原来指向的文件不动）。
+ * file 默认 /etc/resolv.conf（单元测试换成临时路径）。gateway 不是 IPv4、file 不是普通的绝对路径时抛错。
+ */
+export function resolvConfCommand(gateway: string, file = '/etc/resolv.conf'): string {
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(gateway)) throw new Error('resolvConfCommand: gateway must be an IPv4 address');
+  if (!/^\/[A-Za-z0-9._/-]+$/.test(file)) throw new Error('resolvConfCommand: file must be a plain absolute path');
+  const tmp = `${file}.moor`;
+  return `printf '%s\\n' 'nameserver ${gateway}' 'options edns0' > '${tmp}' && mv -T '${tmp}' '${file}'`;
 }
 
 /**

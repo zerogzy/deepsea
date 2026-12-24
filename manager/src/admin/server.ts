@@ -163,7 +163,10 @@ function send(res: ServerResponse, r: ApiResponse, close = false): void {
   if (res.headersSent) return;
   const headers: Record<string, string | string[]> = { ...SECURITY_HEADERS, ...r.headers };
   let payload: Buffer | undefined;
-  if (r.text !== undefined) {
+  if (r.bytes !== undefined) {
+    headers['content-type'] = r.bytes.contentType;
+    payload = r.bytes.content;
+  } else if (r.text !== undefined) {
     headers['content-type'] = r.text.contentType;
     payload = Buffer.from(r.text.content, 'utf8');
   } else if (r.body !== undefined) {

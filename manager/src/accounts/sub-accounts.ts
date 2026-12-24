@@ -110,6 +110,9 @@ export interface SubAccountSummary {
   username: string;
   disabled: boolean;
   createdAt: number;
+  /** 最近一次登录成功的时间和来源地址，只在后台显示（p3b-vm-access 决策 8）。 */
+  lastLoginAt: number | null;
+  lastLoginIp: string | null;
   /** 分给它的未销毁的 VM。 */
   vm: { id: string; name: string } | null;
 }
@@ -185,7 +188,15 @@ export class SubAccountService {
   list(): SubAccountSummary[] {
     return this.#d.store.subAccounts
       .list()
-      .map((a) => ({ id: a.id, username: a.username, disabled: a.disabled, createdAt: a.createdAt, vm: this.#vmOf(a.id) }));
+      .map((a) => ({
+        id: a.id,
+        username: a.username,
+        disabled: a.disabled,
+        createdAt: a.createdAt,
+        lastLoginAt: a.lastLoginAt,
+        lastLoginIp: a.lastLoginIp,
+        vm: this.#vmOf(a.id),
+      }));
   }
 
   async login(username: string, password: string, meta: { remote?: string; clientVersion?: string } = {}): Promise<LoginResult> {
@@ -232,6 +243,7 @@ export class SubAccountService {
     if (now.disabled) return attempt({ ok: false, error: 'disabled' }, now.id);
     throttle.succeed(key);
     const grant = this.#issueRefresh(now.id);
+    store.subAccounts.setLastLogin(now.id, this.#d.clock.now(), meta.remote ?? null);
     logger.info('sub_account_login', { subAccountId: now.id });
     return attempt({ ok: true, subAccountId: now.id, ...grant }, now.id);
   }

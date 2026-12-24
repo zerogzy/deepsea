@@ -45,6 +45,8 @@ export { createFakeClock, FAKE_CLOCK_START } from './fake-clock.ts';
 export type { FakeClock } from './fake-clock.ts';
 export { createFakeProvider, FakeProviderError } from './fake-provider.ts';
 export type { FakeProvider, FakeProviderCall, FakeProviderHold, FakeProviderMethod } from './fake-provider.ts';
+export { createFakeHyperV } from './fake-hyperv.ts';
+export type { FakeAdapter, FakeHyperV, FakeHyperVCall, FakeHyperVHold, FakeSwitch, FakeVm } from './fake-hyperv.ts';
 export { startTestManager, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './manager.ts';
 export type { AdminClient, AdminHttpResponse, AdminRequestOptions, TestManager, TestManagerOptions } from './manager.ts';
 export { startTestAgent } from './agent.ts';

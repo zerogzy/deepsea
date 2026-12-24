@@ -159,6 +159,23 @@ describe('其他命令', () => {
     expect(t.calls.map((c) => c.op)).toEqual(['listVms', 'removeVm', 'getSwitch', 'createRouterVm', 'listVms', 'removeVm']);
   });
 
+  test('install-network 的 --drop 可重复，地址进路由 VM 的规则集；不合规的地址不调 Hyper-V（p3b-vm-access 决策 5）', async () => {
+    const { root, image } = vmSetup();
+    const t = io({ respond: (op) => (op === 'getSwitch' ? { name: 'moor-sw', switchType: 'Private' } : null) });
+    const base = ['install-network', '--switch', 'moor-sw', '--router', 'moor-router', '--router-image', image, '--vm-root', root, '--relay-port', '7443'];
+    expect(await runCli([...base, '--drop', '8.8.4.4', '--drop', '1.0.0.1'], t.value)).toBe(0);
+    const create = t.calls.find((c) => c.op === 'createRouterVm')!;
+    const iso = readIso(readFileSync(create.params.seedPath as string));
+    const ud = iso.files.find((f) => f.name === 'user-data')!.data.toString('utf8');
+    expect(ud).toContain('8.8.4.4, 1.0.0.1');
+
+    const bad = io({ respond: (op) => (op === 'getSwitch' ? { name: 'moor-sw', switchType: 'Private' } : null) });
+    const other = vmSetup();
+    const badArgs = ['install-network', '--switch', 'moor-sw', '--router', 'moor-router', '--router-image', other.image, '--vm-root', other.root, '--relay-port', '7443'];
+    expect(await runCli([...badArgs, '--drop', '1.2.3.4/0'], bad.value)).not.toBe(0);
+    expect(bad.calls).toEqual([]);
+  });
+
   test('build-images：把缓存目录和 kinds 交给 buildImages，输出产物路径', async () => {
     const seen: BuildImagesOptions[] = [];
     const t = io();

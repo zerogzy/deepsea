@@ -7,7 +7,7 @@ import { lstatSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:
 import path from 'node:path';
 import { HyperVOpError, HyperVParamError } from './errors.ts';
 import { runOp } from './powershell.ts';
-import { routerMacs, routerSeed } from './router-config.ts';
+import { routerMacs, routerSeed, validateDropAddresses } from './router-config.ts';
 import { buildSeed } from './seed.ts';
 import { checkRule, GRACE_SEC_MAX, GRACE_SEC_MIN, RULES, validateCreateVmParams, validateExistingPath, validateName } from './validate.ts';
 import type { CreateVmParams, OpName, ValidateOptions } from './validate.ts';
@@ -349,6 +349,11 @@ export interface InstallNetworkParams {
   vmRoot: string;
   /** 管理端的中转端口：VM 连 moor-manager 的这个端口，转到宿主机的同一端口。 */
   relayPort: number;
+  /**
+   * 宿主机的公网 IPv4 地址（p3b-vm-access design.md 决策 5），写进路由 VM 的丢弃集合。每项是点分十进制的 IPv4，最多 64 个；
+   * 不合规时以 HyperVParamError（参数名 dropAddresses）失败，这时没有调用 runner。
+   */
+  dropAddresses?: readonly string[];
 }
 
 export interface InstalledNetwork {
@@ -381,6 +386,8 @@ export async function installNetwork(params: InstallNetworkParams, options: Hype
   const vmRoot = validateExistingPath(params.vmRoot, 'vmRoot', 'dir');
   const relayPort = params.relayPort;
   if (!Number.isInteger(relayPort) || relayPort < 1 || relayPort > 65535) throw new HyperVParamError('relayPort', 'integer 1-65535');
+  // 宿主机的公网地址（决策 5）：在动 Hyper-V 之前校验
+  const dropAddresses = validateDropAddresses(params.dropAddresses);
   const run = runnerOf(options);
 
   const existing = (await run('getSwitch', { switchName })) as { switchType?: unknown } | null;
@@ -419,7 +426,7 @@ export async function installNetwork(params: InstallNetworkParams, options: Hype
     let dirReal: string | undefined;
     try {
       dirReal = createdVmDir('installNetwork', routerName, vmRoot);
-      writeFileSync(seedPath, routerSeed(routerName, { relayPort, trunkMac, uplinkMac }).iso, { flag: 'wx' });
+      writeFileSync(seedPath, routerSeed(routerName, { relayPort, trunkMac, uplinkMac, dropAddresses }).iso, { flag: 'wx' });
       await run('createRouterVm', { name: routerName, switchName, uplinkSwitch, baseImage: routerImage, vmRoot, seedPath, trunkMac, uplinkMac });
     } catch (err) {
       await cleanupFailedCreate('installNetwork', routerName, vmRoot, dirReal, err, run, options.log);

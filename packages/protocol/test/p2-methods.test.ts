@@ -23,6 +23,8 @@ const health: AgentHealth = {
   quota: null,
   quotaError: null,
   quotaCheckedAt: null,
+  agentVersion: null,
+  lastUpgrade: null,
 };
 
 describe('管理端专用方法的常量', () => {
@@ -35,10 +37,15 @@ describe('管理端专用方法的常量', () => {
       'agent.health': 30_000,
       'agent.usage': 120_000,
       'agent.setReclaim': 10_000,
+      // p3b-vm-access design.md 决策 9 的表
+      'agent.upgrade.begin': 10_000,
+      'agent.upgrade.chunk': 30_000,
+      'agent.upgrade.commit': 60_000,
+      'agent.upgrade.abort': 10_000,
     });
   });
 
-  test('七个方法都以 agent. 开头，使用端的方法没有一个以它开头', () => {
+  test('管理端专用的方法都以 agent. 开头，使用端的方法没有一个以它开头', () => {
     for (const m of MANAGER_METHODS) expect(m.startsWith(MANAGER_METHOD_PREFIX)).toBe(true);
     for (const m of METHODS) expect(m.startsWith(MANAGER_METHOD_PREFIX)).toBe(false);
   });
@@ -108,6 +115,11 @@ describe('中转端解码管理端专用方法（决策 9，任务 9.4）', () =
     'agent.health': {},
     'agent.usage': {},
     'agent.setReclaim': { idleMs: 1, unattendedMs: 2 },
+    // p3b-vm-access：升级的四个方法
+    'agent.upgrade.begin': { version: '0123456789abcdef', size: 1000, sha256: 'a'.repeat(64) },
+    'agent.upgrade.chunk': { offset: 0, data: 'AAAA' },
+    'agent.upgrade.commit': {},
+    'agent.upgrade.abort': {},
   };
 
   test.each([...MANAGER_METHODS])('%s：cid 为 mgr 时解出（前提），cid 不是 mgr 时回 UNKNOWN_METHOD', (method) => {

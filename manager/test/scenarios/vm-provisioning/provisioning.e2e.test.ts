@@ -6,16 +6,22 @@
 //       「开机、关机、重启和查状态」（关机再开机、查一台不存在的 VM）、
 //       「删除 VM」（删除后什么都不剩、删除不存在的 VM）；
 //       tasks.md 10.1；design.md 决策 3（目录、状态归类、关机）、决策 5（seed）、决策 10。
+//       openspec/changes/p3b-vm-access/specs/vm-provisioning/spec.md「接交换机之前确认它是 Private」（交换机不是 Private）；
+//       p3b-vm-access design.md 决策 14 的 R4-S-1；
+//       p3b-vm-access specs/vm-provisioning/spec.md「VM 里的 DNS 查询带 EDNS0」（第一次开机之后、弹出 seed 并重启之后），
+//       design.md 决策 10（`options edns0`），tasks.md 4.1。
 //
 // 一台 VM：CPU 2、内存 2048 MiB、磁盘 40 GiB、VLAN 100（规格"VM 的设置""磁盘扩到要的大小"给的值）。
 // 用例按顺序跑、共用这台 VM：先读设置和 VM 里的文件，再试同名重建，然后弹出 seed、重启、关机再开机，最后删除。
 // 读回 Hyper-V 设置用 runner 的 inspectVm（形状见 MoorHyperV.psm1 Get-MoorVmInfo）。
 // 准备和收尾见 ../hyperv-e2e.ts。只在 MOOR_E2E=1 时收集。
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { HyperVOpError } from '../../../src/hyperv/errors.ts';
+import { defaultPowerShellPath } from '../../../src/hyperv/powershell.ts';
 import { vlanAddresses } from '../../../src/hyperv/vlan.ts';
 import { createVm, ejectSeed, getVmState, removeVm, restartVm, startVm, stopVm } from '../../../src/hyperv/vms.ts';
 import { resourceName } from '../../hyperv/resources.ts';
@@ -42,6 +48,9 @@ import type { HyperVE2eEnv, HyperVE2eState, TestVm } from '../hyperv-e2e.ts';
 const VM = resourceName('prov');
 /** 从没建过的名字。 */
 const MISSING = resourceName('none');
+/** 「交换机不是 Private」：测试自己建的 Internal 交换机，和想接到它上面的 VM（不该建出来）。 */
+const INTERNAL_SW = resourceName('intsw');
+const ON_INTERNAL = resourceName('onintsw');
 const VLAN = 100;
 const CPUS = 2;
 const MEMORY_MIB = 2048;
@@ -84,6 +93,18 @@ afterAll(async () => {
 function sha256File(file: string): string {
   return createHash('sha256').update(readFileSync(file)).digest('hex');
 }
+
+/** 直接跑一段 PowerShell（只用在测试准备和收尾上；脚本里的名字和 Id 都由测试自己生成或校验过，只含安全字符）。 */
+function ps(script: string): string {
+  const r = spawnSync(defaultPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; ${script}`], {
+    encoding: 'utf8',
+    timeout: OP_MS,
+  });
+  if (r.status !== 0) throw new Error(`powershell failed (${String(r.status)}): ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 describe('vm-provisioning：建出的 VM 的设置', () => {
   test('VM 的设置', async () => {
@@ -142,6 +163,34 @@ describe('vm-provisioning：seed', () => {
   }, 2 * EXEC_MS + 10_000);
 });
 
+/** 「第一次开机之后」读到的 /etc/resolv.conf，「弹出 seed 并重启之后」拿来比较；没读到时是 undefined。 */
+let resolvConfAtFirstBoot: string | undefined;
+/** 「弹出后重启照常连回」做完了重启并连回时设为 true，「弹出 seed 并重启之后」以它为前提。 */
+let restartedAfterEject = false;
+
+/** 读 /etc/resolv.conf：先断言它不是符号链接（`test -L` 失败），再返回 cat 的输出。 */
+async function readResolvConf(): Promise<string> {
+  const l = await vmExec(env, VM, 'test -L /etc/resolv.conf');
+  expect(l.exitCode, `test -L /etc/resolv.conf should fail (not a symlink); stdout: ${l.stdout}\nstderr: ${l.stderr}`).toBe(1);
+  const f = await vmExec(env, VM, 'test -f /etc/resolv.conf');
+  expectExit0(f, 'test -f /etc/resolv.conf');
+  const c = await vmExec(env, VM, 'cat /etc/resolv.conf');
+  expectExit0(c, 'cat /etc/resolv.conf');
+  return c.stdout;
+}
+
+// 规格的场景用 VLAN 5（网关 10.64.0.21）；这个文件的 VM 用 VLAN 100（规格"VM 的设置"给的值），
+// 所以断言的是这台 VM 自己的网关（vlanAddresses(100).gateway = 10.64.1.145）。VLAN 5 的网关在 resolv-conf.test.ts 里查。
+describe('vm-provisioning / VM 里的 DNS 查询带 EDNS0', () => {
+  test('第一次开机之后', async () => {
+    await expectRunningAndOnline('第一次开机之后');
+    expect(existsSync(vm.seedPath), '前提（第一次开机之后）：seed 应还没弹出').toBe(true);
+    const content = await readResolvConf();
+    expect(content).toBe(`nameserver ${vlanAddresses(VLAN).gateway}\noptions edns0\n`);
+    resolvConfAtFirstBoot = content;
+  }, 3 * EXEC_MS + 10_000);
+});
+
 describe('vm-provisioning：同名的 VM', () => {
   test('同名的 VM 已存在', async () => {
     const before = await inspectVm(env, VM);
@@ -180,6 +229,50 @@ describe('vm-provisioning：同名的 VM', () => {
   }, CREATE_VM_OP_MS + 2 * OP_MS + 10_000);
 });
 
+describe('vm-provisioning / 接交换机之前确认它是 Private / 交换机不是 Private', () => {
+  test('用 Internal 交换机建 VM：以 exists 失败，Hyper-V 上没有这台 VM，没有 VM 目录', async () => {
+    // runner 只建 Private 交换机，Internal 的直接用 PowerShell 建；名字不分大小写先确认没有重名的
+    const sameName = Number(ps(`@(Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ieq '${INTERNAL_SW}' }).Count`));
+    expect(sameName, `前提：没有叫 ${INTERNAL_SW} 的交换机`).toBe(0);
+    // 建出之后按返回对象的 Id 操作，不再按名字找（docs/lessons.md）
+    const id = ps(`$sw = Hyper-V\\New-VMSwitch -Name '${INTERNAL_SW}' -SwitchType Internal; $sw.Id.Guid`).toLowerCase();
+    expect(id, `New-VMSwitch returned ${JSON.stringify(id)}`).toMatch(GUID);
+    try {
+      expect(ps(`(Hyper-V\\Get-VMSwitch -Id '${id}').SwitchType.ToString()`), '前提：交换机是 Internal').toBe('Internal');
+      expect(await getVmState(ON_INTERNAL), '前提：还没有这台 VM').toBe('missing');
+
+      const err = await createVm(
+        {
+          name: ON_INTERNAL,
+          cpus: 1,
+          memoryMiB: 1024,
+          diskGiB: DISK_GIB,
+          vlan: VLAN + 1,
+          managerUrl: env.gateway.managerUrl,
+          caPem: env.gateway.caPem,
+          token: env.gateway.agentToken(VM),
+          switchName: INTERNAL_SW,
+          baseImage: env.agentImage.path,
+          vmRoot: env.vmRoot,
+        },
+        { log: e2eLog },
+      ).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(err, 'creating a vm on an internal switch should fail').toBeInstanceOf(HyperVOpError);
+      expect((err as HyperVOpError).code).toBe('exists');
+      expect(await getVmState(ON_INTERNAL)).toBe('missing');
+      expect(existsSync(path.join(env.vmRoot, ON_INTERNAL))).toBe(false);
+    } finally {
+      // 万一建出了 VM（检查漏了），先删 VM，网卡还接着时删不掉交换机
+      if ((await getVmState(ON_INTERNAL)) !== 'missing') await removeVm(ON_INTERNAL, env.vmRoot, { log: e2eLog });
+      ps(`Hyper-V\\Get-VMSwitch -Id '${id}' | Hyper-V\\Remove-VMSwitch -Force -Confirm:$false`);
+    }
+    expect(Number(ps(`@(Hyper-V\\Get-VMSwitch | Where-Object { $_.Id -eq '${id}' }).Count`)), 'the internal switch should be removed').toBe(0);
+  }, CREATE_VM_OP_MS + 5 * 60_000 + 8 * OP_MS + 10_000);
+});
+
 describe('vm-provisioning：弹出 seed', () => {
   test('弹出后文件没了', async () => {
     await expectRunningAndOnline('弹出后文件没了');
@@ -207,7 +300,26 @@ describe('vm-provisioning：弹出 seed', () => {
     const offlineAt = await env.gateway.waitOffline(VM, GOING_OFFLINE_MS, since);
     await env.gateway.waitOnline(VM, VM_ONLINE_MS, offlineAt);
     expect(env.gateway.isOnline(VM)).toBe(true);
+    restartedAfterEject = true;
   }, 2 * OP_MS + STOP_MS + GOING_OFFLINE_MS + VM_ONLINE_MS + 10_000);
+});
+
+// 接在「弹出后重启照常连回」之后：那个用例弹出了 seed、重启并等中转端重新连上，这里再看 /etc/resolv.conf。
+describe('vm-provisioning / VM 里的 DNS 查询带 EDNS0', () => {
+  test('弹出 seed 并重启之后', async () => {
+    await expectRunningAndOnline('弹出 seed 并重启之后');
+    expect(existsSync(vm.seedPath), '前提（弹出 seed 并重启之后）：seed 应已经弹出').toBe(false);
+    expect(restartedAfterEject, '前提（弹出 seed 并重启之后）：弹出后应已重启并连回').toBe(true);
+    expect(resolvConfAtFirstBoot, '前提（弹出 seed 并重启之后）：「第一次开机之后」应已读到 resolv.conf').toBeDefined();
+    const content = await readResolvConf();
+    expect(content).toBe(resolvConfAtFirstBoot);
+    expect(content).toBe(`nameserver ${vlanAddresses(VLAN).gateway}\noptions edns0\n`);
+    // 解析一个公网域名（和 vm-network-isolation 的端到端测试用同一个名字）
+    const h = await vmExec(env, VM, 'getent hosts api.anthropic.com');
+    expectExit0(h, 'getent hosts api.anthropic.com');
+    const addrs = h.stdout.split('\n').map((l) => l.trim().split(/\s+/)[0]).filter((a) => a !== undefined && a !== '');
+    expect(addrs.length, `getent hosts printed ${h.stdout}`).toBeGreaterThanOrEqual(1);
+  }, 4 * EXEC_MS + 10_000);
 });
 
 describe('vm-provisioning：开机、关机、重启和查状态', () => {

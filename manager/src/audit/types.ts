@@ -81,8 +81,9 @@ export type AuditBody =
       cat: 'login';
       kind: 'login';
       who: 'admin' | 'sub';
-      action: 'login' | 'logout' | 'login_failed' | 'locked';
-      username: string;
+      action: 'login' | 'logout' | 'login_failed' | 'locked' | 'rate_limited';
+      /** rate_limited 时为 null。 */
+      username: string | null;
       accountId: number | null;
       error: string | null;
       remote: string | null;
@@ -91,6 +92,22 @@ export type AuditBody =
 
 /** 管理操作的动作（规格 audit-log「记录管理操作和登录」）。 */
 export type AdminAction =
+  /**
+   * 生成使用端安装包（p3b-vm-access 决策 11）：target 是 {type: 'infra', id: 'client-package'}。拒绝时（busy、no_address、
+   * client_build_unavailable）outcome 是这个代码；跑完时 ok 或 failed。detail 有 url（取不到时 null），成功时还有 fileName、
+   * clientVersion、caFingerprint，失败时有 exitCode；没有 CA 证书的内容和构建的输出。
+   */
+  | 'client_package.build'
+  /**
+   * 备份（p3b-vm-access 决策 12）：actor 为 null 表示到点自动跑的；outcome 是 ok、busy（正在备份时手动点）或失败的类别；
+   * detail 是 {name, sizeBytes, removed}（成功）或 {step}（失败），没有文件内容。
+   */
+  | 'backup.run'
+  /**
+   * 中转端升级（p3b-vm-access 决策 9）：开始和结果各一条。actor 为 null 是自动的（system）。detail 是 {target, phase: 'start' | 'result',
+   * reason}；outcome 开始时是 started，结果是 ok 或失败的原因。
+   */
+  | 'vm.upgrade'
   | 'sub_account.create'
   | 'sub_account.delete'
   | 'sub_account.disable'
@@ -110,10 +127,19 @@ export type AdminAction =
   | 'sign_in.failed'
   | 'sign_in.cancel'
   | 'settings.update'
-  | 'alert.resolve';
+  | 'alert.resolve'
+  /** 重新构建镜像（p3b-vm-access 决策 3）：target 是 {type: 'infra', id: 'image'}。 */
+  | 'infra.image_rebuild'
+  /** 重新安装网络（决策 3）、因宿主机公网地址变化重建路由 VM（决策 5，actor 为 null 表示系统，detail 是 {from, to}）。 */
+  | 'infra.network_reinstall'
+  | 'infra.router_rebuilt'
+  /** 已分配的 VM 被关机后自动开机（决策 4），actor 为 null 表示系统。 */
+  | 'vm.auto_start'
+  /** 保存公网入口的配置（p3b-vm-access 决策 7）：detail 是改了的字段和新值，token 只记 tokenChanged: true。target 是 {type: 'infra', id: 'public-entry'}。 */
+  | 'public_entry.update';
 
 export interface AuditTarget {
-  type: 'sub_account' | 'admin' | 'vm' | 'settings' | 'alert';
+  type: 'sub_account' | 'admin' | 'vm' | 'settings' | 'alert' | 'infra';
   id: string | number | null;
   name: string | null;
 }

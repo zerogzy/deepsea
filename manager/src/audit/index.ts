@@ -57,8 +57,9 @@ export interface AdminAuditInput {
 
 export interface LoginAuditInput {
   who: 'admin' | 'sub';
-  action: 'login' | 'logout' | 'login_failed' | 'locked';
-  username: string;
+  /** rate_limited：按来源地址被限制的子账号登录、改密码（p3b-vm-access 决策 8），没有用户名。 */
+  action: 'login' | 'logout' | 'login_failed' | 'locked' | 'rate_limited';
+  username: string | null;
   accountId?: number | null;
   error?: string | null;
   remote?: string | null;
@@ -138,13 +139,13 @@ export function createAudit(deps: AuditDeps): Audit {
           action: i.action,
           // 登录失败时用户名是对方随便填的：不合用户名格式的不可能是账号，记原文只会把误填进用户名框的密码记进去，
           // 换成占位文字（第 1 轮审查 B8）；合格式的照记（再截到 LOGIN_USERNAME_MAX 个字符兜底）
-          username: isValidUsername(i.username) ? i.username.slice(0, LOGIN_USERNAME_MAX) : INVALID_USERNAME_MARK,
+          username: i.username === null ? null : isValidUsername(i.username) ? i.username.slice(0, LOGIN_USERNAME_MAX) : INVALID_USERNAME_MARK,
           accountId: i.accountId ?? null,
           error: i.error ?? null,
           remote: i.remote ?? null,
           clientVersion: i.clientVersion ?? null,
         },
-        i.who === 'sub' && i.accountId != null ? { id: i.accountId, name: i.username } : undefined,
+        i.who === 'sub' && i.accountId != null && i.username !== null ? { id: i.accountId, name: i.username } : undefined,
       ),
     async close() {
       retention.close();

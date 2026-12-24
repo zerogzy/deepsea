@@ -150,6 +150,68 @@ export const IDS = {
   passwordOld: 'password-old',
   passwordNew: 'password-new',
   passwordSubmit: 'password-submit',
+
+  // ---- P3b（p3b-vm-access design.md 决策 13）----
+  // #/infra   基础设施：镜像、网络、公网入口、使用端安装包、备份五块
+  navInfra: 'nav-infra',
+  /** 镜像这一块。 */
+  infraImage: 'infra-image',
+  /** 镜像状态的中文：检查中、构建中、就绪、失败。 */
+  infraImageState: 'infra-image-state',
+  /** 当前 agent 镜像的 claude 版本（接口给的原文，纯文本）；没就绪时为空。 */
+  infraImageClaudeVersion: 'infra-image-claude-version',
+  /** 构建中时当前在构建哪个镜像、哪个阶段（纯文本）；不在构建时为空或隐藏。 */
+  infraImagePhase: 'infra-image-phase',
+  /** "重新构建"按钮：构建中（和检查中）时 disabled。 */
+  infraImageRebuild: 'infra-image-rebuild',
+  /** 网络这一块。 */
+  infraNetwork: 'infra-network',
+  /** 网络状态的中文：未安装、安装中、就绪、失败。 */
+  infraNetworkState: 'infra-network-state',
+  /** "重新安装网络"按钮：点了不直接发请求，先在页面上显示确认框（下面三项）。 */
+  infraNetworkReinstall: 'infra-network-reinstall',
+  /** 确认框里的说明文字（会让所有 VM 暂时断网）。 */
+  infraNetworkReinstallPrompt: 'infra-network-reinstall-prompt',
+  /** 确认框里的"确认重新安装"：点了才发 POST infra/network/reinstall。 */
+  infraNetworkReinstallConfirm: 'infra-network-reinstall-confirm',
+  /** 确认框里的"取消"：收起确认框，什么都不发。 */
+  infraNetworkReinstallCancel: 'infra-network-reinstall-cancel',
+  /** 公网入口的表单（GET/PUT public-entry）。 */
+  publicEntryForm: 'public-entry-form',
+  /** 启用（checkbox）。 */
+  publicEntryEnabled: 'public-entry-enabled',
+  publicEntryServerAddr: 'public-entry-server-addr',
+  publicEntryServerPort: 'public-entry-server-port',
+  publicEntryRemotePort: 'public-entry-remote-port',
+  /** token 输入框（type=password）：从不回填，保存后清空。 */
+  publicEntryToken: 'public-entry-token',
+  /** token 旁的标记：tokenSet 为真时显示"已设置"，否则隐藏或为空。 */
+  publicEntryTokenSet: 'public-entry-token-set',
+  publicEntrySave: 'public-entry-save',
+  /** 公网入口状态的中文：未启用、frpc 校验不通过、启动中、已连通、未连通。 */
+  publicEntryStatus: 'public-entry-status',
+  /** 未连通的原因（接口的 reason 原文，textContent）；没有原因时为空或隐藏。 */
+  publicEntryReason: 'public-entry-reason',
+  /** 使用端安装包这一块。 */
+  infraClientPackage: 'infra-client-package',
+  /** 备份这一块。 */
+  infraBackup: 'infra-backup',
+
+  // VM 行（P3b 新增的几列）
+  /** 中转端版本（agentVersion 原文）；没报时为空。 */
+  vmAgentVersion: 'vm-agent-version',
+  /** 是否最新：upToDate 为 true 时"最新"，false 时"有新版本"，null 时为空。 */
+  vmUpToDate: 'vm-up-to-date',
+  /** 最近一次升级的结果：成功时"成功"，失败时"失败：<reason 原文>"，进行中时"升级中"，没升级过为空。 */
+  vmUpgradeResult: 'vm-upgrade-result',
+  /** 行内"立即升级"按钮（点了先确认"会打断这台 VM 上正在进行的对话"）。 */
+  vmUpgrade: 'vm-upgrade',
+
+  // 子账号行（P3b 新增的两列）
+  /** 最近登录的时间；没登录过为空。 */
+  subLastLoginAt: 'sub-last-login-at',
+  /** 最近登录的地址（lastLoginIp 原文）；没登录过为空。 */
+  subLastLoginIp: 'sub-last-login-ip',
 } as const;
 
 export type TestId = (typeof IDS)[keyof typeof IDS];

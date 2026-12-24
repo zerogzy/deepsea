@@ -73,6 +73,9 @@ import { SignInManager } from './sign-in/sign-in-manager.ts';
 import { buildChildEnv, resolveClaudeConfigDir } from './child-env.ts';
 import { HealthMonitor } from './health.ts';
 import type { HealthTimeouts } from './health.ts';
+import { readAgentVersion, writeConnectedMarker } from './version.ts';
+import { UpgradeReceiver } from './upgrade.ts';
+import type { UpgradeOptions } from './upgrade.ts';
 import type { QuotaFetch } from './quota.ts';
 import { UsageScanner } from './usage/scan.ts';
 import type { SignInTimeouts } from './sign-in/sign-in-manager.ts';
@@ -113,7 +116,26 @@ export interface AgentOptions {
    * background 默认 false：后台检查会启动 `claude mcp list`、拿配置目录里的凭据请求额度接口，直接调 startAgent 的测试
    * 不该碰到这些；生产入口 main.ts 显式传 true。
    */
-  health?: { fetchQuota?: QuotaFetch; background?: boolean; backgroundIntervalMs?: number; timeouts?: Partial<HealthTimeouts> };
+  health?: {
+    fetchQuota?: QuotaFetch;
+    background?: boolean;
+    backgroundIntervalMs?: number;
+    timeouts?: Partial<HealthTimeouts>;
+    /** 版本文件（p3b-vm-access 决策 9），默认 version.ts 的 DEFAULT_VERSION_FILE。 */
+    versionFile?: string;
+    /** 最近一次升级的结果文件，默认 DEFAULT_LAST_UPGRADE_FILE。 */
+    lastUpgradeFile?: string;
+  };
+  /**
+   * 握手成功后把自己的版本写进这个文件（升级脚本据此判断新版本连上了，决策 9）。不给时不写；main.ts 给
+   * DEFAULT_CONNECTED_FILE。版本为 null、目录不存在时不写，不报错。
+   */
+  connectedFile?: string;
+  /**
+   * 升级（p3b-vm-access 决策 9）：暂存目录和交给升级脚本的函数。不给时 agent.upgrade.* 都回 UPGRADE_FAILED（unsupported）；
+   * main.ts 在 /usr/local/sbin/moor-agent-upgrade 存在时给出。
+   */
+  upgrade?: UpgradeOptions;
   eventBufferSize?: number;
   /** 中断的超时，默认 30000。 */
   interruptTimeoutMs?: number;
@@ -205,12 +227,17 @@ export function startAgent(options: AgentOptions): Agent {
     background: options.health?.background ?? false,
     ...(options.health?.backgroundIntervalMs === undefined ? {} : { backgroundIntervalMs: options.health.backgroundIntervalMs }),
     ...(options.health?.timeouts === undefined ? {} : { timeouts: options.health.timeouts }),
+    ...(options.health?.versionFile === undefined ? {} : { versionFile: options.health.versionFile }),
+    ...(options.health?.lastUpgradeFile === undefined ? {} : { lastUpgradeFile: options.health.lastUpgradeFile }),
   });
   health.start();
   // 上报的用量（决策 14）：管理端每小时来取一次；同时来的几次共用一遍扫描
   const usageScanner = new UsageScanner({ configDir: resolveClaudeConfigDir(process.env, options.claudeConfigDir) });
   let usageScan: Promise<AgentUsageDay[]> | null = null;
+  // 升级收包（p3b-vm-access 决策 9）：管理端连接断开时丢掉收到一半的包
+  const upgrade = new UpgradeReceiver(options.upgrade, logger);
   const mgrHandlers = createMgrHandlers({
+    upgrade,
     spawnCli,
     env: childEnv,
     signIn,
@@ -261,7 +288,12 @@ export function startAgent(options: AgentOptions): Agent {
     onStreamFrame: (frame) => streams.handleFrame(frame),
     onStreamOpened: (cid, streamId, ok, openToken) =>
       ok ? streams.opened(cid, streamId, openToken) : streams.openFailed(cid, streamId, openToken),
+    // 握手成功后写连上标记（p3b-vm-access 决策 9）：升级脚本据此判断新版本连上了。每次现读版本文件
+    ...(options.connectedFile === undefined
+      ? {}
+      : { onConnected: () => writeConnectedMarker(options.connectedFile!, readAgentVersion(options.health?.versionFile)) }),
     onDisconnected: () => {
+      upgrade.discard();
       streams.dropAll();
       sessions.dropAllSubscriptions();
       flow.forgetAll();
@@ -277,6 +309,7 @@ export function startAgent(options: AgentOptions): Agent {
     close() {
       closing ??= (async () => {
         health.close();
+        upgrade.close();
         for (const proc of cliProcs) proc.kill('SIGKILL');
         await signIn.close();
         await sessions.closeAll();

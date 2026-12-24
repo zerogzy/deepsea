@@ -62,7 +62,7 @@ describe('迁移', () => {
     raw.close();
     const s = open(file);
     expect(s.version).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(3);
+    expect(SCHEMA_VERSION).toBe(4);
     expect(s.settings.all()).toEqual({ 'audit.retentionDays': 30 });
     expect(s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'usage_counted'").all()).toHaveLength(1);
   });
@@ -83,6 +83,48 @@ describe('迁移', () => {
     expect(s.vms.get('vm-000000000001')).toMatchObject({ name: 'moor-test-a', accountKey: null });
     s.vms.update('vm-000000000001', { accountKey: 'org\na@b' });
     expect(s.vms.get('vm-000000000001')!.accountKey).toBe('org\na@b');
+  });
+
+  // p3b-vm-access 加了第 4 个迁移：版本 3 的库打开时子账号补上最近登录、VM 补上中转端包版本和最近一次升级，原有的为 null
+  test('版本 3 的库打开时补上最近登录和中转端版本的列，原有的子账号为 null，之后能写', () => {
+    const file = path.join(makeTempDir('store'), 'moor.db');
+    const raw = new DatabaseSync(file);
+    for (const m of MIGRATIONS.slice(0, 3)) raw.exec(m);
+    raw.exec('PRAGMA user_version = 3');
+    raw.exec(`INSERT INTO sub_accounts (username, username_key, password_hash, disabled, created_at) VALUES ('alice', 'alice', 'h', 0, 1)`);
+    raw.close();
+    const s = open(file);
+    expect(s.version).toBe(SCHEMA_VERSION);
+    const alice = s.subAccounts.byUsername('alice')!;
+    expect(alice).toMatchObject({ username: 'alice', lastLoginAt: null, lastLoginIp: null });
+    s.subAccounts.setLastLogin(alice.id, 1234, '127.0.0.1');
+    expect(s.subAccounts.get(alice.id)).toMatchObject({ lastLoginAt: 1234, lastLoginIp: '127.0.0.1' });
+    const cols = (s.db.prepare('PRAGMA table_info(vms)').all() as Array<{ name: string }>).map((c) => c.name);
+    expect(cols).toEqual(expect.arrayContaining(['agent_version', 'upgrade']));
+  });
+
+  // 统一审查 F2：design.md Migration Plan「已有的数据目录升级后 agentEntry.allowFrom 没有值时按 any 处理」。
+  // 已初始化过的库（有管理员）迁移时写入 any；已有值的不动；还没初始化的空库不写（init 随后写 vm-network）
+  test('版本 3 的已初始化库迁移后 agentEntry.allowFrom 为 any，已有的值不动，没有管理员的库不写', () => {
+    const setup = (extra: string): string => {
+      const file = path.join(makeTempDir('store'), 'moor.db');
+      const raw = new DatabaseSync(file);
+      for (const m of MIGRATIONS.slice(0, 3)) raw.exec(m);
+      raw.exec('PRAGMA user_version = 3');
+      raw.exec(`INSERT INTO settings (key, value) VALUES ('audit.retentionDays', '30')`);
+      raw.exec(extra);
+      raw.close();
+      return file;
+    };
+    const admin = `INSERT INTO admins (username, username_key, password_hash, created_at) VALUES ('admin', 'admin', 'h', 1);`;
+    const old = open(setup(admin));
+    expect(old.settings.all()).toEqual({ 'audit.retentionDays': 30, 'agentEntry.allowFrom': 'any' });
+
+    const kept = open(setup(`${admin} INSERT INTO settings (key, value) VALUES ('agentEntry.allowFrom', '"vm-network"');`));
+    expect(kept.settings.all()['agentEntry.allowFrom']).toBe('vm-network');
+
+    const noAdmin = open(setup(''));
+    expect(noAdmin.settings.all()).toEqual({ 'audit.retentionDays': 30 });
   });
 
   test('user_version 比代码新时拒绝打开，库不变', () => {

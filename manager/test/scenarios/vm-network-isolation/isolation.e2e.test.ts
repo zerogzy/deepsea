@@ -7,6 +7,9 @@
 //       「VM 之间不通」（连另一台 VM、连另一台 VM 的网关）、「不能伪造源地址」（冒用另一台 VM 的地址）、
 //       「路由 VM 不开管理入口」（连路由 VM 的其他端口）；
 //       tasks.md 10.1；design.md 决策 8（规则要点）、决策 10（隔离探测的写法、期限）。
+//       p3b-vm-access 的 vm-network-isolation「VM 访问不到内网和宿主机的其他端口」（MODIFIED）加的
+//       「连保留地址段」「写进丢弃名单的公网地址连不通」（tasks.md 3.2；design.md 决策 5、14 的 B7）。
+//       后者要重装网络，放在文件最后，结束时装回不带 dropAddresses 的网络。
 //
 // 两台 VM：甲 VLAN 100（10.64.1.146，网关 10.64.1.145），乙 VLAN 4094（最大的 VLAN 号：10.64.63.250，网关 10.64.63.249；
 // 证明高 VLAN 号的子接口、DNS 也在服务）。地址都由 vlan.ts 换算。
@@ -28,25 +31,29 @@ import net from 'node:net';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import type { ExecResult } from '../../../../packages/protocol/src/index.ts';
 import { defaultPowerShellPath } from '../../../src/hyperv/powershell.ts';
-import { DEFAULT_UPLINK_SWITCH, getVmState } from '../../../src/hyperv/vms.ts';
+import { DEFAULT_UPLINK_SWITCH, getVmState, installNetwork, removeNetwork } from '../../../src/hyperv/vms.ts';
 import { vlanAddresses } from '../../../src/hyperv/vlan.ts';
 import { resourceName } from '../../hyperv/resources.ts';
 import { defaultSwitchHostAddress, parseIpv4Lines } from '../../hyperv/vm-gateway.ts';
 import {
   createVmsAndWaitOnline,
+  e2eLog,
   EXEC_MS,
   expectExit0,
   expectReachable,
   expectUnreachable,
   inspectVm,
   logRouterTiming,
+  NETWORK_INSTALL_MS,
   newHyperVE2eState,
+  probe,
   PROBE_EXEC_MS,
   runHyperVE2eSetup,
   setupHyperVE2e,
   setupTimeoutMs,
   teardownHyperVE2e,
   teardownTimeoutMs,
+  VM_ONLINE_MS,
   vmExec,
 } from '../hyperv-e2e.ts';
 import type { HyperVE2eEnv, HyperVE2eState } from '../hyperv-e2e.ts';
@@ -173,7 +180,7 @@ describe('vm-network-isolation：外网和 DNS', () => {
   }, 2 * EXEC_MS + 10_000);
 });
 
-describe('vm-network-isolation：内网和宿主机', () => {
+describe('vm-network-isolation / VM 访问不到内网和宿主机的其他端口（P3a 已有的场景）', () => {
   test('连宿主机上的其他端口', async () => {
     const accepted: string[] = [];
     const server = net.createServer((sock) => {
@@ -223,6 +230,23 @@ describe('vm-network-isolation：内网和宿主机', () => {
       ['10.0.0.1', 80],
       ['172.16.0.1', 80],
       ['192.168.0.1', 80],
+    ];
+    // 对照：同一种探测连得上中转端口和外网
+    await expectReachable(env, VM_A, 'moor-manager', env.gateway.port);
+    await expectReachable(env, VM_A, 'api.anthropic.com', 443);
+    for (const [addr, port] of targets) await expectUnreachable(env, VM_A, addr, port);
+  }, 7 * PROBE_EXEC_MS + 10_000);
+
+  // p3b-vm-access 的 vm-network-isolation「VM 访问不到内网和宿主机的其他端口」（MODIFIED）/ 连保留地址段。
+  // 局限同上：这些保留地址在公网上本来就没有主机，连不上不一定是路由 VM 丢的；
+  // 规则集里有这些网段由单元层 drop-set.test.ts「规则里有补全的网段」证明。
+  test('vm-network-isolation / VM 访问不到内网和宿主机的其他端口 / 连保留地址段', async () => {
+    const targets: [string, number][] = [
+      ['192.0.2.1', 80],
+      ['198.18.0.1', 80],
+      ['198.51.100.1', 80],
+      ['203.0.113.1', 80],
+      ['240.0.0.1', 80],
     ];
     // 对照：同一种探测连得上中转端口和外网
     await expectReachable(env, VM_A, 'moor-manager', env.gateway.port);
@@ -394,4 +418,87 @@ describe('vm-network-isolation：路由 VM 的管理入口', () => {
     await expectReachable(env, VM_A, A.gateway, env.gateway.port);
     for (const port of [22, 80, high]) await expectUnreachable(env, VM_A, A.gateway, port);
   }, 5 * PROBE_EXEC_MS + 10_000);
+});
+
+// ---- 重装网络（放在文件最后：中途会让所有 VM 断网，结束时装回不带 dropAddresses 的样子） ----
+
+/** 丢弃名单场景用的两个公网地址：都在 443 上有服务（DNS over HTTPS）。A 写进丢弃名单，B 是对照。 */
+const DROP_A = '1.1.1.1';
+const DROP_B = '8.8.8.8';
+/** 重装路由 VM 后等 VM 重新能连外网：路由 VM 开机加中转端重连。 */
+const REJOIN_MS = VM_ONLINE_MS;
+/** removeNetwork（keepSwitch）一次：删路由 VM。 */
+const REMOVE_NETWORK_MS = 2 * OP_MS;
+
+/**
+ * 重装网络：removeNetwork({ keepSwitch: true }) 再 installNetwork（交换机、路由 VM 名、vmRoot、中转端口都和 setupHyperVE2e 装的一样）。
+ * 交换机上还接着两台 VM，所以必须 keepSwitch。返回 installNetwork 返回的时刻。
+ */
+async function reinstallNetwork(dropAddresses: readonly string[] | undefined): Promise<number> {
+  const n = env.network;
+  await removeNetwork({ switchName: n.switchName, routerName: n.routerName, vmRoot: env.vmRoot, keepSwitch: true }, { log: e2eLog });
+  env.network = await installNetwork(
+    {
+      switchName: n.switchName,
+      routerName: n.routerName,
+      routerImage: env.routerImage.path,
+      vmRoot: env.vmRoot,
+      relayPort: env.gateway.port,
+      ...(dropAddresses === undefined ? {} : { dropAddresses }),
+    },
+    { log: e2eLog },
+  );
+  return Date.now();
+}
+
+/**
+ * 等 vm 经新的路由 VM 重新连得上 address:port（exec 能跑、探测以 0 退出）。
+ * 中转端重连之前 exec 会失败（抛错或非 0），都算还没好，隔几秒再试；到期抛错。
+ */
+async function waitReachable(vm: string, address: string, port: number, deadlineMs: number): Promise<void> {
+  const deadline = Date.now() + deadlineMs;
+  let last = 'no attempt';
+  while (Date.now() < deadline) {
+    try {
+      const r = await probe(env, vm, address, port);
+      if (r.exitCode === 0) return;
+      last = `exit ${String(r.exitCode)}, stderr: ${r.stderr}`;
+    } catch (err) {
+      last = (err as Error).message;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5000));
+  }
+  throw new Error(`${vm} -> ${address}:${port} still unreachable ${deadlineMs} ms after reinstalling the network; last: ${last}`);
+}
+
+describe('vm-network-isolation / VM 访问不到内网和宿主机的其他端口', () => {
+  test('写进丢弃名单的公网地址连不通', async () => {
+    // 规格的前提：重装前 A、B 的 443 都连得上（证明 A 本来是通的，之后连不上是丢弃名单造成的）
+    await expectReachable(env, VM_A, DROP_A, 443);
+    await expectReachable(env, VM_A, DROP_B, 443);
+
+    let failure: unknown;
+    try {
+      const installedAt = await reinstallNetwork([DROP_A]);
+      await waitReachable(VM_A, DROP_B, 443, REJOIN_MS);
+      e2eLog(`reinstalled with dropAddresses, vm back ${Date.now() - installedAt} ms after installNetwork`);
+      await expectUnreachable(env, VM_A, DROP_A, 443);
+      await expectReachable(env, VM_A, DROP_B, 443);
+      // 另一台 VM 同样被丢（规则在路由 VM 上，对所有 VLAN 生效）
+      await waitReachable(VM_B, DROP_B, 443, REJOIN_MS);
+      await expectUnreachable(env, VM_B, DROP_A, 443);
+    } catch (err) {
+      failure = err;
+    }
+    // 恢复：装回不带 dropAddresses 的网络，确认 A 又连得上，免得影响之后在同一套环境上跑的东西。
+    // 恢复失败时报恢复的错误（用例本身的失败在前面已经记下，一起抛）。
+    try {
+      await reinstallNetwork(undefined);
+      await waitReachable(VM_A, DROP_A, 443, REJOIN_MS);
+    } catch (restoreErr) {
+      if (failure !== undefined) throw new AggregateError([failure, restoreErr], 'the test failed and restoring the network failed too');
+      throw restoreErr;
+    }
+    if (failure !== undefined) throw failure;
+  }, 2 * (REMOVE_NETWORK_MS + NETWORK_INSTALL_MS + REJOIN_MS) + REJOIN_MS + 8 * PROBE_EXEC_MS + 60_000);
 });

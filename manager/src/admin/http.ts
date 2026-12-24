@@ -33,6 +33,8 @@ export interface ApiResponse {
   body?: unknown;
   /** 非 JSON 的响应体（下载 CA 证书）。 */
   text?: { contentType: string; content: string };
+  /** 二进制的响应体（下载使用端安装包）。和 body、text 三选一，优先于它们。 */
+  bytes?: { contentType: string; content: Buffer };
   /** 额外的响应头（Set-Cookie 等）。 */
   headers?: Record<string, string | string[]>;
 }
@@ -93,6 +95,16 @@ export const ERROR_MESSAGES: Record<string, string> = {
   timeout: '授权已超时，请重新开始授权',
   cancelled: '授权已取消',
   sign_in_failed: '授权失败',
+  // p3b-vm-access
+  image_building: '镜像还在准备，好了才能新建 VM',
+  image_failed: '镜像准备失败，到"基础设施"页看原因、重新构建',
+  network_not_ready: 'VM 网络还没装好，到"基础设施"页看状态',
+  hyperv_unavailable: '这台机器上用不了 Hyper-V',
+  up_to_date: '这台 VM 的中转端已经是最新',
+  upgrade_in_progress: '这台 VM 正在升级',
+  unsupported: '这台 VM 的中转端没有报版本，不能在线升级',
+  upgrade_unavailable: '管理端算不出这份代码的中转端版本，升级功能关闭',
+  vms_exist: '还有未销毁的 VM，不能改 VM 根目录',
   internal: '服务器内部错误',
 };
 

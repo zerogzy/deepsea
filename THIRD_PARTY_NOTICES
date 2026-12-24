@@ -80,3 +80,15 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+================================================================================
+frp
+来源：https://github.com/fatedier/frp，发布版 v0.72.1（frp_0.72.1_windows_amd64.zip，
+SHA-256 a84999c49c57a6a984b294b569b4432529a526d3772e213da21eb8a2802f4e25）
+使用的文件：
+  - 发布包里的 frpc.exe、frps.exe、LICENSE，不改动，由 scripts/fetch-frp.ts 下载校验后放进
+    manager/vendor/frp/（不进仓库；p3b-vm-access design.md 决策 7）。管理端以子进程运行 frpc.exe，
+    frps.exe 只给测试用。
+许可证：Apache License 2.0，全文随可执行文件放在 manager/vendor/frp/LICENSE
+（https://www.apache.org/licenses/LICENSE-2.0）。发布包的许可证文件里没有单独的版权声明行；
+版权归 frp 的作者（fatedier 和贡献者）。

@@ -26,6 +26,8 @@ const EMPTY: AgentHealth = {
   quota: null,
   quotaError: null,
   quotaCheckedAt: null,
+  agentVersion: null,
+  lastUpgrade: null,
 };
 
 function auth(over: Partial<HealthAuth> = {}): HealthAuth {

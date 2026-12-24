@@ -4,8 +4,10 @@
 //   （新建时 provider.create 在 201 返回之前就已被调用），排着的等前一个结束（成功或失败都算结束）。
 // - 新建：
 //   1. 校验参数：name 是 1 到 64 个字符（按码点）的字符串；cpuCount ≥ 1、memoryMiB ≥ 1024、diskGiB ≥ 16，都是安全整数。
-//      按 name、cpuCount、memoryMiB、diskGiB 的顺序，第一个不合规的作为 field，回 bad_spec；
-//   2. 名字和未销毁的 VM 重复 → name_taken；建 VM 的接口不可用（UnavailableProvider）→ no_provider，不建记录；
+//      按 name、cpuCount、memoryMiB、diskGiB 的顺序，第一个不合规的作为 field，回 bad_spec；再交给 provider.validateSpec
+//      （有的话，p3b-vm-access 决策 2：Hyper-V 建不出来的规格），不合规也回 bad_spec 和它给的 field；
+//   2. 名字和未销毁的 VM 重复 → name_taken；建 VM 的接口不可用（UnavailableProvider）→ no_provider；provider.readiness()
+//      不是 ok（决策 3：镜像或网络没就绪）→ 它给的 error。这几种都不建记录、不调 provider.create；
 //   3. 生成 vmId（`vm-` 加 12 个小写十六进制字符）和接入凭据（`moor_at_` 加 generateToken()），插入 creating 的记录
 //      （只有凭据的 SHA-256）；
 //   4. 排进队列调 provider.create，把凭据原文交给它，之后不再持有。成功存 providerData；失败标 createFailed
@@ -36,6 +38,7 @@ import { UniqueError } from '../store/index.ts';
 import type { Store, VmRow } from '../store/index.ts';
 import { generateToken, hashToken } from '../tokens.ts';
 import { UnavailableProvider } from './provider.ts';
+import type { NotReadyError } from './provider.ts';
 import type { VmCreateSpec, VmProvider } from './provider.ts';
 
 export const AGENT_TOKEN_PREFIX = 'moor_at_';
@@ -60,7 +63,7 @@ export type SpecField = 'name' | 'cpuCount' | 'memoryMiB' | 'diskGiB';
 export type CreateVmResult =
   | { ok: true; vm: VmRow }
   | { ok: false; error: 'bad_spec'; field: SpecField }
-  | { ok: false; error: 'name_taken' | 'no_provider' };
+  | { ok: false; error: 'name_taken' | 'no_provider' | NotReadyError };
 
 export type AssignError =
   | 'not_found'
@@ -194,9 +197,13 @@ export class VmLifecycle {
     const { store, clock, logger, provider } = this.#d;
     const field = checkSpec(spec);
     if (field !== undefined) return { ok: false, error: 'bad_spec', field };
+    const hvField = provider.validateSpec?.({ cpuCount: spec.cpuCount as number, memoryMiB: spec.memoryMiB as number, diskGiB: spec.diskGiB as number });
+    if (hvField != null) return { ok: false, error: 'bad_spec', field: hvField.field };
     const name = spec.name as string;
     if (store.vms.list().some((v) => v.state !== 'destroyed' && v.name === name)) return { ok: false, error: 'name_taken' };
     if (!providerAvailable(provider)) return { ok: false, error: 'no_provider' };
+    const ready = provider.readiness?.() ?? { ok: true };
+    if (!ready.ok) return { ok: false, error: ready.error };
     const vmId = this.#newVmId();
     const agentToken = `${AGENT_TOKEN_PREFIX}${generateToken()}`;
     let vm: VmRow;

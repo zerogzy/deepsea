@@ -53,6 +53,15 @@ export interface StageSpec {
   serialLog: string;
   /** 做完后把独立的（不依赖父盘的）动态盘写到这里。 */
   outputDisk: string;
+  /** 执行器在把工作盘合成独立的盘之前调用（进度的 convert，p3b-vm-access design.md 决策 3）。 */
+  onConvert?: () => void;
+}
+
+/** 构建的进度（p3b-vm-access design.md 决策 3）。 */
+export type BuildPhase = 'download' | 'install' | 'provision' | 'convert' | 'done';
+export interface BuildProgress {
+  kind: ImageKind;
+  phase: BuildPhase;
 }
 
 export interface StageResult {
@@ -75,6 +84,8 @@ export interface ImageManifest {
   nodeVersion?: string;
   /** agent 镜像：VM 里 `claude --version` 的输出。 */
   claudeVersion?: string;
+  /** agent 镜像：claude 设置里的 autoUpdatesChannel（只会是 stable，否则构建失败）。 */
+  claudeChannel?: string;
   /** 参与哈希的每项输入。 */
   inputs: { name: string; sha256: string }[];
   /** ISO 8601。 */
@@ -108,6 +119,13 @@ export interface BuildImagesOptions {
   /** 中转端包的文件，默认从仓库里按 inputs.ts 的 isAgentPackageFile 取 `git ls-files` 列出的文件。 */
   agentPackage?: () => Promise<TarEntry[]>;
   log?: (line: string) => void;
+  /**
+   * 重建序号（p3b-vm-access design.md 决策 3）：非负整数，默认 0。大于 0 时作为输入 `generated:salt` 进 agent 镜像的哈希，
+   * 出一个新文件名的 agent 镜像；0 不加这项输入，哈希和以前一样。base、router 不受影响。
+   */
+  salt?: number;
+  /** 进度：要下载、开始各阶段、合成盘、产物放好时调用。缓存命中的产物不报。失败的阶段之后不再报。 */
+  onProgress?: (e: BuildProgress) => void;
 }
 
 export class ImageBuildError extends Error {
@@ -121,8 +139,10 @@ export const STAGE1_DONE = `${MARKER_PREFIX}stage1-late`;
 export const STAGE2_DONE = `${MARKER_PREFIX}done`;
 /** 第二阶段脚本出错时写出 `MOOR-BUILD failed <原因>`。 */
 export const FAILED_MARKER = 'failed';
-/** agent 镜像的清单行：`MOOR-BUILD manifest {"claudeVersion":...,"nodeVersion":...}`。 */
+/** agent 镜像的清单行：`MOOR-BUILD manifest {"claudeVersion":...,"nodeVersion":...,"autoUpdatesChannel":...}`。 */
 export const MANIFEST_MARKER = 'manifest ';
+/** agent 镜像里 claude 必须走的更新通道（vm-image「claude 走 stable 通道」）。 */
+export const CLAUDE_CHANNEL = 'stable';
 
 /** 构建盘的大小。第二阶段是差分盘，大小跟父盘。 */
 export const BUILD_DISK_GIB = 16;
@@ -203,7 +223,9 @@ function errorMessage(err: unknown): string {
 }
 
 /** 从 agent 阶段的 markers 里取清单行。 */
-export function parseManifestMarker(markers: readonly string[]): { claudeVersion: string; nodeVersion: string } | undefined {
+export function parseManifestMarker(
+  markers: readonly string[],
+): { claudeVersion: string; nodeVersion: string; autoUpdatesChannel: string | undefined } | undefined {
   for (const m of markers) {
     if (!m.startsWith(MANIFEST_MARKER)) continue;
     let v: unknown;
@@ -213,9 +235,9 @@ export function parseManifestMarker(markers: readonly string[]): { claudeVersion
       return undefined;
     }
     if (typeof v !== 'object' || v === null) return undefined;
-    const { claudeVersion, nodeVersion } = v as Record<string, unknown>;
+    const { claudeVersion, nodeVersion, autoUpdatesChannel } = v as Record<string, unknown>;
     if (typeof claudeVersion !== 'string' || typeof nodeVersion !== 'string' || claudeVersion === '' || nodeVersion === '') return undefined;
-    return { claudeVersion, nodeVersion };
+    return { claudeVersion, nodeVersion, autoUpdatesChannel: typeof autoUpdatesChannel === 'string' ? autoUpdatesChannel : undefined };
   }
   return undefined;
 }
@@ -256,6 +278,9 @@ export async function buildImages(options: BuildImagesOptions): Promise<Record<I
   const runner = options.stageRunner ?? hypervStageRunner({ log });
   const vmName = options.buildVmName ?? ((kind, hash) => `moor-build-${hash}-${kind}`);
   const downloadsDir = path.join(cacheDir, 'downloads');
+  const salt = options.salt ?? 0;
+  if (!Number.isSafeInteger(salt) || salt < 0) throw new ImageBuildError('salt must be a non-negative integer');
+  const progress = (kind: ImageKind, phase: BuildPhase): void => options.onProgress?.({ kind, phase });
   mkdirSync(cacheDir, { recursive: true });
 
   // 各阶段的材料和输入。下载的文件只按写死的哈希参与，不读文件：缓存命中时不必下载。
@@ -286,6 +311,8 @@ export async function buildImages(options: BuildImagesOptions): Promise<Record<I
         { name: 'agent-package', sha256: sha256Hex(agentTar) },
         { name: `generated:${BUILD_ENV}`, sha256: sha256Hex(env) },
       );
+      // 重建序号：0 不加，哈希和加这个选项之前一样
+      if (salt > 0) inputs.push({ name: 'generated:salt', sha256: sha256Hex(`${salt}\n`) });
     } else {
       const conf = Buffer.from(dnsmasqConf());
       seedFiles.push({ name: DNSMASQ_CONF, data: conf });
@@ -317,8 +344,14 @@ export async function buildImages(options: BuildImagesOptions): Promise<Record<I
 
   // 先把要用的下载全部校验完，再启动任何构建 VM。
   let isoPath = '';
-  if (cachedBase === undefined) isoPath = await ensureDownloaded(iso, downloadsDir, options.download);
-  if (toBuild.includes('agent')) await ensureDownloaded(node, downloadsDir, options.download);
+  if (cachedBase === undefined) {
+    progress('base', 'download');
+    isoPath = await ensureDownloaded(iso, downloadsDir, options.download);
+  }
+  if (toBuild.includes('agent')) {
+    progress('agent', 'download');
+    await ensureDownloaded(node, downloadsDir, options.download);
+  }
   const nodePath = path.join(downloadsDir, node.name);
 
   const runStage = async (
@@ -348,8 +381,10 @@ export async function buildImages(options: BuildImagesOptions): Promise<Record<I
       timeoutMs: stage.timeoutMs,
       serialLog: path.join(logsDir, `${stem}.serial.log`),
       outputDisk: path.join(workDir, 'output.vhdx'),
+      onConvert: () => progress(kind, 'convert'),
     };
     log(`image ${kind}: building ${imageFileName(kind, hash)} with VM ${spec.vmName}`);
+    progress(kind, kind === 'base' ? 'install' : 'provision');
     const fail = (why: string): ImageBuildError => new ImageBuildError(`build of ${kind} image failed: ${why}; serial log: ${spec.serialLog}`);
     try {
       let stageResult: StageResult;
@@ -374,8 +409,11 @@ export async function buildImages(options: BuildImagesOptions): Promise<Record<I
       if (kind === 'agent') {
         const versions = parseManifestMarker(markers);
         if (versions === undefined) throw fail('no valid "MOOR-BUILD manifest" line on the serial console');
+        // provision.sh 自己也断言过；这里是第二道：claude 的设置不在 stable 通道就不出镜像
+        if (versions.autoUpdatesChannel !== CLAUDE_CHANNEL) throw fail(`claude autoUpdatesChannel is not "${CLAUDE_CHANNEL}"`);
         manifest.nodeVersion = versions.nodeVersion;
         manifest.claudeVersion = versions.claudeVersion;
+        manifest.claudeChannel = versions.autoUpdatesChannel;
       }
       // 先放产物再放清单：两个都在才算命中，中途失败只留下一个不算数的产物。
       const imagePath = path.join(cacheDir, manifest.file);
@@ -389,6 +427,7 @@ export async function buildImages(options: BuildImagesOptions): Promise<Record<I
       renameSync(tmpManifest, manifestPath);
       chmodSync(manifestPath, 0o444);
       log(`image ${kind}: built ${imagePath}`);
+      progress(kind, 'done');
       return { kind, path: imagePath, manifestPath, manifest, cached: false };
     } finally {
       try {

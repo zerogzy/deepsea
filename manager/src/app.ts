@@ -10,8 +10,10 @@
 //
 // 启动后写一条 listening 日志：agentEntry、clientEntry、admin 三个入口实际的 {host, port}。
 // close()：不再接新连接，关闭现有连接（网关），写回 last_seen_at，关数据库。
+import { mkdirSync } from 'node:fs';
 import type { Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { NetworkInterfaceInfo } from 'node:os';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
 import { WS_CLOSE_CODES } from '@moor/protocol';
@@ -19,6 +21,8 @@ import { CLIENT_API_PREFIX, createClientApi } from './accounts/client-api.ts';
 import { DbDirectory, subIdentity } from './accounts/directory.ts';
 import { SubAccountService } from './accounts/sub-accounts.ts';
 import { LoginThrottle, ScryptGate } from './accounts/throttle.ts';
+import type { ScryptGateOptions } from './accounts/throttle.ts';
+import { IpThrottle } from './accounts/ip-throttle.ts';
 import { TicketTable } from './accounts/tickets.ts';
 import { adminAccountRoutes } from './admin/api-admins.ts';
 import { auditRoutes } from './admin/api-audit.ts';
@@ -26,12 +30,14 @@ import { createAudit } from './audit/index.ts';
 import { usageRoutes } from './admin/api-usage.ts';
 import { recordResult } from './usage/manager-usage.ts';
 import { UsagePoller } from './usage/poller.ts';
-import type { Audit } from './audit/index.ts';
+import type { Audit, AuditSink } from './audit/index.ts';
 import { subAccountRoutes } from './admin/api-sub-accounts.ts';
 import { vmRoutes } from './admin/api-vms.ts';
 import { settingsRoutes } from './admin/api-settings.ts';
 import { ReclaimPusher } from './agent-ops/reclaim.ts';
 import { SignInOps } from './agent-ops/sign-in.ts';
+import { agentPackage } from './upgrade/package.ts';
+import { Upgrader } from './upgrade/upgrader.ts';
 import { HealthPoller } from './agent-ops/health.ts';
 import { alertRoutes } from './admin/api-alerts.ts';
 import { createAdminServer } from './admin/server.ts';
@@ -43,6 +49,30 @@ import type { ClientLimits } from './config.ts';
 import { DB_FILE, ensureEntryCerts, isInitialized } from './data-dir.ts';
 import { startGateway } from './gateway.ts';
 import type { Gateway } from './gateway.ts';
+import type { InfraPreparerOptions } from './infra/prepare.ts';
+import { createAgentSourceFilter } from './infra/agent-source.ts';
+import type { FrontMode } from './frp/proxy-protocol.ts';
+import { createPublicEntry } from './frp/public-entry.ts';
+import type { PublicEntry, PublicEntryOptions } from './frp/public-entry.ts';
+import { readPublicEntry } from './frp/config.ts';
+import { publicEntryRoutes } from './admin/api-public-entry.ts';
+import type { AgentSourceFilterOptions } from './infra/agent-source.ts';
+import type { FirewallCheck } from './infra/firewall-check.ts';
+import type { OpRunner } from './hyperv/vms.ts';
+import { infraRoutes } from './admin/api-infra.ts';
+import { backupRoutes } from './admin/api-backup.ts';
+import { clientPackageRoutes } from './admin/api-client-package.ts';
+import { createClientPackageBuilder } from './client-package/builder.ts';
+import type { ClientPackageBuilder, ClientPackageOptions } from './client-package/builder.ts';
+import { createBackupScheduler, resolveBackupDir } from './backup/schedule.ts';
+import type { BackupScheduler, BackupSchedulerDeps } from './backup/schedule.ts';
+import { runnerOf } from './hyperv/vms.ts';
+import { createAutoStarter } from './infra/auto-start.ts';
+import { createInfraPreparer } from './infra/prepare.ts';
+import { createReconciler } from './infra/reconcile.ts';
+import type { InfraPreparer } from './infra/prepare.ts';
+import { createHyperVProvider, DEFAULT_HYPERV_NAMES } from './vm/hyperv-provider.ts';
+import type { HyperVNames, InfraView } from './vm/hyperv-provider.ts';
 import type { ForwardedRequest } from './router.ts';
 import { createLogger } from './log.ts';
 import type { Logger } from './log.ts';
@@ -66,6 +96,67 @@ export interface StartManagerOptions {
    * 只交给调用方，不写日志；调用方抛错不影响转发。管理端自己以 cid mgr 发的请求不经过它。
    */
   onForwardRequest?: (r: ForwardedRequest) => void;
+  /**
+   * Hyper-V 的实现用的可注入部分（p3b-vm-access design.md 决策 2、3、16）：测试换成假的 runner、假的镜像构建、注入的网卡列表。
+   * 给了 runner 时管理端用 Hyper-V 的实现（不看平台和 hyperv.enabled），没给时按 serve 的规则决定。
+   */
+  hyperv?: ManagerHyperVOptions;
+  /**
+   * 中转端入口的来源限制（决策 6）用的可注入部分：网卡列表和连接的来源地址。测试注入；默认 os.networkInterfaces、socket.remoteAddress。
+   */
+  agentEntrySource?: Pick<AgentSourceFilterOptions, 'networkInterfaces' | 'remoteAddress'>;
+  /**
+   * scrypt 的两个限流器（决策 8：子账号登录和后台登录各一个）的参数；测试用 hold 把名额占住。不给时用默认（子账号 4/64，后台 2/16）。
+   */
+  scryptGates?: { sub?: ScryptGateOptions; admin?: ScryptGateOptions };
+  /** 公网入口（决策 7）的可注入部分：frpc.exe 所在目录（测试"不在或被换过"）、读状态的间隔。没有"frpc 路径"的设置。 */
+  publicEntry?: Pick<PublicEntryOptions, 'binaryDir' | 'statusIntervalMs'>;
+  /** 中转端升级包（决策 9）。默认从仓库现算；测试给假的包和版本，返回 null 表示升级功能关闭。 */
+  upgradePackage?: () => Promise<AgentUpgradePackage | null>;
+  /** 备份（p3b-vm-access 决策 12）的可注入部分：建硬链接、跳过 icacls、平台、跑 icacls、授权给谁、每一步开始前的钩子。 */
+  backup?: Pick<BackupSchedulerDeps, 'link' | 'skipAcl' | 'platform' | 'runCommand' | 'aclPrincipal' | 'onStep'>;
+  /** 使用端安装包（决策 11）的可注入部分：打包脚本（测试换成假的构建）、Electron 的目录（测"依赖没装"）。 */
+  clientPackage?: ClientPackageOptions;
+}
+
+/** 管理端这份代码对应的中转端包：版本是 tar 的 SHA-256 前 16 个十六进制字符（决策 9）。 */
+export interface AgentUpgradePackage {
+  version: string;
+  tar: Buffer;
+}
+
+export interface ManagerHyperVOptions {
+  /** P3a 的 OpRunner，默认真的启动 PowerShell。 */
+  runner?: OpRunner;
+  /**
+   * 镜像构建（buildImages）的可注入部分：假的 stageRunner（测试用 hold 控制）、download、items、hypervDir、agentPackage。
+   * 默认是 Hyper-V 的实现、真的下载、按 repoRoot 列中转端包。
+   */
+  build?: InfraPreparerOptions['build'];
+  /** 仓库根目录（中转端包用 git ls-files 列文件），默认管理端代码所在的仓库。测"不在 git 检出里"时给一个空目录。 */
+  repoRoot?: string;
+  /** 查 PID 还在不在（镜像构建锁），默认 process.kill(pid, 0)。 */
+  pidAlive?: (pid: number) => boolean;
+  /** PowerShell 和 Hyper-V 模块能不能用（readiness 的 hyperv_unavailable），默认能。 */
+  hypervAvailable?: () => boolean;
+  /** 宿主机的网卡列表（公网地址进丢弃名单，决策 5），默认 os.networkInterfaces。 */
+  networkInterfaces?: () => NodeJS.Dict<NetworkInterfaceInfo[]>;
+  /** 防火墙的只读检查（决策 3）。默认不查（unknown）；serve 给 createFirewallCheck()（跑 manager/hyperv/preflight.ps1 的只读查询），测试注入结果。 */
+  firewallCheck?: FirewallCheck;
+  /** 宿主机的逻辑核数（validateSpec 的 CPU 上限），默认 os.availableParallelism()。 */
+  logicalCpus?: number;
+  /** 读黄金镜像的虚拟大小（字节），默认读 VHDX 头。测试的假镜像文件不是真的 VHDX，换成固定值。 */
+  imageVirtualSizeBytes?: (imagePath: string) => number;
+  /**
+   * Hyper-V 上的名字（决策 2）：VM 名前缀（默认 moor-）、Moor 交换机（moor-sw）、路由 VM（moor-router）、上行交换机
+   * （设置 hyperv.uplinkSwitch，默认 Default Switch）。端到端测试用 moor-test-<运行编号>- 前缀。serve 不暴露这个选项。
+   */
+  names?: Partial<HyperVNames>;
+  /**
+   * 测试注入：跳过启动时的准备（决策 3），直接用给定的就绪状态和 agent 镜像路径。只给建 VM 这一层的测试用；
+   * 测启动准备本身的测试不给它，走真实的准备流程（假的 stageRunner）。
+   */
+  infra?: InfraView;
 }
 
 export interface ListenAddress {
@@ -83,12 +174,25 @@ export interface ManagerApp {
   readonly store: Store;
   /** VM 生命周期（测试的进程内句柄用：dropOwnerInMemory）。 */
   readonly vms: VmLifecycle;
+  /** 实际用的建 VM 接口（注入的、Hyper-V 的或 UnavailableProvider）。 */
+  readonly provider: VmProvider;
   /** 审计（测试的进程内句柄用：writer.flush、dir）。 */
   readonly audit: Audit;
   /** 中转端上报的用量（测试的进程内句柄用：pollNow）。 */
   readonly usage: UsagePoller;
   /** 管理端以 mgr 向中转端发请求（决策 9；测试的进程内句柄用）。 */
   readonly requestAgent: Gateway['requestAgent'];
+  /**
+   * 换使用端入口的模式（p3b-vm-access 决策 7）：proxy 只监听 127.0.0.1、每条连接要先发 PROXY v2 头；direct 照设置监听。
+   * 公网入口启用、停用时调；测试的进程内句柄也用。clientEntry 跟着更新。
+   */
+  setClientEntryMode(mode: FrontMode): Promise<ListenAddress>;
+  /** 公网入口（决策 7；测试的进程内句柄用：frpcPid）。 */
+  readonly publicEntry: PublicEntry;
+  /** 备份（决策 12；测试的进程内句柄用：status、runNow）。 */
+  readonly backup: BackupScheduler;
+  /** 使用端安装包（决策 11；测试的进程内句柄用：status、buildPid、idle）。 */
+  readonly clientPackage: ClientPackageBuilder;
   close(): Promise<void>;
 }
 
@@ -181,7 +285,11 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
   };
   try {
     const settings = resolveSettings(store.settings.all());
-    const certs = await ensureEntryCerts(dataDir, settings, () => clock.now());
+    // 公网入口的 frps 地址并进使用端入口证书的 SAN（决策 7）
+    const savedPublicEntry = readPublicEntry(store);
+    const certs = await ensureEntryCerts(dataDir, settings, () => clock.now(), {
+      clientEntry: savedPublicEntry.serverAddr === null ? [] : [savedPublicEntry.serverAddr],
+    });
     if (certs.reissued.length > 0) log.info('entry_certs_reissued', { files: certs.reissued });
 
     // 审计（决策 10、11）：先恢复索引、清理一次，再起入口；保留天数每次清理时从设置现取。网关关掉之后才关审计，
@@ -203,8 +311,14 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     });
     await audit.start();
 
-    // scrypt 的并发上限是整个管理端的（决策 4），后台和子账号共用一个队列；锁定各一份
-    const gate = new ScryptGate();
+    // scrypt 的并发：子账号登录和后台登录各一个限流器（p3b-vm-access 决策 8），外网把子账号那份占满时管理员照样能登录；锁定各一份
+    const gate = new ScryptGate({ maxConcurrent: 4, maxQueue: 64, ...options.scryptGates?.sub });
+    const adminGate = new ScryptGate({ maxConcurrent: 2, maxQueue: 16, ...options.scryptGates?.admin });
+    // 按来源地址限制子账号的登录和改密码（决策 8），改设置立即生效
+    const ipThrottles = {
+      login: new IpThrottle({ clock, perMinute: settings['login.ipAttemptsPerMinute'] }),
+      password: new IpThrottle({ clock, perMinute: settings['login.ipAttemptsPerMinute'] }),
+    };
     const tickets = new TicketTable(clock);
     // 网关在后面才起来；停用、改密码、重置密码时以 4001 / 4003 断开这个子账号的所有连接（决策 5、6）
     let gateway: Gateway | undefined;
@@ -234,26 +348,82 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
           audit.login({ who: 'sub', action: 'logout', username: e.username, accountId: e.subAccountId, remote: e.remote ?? null, clientVersion: e.clientVersion ?? null }),
       },
     });
-    const clientApi = createClientApi({ accounts, logger: log });
+    const clientApi = createClientApi({
+      accounts,
+      logger: log,
+      ipThrottles,
+      onRateLimited: (remote) => audit.login({ who: 'sub', action: 'rate_limited', username: null, remote }),
+    });
     const sessions = new AdminSessions(store, clock);
     const adminApi = createAdminServer({ logger: log, authenticate: (cookie) => sessions.authenticate(cookie) });
-    adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate, audit }));
+    adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate: adminGate, audit }));
     adminApi.register(auditRoutes({ query: audit.query }));
     adminApi.register(usageRoutes({ store }));
     // 健康信息（决策 13）：中转端连上后每 60 秒取一次，授权成功后立即取一次；网关起来后接上 requestAgent
-    const health = new HealthPoller({ store, clock, logger: log });
+    // 中转端升级（决策 9）：启动时算一次这份代码的包，算不出来时升级功能关闭
+    const upgradePkg = await (options.upgradePackage ?? (() => agentPackage()))();
+    if (upgradePkg === null) log.warn('upgrade_unavailable', { reason: 'no_package' });
+    const upgrader = new Upgrader({
+      store,
+      clock,
+      logger: log,
+      audit,
+      pkg: upgradePkg,
+      auto: () => resolveSettings(store.settings.all())['upgrade.auto'],
+      isOnline: (id) => vms.isOnline(id),
+    });
+    closers.push(() => upgrader.close());
+    const health = new HealthPoller({ store, clock, logger: log, onHealth: (id, h) => upgrader.onHealth(id, h) });
+    // 中转端入口的来源限制（决策 6），改设置立即生效
+    const agentSource = createAgentSourceFilter({
+      allowFrom: settings['agentEntry.allowFrom'],
+      uplinkSwitch: options.hyperv?.names?.uplinkSwitch ?? settings['hyperv.uplinkSwitch'],
+      store,
+      clock,
+      logger: log,
+      ...options.agentEntrySource,
+    });
     closers.push(() => health.close());
+    // 建 VM 的接口（p3b-vm-access 决策 2）：注入的优先；给了 hyperv.runner 时用 Hyper-V 的实现
+    // （第 9 组起 serve 在 Windows 且 hyperv.enabled 时也用它）。中转端入口的端口在监听之后才知道，所以传取值函数
+    let agentEntryPort = 0;
+    const hv =
+      options.provider !== undefined
+        ? { provider: options.provider, infra: undefined }
+        : hypervSetup(settings['hyperv.enabled'] ? options.hyperv : undefined, {
+            dataDir,
+            settings,
+            caPem: certs.ca,
+            agentEntryPort: () => agentEntryPort,
+            logger: log,
+            store,
+            clock,
+            audit,
+          });
+    const provider: VmProvider = hv.provider;
+    if (hv.infra !== undefined) {
+      const infra = hv.infra;
+      adminApi.register(infraRoutes({ infra, logger: log, audit, agentPackageVersion: upgradePkg?.version ?? null }));
+      // 先于审计关闭（unshift 排到审计前面），关闭期间记的审计不丢（统一审查 F21）
+      closers.unshift(() => infra.close());
+    }
     const vms = new VmLifecycle({
       store,
       clock,
       logger: log,
-      provider: options.provider ?? new UnavailableProvider(),
+      provider,
       audit,
       // 销毁成功后重算重复账号，剩下的那台不再标着（第 1 轮审查 B11）
       onDestroyed: () => health.recomputeDuplicates(),
     });
     closers.push(() => vms.close());
     drainVms = () => vms.drain();
+    // 自动开机和核对（p3b-vm-access 决策 4）：只在建 VM 的接口能开机、能列出 VM 时（Hyper-V 的实现）
+    const autoStarter = provider.start !== undefined ? createAutoStarter({ store, clock, logger: log, provider, isOnline: (id) => vms.isOnline(id), audit }) : undefined;
+    const reconciler = provider.listVms !== undefined ? createReconciler({ store, clock, logger: log, provider }) : undefined;
+    // 这两个同样先于审计关闭（统一审查 F21）
+    if (autoStarter !== undefined) closers.unshift(() => autoStarter.close());
+    if (reconciler !== undefined) closers.unshift(() => reconciler.close());
     adminApi.register(
       subAccountRoutes({
         accounts,
@@ -277,6 +447,22 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       online: () => vms.onlineIds(),
       logger: log,
     });
+    // 备份（决策 12）：设置每次现取；监听起来之后 start（清临时目录、排下一次）。关闭时等正在跑的一次结束：
+    // 放在审计之前关（跑完要记审计），unshift 之后只排在网关后面
+    const backup = createBackupScheduler({
+      dataDir,
+      store,
+      clock,
+      logger: log,
+      audit,
+      config: () => {
+        const s = resolveSettings(store.settings.all());
+        return { hour: s['backup.hour'], keepDays: s['backup.keepDays'], dir: resolveBackupDir(dataDir, s['backup.dir']) };
+      },
+      ...options.backup,
+    });
+    closers.unshift(() => backup.close());
+    adminApi.register(backupRoutes({ backup, logger: log, audit }));
     adminApi.register(
       settingsRoutes({
         store,
@@ -285,6 +471,12 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         audit,
         // 使用端的限速改了立即生效：已有的令牌桶截到新上限（决策 5）；回收时长改了下发给在线的中转端
         onChange: (changed, after) => {
+          if (changed.includes('agentEntry.allowFrom')) agentSource.setAllowFrom(after['agentEntry.allowFrom']);
+          if (changed.includes('login.ipAttemptsPerMinute')) {
+            ipThrottles.login.setPerMinute(after['login.ipAttemptsPerMinute']);
+            ipThrottles.password.setPerMinute(after['login.ipAttemptsPerMinute']);
+          }
+          if (changed.includes('backup.hour')) backup.reschedule();
           if (changed.some((k) => k.startsWith('limits.client.'))) gateway?.setClientLimits(clientLimitsOf(after));
           if (changed.some((k) => k.startsWith('reclaim.'))) void reclaim.pushAll();
         },
@@ -304,7 +496,16 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       logger: log,
     });
     adminApi.register(
-      vmRoutes({ vms, get: (id) => store.vms.get(id), list: () => store.vms.list(), logger: log, isOnline: (id) => vms.isOnline(id), signIn, audit }),
+      vmRoutes({
+        vms,
+        get: (id) => store.vms.get(id),
+        list: () => store.vms.list(),
+        logger: log,
+        isOnline: (id) => vms.isOnline(id),
+        signIn,
+        audit,
+        ...(upgradePkg !== null ? { upgrader } : {}),
+      }),
     );
 
     const adminServer = adminApi.server;
@@ -325,6 +526,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
           host: settings['agentEntry.host'],
           port: settings['agentEntry.port'],
           tls: certs.agentEntry,
+          acceptSocket: (socket) => agentSource.accept(socket),
           paths: ['/agent'],
         },
         {
@@ -332,6 +534,8 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
           host: settings['clientEntry.host'],
           port: settings['clientEntry.port'],
           tls: certs.clientEntry,
+          // 前置层（决策 7）：公网入口启用着就从 proxy 开始，之后由公网入口切换
+          front: { mode: savedPublicEntry.enabled ? 'proxy' : 'direct' },
           paths: ['/client'],
           onRequest: (req, res) => {
             if ((req.url ?? '').startsWith(CLIENT_API_PREFIX)) clientApi(req, res);
@@ -353,6 +557,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
           audit.subscriber.disconnected(id);
           health.disconnected(id);
           usage.disconnected(id);
+          upgrader.disconnected(id);
           vms.agentDisconnected(id);
         },
         seen: (id) => vms.agentSeen(id),
@@ -364,12 +569,56 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     reclaim.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     signIn.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     health.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
+    upgrader.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     usage.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     audit.subscriber.attach(
       (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
       (agentId, paused) => gw.sendMgrFlow(agentId, paused),
     );
+    // 公网入口（决策 7）：保存立即生效；启动时按存起来的配置运行；关闭时先于网关结束 frpc
+    const publicEntry = createPublicEntry({
+      dataDir,
+      store,
+      clock,
+      logger: log,
+      audit,
+      initialMode: savedPublicEntry.enabled ? 'proxy' : 'direct',
+      setClientEntryMode: (mode) => gw.setEntryMode('clientEntry', mode),
+      clientEntry: () => gw.addresses[1]!,
+      reissueClientCert: async (serverAddr) => {
+        const c = await ensureEntryCerts(dataDir, settings, () => clock.now(), { clientEntry: serverAddr === null ? [] : [serverAddr] });
+        if (c.reissued.length > 0) log.info('entry_certs_reissued', { files: c.reissued });
+        gw.setEntryTls('clientEntry', c.clientEntry);
+      },
+      ...options.publicEntry,
+    });
+    closers.unshift(() => publicEntry.close());
+    adminApi.register(publicEntryRoutes({ publicEntry }));
+    // 使用端安装包（决策 11）：主机名取这次启动时生效的设置（改了要重启才进证书，同 settingsRoutes 的 running），
+    // 端口取使用端入口实际监听的；启动时清上次留下的临时目录；关闭时结束正在跑的打包子进程
+    const clientPackage = createClientPackageBuilder({
+      dataDir,
+      store,
+      clock,
+      logger: log,
+      audit,
+      clientEntryHostnames: () => settings['clientEntry.hostnames'],
+      clientEntryPort: () => gw.addresses[1]!.port,
+      ...options.clientPackage,
+    });
+    closers.unshift(() => clientPackage.close());
+    clientPackage.start();
+    adminApi.register(clientPackageRoutes({ builder: clientPackage, logger: log }));
     const [agentEntry, clientEntry] = gateway.addresses as [ListenAddress, ListenAddress];
+    agentEntryPort = agentEntry.port;
+    // 启动准备在监听起来之后在后台跑，不挡住启动（决策 3）
+    hv.infra?.start();
+    autoStarter?.start();
+    reconciler?.start();
+    backup.start();
+    void publicEntry.start().catch((err: unknown) => {
+      log.error('internal_error', { what: 'publicEntry.start', errorName: err instanceof Error ? err.name : typeof err });
+    });
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
     adminApi.setPort(admin.port);
     log.info('listening', { agentEntry, clientEntry, admin });
@@ -390,14 +639,22 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     let closing: Promise<void> | undefined;
     return {
       agentEntry,
-      clientEntry,
+      // 换模式以后跟着网关更新（setClientEntryMode）
+      get clientEntry() {
+        return gw.addresses[1] ?? clientEntry;
+      },
       admin,
       ca: certs.ca,
       store,
       vms,
+      provider,
       audit,
+      backup,
       usage,
       requestAgent: (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
+      setClientEntryMode: (mode) => gw.setEntryMode('clientEntry', mode),
+      clientPackage,
+      publicEntry,
       close() {
         closing ??= (async () => {
           if (pruneTimer !== undefined) clock.clearTimeout(pruneTimer);
@@ -415,4 +672,65 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     store.close();
     throw err;
   }
+}
+
+/**
+ * 按选项决定建 VM 的接口（决策 2、3）：没给 hyperv 选项（或设置 hyperv.enabled 为假）时是 UnavailableProvider；
+ * 给了就是 Hyper-V 的实现，runner 默认真的启动 PowerShell。没注入 infra 时走真实的启动准备（infra/prepare.ts），
+ * 由调用方在监听起来之后 start()。
+ */
+function hypervSetup(
+  hv: ManagerHyperVOptions | undefined,
+  ctx: { dataDir: string; settings: Settings; caPem: string; agentEntryPort: () => number; logger: Logger; store: Store; clock: Clock; audit?: AuditSink },
+): { provider: VmProvider; infra: InfraPreparer | undefined } {
+  if (hv === undefined) return { provider: new UnavailableProvider(), infra: undefined };
+  const runner = runnerOf(hv.runner === undefined ? {} : { runner: hv.runner });
+  // VM 根目录默认 <数据目录>\vms（决策 2），设置 hyperv.vmRoot 可以改（决策 13）；P3a 的 createVm 和 installNetwork 要求它已经存在
+  const vmRoot = ctx.settings['hyperv.vmRoot'] || path.join(ctx.dataDir, 'vms');
+  // 上行交换机：测试的 names 优先，其次设置 hyperv.uplinkSwitch
+  const names = { ...DEFAULT_HYPERV_NAMES, uplinkSwitch: ctx.settings['hyperv.uplinkSwitch'], ...hv.names };
+  // 建不出来（指到不存在的盘、拔掉的盘等）时不让管理端起不来（统一审查 F9）：记日志，Hyper-V 部分不可用
+  // （新建 VM 回 503 no_provider），其余照常，后台能把设置改回来（改了要重启）
+  try {
+    mkdirSync(vmRoot, { recursive: true });
+  } catch (err) {
+    ctx.logger.error('hyperv_vm_root_unavailable', { vmRoot, errorCode: (err as NodeJS.ErrnoException | null)?.code ?? 'unknown' });
+    return { provider: new UnavailableProvider(), infra: undefined };
+  }
+  const preparer =
+    hv.infra === undefined
+      ? createInfraPreparer({
+          store: ctx.store,
+          clock: ctx.clock,
+          logger: ctx.logger,
+          cacheDir: ctx.settings['hyperv.imageCache'] || path.join(ctx.dataDir, 'images'),
+          ...(hv.repoRoot === undefined ? {} : { repoRoot: hv.repoRoot }),
+          ...(hv.build === undefined ? {} : { build: hv.build }),
+          ...(hv.pidAlive === undefined ? {} : { pidAlive: hv.pidAlive }),
+          ...(hv.hypervAvailable === undefined ? {} : { hypervAvailable: hv.hypervAvailable }),
+          network: {
+            runner,
+            names,
+            vmRoot,
+            agentEntryPort: ctx.agentEntryPort,
+            ...(hv.networkInterfaces === undefined ? {} : { networkInterfaces: hv.networkInterfaces }),
+            ...(hv.firewallCheck === undefined ? {} : { firewallCheck: hv.firewallCheck }),
+            ...(hv.imageVirtualSizeBytes === undefined ? {} : { imageVirtualSizeBytes: hv.imageVirtualSizeBytes }),
+            ...(ctx.audit === undefined ? {} : { audit: ctx.audit }),
+          },
+        })
+      : undefined;
+  const infra: InfraView = hv.infra ?? preparer!;
+  const provider = createHyperVProvider({
+    runner,
+    names,
+    vmRoot,
+    agentEntryPort: ctx.agentEntryPort,
+    caPem: ctx.caPem,
+    infra,
+    ...(hv.logicalCpus === undefined ? {} : { logicalCpus: hv.logicalCpus }),
+    ...(hv.imageVirtualSizeBytes === undefined ? {} : { imageVirtualSizeBytes: hv.imageVirtualSizeBytes }),
+    logger: ctx.logger,
+  });
+  return { provider, infra: preparer };
 }

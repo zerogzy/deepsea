@@ -190,6 +190,9 @@ test('vm-lifecycle / 新建 VM / 新建成功（列表和详情的形状）', as
     loginInvalid: false,
     duplicateAccount: false,
     connectors: null,
+    agentVersion: null,
+    upToDate: null,
+    upgrade: null,
   };
 
   const listRes = await s.get('/admin/api/vms');

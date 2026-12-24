@@ -424,3 +424,39 @@
 - 现象：p2-manager 跑 desktop.e2e，「退出后重开接回」的 `app.close()` 用了 148 秒（main）和 243 秒（分支），超过 claude 前台等待的 30 秒，前提"关掉应用时这一轮还没结束"不成立，后面两个用例跟着失败。主代理先怀疑分支改了退出路径，又在 main 上对照了一次，才去看宿主机。
 - 原因：没查明。只知道慢的几次宿主机上都有别的工作区在编译 Rust（4 个左右 rustc），而总 CPU 只有 23% 到 31%。rustc 停了以后，加探针看到主进程和子进程几秒内退完，单独跑 2 次都是 9/9；shared.ui 整个文件从 85 到 95 秒回到 37 秒。
 - 做法：跑端到端之前先单独跑一次 `client/test/ui-kit/shared.ui.test.ts`，明显比平时的 40 秒左右慢，就先看宿主机上别的进程（`Get-Process` 前后各取一次，比 CPU 时间），别急着跑端到端。Electron 慢到分钟级时先查宿主机，不先怀疑退出路径；要查退出路径时，在 `MoorApp.close()` 里先调 close，再同时记进程树（先列树会让 close 晚几秒，可能掩盖竞争）。
+
+## 2026-12-25 场景测试名用模板拼出来，spec:coverage 认不出；覆盖检查和提交接在一条命令里，没看结果就提交了
+
+- 现象：p3b-vm-access 第 12 组提交后才看到 `pnpm spec:coverage p3b-vm-access 12` 报 13 个场景全部没对上；测试其实都写了、都通过，名字是 `` `${NAME} / 场景` `` 这种模板。只好再补一个改测试名的提交。
+- 原因：spec:coverage 只认 describe/test 里的字面量名字（和注释），模板里的变量拼不出来。主代理把覆盖检查、勾选 tasks.md、`git add`、`git commit` 写在一条命令里，覆盖检查的输出和提交结果一起回来，没在提交前看。
+- 做法：派写场景测试的子代理时写明"测试名是完整的字面量（或 describe 字面量加 test 字面量），不用模板拼"；覆盖检查单独跑一条命令，看到"没对上 0 个"（或只剩写明在别的组的）再提交。
+
+## 2026-12-25 担心 Windows 上管理端被直接结束后 frpc 留下，做了看门进程，其实 libuv 已经带走整棵子进程树
+
+- 现象：p3b-vm-access 第 15 组，写测试的子代理指出 Windows 上 `child.kill()` 直接结束 serve，它的退出处理不会跑，"管理端退出后 frpc 不在"似乎需要额外的机制。主代理写了一个看门的 node 进程（IPC 断开就结束 frpc），还改了测试帮手去找孙进程。变异检查去掉看门进程的处理，frpc 照样跟着结束；加上"frpc 已连上、不再写输出"的用例也一样。
+- 原因：libuv 在 Windows 上把不带 `detached` 的子进程放进一个 kill-on-close 的作业对象，父进程没了，它起的整棵子进程树都被系统结束。不是"frpc 写不进输出才退出"。
+- 做法：要给子进程加"父进程没了就跟着结束"的机制之前，先在 Windows 上用最简单的直接 `spawn` 实测一次（父进程被直接结束后查子进程还在不在）；新加的机制先做变异检查，去掉它测试照样过就说明多余。
+
+## 2026-12-25 根 package.json 加了 postinstall，它也进了中转端包，VM 里装中转端时失败
+
+- 现象：p3b-vm-access 第 17 组之后重建 agent 镜像，构建 VM 里 `install-agent.sh` 那一行失败，串口只有"failed line 61"。第 13 组在根 `package.json` 加了 `"postinstall": "node scripts/fetch-frp.ts --best-effort"`，当时只在宿主机跑了单项测试和 `pnpm install`，镜像要到端到端才建，没人发现。
+- 原因：中转端包（镜像和在线升级用的 agent.tar）按 `isAgentPackageFile` 收文件，根 `package.json` 在里面、`scripts/` 不在；pnpm 带 `--filter "@moor/agent..."` 装依赖时仍跑根项目的 `postinstall`（在临时目录里实测 pnpm 11.5.2），找不到脚本就失败。
+- 做法：往根 `package.json`、`pnpm-workspace.yaml` 或 `agent/`、`packages/protocol` 的 `package.json` 加东西前，先看 `manager/src/hyperv/image/inputs.ts` 的 `isAgentPackageFile`：进中转端包的文件在 VM 里要能独立成立。只给宿主机用的装依赖脚本放 `manager/package.json`。`manager/test/hyperv-unit/agent-package-scripts.test.ts` 守着"中转端包里没有装依赖时跑的脚本"。改了镜像输入的组，提交前在后台建一次镜像，不等端到端。
+
+## 2026-12-25 子代理用命令替换算出的路径当 rm -rf 的目标，被安全检查拦下卡住
+
+- 现象：p3b-vm-access 第 19 组的子代理在检查假安装包之后用 `rm -rf "$(dirname "$(dirname "$f")")"` 清理临时目录，Claude Code 的安全检查拦下等人确认（免审批模式下也弹），没人点就一直卡着；协调会话替用户选了"否"。
+- 原因：删除的目标由命令替换算出，`$f` 为空或不是预期路径时，两层 `dirname` 可能落到用户目录甚至更上层，这类命令被当成高风险。
+- 做法：不拿命令替换的输出或没核对过的变量当 `rm -rf` 的目标。清理临时目录让创建它的 node 脚本自己在结尾 `fs.rmSync(dir, { recursive: true, force: true })`，删之前断言它在系统临时目录之下、名字带 `moor-test-` 前缀；或者先打印出来，核对后用写死的字面路径删。派子代理时把这一条写进提示词。
+
+## 2026-12-25 推送前的凭据扫描接了管道，扫出发现还是推了上去
+
+- 现象：p3b-vm-access 第 23 组推送时，主代理用 `pnpm -s scan:secrets 2>&1 | tail -1 && git push`。扫描报了一条（`.gitleaksignore` 自己的说明文字里原样写了 PEM 头，gitleaks 跨行匹配成 private-key），但 `tail` 的退出码是 0，`&&` 照样推送。这条是误报，没有真凭据出去，但违反了"有发现就不推送"。
+- 原因：和"靠前一个命令成败决定是否提交时不接管道"是同一个错，换到了推送上；另外在 `.gitleaksignore` 的说明里照抄被误报的文字，又造出一条新的误报。
+- 做法：扫描的输出重定向到文件，单独取退出码，`rc=0` 才推：`pnpm -s scan:secrets > .dev/tmp/scan.txt 2>&1; rc=$?; tail -1 .dev/tmp/scan.txt; if [ $rc -eq 0 ]; then git push; fi`。`.gitleaksignore` 的说明文字只描述是什么（"PKCS#8 私钥的 PEM 头"），不照抄被误报的原文；登记完先提交再扫一次（gitleaks 只扫提交）。
+
+## 2026-12-25 加了测试后 CI 的一片变重，4 核 runner 上 3 个文件并发，每次挂不同的计时敏感用例
+
+- 现象：p3b-vm-access 推送后，CI 的 host (1) 分片连续两次失败（运行 51666557154、51670128641），四个用例都是超时或计时断言（storage.int 5 秒超时、switch.int 的 afterEach 10 秒超时、p3b-upgrade.int 5 秒超时、push.int 休眠早到 22ms），每次不一样；本机单独跑全部通过，上一次 CI 全过。
+- 原因：这一片的文件耗时合计从 main 的约 300 秒涨到约 490 秒；4 核 runner 上 vitest 默认 3 个文件并发，失败的那段时间几乎一直是 3 个文件同时在跑，同一片里只起很少东西的单元测试也慢了两三倍。四个用例各自和不同的文件重叠，没有共同的肇事文件。为什么并发一高就出现 5 秒级的停顿没有查明。
+- 做法：CI 失败时先按同一用例和 main、和分支上一次全过的运行比耗时（不只看整片的比值：整片 1.18 倍可能掩盖某个用例 12 倍），再按日志时间戳看它和哪些文件重叠、那段时间几个文件并发。确认是整片太挤时，压 CI 那个 job 的并发（`MOOR_MAX_WORKERS`，`vitest.config.ts` 仍和 CPU 数 - 1 取小的），不改测试、不放宽期限；压完连续两次全过才算通过。另外收尾钩子里每个用例都起一次 PowerShell 这类结构性的耗时，平时就占掉期限大半的，单独改掉（e9b325c）。

@@ -15,15 +15,29 @@
 // - 退出登录：先调 logout（失败也继续），再删掉保存的凭据，回登录页，地址、CA 和用户名预先填好；
 // - 密码、凭据、票据只在主进程内存和加密后的 auth.json 里，交给 addSecret 登记进日志脱敏层，不进界面数据和错误信息；
 //   票据过了有效期再过 60 秒由 removeSecret 移出。
+//
+// p3b-vm-access（design.md 决策 11，tasks.md 18.2 定义接口、18.4 实现）：
+// - 安装包自带连接信息（options.bundled 为 ok）：登录、换票据、连接都用连接文件里的地址和 CA，auth-store 里保存的地址和 CA
+//   不用；view().bundled 为 true，登录页只显示用户名和密码；setCa、setCaFile、clearCa 不起作用（没有改地址和 CA 的入口）；
+//   保存登录信息时存的是连接文件里的地址和 CA；
+// - 连接文件在但不合规（bundled 为 broken）：phase 为 'broken'，不显示登录表单，start、login 都不发起任何连接；
+// - 登录页选 CA 文件（setCaFile）：读文件，只把 CERTIFICATE 块（bundled-connection.ts 的 certificateBlocks）交给 setCa，
+//   一个也没有时提示 NOT_PEM_TEXT；文件里的其他内容不进内存里的状态、数据目录和错误信息；
+// - 换票据时 account-api 抛 kind 为 'tls' 的 AccountApiError：照旧当作网络错误退避重试（不回登录页、不删保存的登录信息），
+//   同时记下原因，连接状态文字后面加 TLS_STATE_SUFFIX；换票据成功、失败原因换成别的、连上、回登录页时清掉。
+//   状态文字只在 connectionStateText 一处拼。
 import { EventEmitter } from 'node:events';
 import { AccountApiError, accountApi, accountApiBase, createClient, TokenError } from '../../../packages/client-core/src/index.ts';
 import type { AccountEndpoint, ClientOptions, ClientStatus, MoorClient } from '../../../packages/client-core/src/index.ts';
 import type { AuthStore } from './auth-store.ts';
+import { certificateBlocks } from './bundled-connection.ts';
+import type { BundledConnection, BundledState } from './bundled-connection.ts';
+import { readFileSync, statSync } from 'node:fs';
 import { CONNECTION_STATE_TEXT, isGatewayUrl, nextConnectionState, trustedCa } from './agent-remote.ts';
 import type { ConnectionState } from './agent-remote.ts';
 
-/** 界面上显示哪一页：登录页、主界面、没有分配 VM 的页面。 */
-export type ConnectionPhase = 'login' | 'main' | 'no_vm';
+/** 界面上显示哪一页：登录页、主界面、没有分配 VM 的页面、安装包里的连接信息损坏的页面。 */
+export type ConnectionPhase = 'login' | 'main' | 'no_vm' | 'broken';
 
 /** 交给界面的登录状态（不含密码、凭据、票据）。 */
 export interface ConnectionView {
@@ -42,9 +56,28 @@ export interface ConnectionView {
   stateText: string;
   /** 连上的 VM 的显示名（最近一次换票据拿到的）；没有时为 null。 */
   vmName: string | null;
+  /** 用的是安装包自带的连接信息：登录页不显示网关地址和 CA 证书两项。 */
+  bundled: boolean;
 }
 
 export const SAVED_CA_LABEL = '已保存的 CA 证书';
+
+/** 连接文件在但不合规时整页显示的提示（规格 desktop-client「安装包自带连接信息」）。 */
+export const BROKEN_BUNDLE_TEXT = '安装包里的连接信息损坏，请向管理员重新要一份安装包';
+
+/** 换票据因为证书校验失败没成功时，连接状态文字后面加的说明。 */
+export const TLS_STATE_SUFFIX = '（证书校验失败）';
+
+/** 选的 CA 文件里没有 CERTIFICATE 块。 */
+export const NOT_PEM_TEXT = '这不是 PEM 格式的证书';
+
+/** 登录页选 CA 文件的大小上限。 */
+export const MAX_CA_BYTES = 1024 * 1024;
+
+/** 连接状态文字：CONNECTION_STATE_TEXT[state]，tlsFailed 时后面加 TLS_STATE_SUFFIX。界面上的状态文字只在这里拼。 */
+export function connectionStateText(state: ConnectionState, tlsFailed: boolean): string {
+  return tlsFailed ? `${CONNECTION_STATE_TEXT[state]}${TLS_STATE_SUFFIX}` : CONNECTION_STATE_TEXT[state];
+}
 
 /** 没有分配 VM 时自动重试的间隔。 */
 export const NO_VM_RETRY_MS = 60_000;
@@ -70,6 +103,8 @@ export interface ConnectionManagerOptions {
   ticketSecretGraceMs?: number;
   /** 登录时报给管理端的版本号（审计里的 clientVersion）。 */
   clientVersion?: string;
+  /** 安装包自带的连接信息（bundled-connection.ts 的 loadBundledConnection），默认 { kind: 'none' }。 */
+  bundled?: BundledState;
 }
 
 /** 票据过了有效期再过这么久，才从脱敏层的精确替换集合里移除（第 1 轮审查 D5）。 */
@@ -83,6 +118,8 @@ const LOGOUT_TIMEOUT_MS = 5_000;
 const RELOGIN_TEXT = '登录已失效，请重新登录';
 const DISABLED_TEXT = '账号已停用';
 const BUSY_TEXT = '管理端忙，请稍后再试';
+/** 按来源地址被限制（p3b-vm-access 决策 8）：登录和改密码回 429 时。 */
+const RATE_LIMITED_TEXT = '尝试太频繁，请稍后再试';
 /** 子账号密码的最大长度（sub-accounts 规格：8 到 128 个字符）。 */
 const MAX_PASSWORD_LENGTH = 128;
 
@@ -97,6 +134,10 @@ export class ConnectionManager extends EventEmitter {
   private readonly removeSecret: (secret: string) => void;
   private readonly ticketSecretGraceMs: number;
   private readonly clientVersion: string | undefined;
+  /** 安装包自带的连接信息；没有（或损坏）时为 null。 */
+  private readonly bundled: BundledConnection | null;
+  /** 最近一次换票据是因为证书校验失败没成功：连接状态文字后面加 TLS_STATE_SUFFIX。 */
+  private ticketTls = false;
   private phase: ConnectionPhase = 'login';
   private url = '';
   private username = '';
@@ -131,6 +172,28 @@ export class ConnectionManager extends EventEmitter {
     this.removeSecret = options.removeSecret ?? (() => {});
     this.ticketSecretGraceMs = options.ticketSecretGraceMs ?? TICKET_SECRET_GRACE_MS;
     this.clientVersion = options.clientVersion;
+    const bundled = options.bundled ?? { kind: 'none' };
+    this.bundled = bundled.kind === 'ok' ? bundled.connection : null;
+    if (this.bundled !== null) {
+      this.url = this.bundled.url;
+      this.caPem = this.bundled.caPem;
+    }
+    if (bundled.kind === 'broken') {
+      this.phase = 'broken';
+      this.error = BROKEN_BUNDLE_TEXT;
+    }
+  }
+
+  /** 安装包自带连接信息，或者连接文件损坏：地址和 CA 都不能改。 */
+  private get fixedGateway(): boolean {
+    return this.bundled !== null || this.phase === 'broken';
+  }
+
+  /** 换票据时的失败原因是不是证书校验失败；变了就通知界面。 */
+  private setTicketTls(failed: boolean): void {
+    if (this.ticketTls === failed) return;
+    this.ticketTls = failed;
+    this.changed();
   }
 
   get client(): MoorClient | null {
@@ -146,29 +209,38 @@ export class ConnectionManager extends EventEmitter {
       error: this.error,
       reclaimed: this.phase === 'no_vm' && this.reclaimed,
       state: this.state,
-      stateText: CONNECTION_STATE_TEXT[this.state],
+      stateText: connectionStateText(this.state, this.ticketTls),
       vmName: this.vmName,
+      bundled: this.bundled !== null,
     };
   }
 
   /** 读保存的登录信息；有凭据就自动连接。 */
   start(): void {
+    // 连接文件损坏：不读保存的登录信息，不连接
+    if (this.phase === 'broken') {
+      this.changed();
+      return;
+    }
     const saved = this.store.load();
     if (saved === null) {
       this.changed();
       return;
     }
-    this.url = saved.url;
     this.username = saved.username;
-    this.caPem = saved.caPem;
-    this.caLabel = saved.caPem === null ? null : SAVED_CA_LABEL;
+    // 带连接文件时保存的地址和 CA 不用（构造时已经换成连接文件里的）
+    if (this.bundled === null) {
+      this.url = saved.url;
+      this.caPem = saved.caPem;
+      this.caLabel = saved.caPem === null ? null : SAVED_CA_LABEL;
+    }
     if (saved.refreshToken === null) {
       this.changed();
       return;
     }
     this.addSecret(saved.refreshToken);
     // 保存的地址照登录时的规则校验（第 1 轮审查 D6）：不合格就回登录页重新填，不拿它去无限重连
-    const gateway = normalizeGatewayUrl(saved.url);
+    const gateway = normalizeGatewayUrl(this.url);
     if (gateway === null) {
       this.error = loginFailureText({ kind: 'bad_url' });
       this.changed();
@@ -189,12 +261,33 @@ export class ConnectionManager extends EventEmitter {
 
   /** 登录页选中了 CA 文件。 */
   setCa(path: string, pem: string): void {
+    if (this.fixedGateway) return;
     this.caPem = pem;
     this.caLabel = path;
     this.changed();
   }
 
+  /**
+   * 登录页选中了 CA 文件 file：读它（超过 MAX_CA_BYTES 提示"证书文件太大"，读不了提示"读不了这个文件"），只把其中的
+   * CERTIFICATE 块交给 setCa；一个也没有时提示 NOT_PEM_TEXT，已选的 CA 不变。带连接文件时什么也不做，返回失败。
+   */
+  setCaFile(file: string): { ok: true } | { ok: false; message: string } {
+    if (this.fixedGateway) return { ok: false, message: '安装包自带 CA 证书，不能更换' };
+    let blocks: string[];
+    try {
+      if (statSync(file).size > MAX_CA_BYTES) return { ok: false, message: '证书文件太大' };
+      // 原文只在这里：取出证书块后丢掉，私钥等其他内容不进状态、数据目录和错误信息
+      blocks = certificateBlocks(readFileSync(file, 'utf8'));
+    } catch {
+      return { ok: false, message: '读不了这个文件' };
+    }
+    if (blocks.length === 0) return { ok: false, message: NOT_PEM_TEXT };
+    this.setCa(file, `${blocks.join('\n')}\n`);
+    return { ok: true };
+  }
+
   clearCa(): void {
+    if (this.fixedGateway) return;
     this.caPem = null;
     this.caLabel = null;
     this.changed();
@@ -202,13 +295,16 @@ export class ConnectionManager extends EventEmitter {
 
   /** 用子账号的用户名和密码登录。失败时 error 是给登录页的中文提示。 */
   async login(url: string, username: string, password: string): Promise<ActionResult> {
+    // 只在登录页上登录（连接文件损坏时 phase 是 broken，同样不发起任何连接）
     if (this.phase !== 'login' || this.busy) return { ok: false, error: '正在登录' };
     this.busy = true;
     try {
-      this.url = url;
+      // 带连接文件时地址参数不用
+      const loginUrl = this.bundled === null ? url : this.bundled.url;
+      this.url = loginUrl;
       this.username = username;
       this.addSecret(password);
-      const gateway = normalizeGatewayUrl(url);
+      const gateway = normalizeGatewayUrl(loginUrl);
       if (gateway === null) return this.loginFailed(loginFailureText({ kind: 'bad_url' }));
       this.url = gateway;
       let r: Awaited<ReturnType<AccountApiLike['login']>>;
@@ -278,6 +374,7 @@ export class ConnectionManager extends EventEmitter {
       // 锁定、scrypt 排队满：和登录页同样的提示（第 1 轮审查 D4）
       if (r.status === 423) return { ok: false, error: loginFailureText(r) };
       if (r.status === 503) return { ok: false, error: BUSY_TEXT };
+      if (r.status === 429) return { ok: false, error: RATE_LIMITED_TEXT };
       return { ok: false, error: '密码修改失败' };
     }
     this.addSecret(r.refreshToken);
@@ -317,6 +414,7 @@ export class ConnectionManager extends EventEmitter {
     this.state = 'closed';
     this.vmName = null;
     this.reclaimed = false;
+    this.ticketTls = false;
     this.changed();
   }
 
@@ -343,9 +441,12 @@ export class ConnectionManager extends EventEmitter {
     let r: Awaited<ReturnType<AccountApiLike['ticket']>>;
     try {
       r = await this.api.ticket(this.endpoint(this.url), refresh);
-    } catch {
+    } catch (err) {
+      // 照旧当作暂时连不上退避重试；证书校验失败时记下原因，给连接状态文字加说明
+      this.setTicketTls(err instanceof AccountApiError && err.kind === 'tls');
       throw new TokenError('network');
     }
+    this.setTicketTls(false);
     if (!r.ok) {
       if (r.status === 401) {
         // 改密码作废了旧凭据、新凭据还没到手（或请求期间刚换了凭据）：不算登录失效，退避后用新凭据再换（第 1 轮审查 D1）
@@ -402,6 +503,7 @@ export class ConnectionManager extends EventEmitter {
         this.error = null;
         this.reclaimed = false;
         this.authFailures = 0;
+        this.ticketTls = false;
         this.clearNoVmTimer();
         break;
       case 'closed_by_manager':
@@ -463,6 +565,7 @@ export class ConnectionManager extends EventEmitter {
     this.state = 'closed';
     this.vmName = null;
     this.reclaimed = false;
+    this.ticketTls = false;
     this.changed();
   }
 
@@ -535,5 +638,8 @@ export function loginFailureText(failure: { status: number; error: string; retry
     return `尝试次数过多，请 ${Math.ceil(sec / 60)} 分钟后再试`;
   }
   if (failure.status === 403 && failure.error === 'disabled') return DISABLED_TEXT;
+  // 按来源地址被限制、scrypt 排队满（p3b-vm-access 决策 8，P2 审查 D4）
+  if (failure.status === 429) return RATE_LIMITED_TEXT;
+  if (failure.status === 503) return BUSY_TEXT;
   return '登录失败';
 }

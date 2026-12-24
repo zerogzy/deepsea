@@ -9,7 +9,7 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defaultPowerShellPath } from '../../src/hyperv/powershell.ts';
 
-const SCRIPT = fileURLToPath(new URL('./preflight.ps1', import.meta.url));
+const SCRIPT = fileURLToPath(new URL('../../hyperv/preflight.ps1', import.meta.url));
 
 /**
  * 跑测试的 node.exe 的真实路径。防火墙按进程映像的真实路径匹配规则；经 nvm 这类目录联接启动时，

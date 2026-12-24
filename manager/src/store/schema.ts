@@ -149,6 +149,16 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE vms ADD COLUMN account_key TEXT;
   `,
+  // 4：子账号最近一次登录的时间和来源地址（p3b-vm-access 决策 8）；中转端包版本和最近一次升级（决策 9，第 17 组用）
+  `
+  ALTER TABLE sub_accounts ADD COLUMN last_login_at INTEGER;
+  ALTER TABLE sub_accounts ADD COLUMN last_login_ip TEXT;
+  ALTER TABLE vms ADD COLUMN agent_version TEXT;
+  ALTER TABLE vms ADD COLUMN upgrade TEXT;
+  -- 已有的数据目录升级后中转端入口不限来源（design.md Migration Plan；统一审查 F2）。只给已初始化过的库（有管理员）写；
+  -- 新建的库这时还没有管理员，init 随后写入 vm-network。
+  INSERT OR IGNORE INTO settings (key, value) SELECT 'agentEntry.allowFrom', '"any"' WHERE EXISTS (SELECT 1 FROM admins);
+  `,
 ];
 
 /** 代码认得的最新版本。 */

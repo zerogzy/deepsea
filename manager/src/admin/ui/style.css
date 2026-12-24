@@ -30,3 +30,6 @@ button { cursor: pointer; }
 .session-item { margin: 6px 0; padding: 6px 8px; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; }
 .session-item pre, pre.text { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; }
 .link-text { word-break: break-all; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 6px 0; }
+.kv dt { color: #656d76; }
+.kv dd { margin: 0; word-break: break-word; }

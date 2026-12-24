@@ -66,9 +66,26 @@ describe('nftRuleset', () => {
     expect(chain('relay_target').trim()).toBe('');
   });
 
-  test('forward 的私有地址集合包含五个网段，去私有和宿主机的丢弃，VLAN 之间不放行', () => {
+  test('forward 的私有地址集合包含规格列出的 14 个网段（p3b-vm-access 补全），去私有和宿主机的丢弃，VLAN 之间不放行', () => {
     for (const r of PRIVATE_RANGES) expect(set('private')).toContain(r);
-    expect(PRIVATE_RANGES).toEqual(['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10']);
+    expect([...PRIVATE_RANGES].sort()).toEqual(
+      [
+        '0.0.0.0/8',
+        '10.0.0.0/8',
+        '100.64.0.0/10',
+        '127.0.0.0/8',
+        '169.254.0.0/16',
+        '172.16.0.0/12',
+        '192.0.0.0/24',
+        '192.0.2.0/24',
+        '192.168.0.0/16',
+        '198.18.0.0/15',
+        '198.51.100.0/24',
+        '203.0.113.0/24',
+        '224.0.0.0/4',
+        '240.0.0.0/4',
+      ].sort(),
+    );
     const body = chain('forward');
     expect(body).toContain('policy drop;');
     const lines = body.split('\n').map((l) => l.trim());

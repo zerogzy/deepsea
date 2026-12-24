@@ -67,6 +67,18 @@ describe('init', () => {
     for (const f of Object.keys(snapshot(dir))) expect(readFileSync(path.join(dir, f)).includes(PASSWORD), f).toBe(false);
   });
 
+  // 统一审查 F2：迁移给已有库补的 any 不能落到新建的库上，init 新建的库里写的是 vm-network
+  test('新建的数据目录里 agentEntry.allowFrom 写的是 vm-network', async () => {
+    const dir = freshDir();
+    await initDataDir(opts(dir));
+    const store = openStore(path.join(dir, DB_FILE));
+    try {
+      expect(store.settings.all()['agentEntry.allowFrom']).toBe('vm-network');
+    } finally {
+      store.close();
+    }
+  });
+
   test('已初始化的目录：抛退出码 2，所有文件的内容和修改时间不变', async () => {
     const dir = freshDir();
     await initDataDir(opts(dir));

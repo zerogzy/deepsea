@@ -23,6 +23,7 @@ import type { AgentLogger } from './connection.ts';
 import { checkConnectors, CONNECTORS_TIMEOUT_MS } from './connectors.ts';
 import { checkQuota, QUOTA_TIMEOUT_MS } from './quota.ts';
 import type { QuotaFetch } from './quota.ts';
+import { readAgentVersion, readLastUpgrade } from './version.ts';
 
 export const VERSION_TIMEOUT_MS = 10_000;
 export const AUTH_TIMEOUT_MS = 15_000;
@@ -56,6 +57,9 @@ export interface HealthMonitorOptions {
   /** 启动了的命令行进程交给它（中转端关闭时结束还在跑的）。 */
   track?: (proc: CliProcess) => void;
   logger?: AgentLogger;
+  /** 版本文件和最近一次升级的结果文件（p3b-vm-access 决策 9），默认见 version.ts。每次 health() 现读。 */
+  versionFile?: string;
+  lastUpgradeFile?: string;
 }
 
 const text = (v: unknown): string | null => (typeof v === 'string' ? v.slice(0, MAX_TEXT) : null);
@@ -199,6 +203,8 @@ export class HealthMonitor {
       quota: this.#quota,
       quotaError: this.#quotaError,
       quotaCheckedAt: this.#quotaCheckedAt,
+      agentVersion: readAgentVersion(this.#o.versionFile),
+      lastUpgrade: readLastUpgrade(this.#o.lastUpgradeFile),
     };
   }
 

@@ -11,6 +11,7 @@
 - 改代码、测试和文档一律用 Edit 或 Write，不写 python、node、sed 一次性脚本；变异检查也用 Edit 改，先 `git diff` 确认生效再跑测试。
 - 宿主机的 `python3` 是商店占位程序，不执行也不报错；只在开发 VM 上用 `python3`。
 - 确实要脚本批量改文件时不用 `String.replace(a, b)`：替换串里的 `` $` ``、`$&` 会被解释；写成 `.cjs` 文件，用 `indexOf` 加 `slice` 拼接。
+- 不拿命令替换的输出或没核对过的变量当 `rm -rf` 的目标（安全检查会拦下卡住）：让建目录的脚本自己 `fs.rmSync`，删前断言在临时目录下、带 `moor-test-` 前缀；派子代理时写进提示词。
 - 子代理在工作区里干活时不 stash、checkout、reset 工作区；验证部分暂存的提交用 `git show :<文件>` 取暂存内容查。
 - 挑块暂存用带上下文的补丁（至少 `-U1`），不用 `-U0`；暂存后 grep 暂存内容核对每处插入的位置。
 - Edit 的原文和替换文本都不以空白结尾，末尾的空格会被吞掉；把后面紧跟的内容一起写进去。
@@ -22,6 +23,7 @@
 
 ## 测试脚本和 Node 进程
 
+- Windows 上 Node 起的子进程（不带 detached）在父进程被直接结束时跟着结束（libuv 的作业对象）；加看门进程之前先实测，新机制先做变异检查。
 - 测试脚本对拿不准的输入一律非 0 退出；写完用几种错误输入实际跑一遍。
 - 遍历目录自己写递归，跳过符号链接（pnpm 的 junction）和 `node_modules`、`.git`、`.dev`、`reference/`；删除前先 `lstat`。
 - 等子进程结束用 `exit` 不用 `close`；脚本开头设 `process.exitCode = 1`；故意放一个失败的测试，确认退出码不是 0。
@@ -29,11 +31,13 @@
 - 脚本主体用 `setImmediate(main)` 推迟执行，出错设 `process.exitCode` 后返回，不调 `process.exit`。
 - `writeFileSync` 的 `mode` 只对新建文件生效，写秘密文件后再 `chmodSync(0o600)`。
 - 靠前一个命令成败决定是否提交时不接管道（`| tail` 吞掉失败），或先 `set -o pipefail`；提交前看 `git diff --stat` 的行数。
+- 推送前的 `scan:secrets` 输出重定向到文件、单独取退出码，`rc=0` 才推，不写 `scan | tail && git push`；`.gitleaksignore` 的说明不照抄被误报的原文。
 - 每个提交前都跑 `npx tsc --noEmit -p .`，只改测试也跑：vitest 不做类型检查。
 - 给登录这类刻意做慢的操作加代价后，查测试工具里每次都走它的准备函数（共用会话，401 时重登）；CI 上每次挂的不一样时先拿 main 比同一用例的耗时。
 - 测试以"文件出现"为信号时，写方先写临时文件再 `renameSync`；`copyFileSync`、`writeFileSync` 直接写目标会被读到半截。
 - 用 Playwright 启动 Electron：`-r` 预加载里把 `showErrorBox` 换成退出、先写下 PID，`launch` 失败时按 PID 结束；打包产物不依赖 `node_modules`。
 - 全量测试到处超时、每次不同：先看只起一个子进程的单元测试是否也超时，再用 `--maxWorkers` 小并发对照；调 `maxWorkers` 用 `Math.min(上限, CPU 数 - 1)`，写死的数字在小机器上反而变大。
+- CI 某一片每次挂不同的计时敏感用例：按同一用例和 main 比耗时、按时间戳看和谁重叠；整片太挤就用 `MOOR_MAX_WORKERS` 压那个 job 的并发，不改测试，连续两次全过才算通过。
 - 要回放停住、等测试做完准备再继续，用 hold 故障由测试放行，不用 delay 故障赛跑；Playwright 输入后页面 `document.hasFocus()` 会变 true，不能在后台窗口里发消息。
 - `expect.poll` 默认只等 1 秒：能在同一进程里按顺序做完的就做完再断言，要轮询就写明本层的期限常量；分段等待共用一个比用例期限短的总期限，收尾才来得及结束进程。
 - 测试里要拿路径做字符串比较时，用 `makeTempDir` 或 `canonicalTmpdir()`，不直接用 `os.tmpdir()`：Windows runner 上它是 8.3 短名，和被测代码报出的长名对不上。
@@ -64,6 +68,7 @@
 
 ## 设计和审查
 
+- 场景测试名写完整的字面量，不用模板拼（spec:coverage 认不出）；覆盖检查单独跑，看完结果再提交。
 - 审查意见要补设计时，先逐端写清"手里有什么数据、做什么检查、失败时怎样"，一次写全。
 - 变异检查一次只去掉一处修复，确认守着它的测试各自失败；依赖输入形态的测试先断言这个形态。
 - 每个功能提交后直接做下一个，全部完成后统一审查，不逐组审。
@@ -79,6 +84,7 @@
 - 给 claude 命令行传提示词时前面加 `--` 或走 stdin：`--tools` 等可变参数会吞掉后面的提示词；照参考代码搬参数时连输入的送法一起对照。
 - 实测 claude 的探测脚本先断言进入了要测的状态，没进入就判无效；让一轮保持运行用单独一条消息加 python 等待，claude 会拦下单独的 `sleep`。
 - 断言真实 claude 的事件顺序按内容块类型分：开着 thinking 时只含 thinking 块的完整 assistant 消息先于第一条文字增量；失败说明里放事件类型摘要。
+- 根 `package.json` 和 agent、protocol 的 `package.json` 进中转端包（`isAgentPackageFile`），VM 里 pnpm 带 `--filter` 也跑根的 `postinstall`：只给宿主机的装依赖脚本放 `manager/package.json`；改了镜像输入就在后台建一次镜像。
 - 新 worktree 跑 Hyper-V 端到端前，先从主仓库 `.dev/vm-images/` 复制哈希对得上的镜像，否则从头构建要几个小时。
 - 跑端到端前先单独跑一次 shared.ui（平时 40 秒左右），明显慢就先查宿主机上别的重负载（如别的工作区编译 Rust）；Electron 慢到分钟级时先查宿主机，不先怀疑退出路径。
 - 改协议形状的那一组，同时排上"改断言了旧形状的测试"，先 grep 出它们。
