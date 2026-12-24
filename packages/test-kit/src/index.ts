@@ -18,6 +18,8 @@ export { findSecrets, redactRecording, redactTranscript, Redactor } from './reda
 export { EMPTY_HEALTH, openTestConnection, startTestGateway, TestConnection } from './gateway.ts';
 export type { CloseInfo, ConnectOptions, ConnectResult, ReceivedFrame, ReceivedStreamFrame, RecordedRpc, TestGateway, TestGatewayOptions } from './gateway.ts';
 export { startBadTlsServer, startTcpProxy } from './net.ts';
+export { startFakeClientEntry } from './fake-client-entry.ts';
+export type { FakeClientEntry, FakeClientEntryOptions } from './fake-client-entry.ts';
 export type { BadTlsServer, TcpProxy } from './net.ts';
 export { testShell } from './shell.ts';
 export type { TestShell } from './shell.ts';
