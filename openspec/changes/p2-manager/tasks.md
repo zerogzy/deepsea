@@ -615,7 +615,13 @@
 
 ## 15. 中转端：停止时中断失败也停任务（agent-session「停止时一并停掉后台任务」）
 
-- [ ] 15.1 列出会受影响的旧测试：grep `CONTROL_FAILED` 和 `reason:` 的 `toEqual`，以及断言"中断失败时不发停止任务指令"的测试，范围是 `agent/test/`、`packages/client-core/test/`、`packages/cli/test/`、`client/test/`、`*.linux.test.ts`。把清单写进本任务下面。验证：清单里每一项都写了文件和断言的位置。
+- [x] 15.1 列出会受影响的旧测试：grep `CONTROL_FAILED` 和 `reason:` 的 `toEqual`，以及断言"中断失败时不发停止任务指令"的测试，范围是 `agent/test/`、`packages/client-core/test/`、`packages/cli/test/`、`client/test/`、`*.linux.test.ts`。把清单写进本任务下面。验证：清单里每一项都写了文件和断言的位置。
+
+  清单（2026-12-24 grep 的结果）：
+  - `agent/test/scenarios/session-helpers.ts:468`：`controlFails` 断言 `error.data` `toEqual({ reason })`。`session.interrupt` 的错误会多出 `step`，给它加一个可省略的 `step` 参数：带了就断言 `{reason, step}`，不带时仍是 `{reason}`，别的控制指令照旧用。
+  - `agent/test/scenarios/agent-session/stop-and-list.int.test.ts:191`：「停止指令被拒绝」用 `controlFails(..., 'session.interrupt', ..., 'rejected')`，要改成带 `step: 'stop_task'`（这一处由 15.2 的子代理在 `stop-steps.int.test.ts` 里补 `step` 的断言，这里改成传 `step`，不然会因多出的字段失败）。
+  - 不受影响、已核对：`agent/test/sessions.int.test.ts:535`（setModel 的 `{reason}`，不带 `step`）、`:732`、`:759`（`toMatchObject`，部分比较）；`session-control/controls.int.test.ts:58/80/106`、`session-control/dormant.int.test.ts:114`（不是 `session.interrupt`）；`packages/cli/test/scenarios/cli-client/control-lines.int.test.ts:115`（只看错误码）；`client/test/session-bridge.test.ts:536`、`client/test/scenarios/desktop-client/chat-turn.*`（只看错误码，不看 `data`）；`packages/client-core/test/` 里的 `reason` 都是 `FS_FAILED` 的。
+  - 断言"中断失败时不发停止任务指令"的旧测试：没有（`agent/test/`、`packages/`、`client/test/`、`*.linux.test.ts` 里都没找到）。
 - [ ] 15.2 派子代理写场景测试，放在 `agent/test/scenarios/agent-session/stop-steps.int.test.ts`：新加的"中断被拒绝""中断超时""不带 stopTasks 时中断失败"，以及"停止指令被拒绝"新加的 `step` 断言。用录制 `stop-tasks`、`controls-reject` 和故障脚本 `control-rejected`、`stop-task-rejected`，中断超时用 hold 住中断回应的回放。验证：测试能运行，并且因为还没有实现而失败。
 - [ ] 15.3 实现决策 15「停止」，按 15.1 的清单改旧测试。`pnpm test:vm` 当组就跑。验证：
   - `pnpm test:related agent/src/sessions.ts packages/protocol/src/ agent/test/scenarios/agent-session/` 通过；
