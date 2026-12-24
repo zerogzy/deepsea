@@ -625,7 +625,7 @@
 - 在真实录制上改出的故障录制，注明依据：
   - `auth-login-link-localhost`：基于 `auth-login-rejected`，把链接换成带本机回调的。真实的 `--claudeai` 不打这种链接；
   - `mcp-list-connectors`：基于 `mcp-list-vm`，多一条 `claude.ai Gmail`。开发 VM 的账号不一定接了连接器；
-  - `auth-logout-hang`：基于 `auth-logout`，去掉退出那一行，用 hold 停住，测"退出登录超时"。
+  - `auth-logout-hang`：基于 `auth-logout`，去掉输出和自己退出的那一行，退出记录标成 `killed`；命令行回放对 `killed` 的录制一直等到被结束进程（stdin 关上也不退出，review.md 第 69 条），测"退出登录超时"。
 
 **录制**（任务组 2，用户已事先同意）
 - 扩展 `scripts/record-claude-cli.ts`：
