@@ -398,6 +398,11 @@ export class VmLifecycle {
     return this.#online.has(vmId);
   }
 
+  /** 此刻在线的中转端（VM ID）。 */
+  onlineIds(): string[] {
+    return [...this.#online];
+  }
+
   /** 停掉 last_seen_at 的定时写回，并把内存里的值写回（关闭时）。 */
   close(): void {
     if (this.#flushTimer !== undefined) this.#d.clock.clearTimeout(this.#flushTimer);

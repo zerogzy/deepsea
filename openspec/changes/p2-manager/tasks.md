@@ -400,17 +400,21 @@
 
 ## 10. 回收时长由管理端下发（session-idle-reclaim「只在等回答时的等待上限」「回收时长可以配置」的新场景；admin-console「设置项」里回收时长立即生效的部分）
 
-- [ ] 10.1 主代理写接口定义：中转端 `agent.setReclaim` 的处理函数、会话管理里替换回收时长的方法，管理端在连上和改设置时下发的函数（决策 9、15）。验证：`pnpm typecheck` 通过。
-- [ ] 10.2 派子代理写场景测试，放在 `agent/test/scenarios/session-idle-reclaim/`：
+- [x] 10.1 主代理写接口定义：中转端 `agent.setReclaim` 的处理函数、会话管理里替换回收时长的方法，管理端在连上和改设置时下发的函数（决策 9、15）。验证：`pnpm typecheck` 通过。
+  - 结果：`SessionManager.setReclaim`、`MgrMethodsDeps.setReclaim`、`manager/src/agent-ops/reclaim.ts` 的 `ReclaimPusher`（`pushTo`、`pushAll`、`attach`）、`VmLifecycle.onlineIds`；typecheck 通过。
+- [x] 10.2 派子代理写场景测试，放在 `agent/test/scenarios/session-idle-reclaim/`：
   - `mgr-subscriber.int.test.ts`：「只在等回答时的等待上限」的"只有审计订阅时照样计时"；
   - `set-reclaim.int.test.ts`：「回收时长可以配置」的"下发更短的空闲时长""下发的值不合法"；
   - "连上时下发 idleMs 300000"放在 `manager/test/scenarios/session-idle-reclaim/push.int.test.ts`，用 `startTestManager` 和 `startTestAgent`。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 10.3 实现 `subscriberCount` 不算 `mgr`、`agent.setReclaim`，管理端在中转端连上时和改设置时下发（决策 15、7）。验证：
+  - 结果：三个文件 14 个用例（mgr-subscriber 2、set-reclaim 6、push 6），子代理只读规格和接口写，连跑 3 次都通过。和第 9 组一样先写了实现，"因为还没有实现而失败"用 10.4 的变异检查代替。子代理在场景目录的 helpers.ts 里写了一个能以任意 cid 发原始帧的假管理端（test-kit 的测试网关发不出 cid 为 `mgr` 的帧）；第 13 组审计订阅的测试可能也要用，到时再看要不要挪进 test-kit。
+- [x] 10.3 实现 `subscriberCount` 不算 `mgr`、`agent.setReclaim`，管理端在中转端连上时和改设置时下发（决策 15、7）。验证：
   - `pnpm test:related agent/src/events.ts agent/src/sessions.ts agent/src/mgr-methods.ts manager/src/agent-ops/ agent/test/scenarios/session-idle-reclaim/ manager/test/scenarios/session-idle-reclaim/` 通过；
   - 本组的场景测试全部通过。
-- [ ] 10.4 提交前自查：对照本组的规格逐条看；"只有审计订阅时照样计时"做一次变异检查（把 `mgr` 算回订阅者，确认测试失败）。验证：查出的问题已改掉，或写明留到哪一组。
+  - 结果：第一次 test:related 里第 7–9 组用原始连接模拟中转端的场景测试大量失败，原因是连上即下发的 `agent.setReclaim` 多出一条请求。改 test-kit 让测试管理端的原始中转端连接默认替测试回掉它（review.md 第 74 条），测下发的用例改成自己读。之后 test:related（199 个文件）194 个通过，失败的 5 个都是起子进程的，在负载下超时；单独以 1 并发重跑，4 个通过，caps-cli 在 main（aabb678）上同样失败 3 个（范围外，已记）。`pnpm test:vm` 见提交说明。
+- [x] 10.4 提交前自查：对照本组的规格逐条看；"只有审计订阅时照样计时"做一次变异检查（把 `mgr` 算回订阅者，确认测试失败）。验证：查出的问题已改掉，或写明留到哪一组。
+  - 结果：把 `subscriberCount` 改回算上 `mgr`，events 的 2 个单元测试和 mgr-subscriber 场景测试失败，已还原。test-kit 的自动回复去掉后 answer-set-reclaim 的第 1 个用例失败，已还原。对照规格：session-idle-reclaim 的下发、改设置立即生效、审计订阅不算订阅者都有场景测试；未处理告警等属于第 12 组。
 
 ## 11. Claude 授权（claude-sign-in 全部，"重复账号的警告"除外；wire-protocol"原因不在列表里"；vm-lifecycle 用到开始授权的场景）
 

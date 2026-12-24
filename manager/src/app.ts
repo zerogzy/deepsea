@@ -24,6 +24,7 @@ import { adminAccountRoutes } from './admin/api-admins.ts';
 import { subAccountRoutes } from './admin/api-sub-accounts.ts';
 import { vmRoutes } from './admin/api-vms.ts';
 import { settingsRoutes } from './admin/api-settings.ts';
+import { ReclaimPusher } from './agent-ops/reclaim.ts';
 import { createAdminServer } from './admin/server.ts';
 import { AdminSessions } from './admin/session.ts';
 import { systemClock } from './clock.ts';
@@ -199,14 +200,24 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         },
       }),
     );
+    // 回收时长：中转端连上时和改设置时下发（决策 7、15）；值每次从数据库读当前设置
+    const reclaim = new ReclaimPusher({
+      values: () => {
+        const s = resolveSettings(store.settings.all());
+        return { idleMs: s['reclaim.idleMs'], unattendedMs: s['reclaim.unattendedMs'] };
+      },
+      online: () => vms.onlineIds(),
+      logger: log,
+    });
     adminApi.register(
       settingsRoutes({
         store,
         running: settings,
         caPem: certs.ca,
-        // 使用端的限速改了立即生效：已有的令牌桶截到新上限（决策 5）
+        // 使用端的限速改了立即生效：已有的令牌桶截到新上限（决策 5）；回收时长改了下发给在线的中转端
         onChange: (changed, after) => {
           if (changed.some((k) => k.startsWith('limits.client.'))) gateway?.setClientLimits(clientLimitsOf(after));
+          if (changed.some((k) => k.startsWith('reclaim.'))) void reclaim.pushAll();
         },
       }),
     );
@@ -243,7 +254,10 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         },
       ],
       agentEvents: {
-        connected: (id) => vms.agentConnected(id),
+        connected: (id) => {
+          vms.agentConnected(id);
+          void reclaim.pushTo(id);
+        },
         disconnected: (id) => vms.agentDisconnected(id),
         seen: (id) => vms.agentSeen(id),
       },
@@ -251,6 +265,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     const gw = gateway;
     closers.unshift(() => gw.close());
     vms.attachAgents(gw);
+    reclaim.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     const [agentEntry, clientEntry] = gateway.addresses as [ListenAddress, ListenAddress];
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
     adminApi.setPort(admin.port);

@@ -23,10 +23,10 @@
 // - publish 同步分配并返回序号：sessions.ts 的 publish() 用它记 event_omitted 日志。是否立即发给某个订阅者不影响返回值。
 // - session.subscribe 的响应在补发完成后才回：SessionManager.subscribe 等 subscribe 的 Promise。补发中被暂停只让
 //   游标停下，Promise 照样等到追上最新序号才完成；落后状态没有 Promise，不影响任何响应。
-// - subscriberCount（P1a 无人值守的计时）：实时、补发中、落后的都算。落后的因淘汰被取消（subscription_lost）后
+// - subscriberCount（P1a 无人值守的计时）：实时、补发中、落后的都算，cid 为 mgr 的审计订阅不算（p2-manager 决策 15）。落后的因淘汰被取消（subscription_lost）后
 //   不再算，这时这个连接确实收不到事件，开始计时是对的。
 // - unsubscribe / unsubscribeAll（client_gone、和管理端断开、会话被释放）：三种状态一样取消；落后的没有 Promise 要完成。
-import { MAX_FRAME_BYTES, MAX_ID_LENGTH, MAX_JSON_DEPTH, encodeFrame, rpcError, valueDepthExceeds } from '@moor/protocol';
+import { MAX_FRAME_BYTES, MAX_ID_LENGTH, MAX_JSON_DEPTH, RESERVED_CID, encodeFrame, rpcError, valueDepthExceeds } from '@moor/protocol';
 import type { AgentSessionEvent, EventOmittedEvent } from '@moor/protocol';
 import { RpcFailure } from './connection.ts';
 import { backlogOnlyFlow } from './flow-control.ts';
@@ -189,9 +189,10 @@ export class SessionEvents {
     return this.ring.lastSeq;
   }
 
-  /** 订阅者数：实时、补发中、落后的都算。 */
+  /** 订阅者数：实时、补发中、落后的都算；管理端的审计订阅（cid 为 mgr）不算（p2-manager design.md 决策 15）。 */
   get subscriberCount(): number {
-    return this.subscribers.size + this.cursors.size;
+    const mgr = (this.subscribers.has(RESERVED_CID) ? 1 : 0) + (this.cursors.has(RESERVED_CID) ? 1 : 0);
+    return this.subscribers.size + this.cursors.size - mgr;
   }
 
   private notify(): void {

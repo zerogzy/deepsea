@@ -164,6 +164,7 @@ export function startAgent(options: AgentOptions): Agent {
       cliProcs.add(proc);
       proc.once('exit', () => cliProcs.delete(proc));
     },
+    setReclaim: (r) => sessions.setReclaim(r),
   });
   connection = startAgentConnection({
     url: options.managerUrl,

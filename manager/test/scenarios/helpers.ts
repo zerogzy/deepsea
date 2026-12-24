@@ -1,6 +1,7 @@
 // 管理端网关场景测试共用的小工具（不是测试文件）。只依赖测试脚手架和协议包，不依赖网关实现。
+import { RESERVED_CID } from '@moor/protocol';
 import type { Method } from '@moor/protocol';
-import type { AdminClient, ConnectResult, FakeProvider, ReceivedFrame, TestConnection, TestManager } from '../../../packages/test-kit/src/index.ts';
+import type { AdminClient, ConnectOptions, ConnectResult, FakeProvider, ReceivedFrame, TestConnection, TestManager } from '../../../packages/test-kit/src/index.ts';
 
 /** 使用端发一个 RPC 请求。 */
 export function sendRpc(conn: TestConnection, id: string, method: Method | string, params?: unknown): void {
@@ -76,6 +77,10 @@ export function autoReply(agent: TestConnection): ReceivedFrame[] {
       return;
     }
     if (!isRequest(f)) return;
+    // 管理端在中转端连上时以 cid mgr 发的 agent.setReclaim，测试工具的原始连接默认已经代回了 {}
+    // （TestManager.connectAgent 的 answerSetReclaim）；这里直接挂在 ws 上看得到它，跳过，免得记进 seen、重复回复。
+    // 对 answerSetReclaim: false 的连接不要用 autoReply：这一帧就没人回了。
+    if (f.method === 'agent.setReclaim' && f.cid === RESERVED_CID) return;
     seen.push(f);
     agent.send({ ch: 'rpc', id: f.id, result: resultFor(f.method) });
   });
@@ -195,9 +200,12 @@ export async function subWithVmAs(
   return { subId, vmId, agentToken };
 }
 
-/** 用接入凭据连上中转端入口的 /agent（原始连接，测试自己读请求、回响应），握手失败时抛错。 */
-export async function mustConnectAgent(tm: TestManager, agentToken: string): Promise<TestConnection> {
-  const r = await tm.connectAgent(agentToken);
+/**
+ * 用接入凭据连上中转端入口的 /agent（原始连接，测试自己读请求、回响应），握手失败时抛错。
+ * 默认自动回管理端连上时下发的 agent.setReclaim；要自己读、自己回时传 `{ answerSetReclaim: false }`。
+ */
+export async function mustConnectAgent(tm: TestManager, agentToken: string, options?: ConnectOptions): Promise<TestConnection> {
+  const r = await tm.connectAgent(agentToken, options);
   if (!r.ok) throw new Error(`connect /agent failed: ${r.status ?? r.error}`);
   return r.conn;
 }

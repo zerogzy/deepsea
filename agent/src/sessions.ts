@@ -890,6 +890,16 @@ export class SessionManager {
     for (const s of this.sessions.values()) s.events.unsubscribe(cid);
   }
 
+  /**
+   * 换掉回收时长（agent.setReclaim，p2-manager design.md 决策 15）：参数已由协议层校验。
+   * 立即对所有会话按新值重算到期时刻；已经过了新到期时刻的，计时器以 0 延迟触发、照常回收。
+   */
+  setReclaim(reclaim: ReclaimOptions): void {
+    this.opts.reclaim = { idleMs: reclaim.idleMs, unattendedMs: reclaim.unattendedMs };
+    this.opts.logger.info('reclaim_updated', { idleMs: reclaim.idleMs, unattendedMs: reclaim.unattendedMs });
+    for (const s of this.sessions.values()) this.schedule(s);
+  }
+
   /** 与管理端断开：取消全部订阅（重连后 cid 会被重新分配）。 */
   dropAllSubscriptions(): void {
     for (const s of this.sessions.values()) s.events.unsubscribeAll();
