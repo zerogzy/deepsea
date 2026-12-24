@@ -32,7 +32,7 @@
 //   auth-login-incomplete   auth login --claudeai，等到授权链接后写入不含 # 的 code，录到"不完整"的提示后结束进程
 //   auth-login-rejected     auth login --claudeai，等到授权链接后写入 moor-test-AbCd#EfGh，录到退出码 1
 //   auth-status-logged-out  auth status --json，loggedIn 为 false
-//   auth-logout             auth logout，没登录时退出
+//   auth-logout             auth logout，没登录时退出；断言退出码为 0、stdout 里有 logged out
 // 用开发 VM 原有的登录（config 为 vm-login），只读，不耗额度：
 //   auth-status             auth status --json，loggedIn 为 true
 //   mcp-list-vm             mcp list，环境里去掉 ENABLE_CLAUDEAI_MCP_SERVERS
@@ -446,7 +446,11 @@ async function recordP2(o: {
   if (items.has('auth-status-logged-out')) await status('auth-status-logged-out', tempEnv, 'temp', false);
   if (items.has('auth-logout')) {
     const args = ['auth', 'logout'];
-    save('auth-logout', args, 'temp', await capture(claude, args, '', { cwd, env: tempEnv }));
+    const c = await capture(claude, args, '', { cwd, env: tempEnv });
+    // 先断言进入了要录的状态：以 0 退出、输出里有 logged out（没登录时 claude 也这样回）
+    if (c.code !== 0) throw new Error(`auth-logout 以 ${c.code} 退出（应为 0）`);
+    if (!outLines(c).some((l) => /logged out/i.test(l))) throw new Error('auth-logout：stdout 里没有 "logged out"，录制无效');
+    save('auth-logout', args, 'temp', c);
   }
   if (items.has('auth-status')) await status('auth-status', loginEnv, 'vm-login', true);
   if (items.has('mcp-list-vm')) {
