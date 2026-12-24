@@ -316,3 +316,9 @@
 - 现象：p2-manager 第 17 组，client-core 的 test:related（范围含 `packages/cli/test/`）在后台跑了约 15 分钟。等结果时想到命令行客户端要跟着改，直接改了 `packages/cli/src/main.ts`，又为新测试改了 `packages/test-kit/src/index.ts`。这两处都在那轮测试的范围里，后启动的测试文件加载的是改过的代码，那轮结果不作数，只好整轮重跑。
 - 原因：把"等测试"的时间当成空闲，想到的改动马上动手；`docs/review-and-testing.md` 写了"后台跑测试时不改被测代码"，但没有在动手前对照正在跑的范围。
 - 做法：后台有测试在跑时，只改不在它范围里的东西：新的测试文件（运行开始时已经定了文件列表）、tasks.md 和 review.md。要改源代码、test-kit、已有测试的，先把要改什么记进 scratchpad，等完成通知到了再改，改完整组重跑。
+
+## 2026-12-24 列受影响的旧测试时只 grep 了改名的标识符，漏了断言旧提示文字和旧抛错行为的测试
+
+- 现象：p2-manager 第 18 组的 18.3 按任务写的词（`token`、`auth.json`、"token 不对"、`connect-src`、`img-src`）grep 出受影响的旧测试。实现停止提示后，`session-bridge.test` 的「停止失败：抛出错误……」（断言 `stop()` 抛错）在单项测试里失败；全量界面测试时 `chat-turn.ui` 的「停止没有完成」「没连上时停止」（断言旧文字"停止没有完成：<原因>""没连上 VM"）失败。三个都不在清单里，只好在组末另派子代理改。
+- 原因：MODIFIED 的需求改的是提示文字和函数的返回方式（抛错改成返回值），清单只 grep 了任务里点名的标识符，没按"本组改了哪些可见文字和函数契约"去搜。
+- 做法：列受影响的测试时，先从本组的 MODIFIED、REMOVED 需求里摘出要换掉的旧文字（规格和旧实现里的提示原文）和要改契约的函数名（`stop(`、`rejects.toThrow`），连同任务点名的词一起 grep `client/test/`、`packages/*/test/`，逐个写进清单。
