@@ -27,10 +27,14 @@ interface Harness {
   verifyCalls: string[];
   revoked: Array<[number, string]>;
   attempts: LoginAttempt[];
+  /** 打开后 verify、hash 停在 scrypt 中，按调用先后排进 held，测试逐个放行（第 1 轮审查 A1）。 */
+  hold: { verify: boolean; hash: boolean; held: Array<() => void> };
 }
 
 /** 假哈希：`fake:<密码>`。verify 记下每次比的是哪个哈希。 */
 function harness(gate = new ScryptGate()): Harness {
+  const hold: Harness['hold'] = { verify: false, hash: false, held: [] };
+  const wait = (on: boolean): Promise<void> | undefined => (on ? new Promise<void>((r) => hold.held.push(r)) : undefined);
   const store = openStore(path.join(makeTempDir('sub-unit'), 'moor.db'));
   opened.push(store);
   const clock = createFakeClock();
@@ -47,14 +51,18 @@ function harness(gate = new ScryptGate()): Harness {
     tickets,
     events: { onLoginsRevoked: (id, reason) => revoked.push([id, reason]), onLoginAttempt: (a) => attempts.push(a) },
     passwords: {
-      hash: async (p) => `fake:${p}`,
+      hash: async (p) => {
+        await wait(hold.hash);
+        return `fake:${p}`;
+      },
       verify: async (stored, p) => {
         verifyCalls.push(stored);
+        await wait(hold.verify);
         return stored === `fake:${p}`;
       },
     },
   });
-  return { store, clock, tickets, svc, verifyCalls, revoked, attempts };
+  return { store, clock, tickets, svc, verifyCalls, revoked, attempts, hold };
 }
 
 async function withAlice(h: Harness): Promise<number> {
@@ -225,6 +233,145 @@ describe('作废全部登录', () => {
     expect(h.svc.enable(999)).toEqual({ ok: false, error: 'not_found' });
     expect(await h.svc.resetPassword(999, 'moor-test-pass-3')).toEqual({ ok: false, error: 'not_found' });
     expect(await h.svc.resetPassword(id, 'short')).toEqual({ ok: false, error: 'weak_password' });
+  });
+});
+
+// 第 1 轮审查 A1：scrypt 之后在同一个同步段里重新查锁定和账号行，期间的重置、停用、删除、锁定都不能被绕过
+describe('scrypt 期间账号变了（第 1 轮审查 A1）', () => {
+  const tokenRows = (h: Harness): unknown => h.store.db.prepare('SELECT COUNT(*) AS n FROM refresh_tokens').get();
+
+  /** 再错 n 次，返回最后一次的结果。 */
+  async function failTimes(h: Harness, n: number): Promise<unknown> {
+    let r: unknown;
+    for (let i = 0; i < n; i++) r = await h.svc.login('alice', `moor-test-wrong-${i}`);
+    return r;
+  }
+
+  test('登录在 scrypt 中时管理员重置了密码：按密码不对处理并计数，不签发', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    h.hold.verify = true;
+    const p = h.svc.login('alice', 'moor-test-pass-1');
+    expect(h.hold.held).toHaveLength(1);
+    expect(await h.svc.resetPassword(id, 'moor-test-pass-2')).toEqual({ ok: true });
+    h.hold.verify = false;
+    h.hold.held.shift()!();
+    expect(await p).toEqual({ ok: false, error: 'bad_credentials' });
+    expect(tokenRows(h)).toEqual({ n: 0 });
+    // 计入了失败次数：再错 4 次就锁
+    expect(await failTimes(h, 4)).toMatchObject({ ok: false, error: 'locked' });
+  });
+
+  test('登录在 scrypt 中时子账号被停用：回 disabled，不签发', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    h.hold.verify = true;
+    const p = h.svc.login('alice', 'moor-test-pass-1');
+    h.svc.disable(id);
+    h.hold.held.shift()!();
+    expect(await p).toEqual({ ok: false, error: 'disabled' });
+    expect(tokenRows(h)).toEqual({ n: 0 });
+  });
+
+  test('登录在 scrypt 中时子账号被删除：回 bad_credentials 并计数，不签发', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    h.hold.verify = true;
+    const p = h.svc.login('alice', 'moor-test-pass-1');
+    h.store.subAccounts.delete(id);
+    h.hold.held.shift()!();
+    expect(await p).toEqual({ ok: false, error: 'bad_credentials' });
+    expect(tokenRows(h)).toEqual({ n: 0 });
+    h.hold.verify = false;
+    expect(await failTimes(h, 4)).toMatchObject({ ok: false, error: 'locked' });
+  });
+
+  test('同一用户名并发 5 次错误密码加 1 次正确密码：锁定后正确密码也回 locked', async () => {
+    const h = harness(new ScryptGate({ maxConcurrent: 8 }));
+    await withAlice(h);
+    h.hold.verify = true;
+    const wrong = [0, 1, 2, 3, 4].map((i) => h.svc.login('alice', `moor-test-wrong-${i}`));
+    const right = h.svc.login('alice', 'moor-test-pass-1');
+    expect(h.hold.held).toHaveLength(6);
+    for (let i = 0; i < 5; i++) h.hold.held.shift()!();
+    const results = await Promise.all(wrong);
+    expect(results[4]).toMatchObject({ ok: false, error: 'locked' });
+    h.hold.held.shift()!();
+    expect(await right).toMatchObject({ ok: false, error: 'locked' });
+    expect(tokenRows(h)).toEqual({ n: 0 });
+  });
+
+  test('改密码在验旧密码时被重置了密码：按旧密码不对处理并计数，哈希留着重置的', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    if (!a.ok) throw new Error('login');
+    h.hold.verify = true;
+    const p = h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'moor-test-pass-9');
+    expect(await h.svc.resetPassword(id, 'moor-test-pass-2')).toEqual({ ok: true });
+    h.hold.verify = false;
+    h.hold.held.shift()!();
+    expect(await p).toEqual({ ok: false, error: 'wrong_password' });
+    expect(h.store.subAccounts.get(id)?.passwordHash).toBe('fake:moor-test-pass-2');
+    expect(await failTimes(h, 4)).toMatchObject({ ok: false, error: 'locked' });
+  });
+
+  test('改密码在验旧密码时子账号被删除：回 bad_credentials', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    if (!a.ok) throw new Error('login');
+    h.hold.verify = true;
+    const p = h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'moor-test-pass-9');
+    h.store.subAccounts.delete(id);
+    h.hold.held.shift()!();
+    expect(await p).toEqual({ ok: false, error: 'bad_credentials' });
+  });
+
+  test('改密码在验旧密码时被停用：凭据已作废，回 revoked，不换哈希', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    if (!a.ok) throw new Error('login');
+    h.hold.verify = true;
+    const p = h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'moor-test-pass-9');
+    h.svc.disable(id);
+    h.hold.held.shift()!();
+    expect(await p).toEqual({ ok: false, error: 'revoked' });
+    expect(h.store.subAccounts.get(id)?.passwordHash).toBe('fake:moor-test-pass-1');
+  });
+
+  test('改密码在算新哈希时哈希被换了（凭据没作废）：不改、不签发', async () => {
+    const h = harness();
+    const id = await withAlice(h);
+    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    if (!a.ok) throw new Error('login');
+    h.hold.hash = true;
+    const p = h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'moor-test-pass-9');
+    await Promise.resolve();
+    await new Promise((r) => setImmediate(r));
+    expect(h.hold.held).toHaveLength(1);
+    h.store.subAccounts.setPassword(id, 'fake:moor-test-pass-2');
+    h.hold.held.shift()!();
+    expect(await p).toMatchObject({ ok: false });
+    expect(h.store.subAccounts.get(id)?.passwordHash).toBe('fake:moor-test-pass-2');
+    expect(tokenRows(h)).toEqual({ n: 1 });
+  });
+
+  test('同一子账号并发 5 次旧密码不对加 1 次对的改密码：锁定后对的也回 locked', async () => {
+    const h = harness(new ScryptGate({ maxConcurrent: 8 }));
+    const id = await withAlice(h);
+    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    if (!a.ok) throw new Error('login');
+    h.hold.verify = true;
+    const wrong = [0, 1, 2, 3, 4].map((i) => h.svc.changePassword(a.refreshToken, `moor-test-wrong-${i}`, 'moor-test-pass-9'));
+    const right = h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'moor-test-pass-9');
+    expect(h.hold.held).toHaveLength(6);
+    for (let i = 0; i < 5; i++) h.hold.held.shift()!();
+    expect((await Promise.all(wrong))[4]).toMatchObject({ ok: false, error: 'locked' });
+    h.hold.held.shift()!();
+    expect(await right).toMatchObject({ ok: false, error: 'locked' });
+    expect(h.store.subAccounts.get(id)?.passwordHash).toBe('fake:moor-test-pass-1');
   });
 });
 

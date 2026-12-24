@@ -9,6 +9,9 @@
 //   密码对但已停用 → disabled（不计数、不清零，不签发）；成功清零。
 // - 改密码依次查：锁定 → 旧密码不对（bad_credentials，计数）→ 新密码不合规（weak_password）→ 成功：换哈希，作废这个子账号
 //   全部凭据和票据，签一个新凭据，调 onLoginsRevoked(id, 'password')（第 8 组接到网关，以 4003 断开）。
+// - 登录和改密码在 scrypt 算完后、签发之前（同一个同步段，不再 await）重新查锁定，按 ID 重读账号行：
+//   不在了 bad_credentials；哈希和算之前读的不同按密码不对处理并计数；停用 disabled（改密码时凭据已作废，回 revoked）。
+//   改密码算完新哈希后再查一次凭据和哈希（第 1 轮审查 A1）。
 // - 停用：标记停用，作废全部凭据和票据，调 onLoginsRevoked(id, 'disabled')（4001）。启用只清标记。
 //   重置密码：换哈希，作废全部凭据和票据，调 onLoginsRevoked(id, 'password')（4003），不要求子账号再改。
 // - 删除子账号在第 9 组（要先销毁 VM）。
@@ -209,7 +212,14 @@ export class SubAccountService {
     const row = valid ? store.subAccounts.byUsername(username) : undefined;
     const v = await this.#gated(() => this.#verify(row?.passwordHash ?? DUMMY_PASSWORD_HASH, password));
     if (!v.ok) return attempt({ ok: false, error: 'busy' }, row?.id);
-    if (row === undefined || !v.value) {
+    // scrypt 期间可能被锁定（同名的并发猜测）、重置密码、停用或删除：从这里到签发都是同步的，
+    // 先重新查锁定，再按 ID 重读账号行，哈希变了按密码不对处理（第 1 轮审查 A1）
+    if (valid) {
+      const c = throttle.check(key);
+      if (c.locked) return attempt({ ok: false, error: 'locked', retryAfterSec: c.retryAfterSec }, row?.id);
+    }
+    const now = row === undefined ? undefined : store.subAccounts.get(row.id);
+    if (now === undefined || now.passwordHash !== row!.passwordHash || !v.value) {
       if (valid) {
         const f = throttle.fail(key);
         if (f.locked) {
@@ -219,11 +229,11 @@ export class SubAccountService {
       }
       return attempt({ ok: false, error: 'bad_credentials' }, row?.id);
     }
-    if (row.disabled) return attempt({ ok: false, error: 'disabled' }, row.id);
+    if (now.disabled) return attempt({ ok: false, error: 'disabled' }, now.id);
     throttle.succeed(key);
-    const grant = this.#issueRefresh(row.id);
-    logger.info('sub_account_login', { subAccountId: row.id });
-    return attempt({ ok: true, subAccountId: row.id, ...grant }, row.id);
+    const grant = this.#issueRefresh(now.id);
+    logger.info('sub_account_login', { subAccountId: now.id });
+    return attempt({ ok: true, subAccountId: now.id, ...grant }, now.id);
   }
 
   /** 查 Bearer 里的记住登录凭据（不改任何东西）。 */
@@ -292,7 +302,12 @@ export class SubAccountService {
     if (lock.locked) return { ok: false, error: 'locked', retryAfterSec: lock.retryAfterSec };
     const v = await this.#gated(() => this.#verify(row.passwordHash, oldPassword));
     if (!v.ok) return { ok: false, error: 'busy' };
-    if (!v.value) {
+    // 和登录一样，scrypt 之后同步地重新查锁定和账号行（第 1 轮审查 A1）；凭据作废在算完新哈希后查
+    const relock = throttle.check(key);
+    if (relock.locked) return { ok: false, error: 'locked', retryAfterSec: relock.retryAfterSec };
+    const now = store.subAccounts.get(row.id);
+    if (now === undefined) return { ok: false, error: 'bad_credentials' };
+    if (!v.value || now.passwordHash !== row.passwordHash) {
       const f = throttle.fail(key);
       return f.locked ? { ok: false, error: 'locked', retryAfterSec: f.retryAfterSec } : { ok: false, error: 'wrong_password' };
     }
@@ -300,9 +315,10 @@ export class SubAccountService {
     if (!isValidPassword(newPassword)) return { ok: false, error: 'weak_password' };
     const h = await this.#gated(() => this.#hash(newPassword));
     if (!h.ok) return { ok: false, error: 'busy' };
-    // 算哈希期间这个凭据可能已被作废（停用、重置密码、退出）：重新查一次，作废了就不改
+    // 算哈希期间这个凭据可能已被作废（停用、重置密码、退出），哈希也可能被换了：重新查一次，变了就不改
     const again = this.checkRefresh(refreshToken);
     if (!again.ok) return again;
+    if (store.subAccounts.get(row.id)?.passwordHash !== row.passwordHash) return { ok: false, error: 'revoked' };
     this.#revokeAll(row.id, h.value);
     const grant = this.#issueRefresh(row.id);
     logger.info('sub_account_password_changed', { subAccountId: row.id });
