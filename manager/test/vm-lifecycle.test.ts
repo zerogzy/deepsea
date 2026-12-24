@@ -488,6 +488,23 @@ describe('收回和删除（任务 9.5，决策 8）', () => {
     expect(row.destroying).toBe(false);
   });
 
+  test('销毁成功后这台 VM 的未处理告警标为已处理；失败时不动；别的 VM 的告警不动（决策 8 第 7 步）', async () => {
+    const { store, vms, id, provider, clock } = await destroyable();
+    const other = newVm(vms, 'vm-b');
+    const mine = store.alerts.insert({ at: 1, kind: 'login_invalid', vmId: id, subAccountId: null, source: null, detail: null });
+    const resolvedBefore = store.alerts.insert({ at: 2, kind: 'connectors', vmId: id, subAccountId: null, source: null, detail: { names: ['claude.ai A'] } });
+    store.alerts.resolve(resolvedBefore.id, 5);
+    const theirs = store.alerts.insert({ at: 3, kind: 'login_invalid', vmId: other, subAccountId: null, source: null, detail: null });
+    provider.failNext('destroy');
+    expect((await vms.destroy(id, 'vm-a')).ok).toBe(false);
+    expect(store.alerts.get(mine.id)!.resolvedAt).toBeNull();
+    clock.advance(1000);
+    expect((await vms.destroy(id, 'vm-a')).ok).toBe(true);
+    expect(store.alerts.get(mine.id)!.resolvedAt).toBe(FAKE_CLOCK_START + 1000);
+    expect(store.alerts.get(resolvedBefore.id)!.resolvedAt).toBe(5);
+    expect(store.alerts.get(theirs.id)!.resolvedAt).toBeNull();
+  });
+
   test('确认名不对：什么都不做', async () => {
     const { store, vms, id, sub, steps } = await destroyable();
     for (const bad of ['vm-b', 'VM-A', '', undefined, 1, null]) {

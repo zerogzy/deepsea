@@ -307,7 +307,7 @@ export class VmLifecycle {
    * 4. 中转端在线时发 agent.logout，最多等 MANAGER_METHOD_TIMEOUT_MS；失败、超时都继续；不在线跳过；
    * 5. 清空接入凭据的哈希并持久化（内存缓存也去掉），再断开中转端（之后它重连握手回 401）；
    * 6. 调 provider.destroy（没有 providerData 也调，接口幂等）；
-   * 7. 成功：destroyed、destroying 清掉、记 destroyedAt；失败：保持 destroying，回 destroy_failed。
+   * 7. 成功：destroyed、destroying 清掉、记 destroyedAt，这台 VM 的未处理告警标为已处理（同一个事务）；失败：保持 destroying，回 destroy_failed。
    * 重试时凭据哈希已空，第 3 到 5 步跳过，直接到第 6 步。
    */
   async #destroy(vmId: string): Promise<DestroyResult> {
@@ -338,7 +338,11 @@ export class VmLifecycle {
       logger.warn('vm_destroy_failed', { vmId, errorName: errorName(err) });
       return { ok: false, error: 'destroy_failed' };
     }
-    store.vms.update(vmId, { state: 'destroyed', destroying: false, destroyedAt: clock.now() });
+    const at = clock.now();
+    store.transaction(() => {
+      store.vms.update(vmId, { state: 'destroyed', destroying: false, destroyedAt: at });
+      store.alerts.resolveForVm(vmId, at);
+    });
     logger.info('vm_destroyed', { vmId });
     return { ok: true, vm: store.vms.get(vmId)! };
   }

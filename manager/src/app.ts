@@ -26,6 +26,8 @@ import { vmRoutes } from './admin/api-vms.ts';
 import { settingsRoutes } from './admin/api-settings.ts';
 import { ReclaimPusher } from './agent-ops/reclaim.ts';
 import { SignInOps } from './agent-ops/sign-in.ts';
+import { HealthPoller } from './agent-ops/health.ts';
+import { alertRoutes } from './admin/api-alerts.ts';
 import { createAdminServer } from './admin/server.ts';
 import { AdminSessions } from './admin/session.ts';
 import { systemClock } from './clock.ts';
@@ -222,11 +224,16 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         },
       }),
     );
+    // 健康信息（决策 13）：中转端连上后每 60 秒取一次，授权成功后立即取一次；网关起来后接上 requestAgent
+    const health = new HealthPoller({ store, clock, logger: log });
+    closers.push(() => health.close());
+    adminApi.register(alertRoutes({ store, clock, logger: log }));
     // Claude 授权（决策 12）：网关起来后接上 requestAgent
     const signIn = new SignInOps({
       get: (id) => store.vms.get(id),
       isOnline: (id) => vms.isOnline(id),
       signedIn: (id) => vms.signedIn(id),
+      onSignedIn: (id) => void health.pollNow(id),
       clock,
       logger: log,
     });
@@ -268,8 +275,12 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         connected: (id) => {
           vms.agentConnected(id);
           void reclaim.pushTo(id);
+          health.connected(id);
         },
-        disconnected: (id) => vms.agentDisconnected(id),
+        disconnected: (id) => {
+          health.disconnected(id);
+          vms.agentDisconnected(id);
+        },
         seen: (id) => vms.agentSeen(id),
       },
     });
@@ -278,6 +289,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     vms.attachAgents(gw);
     reclaim.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     signIn.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
+    health.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     const [agentEntry, clientEntry] = gateway.addresses as [ListenAddress, ListenAddress];
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
     adminApi.setPort(admin.port);

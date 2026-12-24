@@ -5,7 +5,7 @@
 // - 时间都存成毫秒时间戳（INTEGER），由调用方按注入的时钟给出。
 // - 凭据只存整串的 SHA-256（hex），原文不进数据库；密码只存 scrypt 哈希（accounts/password.ts）。
 // - 这里只有表的读写，不做业务校验（用户名格式、状态转换等由上层做）。本组（第 4 组）先给出管理员、后台会话、
-//   子账号、记住登录、VM 和设置的读写；告警、审计、用量的读写在各自的组里加。
+//   子账号、记住登录、VM 和设置的读写；告警的读写在第 12 组加；审计、用量的读写在各自的组里加。
 import { DatabaseSync } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
 import { MIGRATIONS, SCHEMA_VERSION } from './schema.ts';
@@ -80,6 +80,26 @@ export interface VmRow {
   connectors: string[] | null;
 }
 
+/**
+ * 告警的种类：登录失效、接了 claude.ai 连接器、重复账号（决策 13），订阅凭据外泄（决策 11，第 13 组）。
+ */
+export type AlertKind = 'login_invalid' | 'connectors' | 'duplicate_account' | 'credential_leak';
+
+export interface AlertRow {
+  id: number;
+  at: number;
+  kind: AlertKind;
+  vmId: string | null;
+  subAccountId: number | null;
+  /** 外泄告警的来源（chat、exec、file、download）；其他种类为 null。 */
+  source: string | null;
+  /** 附带的信息（JSON），按种类不同：连接器名字、重复的另一台 VM 等。不放凭据。 */
+  detail: unknown;
+  resolvedAt: number | null;
+}
+
+export type NewAlert = Omit<AlertRow, 'id' | 'resolvedAt'>;
+
 /** 新建 VM 时给出的字段；其余取默认值（布尔为 false，createFailed、时间和 JSON 为 null）。 */
 export type NewVm = Pick<VmRow, 'id' | 'name' | 'cpuCount' | 'memoryMib' | 'diskGib' | 'state' | 'agentTokenHash' | 'createdAt'>;
 
@@ -141,6 +161,16 @@ export interface Store {
     update(id: string, patch: VmPatch): void;
     byAgentTokenHash(hash: string): VmRow | undefined;
   };
+  alerts: {
+    insert(row: NewAlert): AlertRow;
+    get(id: number): AlertRow | undefined;
+    /** 新的在前，最多 limit 条；unresolvedOnly 时只列未处理的。 */
+    list(options: { limit: number; unresolvedOnly?: boolean }): AlertRow[];
+    /** 标为已处理；已处理过的不改时间。返回是否有这一条。 */
+    resolve(id: number, at: number): boolean;
+    /** 这台 VM 的未处理告警全部标为已处理（销毁成功时，决策 8 第 7 步）；kind 给出时只处理这一种。返回处理了几条。 */
+    resolveForVm(vmId: string, at: number, kind?: AlertKind): number;
+  };
   settings: {
     /** 全部设置，值是 JSON 解析后的。 */
     all(): Record<string, unknown>;
@@ -190,6 +220,19 @@ function subAccountFrom(r: Row): SubAccountRow {
     passwordHash: String(r.password_hash),
     disabled: bool(r.disabled),
     createdAt: num(r.created_at),
+  };
+}
+
+function alertFrom(r: Row): AlertRow {
+  return {
+    id: num(r.id),
+    at: num(r.at),
+    kind: String(r.kind) as AlertKind,
+    vmId: strOrNull(r.vm_id),
+    subAccountId: numOrNull(r.sub_account_id),
+    source: strOrNull(r.source),
+    detail: jsonOrNull(r.detail),
+    resolvedAt: numOrNull(r.resolved_at),
   };
 }
 
@@ -453,6 +496,38 @@ export function openStore(file: string): Store {
         const r = one('SELECT * FROM vms WHERE agent_token_hash = ?', hash);
         return r && vmFrom(r);
       },
+    },
+
+    alerts: {
+      insert(row) {
+        const r = run(
+          'INSERT INTO alerts (at, kind, vm_id, sub_account_id, source, detail) VALUES (?, ?, ?, ?, ?, ?)',
+          row.at,
+          row.kind,
+          row.vmId,
+          row.subAccountId,
+          row.source,
+          toJson(row.detail),
+        );
+        return alertFrom(one('SELECT * FROM alerts WHERE id = ?', r.lastInsertRowid)!);
+      },
+      get: (id) => {
+        const r = one('SELECT * FROM alerts WHERE id = ?', id);
+        return r && alertFrom(r);
+      },
+      list: ({ limit, unresolvedOnly }) =>
+        all(`SELECT * FROM alerts ${unresolvedOnly === true ? 'WHERE resolved_at IS NULL ' : ''}ORDER BY at DESC, id DESC LIMIT ?`, limit).map(alertFrom),
+      resolve(id, at) {
+        if (one('SELECT id FROM alerts WHERE id = ?', id) === undefined) return false;
+        run('UPDATE alerts SET resolved_at = ? WHERE id = ? AND resolved_at IS NULL', at, id);
+        return true;
+      },
+      resolveForVm: (vmId, at, kind) =>
+        Number(
+          kind === undefined
+            ? run('UPDATE alerts SET resolved_at = ? WHERE vm_id = ? AND resolved_at IS NULL', at, vmId).changes
+            : run('UPDATE alerts SET resolved_at = ? WHERE vm_id = ? AND kind = ? AND resolved_at IS NULL', at, vmId, kind).changes,
+        ),
     },
 
     settings: {
