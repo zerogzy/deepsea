@@ -24,7 +24,12 @@ import type { Downloader } from '../../../src/hyperv/image/download.ts';
 import type { DownloadItem } from '../../../src/hyperv/image/inputs.ts';
 import type { TarEntry } from '../../../src/hyperv/image/tar.ts';
 import { BUILD_LOCK_FILE } from '../../../src/infra/prepare.ts';
-import type { ImageState } from '../../../src/infra/prepare.ts';
+import type { ImageState, InfraResponse, NetworkState } from '../../../src/infra/prepare.ts';
+import type { FirewallCheck, FirewallState } from '../../../src/infra/firewall-check.ts';
+import type { Clock } from '../../../src/clock.ts';
+import { ROUTER_FILES } from '../../../src/hyperv/router-config.ts';
+import type { NetworkInterfaceInfo } from 'node:os';
+import { readIso } from '../vm-provisioning/iso-reader.ts';
 
 /**
  * 用例期限：每个用例起一个测试管理端、登录一次后台（scrypt，负载下几百毫秒），假构建跑一到两遍（下载、算哈希、
@@ -44,6 +49,9 @@ export const NO_RETRY_OBSERVE_MS = 500;
 const POLL_MS = 20;
 
 export const SWITCH = 'moor-sw';
+/** 路由 VM 名、上行交换机（第 10 组；管理端的默认名字）。 */
+export const ROUTER = 'moor-router';
+export const UPLINK_SWITCH = 'Default Switch';
 /** 假镜像的虚拟大小（P3a 的 createVm 要求磁盘不小于它；假镜像不是真的 VHDX）。 */
 const IMAGE_VIRTUAL_BYTES = 10 * 1024 ** 3;
 
@@ -233,15 +241,29 @@ export interface InfraEnvOptions {
   /** 给了就作为 hyperv.repoRoot，并且不给 build.agentPackage（测"不在 git 检出里"）。 */
   repoRoot?: string;
   pidAlive?: (pid: number) => boolean;
+  /** 一开始 Hyper-V 上就有 Private 交换机 moor-sw，默认是。false 时只有上行交换机（"第一次启动"）。 */
+  existingSwitch?: boolean;
+  /** 交给 startTestManager 的时钟（测公网地址的定时比对）。 */
+  clock?: Clock;
+  /** 宿主机的网卡列表，默认 privateInterfaces()（只有回环和私有地址，不读本机网卡）。 */
+  networkInterfaces?: () => NodeJS.Dict<NetworkInterfaceInfo[]>;
+  /** 防火墙的只读检查，默认回 allowed（不启动 PowerShell）。 */
+  firewallCheck?: FirewallCheck;
 }
 
-/** 起测试管理端：假的 Hyper-V runner（建好 moor-sw）、假的构建输入、可控的 stageRunner，不注入 infra。登录一次后台。 */
+/**
+ * 起测试管理端：假的 Hyper-V runner（有上行交换机 Default Switch，默认还建好 moor-sw）、假的构建输入、可控的 stageRunner，
+ * 不注入 infra。网卡列表和防火墙检查总是注入（默认只有私有地址、已放行），不读本机网卡、不启动 PowerShell。登录一次后台。
+ */
 export async function startInfraEnv(opts: InfraEnvOptions = {}): Promise<InfraEnv> {
   const hypervDir = makeHypervDir();
   const stages = createHoldStageRunner(opts.mode ?? 'hold');
   const hv = createFakeHyperV();
-  hv.addSwitch(SWITCH, 'Private');
+  hv.addSwitch(UPLINK_SWITCH, 'Internal');
+  if (opts.existingSwitch !== false) hv.addSwitch(SWITCH, 'Private');
   const hyperv: ManagerHyperVOptions = {
+    networkInterfaces: opts.networkInterfaces ?? (() => privateInterfaces()),
+    firewallCheck: opts.firewallCheck ?? (async () => ({ state: 'allowed' })),
     runner: hv.runner,
     build: {
       stageRunner: stages.runner,
@@ -265,7 +287,7 @@ export async function startInfraEnv(opts: InfraEnvOptions = {}): Promise<InfraEn
   };
   let m: TestManager;
   try {
-    m = await startTestManager({ hyperv });
+    m = await startTestManager({ hyperv, ...(opts.clock !== undefined ? { clock: opts.clock } : {}) });
   } catch (err) {
     stages.shutdown();
     cleanupHypervDir();
@@ -335,6 +357,135 @@ export async function waitReady(s: AdminClient, timeoutMs = INFRA_WAIT_MS): Prom
 
 export async function waitFailed(s: AdminClient, timeoutMs = INFRA_WAIT_MS): Promise<FailedImage> {
   return (await waitImage(s, (st) => st.state === 'failed', 'failed', timeoutMs)) as FailedImage;
+}
+
+// ---- 网络、公网地址、防火墙（第 10 组） ----
+//
+// 依据：spec.md「启动时准备网络」「宿主机的公网地址进丢弃名单」「防火墙只检查不修改」「基础设施的状态只给管理员看」；
+//       design.md 决策 3、5。GET /admin/api/infra 是 { image, network, hostAddresses, firewall }（InfraResponse）。
+
+/** GET /admin/api/infra，断言 200 并且带 network、hostAddresses、firewall 三项，返回整个响应体。 */
+export async function infraState(s: AdminClient): Promise<InfraResponse> {
+  const res = await s.get('/admin/api/infra');
+  expect(res.status, `GET /admin/api/infra（error=${String(res.body?.error)}）`).toBe(200);
+  const body = res.body as Partial<InfraResponse> | undefined;
+  expect(body?.network, `GET /admin/api/infra 应带 network：${JSON.stringify(body)}`).toBeDefined();
+  expect(Array.isArray(body?.hostAddresses), `GET /admin/api/infra 应带 hostAddresses 数组：${JSON.stringify(body)}`).toBe(true);
+  expect(body?.firewall, `GET /admin/api/infra 应带 firewall：${JSON.stringify(body)}`).toBeDefined();
+  return body as InfraResponse;
+}
+
+/** 轮询 GET infra，直到整个状态满足 pred；超时报错（带最后一次的状态）。 */
+export async function waitInfra(s: AdminClient, pred: (st: InfraResponse) => boolean, what: string, timeoutMs = INFRA_WAIT_MS): Promise<InfraResponse> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const st = await infraState(s);
+    if (pred(st)) return st;
+    if (Date.now() > deadline) throw new Error(`基础设施状态在 ${timeoutMs} ms 内没有变为 ${what}：${JSON.stringify({ network: st.network, hostAddresses: st.hostAddresses, firewall: st.firewall, image: st.image.state })}`);
+    await sleep(POLL_MS);
+  }
+}
+
+export async function waitNetwork(s: AdminClient, pred: (st: NetworkState) => boolean, what: string, timeoutMs = INFRA_WAIT_MS): Promise<NetworkState> {
+  return (await waitInfra(s, (st) => pred(st.network), `network ${what}`, timeoutMs)).network;
+}
+
+export type ReadyNetwork = Extract<NetworkState, { state: 'ready' }>;
+export type FailedNetwork = Extract<NetworkState, { state: 'failed' }>;
+
+export async function waitNetworkReady(s: AdminClient, timeoutMs = INFRA_WAIT_MS): Promise<ReadyNetwork> {
+  return (await waitNetwork(s, (st) => st.state === 'ready', 'ready', timeoutMs)) as ReadyNetwork;
+}
+
+export async function waitNetworkFailed(s: AdminClient, timeoutMs = INFRA_WAIT_MS): Promise<FailedNetwork> {
+  return (await waitNetwork(s, (st) => st.state === 'failed', 'failed', timeoutMs)) as FailedNetwork;
+}
+
+export async function waitFirewall(s: AdminClient, pred: (st: FirewallState) => boolean, what: string, timeoutMs = INFRA_WAIT_MS): Promise<FirewallState> {
+  return (await waitInfra(s, (st) => pred(st.firewall), `firewall ${what}`, timeoutMs)).firewall;
+}
+
+/** 等 p 完成，超过 timeoutMs 就报错（带 what）。用于等假 Hyper-V 的 hold 被走到。 */
+export async function within<T>(p: Promise<T>, what: string, timeoutMs = INFRA_WAIT_MS): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      p,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${timeoutMs} ms 内没有等到：${what}`)), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function reinstallNetwork(s: AdminClient): Promise<AdminHttpResponse> {
+  return s.post('/admin/api/infra/network/reinstall', {});
+}
+
+/** 从 from 起（hv.calls 的下标）某个操作的调用。 */
+export function callsSince(hv: FakeHyperV, from: number, op: FakeHyperV['calls'][number]['op']): FakeHyperV['calls'] {
+  return hv.calls.slice(from).filter((c) => c.op === op);
+}
+
+/** 路由 VM seed 里能看到的配置：中转端口（relay.env 的 RELAY_PORT）和 nft 集合 host_public 里的地址。 */
+export interface RouterSeedView {
+  seedPath: string;
+  relayPort: number;
+  hostPublic: string[];
+  nftRuleset: string;
+}
+
+/**
+ * 读现在这台路由 VM 的 seed（假 Hyper-V 里 moor-router 的 DVD），解出 relay.env 和 nft 规则集。
+ * seed 的格式是 P3a 的 routerSeed（user-data 第一行 #cloud-config，第二行是 JSON 的 write_files）。
+ */
+export function readRouterSeed(hv: FakeHyperV): RouterSeedView {
+  const router = hv.vm(ROUTER);
+  expect(router, `假 Hyper-V 里应有路由 VM ${ROUTER}`).toBeDefined();
+  const seedPath = router!.dvds[0];
+  expect(typeof seedPath === 'string' && seedPath.length > 0, `${ROUTER} 的 DVD 里应有 seed`).toBe(true);
+  const iso = readIso(readFileSync(seedPath!));
+  const ud = iso.files.find((f) => f.name === 'user-data');
+  expect(ud, 'seed 里应有 user-data').toBeDefined();
+  const text = ud!.data.toString('utf8');
+  const parsed = JSON.parse(text.slice(text.indexOf('\n') + 1)) as { write_files: { path: string; content: string }[] };
+  const file = (p: string): string => {
+    const f = parsed.write_files.find((x) => x.path === p);
+    expect(f, `seed 应写 ${p}`).toBeDefined();
+    return f!.content;
+  };
+  const relayEnv = file(ROUTER_FILES.relayEnv);
+  const m = /^RELAY_PORT=(\d+)$/m.exec(relayEnv);
+  expect(m, `relay.env 里应有 RELAY_PORT：${relayEnv}`).not.toBeNull();
+  const nft = file(ROUTER_FILES.nftRuleset);
+  const block = /set host_public \{([\s\S]*?)\n {2}\}/.exec(nft);
+  expect(block, 'nft 规则集里应有集合 host_public').not.toBeNull();
+  const elements = /elements = \{([^}]*)\}/.exec(block![1]!);
+  const hostPublic =
+    elements === null
+      ? []
+      : elements[1]!
+          .split(',')
+          .map((x) => x.trim())
+          .filter((x) => x !== '');
+  return { seedPath: seedPath!, relayPort: Number(m![1]), hostPublic, nftRuleset: nft };
+}
+
+/** 一张网卡上的一个 IPv4 地址（os.networkInterfaces() 的形状）。 */
+export function ipv4(address: string, internal = false): NetworkInterfaceInfo {
+  return { address, netmask: '255.255.255.0', family: 'IPv4', mac: '00:15:5d:00:00:01', internal, cidr: `${address}/24` };
+}
+
+/** 只有回环和私有地址的网卡列表（startInfraEnv 的默认值）。 */
+export function privateInterfaces(): NodeJS.Dict<NetworkInterfaceInfo[]> {
+  return { 'Loopback Pseudo-Interface 1': [ipv4('127.0.0.1', true)], Ethernet: [ipv4('192.168.1.10')] };
+}
+
+/** 回环、私有地址加一张有公网地址的网卡。 */
+export function interfacesWithPublic(address: string): NodeJS.Dict<NetworkInterfaceInfo[]> {
+  return { ...privateInterfaces(), 'Ethernet 2': [ipv4(address)] };
 }
 
 /** 断言是 ISO 8601 时间，并且落在 [from - 1 秒, 现在 + 1 秒] 里。 */

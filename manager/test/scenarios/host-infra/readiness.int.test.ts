@@ -1,11 +1,11 @@
 // 场景测试：host-infra / 没准备好时不能新建 VM（镜像在构建、镜像构建失败、都就绪以后）
 // 依据：openspec/changes/p3b-vm-access/specs/host-infra/spec.md「没准备好时不能新建 VM」；design.md 决策 3（readiness()：
 //       镜像 building 时 image_building、failed 时 image_failed；这时不建记录、不调用 Hyper-V）。
-// 「网络没装好」在第 10 组测（这一组还没有网络部分，镜像 ready 就算就绪）。
+// 「网络没装好」在第 10 组测（network-readiness.int.test.ts）。第 10 组接上网络之后，「都就绪以后」要等镜像和网络都 ready。
 //
 // 集成层：startTestManager({hyperv: {runner, build}}) 走真实的启动准备，stageRunner 可控（helpers.ts）。
 import { afterEach, describe, expect, test } from 'vitest';
-import { INFRA_TEST_TIMEOUT_MS, listVms, postVm, startInfraEnv, waitFailed, waitImage, waitReady } from './helpers.ts';
+import { INFRA_TEST_TIMEOUT_MS, listVms, postVm, startInfraEnv, waitFailed, waitImage, waitNetworkReady, waitReady } from './helpers.ts';
 import type { InfraEnv } from './helpers.ts';
 
 let env: InfraEnv | undefined;
@@ -54,6 +54,7 @@ describe('host-infra / 没准备好时不能新建 VM', () => {
       env = await startInfraEnv({ mode: 'succeed' });
       const { s } = env;
       await waitReady(s);
+      await waitNetworkReady(s);
 
       const res = await postVm(s, 'vm-a');
       expect(res.status, `error=${String(res.body?.error)}`).toBe(201);

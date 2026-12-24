@@ -12,7 +12,17 @@
 // - 同一个缓存目录同一时间只构建一次：进程内只有一个构建；缓存目录里的 build.lock 写着 PID，
 //   锁着的进程还在时不构建（failed，错误里有那个 PID），不在了就接管；构建结束删锁。
 // - 不在 git 检出里（列不出中转端包的文件）：failed，错误写明"管理端要在 git 检出的仓库里运行"。
-// - readiness()：镜像 ready 且网络 ready 才是 {ok: true}；PowerShell 或 Hyper-V 模块不可用时 hyperv_unavailable。
+// - 网络（给了 options.network 时）：镜像 ready 之后 pending → installing → ready / failed。
+//   期望的路由配置 {routerImage, relayPort, dropAddresses} 和 settings 表的 infra.router（上次装成功的）比较：
+//   一样且路由 VM 在：关着就开机，然后 ready；不一样或路由 VM 不在：removeNetwork({keepSwitch}) 再 installNetwork，
+//   成功后更新 infra.router。失败：failed，告警 network_failed；权限失败时带要以管理员身份运行的命令。
+//   "重新安装网络"强制拆了重装，记管理审计 infra.network_reinstall。
+// - 宿主机公网地址（决策 5）：每 ADDRESS_CHECK_MS 比对一次；和 infra.router 里的不一样、并且连续两次查到的相同，
+//   就重建路由 VM（离上次因地址重建不到 ROUTER_REBUILD_MIN_INTERVAL_MS 就等到满了再建），记审计 infra.router_rebuilt
+//   （操作者为系统：actor null，带新旧地址）。
+// - 防火墙：网络 ready 之后、每次比对时只读检查一次（firewall-check.ts），不改防火墙。
+// - readiness()：镜像 ready 且网络 ready（没给 network 时不看网络）才是 {ok: true}；Hyper-V 不可用时 hyperv_unavailable；
+//   网络没 ready 时 network_not_ready。
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Clock } from '../clock.ts';
@@ -20,7 +30,16 @@ import { agentPackageEntries, gitLsFiles } from '../hyperv/image/agent-package.t
 import { buildImages } from '../hyperv/image/build.ts';
 import type { BuildImagesOptions, BuildPhase, BuiltImage, ImageKind } from '../hyperv/image/build.ts';
 import { REPO_ROOT } from '../hyperv/image/inputs.ts';
+import type { NetworkInterfaceInfo } from 'node:os';
+import type { AuditSink } from '../audit/index.ts';
+import { networkInterfaces as osNetworkInterfaces } from 'node:os';
+import { HyperVOpError } from '../hyperv/errors.ts';
+import { ADMIN_SCRIPT, getVmState, installNetwork, removeNetwork, startVm } from '../hyperv/vms.ts';
+import type { HyperVOptions, OpRunner } from '../hyperv/vms.ts';
+import { hostPublicAddresses } from './host-address.ts';
 import type { Logger } from '../log.ts';
+import type { FirewallCheck, FirewallState } from './firewall-check.ts';
+import type { HyperVNames } from '../vm/hyperv-provider.ts';
 import type { Store } from '../store/index.ts';
 import type { Readiness } from '../vm/provider.ts';
 import type { InfraView } from '../vm/hyperv-provider.ts';
@@ -53,6 +72,49 @@ export const NOT_GIT_CHECKOUT_ERROR = '管理端要在 git 检出的仓库里运
 export const INFRA_IMAGE_KEY = 'infra.image';
 export const INFRA_IMAGE_SALT_KEY = 'infra.imageSalt';
 
+/** 网络的状态（决策 3）。 */
+export type NetworkState =
+  | { state: 'pending' }
+  | { state: 'installing' }
+  | { state: 'ready'; dropAddresses: string[] }
+  | {
+      state: 'failed';
+      error: string;
+      at: string;
+      /** 因为权限失败时，要以管理员身份运行的命令（install-network-admin.ps1 -SwitchName <交换机>）；否则 null。 */
+      adminCommand: string | null;
+    };
+
+/** settings 表里上次装成功的路由配置（内部状态，不是后台设置项）。 */
+export const INFRA_ROUTER_KEY = 'infra.router';
+export interface RouterConfig {
+  routerImage: string;
+  relayPort: number;
+  dropAddresses: string[];
+}
+
+/** 公网地址多久比对一次（毫秒）。 */
+export const ADDRESS_CHECK_MS = 60_000;
+/** 两次因地址变化重建路由 VM 之间至少隔多久（毫秒）。 */
+export const ROUTER_REBUILD_MIN_INTERVAL_MS = 5 * 60_000;
+
+/** 网络部分要的东西（第 10 组）。没给时只准备镜像，readiness 不看网络（只给建 VM 这层的测试用）。 */
+export interface InfraNetworkOptions {
+  runner: OpRunner;
+  names: Pick<HyperVNames, 'switchName' | 'routerName' | 'uplinkSwitch'>;
+  vmRoot: string;
+  /** 中转端入口实际监听的端口（监听之后才知道）。 */
+  agentEntryPort: () => number;
+  /** 宿主机的网卡列表，默认 os.networkInterfaces。 */
+  networkInterfaces?: () => NodeJS.Dict<NetworkInterfaceInfo[]>;
+  /** 防火墙只读检查；默认不查（状态 unknown），serve 给 createFirewallCheck()。 */
+  firewallCheck?: FirewallCheck;
+  /** 记管理审计（重新安装网络、因地址变化重建路由 VM）。 */
+  audit?: AuditSink;
+  /** 读路由镜像的虚拟大小，默认读 VHDX 头（测试的假镜像不是真 VHDX）。 */
+  imageVirtualSizeBytes?: (imagePath: string) => number;
+}
+
 export interface InfraPreparerOptions {
   store: Store;
   clock: Clock;
@@ -70,6 +132,7 @@ export interface InfraPreparerOptions {
   pidAlive?: (pid: number) => boolean;
   /** PowerShell 和 Hyper-V 模块能不能用；默认能（P3a 的 runner 会在第一次调用时报错）。 */
   hypervAvailable?: () => boolean;
+  network?: InfraNetworkOptions;
 }
 
 export interface InfraPreparer extends InfraView {
@@ -79,6 +142,14 @@ export interface InfraPreparer extends InfraView {
   image(): ImageState;
   /** 重新构建；正在构建时为 'busy'。 */
   rebuildImage(): 'started' | 'busy';
+  /** 网络的当前状态。 */
+  network(): NetworkState;
+  /** 宿主机现在的公网地址（最近一次比对的结果）。 */
+  hostAddresses(): string[];
+  /** 防火墙检查的结果。 */
+  firewall(): FirewallState;
+  /** 重新安装网络（拆了重装路由 VM）；镜像没就绪或正在装时为 'busy'。actor 记进审计。 */
+  reinstallNetwork(actor: { id: number; username: string }): 'started' | 'busy';
   readiness(): Readiness;
   /** 等当前的准备或构建结束（关闭和测试用）。 */
   idle(): Promise<void>;
@@ -88,6 +159,13 @@ export interface InfraPreparer extends InfraView {
 /** GET /admin/api/infra 的镜像部分（时间都是 ISO 字符串）。网络、公网地址、防火墙、中转端包版本由第 10、15、17 组加。 */
 export interface InfraImageResponse {
   image: ImageState;
+}
+
+/** GET /admin/api/infra 的响应（中转端包版本由第 17 组加）。 */
+export interface InfraResponse extends InfraImageResponse {
+  network: NetworkState;
+  hostAddresses: string[];
+  firewall: FirewallState;
 }
 
 /** 存进 settings 表 infra.image 的内容。 */
@@ -190,6 +268,152 @@ export function createInfraPreparer(options: InfraPreparerOptions): InfraPrepare
     store.alerts.insert({ at: clock.now(), kind: 'image_build_failed', vmId: null, subAccountId: null, source: null, detail: { error } });
   };
 
+  // ---- 网络（决策 3、5） ----
+  const net = options.network;
+  let netState: NetworkState = { state: 'pending' };
+  /** 交给（或要交给）路由 VM 的丢弃地址。 */
+  let hostAddrs: string[] = [];
+  /** 最近一次比对看到的公网地址（GET infra 显示的）。 */
+  let seenAddrs: string[] = [];
+  let fw: FirewallState = { state: 'unknown' };
+  let netRunning: Promise<void> | undefined;
+  /** 和 infra.router 不同、已经看到一次的地址（等第二次相同再重建）。 */
+  let candidate: string[] | undefined;
+  let lastRebuildAt = Number.NEGATIVE_INFINITY;
+  let addrTimer: ReturnType<Clock['setTimeout']> | undefined;
+  // 真的查询会启动 PowerShell：库里默认不查（unknown），serve 在 main.ts 里显式给出 createFirewallCheck()
+  const firewallCheck: FirewallCheck = net?.firewallCheck ?? (async () => ({ state: 'unknown' }));
+  const readAddresses = (): string[] => hostPublicAddresses((net?.networkInterfaces ?? osNetworkInterfaces)());
+  const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
+  const storedRouter = (): RouterConfig | undefined => {
+    const v = settings()[INFRA_ROUTER_KEY] as Partial<RouterConfig> | undefined;
+    if (v === undefined || v === null || typeof v !== 'object') return undefined;
+    if (typeof v.routerImage !== 'string' || !Number.isInteger(v.relayPort) || !Array.isArray(v.dropAddresses)) return undefined;
+    if (!v.dropAddresses.every((a) => typeof a === 'string')) return undefined;
+    return { routerImage: v.routerImage, relayPort: v.relayPort!, dropAddresses: [...v.dropAddresses] };
+  };
+  const sameConfig = (a: RouterConfig, b: RouterConfig): boolean =>
+    a.routerImage.toLowerCase() === b.routerImage.toLowerCase() && a.relayPort === b.relayPort && sameList(a.dropAddresses, b.dropAddresses);
+
+  const checkFirewall = async (): Promise<void> => {
+    if (net === undefined) return;
+    try {
+      fw = await firewallCheck(net.agentEntryPort());
+    } catch (err) {
+      fw = { state: 'error', error: err instanceof Error ? err.message : String(err) };
+    }
+  };
+
+  type NetReason = 'startup' | 'reinstall' | 'address';
+  /** 准备一次网络：startup 时配置一样就不重建；reinstall、address 强制拆了重装。 */
+  const prepareNetwork = async (reason: NetReason, actor?: { id: number; username: string }, previous?: string[]): Promise<void> => {
+    const n = net!;
+    const hv: HyperVOptions = {
+      runner: n.runner,
+      ...(n.imageVirtualSizeBytes === undefined ? {} : { imageVirtualSizeBytes: n.imageVirtualSizeBytes }),
+    };
+    const want: RouterConfig = { routerImage: images!.router.path, relayPort: n.agentEntryPort(), dropAddresses: [...hostAddrs] };
+    const { switchName, routerName, uplinkSwitch } = n.names;
+    netState = { state: 'installing' };
+    try {
+      if (reason === 'startup') {
+        const prev = storedRouter();
+        const vmState = await getVmState(routerName, hv);
+        if (prev !== undefined && sameConfig(prev, want) && vmState !== 'missing') {
+          if (vmState === 'stopped') {
+            await startVm(routerName, hv);
+            logger.info('router_started', {});
+          }
+          netState = { state: 'ready', dropAddresses: want.dropAddresses };
+          return;
+        }
+      }
+      await removeNetwork({ switchName, routerName, vmRoot: n.vmRoot, keepSwitch: true }, hv);
+      await installNetwork(
+        { switchName, routerName, uplinkSwitch, routerImage: want.routerImage, vmRoot: n.vmRoot, relayPort: want.relayPort, dropAddresses: want.dropAddresses },
+        hv,
+      );
+      if (!closed) store.settings.setMany({ [INFRA_ROUTER_KEY]: want });
+      netState = { state: 'ready', dropAddresses: want.dropAddresses };
+      logger.info('network_installed', { reason, relayPort: want.relayPort, dropAddresses: want.dropAddresses });
+      if (reason === 'reinstall' && actor !== undefined) {
+        n.audit?.admin({ actor, action: 'infra.network_reinstall', target: { type: 'infra', id: 'network', name: null }, outcome: 'ok' });
+      }
+      if (reason === 'address') {
+        lastRebuildAt = clock.now();
+        n.audit?.admin({
+          actor: null,
+          action: 'infra.router_rebuilt',
+          target: { type: 'infra', id: 'network', name: null },
+          detail: { from: previous ?? [], to: want.dropAddresses },
+          outcome: 'ok',
+        });
+      }
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      const permission = err instanceof HyperVOpError && err.code === 'permission';
+      netState = {
+        state: 'failed',
+        error,
+        at: iso(),
+        adminCommand: permission
+          ? `powershell.exe -NoProfile -ExecutionPolicy Bypass -File ${ADMIN_SCRIPT.replaceAll('/', '\\')} -SwitchName ${switchName}`
+          : null,
+      };
+      logger.error('network_failed', { reason, op: err instanceof HyperVOpError ? err.op : null, code: err instanceof HyperVOpError ? err.code : null });
+      if (reason === 'reinstall' && actor !== undefined) {
+        n.audit?.admin({ actor, action: 'infra.network_reinstall', target: { type: 'infra', id: 'network', name: null }, outcome: 'failed' });
+      }
+      if (!closed) store.alerts.insert({ at: clock.now(), kind: 'network_failed', vmId: null, subAccountId: null, source: null, detail: { error } });
+    }
+  };
+
+  const startNetwork = (reason: NetReason, actor?: { id: number; username: string }, previous?: string[]): void => {
+    if (reason !== 'address') {
+      hostAddrs = readAddresses();
+      seenAddrs = [...hostAddrs];
+    }
+    netRunning = prepareNetwork(reason, actor, previous)
+      .then(checkFirewall)
+      .finally(() => {
+        netRunning = undefined;
+        scheduleAddressCheck();
+      });
+  };
+
+  /** 定时比对公网地址（决策 5）。 */
+  const scheduleAddressCheck = (): void => {
+    if (net === undefined || closed || addrTimer !== undefined) return;
+    addrTimer = clock.setTimeout(() => {
+      addrTimer = undefined;
+      if (closed) return;
+      addressCheck();
+      scheduleAddressCheck();
+    }, ADDRESS_CHECK_MS);
+  };
+  const addressCheck = (): void => {
+    void checkFirewall();
+    if (netRunning !== undefined || images === undefined) return;
+    const now = readAddresses();
+    seenAddrs = now;
+    const installed = storedRouter()?.dropAddresses ?? hostAddrs;
+    if (sameList(now, installed)) {
+      candidate = undefined;
+      return;
+    }
+    // 第一次看到：记下，等下一次；第二次相同才重建（网卡重连时地址会来回变）
+    if (candidate === undefined || !sameList(candidate, now)) {
+      candidate = now;
+      return;
+    }
+    if (clock.now() - lastRebuildAt < ROUTER_REBUILD_MIN_INTERVAL_MS) return;
+    candidate = undefined;
+    const previous = [...installed];
+    hostAddrs = now;
+    logger.warn('host_addresses_changed', { from: previous, to: now });
+    startNetwork('address', undefined, previous);
+  };
+
   const run = async (): Promise<void> => {
     state = { state: 'checking' };
     let locked = false;
@@ -216,6 +440,7 @@ export function createInfraPreparer(options: InfraPreparerOptions): InfraPrepare
       state = { state: 'ready', agent: publicInfo(images.agent), router: publicInfo(images.router) };
       logger.info('image_ready', { agent: images.agent.file, router: images.router.file, built: locked });
       if (!closed) store.settings.setMany({ [INFRA_IMAGE_KEY]: images });
+      if (net !== undefined && !closed) startNetwork('startup');
     } catch (err) {
       images = undefined;
       fail(err);
@@ -244,17 +469,28 @@ export function createInfraPreparer(options: InfraPreparerOptions): InfraPrepare
     },
     readiness(): Readiness {
       if (!hypervAvailable()) return { ok: false, error: 'hyperv_unavailable' };
-      if (state.state === 'ready') return { ok: true };
       if (state.state === 'failed') return { ok: false, error: 'image_failed' };
-      return { ok: false, error: 'image_building' };
+      if (state.state !== 'ready') return { ok: false, error: 'image_building' };
+      if (net !== undefined && netState.state !== 'ready') return { ok: false, error: 'network_not_ready' };
+      return { ok: true };
     },
     agentImage: () => (state.state === 'ready' && images !== undefined ? images.agent.path : null),
+    network: () => netState,
+    hostAddresses: () => [...seenAddrs],
+    firewall: () => fw,
+    reinstallNetwork(actor) {
+      if (net === undefined || images === undefined || netRunning !== undefined || running !== undefined) return 'busy';
+      startNetwork('reinstall', actor);
+      return 'started';
+    },
     async idle() {
       while (running !== undefined) await running;
     },
     async close() {
       // 不等正在跑的构建（真的构建要几十分钟、停不下来）：之后的结果不再写库
       closed = true;
+      if (addrTimer !== undefined) clock.clearTimeout(addrTimer);
+      addrTimer = undefined;
     },
   };
 }

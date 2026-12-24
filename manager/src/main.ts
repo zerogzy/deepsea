@@ -4,6 +4,7 @@
 //   node manager/src/main.ts serve --data-dir <目录>               数据库模式
 // 日志写到 stderr，每行一条 JSON。收到 SIGINT、SIGTERM 时关闭后退出。退出码：0 成功，2 用法或输入不对、目录已初始化、
 // 数据库版本比代码新，1 其他失败。密码不回显、不进日志和输出。
+import { createFirewallCheck } from './infra/firewall-check.ts';
 import { StartError, startManager } from './app.ts';
 import { ConfigError, loadConfig } from './config.ts';
 import { initDataDir, InitError, isInitialized } from './data-dir.ts';
@@ -162,7 +163,7 @@ async function runServe(args: string[]): Promise<void> {
   let app;
   try {
     // Windows 上用 Hyper-V 的实现（设置 hyperv.enabled 为假时不用，p3b-vm-access 决策 2）：真的 PowerShell、真的镜像构建
-    app = await startManager({ dataDir: parsed.dataDir, logger: log, ...(process.platform === 'win32' ? { hyperv: {} } : {}) });
+    app = await startManager({ dataDir: parsed.dataDir, logger: log, ...(process.platform === 'win32' ? { hyperv: { firewallCheck: createFirewallCheck() } } : {}) });
   } catch (err) {
     if (err instanceof StartError) {
       console.error(err.message);

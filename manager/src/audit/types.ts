@@ -112,7 +112,10 @@ export type AdminAction =
   | 'settings.update'
   | 'alert.resolve'
   /** 重新构建镜像（p3b-vm-access 决策 3）：target 是 {type: 'infra', id: 'image'}。 */
-  | 'infra.image_rebuild';
+  | 'infra.image_rebuild'
+  /** 重新安装网络（决策 3）、因宿主机公网地址变化重建路由 VM（决策 5，actor 为 null 表示系统，detail 是 {from, to}）。 */
+  | 'infra.network_reinstall'
+  | 'infra.router_rebuilt';
 
 export interface AuditTarget {
   type: 'sub_account' | 'admin' | 'vm' | 'settings' | 'alert' | 'infra';

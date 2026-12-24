@@ -28,7 +28,7 @@ import { createAudit } from './audit/index.ts';
 import { usageRoutes } from './admin/api-usage.ts';
 import { recordResult } from './usage/manager-usage.ts';
 import { UsagePoller } from './usage/poller.ts';
-import type { Audit } from './audit/index.ts';
+import type { Audit, AuditSink } from './audit/index.ts';
 import { subAccountRoutes } from './admin/api-sub-accounts.ts';
 import { vmRoutes } from './admin/api-vms.ts';
 import { settingsRoutes } from './admin/api-settings.ts';
@@ -46,6 +46,7 @@ import { DB_FILE, ensureEntryCerts, isInitialized } from './data-dir.ts';
 import { startGateway } from './gateway.ts';
 import type { Gateway } from './gateway.ts';
 import type { InfraPreparerOptions } from './infra/prepare.ts';
+import type { FirewallCheck } from './infra/firewall-check.ts';
 import type { OpRunner } from './hyperv/vms.ts';
 import { infraRoutes } from './admin/api-infra.ts';
 import { runnerOf } from './hyperv/vms.ts';
@@ -105,8 +106,10 @@ export interface ManagerHyperVOptions {
   pidAlive?: (pid: number) => boolean;
   /** PowerShell 和 Hyper-V 模块能不能用（readiness 的 hyperv_unavailable），默认能。 */
   hypervAvailable?: () => boolean;
-  /** 宿主机的网卡列表，默认 os.networkInterfaces。 */
+  /** 宿主机的网卡列表（公网地址进丢弃名单，决策 5），默认 os.networkInterfaces。 */
   networkInterfaces?: () => NodeJS.Dict<NetworkInterfaceInfo[]>;
+  /** 防火墙的只读检查（决策 3）。默认不查（unknown）；serve 给 createFirewallCheck()（跑 manager/hyperv/preflight.ps1 的只读查询），测试注入结果。 */
+  firewallCheck?: FirewallCheck;
   /** 宿主机的逻辑核数（validateSpec 的 CPU 上限），默认 os.availableParallelism()。 */
   logicalCpus?: number;
   /** 读黄金镜像的虚拟大小（字节），默认读 VHDX 头。测试的假镜像文件不是真的 VHDX，换成固定值。 */
@@ -313,6 +316,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
             logger: log,
             store,
             clock,
+            audit,
           });
     const provider: VmProvider = hv.provider;
     if (hv.infra !== undefined) {
@@ -505,10 +509,13 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
  */
 function hypervSetup(
   hv: ManagerHyperVOptions | undefined,
-  ctx: { dataDir: string; caPem: string; agentEntryPort: () => number; logger: Logger; store: Store; clock: Clock },
+  ctx: { dataDir: string; caPem: string; agentEntryPort: () => number; logger: Logger; store: Store; clock: Clock; audit?: AuditSink },
 ): { provider: VmProvider; infra: InfraPreparer | undefined } {
   if (hv === undefined) return { provider: new UnavailableProvider(), infra: undefined };
   const runner = runnerOf(hv.runner === undefined ? {} : { runner: hv.runner });
+  // VM 根目录默认 <数据目录>\vms（决策 2），P3a 的 createVm 和 installNetwork 要求它已经存在
+  const vmRoot = path.join(ctx.dataDir, 'vms');
+  mkdirSync(vmRoot, { recursive: true });
   const preparer =
     hv.infra === undefined
       ? createInfraPreparer({
@@ -520,12 +527,19 @@ function hypervSetup(
           ...(hv.build === undefined ? {} : { build: hv.build }),
           ...(hv.pidAlive === undefined ? {} : { pidAlive: hv.pidAlive }),
           ...(hv.hypervAvailable === undefined ? {} : { hypervAvailable: hv.hypervAvailable }),
+          network: {
+            runner,
+            names: { ...DEFAULT_HYPERV_NAMES, ...hv.names },
+            vmRoot,
+            agentEntryPort: ctx.agentEntryPort,
+            ...(hv.networkInterfaces === undefined ? {} : { networkInterfaces: hv.networkInterfaces }),
+            ...(hv.firewallCheck === undefined ? {} : { firewallCheck: hv.firewallCheck }),
+            ...(hv.imageVirtualSizeBytes === undefined ? {} : { imageVirtualSizeBytes: hv.imageVirtualSizeBytes }),
+            ...(ctx.audit === undefined ? {} : { audit: ctx.audit }),
+          },
         })
       : undefined;
   const infra: InfraView = hv.infra ?? preparer!;
-  // VM 根目录默认 <数据目录>\vms（决策 2），P3a 的 createVm 要求它已经存在
-  const vmRoot = path.join(ctx.dataDir, 'vms');
-  mkdirSync(vmRoot, { recursive: true });
   const provider = createHyperVProvider({
     runner,
     names: { ...DEFAULT_HYPERV_NAMES, ...hv.names },

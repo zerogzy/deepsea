@@ -172,10 +172,19 @@
 
 ## 10. 启动时准备网络、宿主机公网地址、防火墙检查（host-infra「启动时准备网络」「宿主机的公网地址进丢弃名单」「防火墙只检查不修改」「基础设施的状态只给管理员看」；design 决策 3、5）
 
-- [ ] 10.1 先读安全审查必查项。本组涉及：网络隔离的安装和重建。验证：清单至少包括"管理端不执行任何修改防火墙的命令""重建路由 VM 记审计""`GET infra` 只在后台、要会话"。
-- [ ] 10.2 派子代理写场景测试，放在 `manager/test/scenarios/host-infra/`，都是集成层（假的 Hyper-V、注入的网卡列表和时钟、注入的防火墙查询）：「启动时准备网络」6 个、「没准备好时不能新建 VM」的「网络没装好」、「宿主机的公网地址进丢弃名单」5 个、「防火墙只检查不修改」2 个、「基础设施的状态只给管理员看」2 个。验证：测试能运行并失败。
-- [ ] 10.3 `infra/prepare.ts` 的网络部分、`infra.router` 的比较、重新安装；公网地址的定时比对和重建；`infra/firewall-check.ts`。验证：10.2 的测试全部通过。
-- [ ] 10.4 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/host-infra` 通过。
+- [x] 10.1 先读安全审查必查项。本组涉及：网络隔离的安装和重建。验证：清单至少包括"管理端不执行任何修改防火墙的命令""重建路由 VM 记审计""`GET infra` 只在后台、要会话"。
+  - 管理端不执行任何修改防火墙的命令：防火墙检查只跑只读的 `manager/hyperv/preflight.ps1`（从测试目录挪过来，内容不变），没有放行时只给出 `New-NetFirewallRule` 的文字；库里默认不查，只有 `main.ts` 给出真的查询；
+  - 重建路由 VM 记审计：后台点的记 `infra.network_reinstall`（actor 是管理员），因地址变化的记 `infra.router_rebuilt`（actor 为 null 表示系统，detail 是 {from, to}）；
+  - `GET infra` 只在后台、要会话（场景「没登录」「使用端入口上没有」）；
+  - 丢弃地址经 P3a 的 `validateDropAddresses`（合法 IPv4、最多 64 个）。
+- [x] 10.2 派子代理写场景测试，放在 `manager/test/scenarios/host-infra/`，都是集成层（假的 Hyper-V、注入的网卡列表和时钟、注入的防火墙查询）：「启动时准备网络」6 个、「没准备好时不能新建 VM」的「网络没装好」、「宿主机的公网地址进丢弃名单」5 个、「防火墙只检查不修改」2 个、「基础设施的状态只给管理员看」2 个。验证：测试能运行并失败。
+- [x] 10.3 `infra/prepare.ts` 的网络部分、`infra.router` 的比较、重新安装；公网地址的定时比对和重建；`infra/firewall-check.ts`。验证：10.2 的测试全部通过。
+  - 显示的公网地址（最近一次比对）和交给路由 VM 的丢弃地址分开记：第一次看到新地址时只更新显示，第二次相同才重建；
+  - 第 9 组的「都就绪以后」按这一条需求改成镜像和网络都 ready 之后再新建（网络没 ready 时 readiness 回 network_not_ready）；
+  - 变异检查：去掉"连续两次相同"、去掉 5 分钟间隔、去掉"配置一样就不重建"，对应的场景各自失败；
+  - `manager/test/firewall-check.test.ts`：规则判断和输出解析的单元测试（7 个）；在本机跑真的只读查询，结果和 preflight 一致（allowed）。
+- [x] 10.4 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/host-infra` 通过。
+  - 实际跑的：`pnpm typecheck`；host-infra（29 个）、hyperv-provider、firewall-check 全部通过。manager/test 全部跑了一遍，sub-accounts、admin-console、audit-log、gateway-routing 里有十几个用例 5 秒超时，每次不同；同一时刻拿 main（c1eac19）的临时检出跑 sub-accounts 也是 4 个超时（分支上 2 个），宿主机 11 个 rustc、CPU 58%，判为宿主机忙，大范围回归交给 CI。
 
 ## 11. 自动开机和核对（hyperv-provider「已分配的 VM 被关机后自动开机」「和 Hyper-V 对不上时只告警」；design 决策 4）
 
