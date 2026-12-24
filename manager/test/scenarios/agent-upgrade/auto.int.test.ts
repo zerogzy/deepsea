@@ -24,7 +24,7 @@ import {
   waitUpgrade,
   waitVmCond,
 } from './helpers.ts';
-import type { Ctx } from './helpers.ts';
+import type { Ctx, FakeAgent } from './helpers.ts';
 
 let tm: TestManager | undefined;
 afterEach(async () => {
@@ -256,6 +256,68 @@ describe('agent-upgrade / 自动升级不打断对话 / 一次一台', () => {
       expect(thirdBeginIdx).toBeGreaterThan(secondBeginIdx);
       // 第三台在此之前没收到任何 agent.upgrade.*
       expect(ctx.log.events.slice(0, thirdBeginIdx).filter((e) => e.vmId === third.vmId && e.method.startsWith('agent.upgrade.'))).toEqual([]);
+    },
+    CASE_MS,
+  );
+});
+
+describe('agent-upgrade / 自动升级不打断对话 / 补充：排队之后条件变了（审查意见 F4）', () => {
+  /**
+   * 两台空闲的 VM 都要升级：等先开始的那台传完包（另一台在排队），调 change 改条件，再让先开始的那台成功。
+   * 返回排着的那台和"先开始的那台有了结果"时 EventLog 的位置。
+   */
+  async function queuedThen(ctx: Ctx, change: (queued: FakeAgent) => Promise<void>): Promise<{ queued: FakeAgent; mark: number }> {
+    const agents = [await addAgent(ctx, 'vm-a'), await addAgent(ctx, 'vm-b')];
+    await nextPoll(ctx, agents);
+    const firstId = await waitAnyBegin(ctx);
+    const first = agents.find((x) => x.vmId === firstId)!;
+    const queued = agents.find((x) => x.vmId !== firstId)!;
+    await waitCommit(ctx, firstId);
+    // 前提：另一台已经查过会话（空闲、排进了队列），还没开始
+    await waitUntil(() => ctx.log.events.some((e) => e.vmId === queued.vmId && e.method === 'session.list'), 'queued vm listed');
+    await settle();
+    expect(ctx.log.upgrades(queued.vmId)).toEqual([]);
+
+    await change(queued);
+    const mark = ctx.log.events.length;
+    first.report(ctx.pkg!.version);
+    await first.reconnect();
+    await nextPoll(ctx, [first]);
+    await waitVmCond(ctx.s, firstId, (v) => v.upgrade?.phase === 'done' && v.upgrade?.ok === true, 'first upgrade ok');
+    await settle();
+    return { queued, mark };
+  }
+
+  test(
+    '排队之后管理员关掉自动升级：轮到它时不再开始；再打开后下一次健康检查才发起',
+    async () => {
+      const ctx = await start();
+      const { queued } = await queuedThen(ctx, () => setAuto(ctx.s, false));
+      expect(ctx.log.upgrades(queued.vmId)).toEqual([]);
+      expect((await getVm(ctx.s, queued.vmId)).upgrade).toBeNull();
+
+      await setAuto(ctx.s, true);
+      await nextPoll(ctx, [queued]);
+      await waitUpgrade(ctx, queued.vmId, 'agent.upgrade.begin');
+    },
+    CASE_MS,
+  );
+
+  test(
+    '排队之后这台开始了一轮对话：轮到它时重新查 session.list，看到 running 就不开始；那一轮结束后的下一次健康检查发起',
+    async () => {
+      const ctx = await start();
+      const { queued, mark } = await queuedThen(ctx, async (q) => {
+        q.sessions = [session('s-run', 'running')];
+      });
+      // 轮到它时重新查过会话
+      expect(ctx.log.events.slice(mark).some((e) => e.vmId === queued.vmId && e.method === 'session.list')).toBe(true);
+      expect(ctx.log.upgrades(queued.vmId)).toEqual([]);
+      expect((await getVm(ctx.s, queued.vmId)).upgrade).toBeNull();
+
+      queued.sessions = [session('s-run', 'idle')];
+      await nextPoll(ctx, [queued]);
+      await waitUpgrade(ctx, queued.vmId, 'agent.upgrade.begin');
     },
     CASE_MS,
   );

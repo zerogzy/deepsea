@@ -2,7 +2,7 @@
 //
 // - 每次拿到一台 VM 的健康信息（HealthPoller 存下之后）判断要不要升级，条件全满足才排进队列：
 //   upgrade.auto 为真；agentVersion 不是 null 而且和管理端这份的不同；这台没在升级；对这个目标版本连续失败不到 3 次；
-//   以 mgr 调 session.list，没有 running 的会话。
+//   以 mgr 调 session.list，没有 running 的会话。轮到自动任务开始时再判断一次 upgrade.auto 和 session.list，不满足就丢掉。
 // - 队列一次只升级一台：begin → 逐块 chunk（UPGRADE_CHUNK_BYTES）→ commit；之后最多等 UPGRADE_WAIT_MS：
 //   这台的健康信息报目标版本算成功；到时仍不是，失败，原因取 lastUpgrade.reason（版本是目标版本、ok 为 false 时），没有就是 timeout。
 //   传包时中转端断开：失败，原因 agent_offline。begin 回 busy（上一次升级还没收尾）：这次没开始，记 ok 为 null、原因 busy，
@@ -92,6 +92,8 @@ export class Upgrader {
   #active: Active | undefined;
   /** 正在查 session.list 的 VM：同一台不并发查。 */
   readonly #checking = new Set<string>();
+  /** 轮到了、正在重新查条件的自动任务的 VM（这期间不开始别的任务）。 */
+  #starting: string | undefined;
   #closed = false;
 
   constructor(deps: UpgraderDeps) {
@@ -169,7 +171,7 @@ export class Upgrader {
   }
 
   #queued(vmId: string): boolean {
-    return this.#queue.some((j) => j.vmId === vmId);
+    return this.#starting === vmId || this.#queue.some((j) => j.vmId === vmId);
   }
 
   /** 对 target 连续失败的次数（vms.upgrade 里记的是别的目标版本时为 0）。 */
@@ -192,7 +194,7 @@ export class Upgrader {
   }
 
   #pump(): void {
-    if (this.#closed || this.#active !== undefined) return;
+    if (this.#closed || this.#active !== undefined || this.#starting !== undefined) return;
     const job = this.#queue.shift();
     if (job === undefined) return;
     void this.#run(job).catch((err: unknown) => {
@@ -235,6 +237,25 @@ export class Upgrader {
     if (vm === undefined || vm.state === 'destroyed') {
       this.#pump();
       return;
+    }
+    if (job.actor === null) {
+      // 自动的：排队到轮到它之间条件可能变了（管理员关了自动升级、开始了一轮对话），重新判断，不满足就丢掉（审查意见 F4）。
+      // 之后的健康检查满足条件时会重新排
+      let go = this.#d.auto();
+      if (go) {
+        this.#starting = job.vmId;
+        try {
+          go = await this.#idle(job.vmId);
+        } finally {
+          this.#starting = undefined;
+        }
+      }
+      if (this.#closed) return;
+      if (!go) {
+        logger.info('upgrade_dropped', { vmId: job.vmId });
+        this.#pump();
+        return;
+      }
     }
     const a: Active = {
       ...job,
