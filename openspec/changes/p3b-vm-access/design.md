@@ -20,7 +20,7 @@ P2（`p2-manager`）做完了管理端的账号、VM 生命周期、授权、审
   - `loginFailExit = false` 时 frps 不在 frpc 也不退出，frps 恢复后 3 到 4 秒重连；
   - `GET /api/status`：没连上返回 `{}`，连上后代理的 `status` 是 `running`；失败原因在日志的 `[W]` 行里；
   - token 用 `{{ .Envs.FRP_TOKEN }}` 传，日志里没有 token。
-- frp 的发布包：`frp_0.72.1_windows_amd64.zip` 的 SHA-256 是 `a84999c49c57a6a984b294b569b4432529a526d3772e213da21eb8a2802f4e25`（和发布页的 `frp_sha256_checksums.txt` 核对过）。Windows 自带的 `tar.exe -xf` 能解它。解出的 `frpc.exe` 是 `2963409d1b4cdc60b00b36993fae695b2de2c5bebeafec6fdafc7b2c57094583`，`frps.exe` 是 `19b609cf22836180c6727e05df3134d358290fe3ca148b7fa1debb747b2038bc`。
+- frp 的发布包：`frp_0.72.1_windows_amd64.zip` 的 SHA-256 是 `a84999c49c57a6a984b294b569b4432529a526d3772e213da21eb8a2802f4e25`（和发布页的 `frp_sha256_checksums.txt` 核对过）。Windows 自带的 `tar.exe -xf` 能解它。解出的 `frpc.exe` 是 `2963409d1b4cdc60b00b36993fae695b2de2c5bebeafec6fdafc7b2c57094583`，`frps.exe` 是 `19b609cf22836180c6727e05df3134d358290fe3ca148b7fa1debb747b2038bc`，`LICENSE` 是 `c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08`（实施第 13 组时下载核对）。
 - claude 的 stable 通道（开发 VM 的临时 HOME）：`curl -fsSL https://claude.ai/install.sh | bash -s stable` 装的是 2.1.352（当时最新是 2.1.358），并自己把 `~/.claude/settings.json` 写成 `{"autoUpdatesChannel":"stable"}`。之后 `claude update`（stdin 为空）输出"Checking for updates to stable version…"，退出码 0。
 - `node:sqlite` 在 Node 26.14 上有 `backup()`。
 - 宿主机 ICS 的 DNS 代理不管查询带不带 EDNS0，都经 UDP 返回大回答（TXT 记录 1316、4096 字节，没有截断标志）。
