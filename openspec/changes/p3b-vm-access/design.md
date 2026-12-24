@@ -460,6 +460,8 @@ transport.proxyProtocolVersion = "v2"
 
 ### 17. 端到端
 
+用户 2026-12-25 决定本变更不做端到端测试（任务 23.1、23.5 不做）；下面是原来的安排，留作记录。原定放端到端层的场景没有测试，在 review.md 的对照表里逐条列出。
+
 都能无人跑，不需要用户在场。真实的 Claude 授权不做（用户 2026-12-24）。
 
 - **全链路**（`manager/test/scenarios/p3b/full-chain.e2e.test.ts`，真实 Hyper-V）：
