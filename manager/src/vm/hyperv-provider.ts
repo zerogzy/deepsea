@@ -3,8 +3,9 @@
 // - VM 名是 `<前缀><vmId>`（默认前缀 moor-，vmId 是 vm- 加 12 个十六进制字符），管理员填的名字不到 Hyper-V；
 // - providerData 是 { v: 1, name, vlan }，之后的操作都按它；providerData 为空（create 没成功）时 destroy 按
 //   `<前缀><vmId>` 删（P3a 的删除是幂等的），其余三个以 not_found 失败；
-// - VLAN 号：建之前现查交换机上所有网卡用的 VLAN（list-switch-vlans），加上进程内"正在建"的号，取 2 到 4094 里最小的空号；
-//   取号和登记在同一个同步段里，建完（成功或失败）去掉登记；不靠数据库。没有空号时以 HyperVOpError('hyperv') 失败；
+// - VLAN 号：建之前现查交换机上所有网卡用的 VLAN（list-switch-vlans），加上进程内登记的号，取 2 到 4094 里最小的空号；
+//   取号和登记在同一个同步段里；建失败立即去掉登记，建成的留到一次在建成之后才开始的查询回来再去掉（审查意见 F7：
+//   别的查询可能在它接上交换机之前查完、建成之后才回来）；不靠数据库。没有空号时以 HyperVOpError('hyperv') 失败；
 // - 期限靠 P3a 的 runner（OP_TIMEOUTS_MS），超时以 HyperVOpError('timeout') 失败，和别的错误一样往上抛；
 // - 日志只记操作名和 P3a 的错误码，不记参数的值（token 不进日志和错误信息）。
 import { availableParallelism } from 'node:os';
@@ -97,8 +98,14 @@ export function createHyperVProvider(options: HyperVProviderOptions): VmProvider
   const { names, vmRoot, infra } = options;
   const logger = options.logger;
   const maxCpus = Math.min(HYPERV_MAX_CPUS, options.logicalCpus ?? availableParallelism());
-  /** 进程内正在建的 VLAN 号。 */
-  const inFlight = new Set<number>();
+  /**
+   * 进程内登记的 VLAN 号 → 建成时的序号（正在建的为 undefined）。建成后不立即去掉：另一台的 listSwitchVlans 可能在这台
+   * 接上交换机之前就查完了、结果却在这台建成之后才回来（审查意见 F7）。只有在建成之后才开始的一次查询回来时才去掉
+   * （那次查询已经能看到它，或者它已经被删了）。
+   */
+  const reserved = new Map<number, number | undefined>();
+  /** 建成的次数（序号）。 */
+  let createdSeq = 0;
   // P3a 的 runner 自带期限（OP_TIMEOUTS_MS），到期以 HyperVOpError('timeout') 失败
   const hv: HyperVOptions = {
     runner: options.runner,
@@ -137,13 +144,17 @@ export function createHyperVProvider(options: HyperVProviderOptions): VmProvider
       if (!ready.ok || image === null) throw new InfraNotReadyError();
       const name = vmName(spec.vmId);
       return logged('createVm', spec.vmId, async () => {
+        const listStartSeq = createdSeq;
         const rows = (await options.runner('listSwitchVlans', { switchName: names.switchName })) as Array<{ vlan?: unknown }> | null;
+        // 这次查询开始之前就建成的，查询结果里已经有（或已经被删了）：去掉登记
+        for (const [v, doneSeq] of reserved) if (doneSeq !== undefined && doneSeq <= listStartSeq) reserved.delete(v);
         // 取号和登记在同一个同步段里：两台同时建拿不到同一个号
-        const used = new Set<number>(inFlight);
+        const used = new Set<number>(reserved.keys());
         for (const r of rows ?? []) if (Number.isInteger(r.vlan)) used.add(r.vlan as number);
         const vlan = lowestFreeVlan(used);
         if (vlan === undefined) throw new HyperVOpError('createVm', 'hyperv', 'no free vlan on the switch');
-        inFlight.add(vlan);
+        reserved.set(vlan, undefined);
+        let created = false;
         try {
           await createVm(
             {
@@ -161,8 +172,11 @@ export function createHyperVProvider(options: HyperVProviderOptions): VmProvider
             },
             hv,
           );
+          created = true;
         } finally {
-          inFlight.delete(vlan);
+          // 建失败：P3a 的 createVm 已经清掉建了一半的 VM，号立即可以再用；建成：留到之后开始的一次查询
+          if (created) reserved.set(vlan, ++createdSeq);
+          else reserved.delete(vlan);
         }
         const providerData: HyperVProviderData = { v: 1, name, vlan };
         return { providerData };
