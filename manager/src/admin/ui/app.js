@@ -2,7 +2,8 @@
 // - 数据一律经 dom.js（textContent / createElement）放进页面，不用 innerHTML：审计正文、VM 名、健康信息都可能来自子账号。
 // - 授权链接经 dom.js 的 linkTo 建：先按决策 12 的规则校验，过了才设 href；不过时只显示文字。
 // - fetch 统一带 X-Moor-Admin: 1，同源；会话在 HttpOnly 的 cookie 里，脚本不碰它，也不往 localStorage 里存任何东西。
-// - hash 路由：#/、#/vms、#/subs、#/audit、#/usage、#/alerts、#/settings、#/admins（元素的 data-testid 见 manager/test/ui/ids.ts）。
+// - hash 路由：#/、#/vms、#/subs、#/audit、#/usage、#/alerts、#/infra、#/settings、#/admins（元素的 data-testid 见 manager/test/ui/ids.ts）。
+// - #/infra（p3b-vm-access design.md 决策 13）：镜像、网络、公网入口、使用端安装包、备份五块，各自调自己的接口，一块失败只在这一块里报错。
 import { el, linkTo, replace, setText } from './dom.js';
 
 const $ = (id) => document.getElementById(id);
@@ -73,6 +74,12 @@ const ERRORS = {
   locked: '登录失败次数太多，账号暂时锁定，请稍后再试',
   busy: '服务器忙，请稍后再试',
   internal: '服务器内部错误',
+  up_to_date: '已经是最新版本',
+  upgrade_in_progress: '这台 VM 正在升级',
+  unsupported: '这台 VM 的中转端没有报版本，不能在线升级',
+  upgrade_unavailable: '算不出这份代码的中转端版本，升级功能关闭',
+  no_address: '没有可用的地址',
+  client_build_unavailable: '使用端的依赖没装全',
 };
 
 const errorBanner = () => byTestId(appView, 'error-banner');
@@ -205,6 +212,46 @@ function confirmButton(label, opts, onConfirm) {
   return holder;
 }
 
+/**
+ * 会让 VM 断网、打断对话的操作的按钮（p3b-vm-access 决策 13）：点了不发请求，先在按钮的位置显示说明文字和"确认""取消"；
+ * 点"确认"才调 onConfirm()，点"取消"恢复成按钮、什么都不发。opts.disabled 时按钮不可点。
+ */
+function confirmAction(label, opts, onConfirm) {
+  const holder = el('span', { class: 'actions' });
+  const button = el('button', {
+    type: 'button',
+    testid: opts.testid,
+    disabled: opts.disabled,
+    on: {
+      click: () => {
+        const prompt = el('span', { testid: opts.promptTestid, class: 'warning' }, opts.prompt);
+        const ok = el('button', {
+          type: 'button',
+          testid: opts.confirmTestid,
+          on: {
+            click: async () => {
+              ok.disabled = true;
+              replace(holder, button);
+              await onConfirm();
+            },
+          },
+        }, opts.confirmLabel);
+        const cancel = el('button', { type: 'button', testid: opts.cancelTestid, on: { click: () => replace(holder, button) } }, '取消');
+        replace(holder, prompt, ok, cancel);
+      },
+    },
+  }, label);
+  holder.append(button);
+  return holder;
+}
+
+/** ISO 时间按浏览器的本地时区显示；不是合法时间时为空。 */
+const fmtLocal = (iso) => {
+  if (typeof iso !== 'string') return '';
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? new Date(ms).toLocaleString('zh-CN', { hour12: false }) : '';
+};
+
 // ---- VM ----
 
 const VM_STATES = { creating: '创建中', awaiting_auth: '等待授权', ready: '就绪', assigned: '已分配', destroyed: '已销毁' };
@@ -249,19 +296,41 @@ function vmTable(vms, subs, withActions, ctx) {
       el('td', { testid: 'vm-state' }, vmStateText(vm)),
       el('td', { testid: 'vm-assignee' }, vm.subAccountName ?? ''),
       el('td', { testid: 'vm-online' }, vm.state === 'destroyed' ? '' : vm.online ? '在线' : '离线'),
+      el('td', { testid: 'vm-agent-version' }, vm.agentVersion ?? ''),
+      el('td', { testid: 'vm-up-to-date' }, vm.upToDate === true ? '最新' : vm.upToDate === false ? '有新版本' : ''),
+      vmUpgradeCell(vm.upgrade),
       vmHealth(vm),
     ];
     if (withActions) cells.push(el('td', {}, vmActions(vm, free, ctx)));
     return el('tr', { testid: 'vm-row', id: vm.id }, cells);
   });
-  const headers = ['名字', '状态', '分配给', '在线', '健康'];
+  const headers = ['名字', '状态', '分配给', '在线', '中转端版本', '是否最新', '最近一次升级', '健康'];
   if (withActions) headers.push('操作');
   return table('vm-list', headers, rows);
+}
+
+/** 最近一次升级（p3b-vm-access 决策 9）：进行中"升级中"，成功"成功"，失败"失败：<reason 原文>"；没升级过为空。时间放在 title 里。 */
+function vmUpgradeCell(u) {
+  let text = '';
+  if (u !== null && u !== undefined) {
+    if (u.phase !== 'done') text = '升级中';
+    else if (u.ok === true) text = '成功';
+    else if (u.ok === false) text = `失败：${u.reason ?? ''}`;
+  }
+  const when = u ? fmtLocal(u.finishedAt ?? u.startedAt) : '';
+  return el('td', { testid: 'vm-upgrade-result', title: when || undefined }, text);
 }
 
 function vmActions(vm, free, ctx) {
   const actions = el('div', { class: 'actions' });
   if (vm.state === 'destroyed') return actions;
+  if (vm.state !== 'creating' && !vm.destroying) {
+    actions.append(
+      confirmAction('立即升级', { testid: 'vm-upgrade', prompt: '会打断这台 VM 上正在进行的对话', confirmLabel: '确认升级' }, async () => {
+        if ((await call('POST', `vms/${vm.id}/upgrade`)) !== null) await ctx.refresh({ keepSignIn: true });
+      }),
+    );
+  }
   if (vm.state === 'ready' && !vm.destroying) {
     const select = el('select', { testid: 'vm-assign-select' }, el('option', { value: '' }, '选子账号'), free.map((s) => el('option', { value: String(s.id) }, s.username)));
     const assign = el('button', {
@@ -412,7 +481,13 @@ async function vmsPage() {
 
 function subTable(subs, withActions, refresh) {
   const rows = subs.map((s) => {
-    const cells = [el('td', { testid: 'sub-username' }, s.username), el('td', { testid: 'sub-status' }, s.disabled ? '已停用' : '启用'), el('td', { testid: 'sub-vm' }, s.vm?.name ?? '')];
+    const cells = [
+      el('td', { testid: 'sub-username' }, s.username),
+      el('td', { testid: 'sub-status' }, s.disabled ? '已停用' : '启用'),
+      el('td', { testid: 'sub-vm' }, s.vm?.name ?? ''),
+      el('td', { testid: 'sub-last-login-at' }, fmtLocal(s.lastLoginAt)),
+      el('td', { testid: 'sub-last-login-ip' }, s.lastLoginIp ?? ''),
+    ];
     if (withActions) {
       const actions = el('div', { class: 'actions' });
       const post = (path) => async () => {
@@ -432,7 +507,7 @@ function subTable(subs, withActions, refresh) {
     }
     return el('tr', { testid: 'sub-row', id: s.id }, cells);
   });
-  const headers = ['用户名', '状态', 'VM'];
+  const headers = ['用户名', '状态', 'VM', '最近登录', '登录地址'];
   if (withActions) headers.push('操作');
   return table('sub-list', headers, rows);
 }
@@ -665,6 +740,344 @@ async function alertsPage() {
   return el('section', {}, el('h2', {}, '告警'), holder);
 }
 
+// ---- 基础设施（p3b-vm-access design.md 决策 13）----
+
+/** 有块在进行中（构建、检查、安装、生成、备份）时每隔这么久重读那一块。 */
+const INFRA_POLL_MS = 3000;
+/** 基础设施页的轮询计时器；切页时清掉。 */
+let infraTimers = [];
+
+function clearInfraTimers() {
+  for (const t of infraTimers) clearTimeout(t);
+  infraTimers = [];
+}
+
+/**
+ * 画一块：render() 回 true（有进行中的事）时过 INFRA_POLL_MS 再画一次，直到回 false 或切到别的页。
+ * 点按钮后也调它，可能和已有的轮询并行一阵，只是多读几次。
+ */
+async function renderAndPoll(render) {
+  const seq = routeSeq;
+  if (!(await render())) return;
+  const t = setTimeout(() => {
+    infraTimers = infraTimers.filter((x) => x !== t);
+    if (seq === routeSeq) void renderAndPoll(render);
+  }, INFRA_POLL_MS);
+  infraTimers.push(t);
+}
+
+/** 一块：标题 + 放内容的 body。 */
+function infraBlock(testid, title) {
+  const body = el('div');
+  return { section: el('section', { testid, class: 'panel' }, el('h3', {}, title), body), body };
+}
+
+/** 键值列表：pairs 里是 [标题, 值（文字或元素）, data-testid?]，false/null 的项跳过。 */
+function kv(pairs) {
+  return el('dl', { class: 'kv' }, pairs.filter(Boolean).map(([k, v, testid]) => [el('dt', {}, k), el('dd', { testid }, v)]));
+}
+
+/** 块里操作失败的提示：接口给了 message 用它（纯文本），busy 说正在进行，其余同 errorText。 */
+function blockErrorText(r) {
+  if (typeof r.body?.message === 'string') return r.body.message;
+  if (r.body?.error === 'busy') return '正在进行，等它结束后再试';
+  return errorText(r);
+}
+
+const blockMessage = () => el('p', { class: 'error', hidden: true });
+function showBlockMessage(node, text) {
+  setText(node, text);
+  node.hidden = false;
+}
+
+/** 多行的原文（错误信息、命令、输出）：<pre> + textContent。 */
+const preText = (text) => el('pre', { class: 'text' }, String(text ?? ''));
+
+const IMAGE_STATES = { checking: '检查中', building: '构建中', ready: '就绪', failed: '失败' };
+const IMAGE_KINDS = { base: '基础镜像', agent: 'agent 镜像', router: '路由镜像' };
+const BUILD_PHASES = { download: '下载', install: '安装', provision: '配置', convert: '转换格式', done: '收尾' };
+const NETWORK_STATES = { pending: '未安装', installing: '安装中', ready: '就绪', failed: '失败' };
+const FIREWALL_STATES = { unknown: '未检查', allowed: '已放行', blocked: '没有放行', error: '检查出错' };
+const NO_AGENT_PACKAGE = '算不出这份代码的中转端版本，升级功能关闭';
+
+function imageView(infra, reload) {
+  const img = infra.image;
+  const message = blockMessage();
+  const busy = img.state === 'building' || img.state === 'checking';
+  const rebuild = el('button', {
+    type: 'button',
+    testid: 'infra-image-rebuild',
+    disabled: busy,
+    on: {
+      click: async () => {
+        rebuild.disabled = true;
+        const r = await api('POST', 'infra/image/rebuild');
+        if (r.status === 202) return reload();
+        if (r.status !== 401) showBlockMessage(message, `重新构建失败：${blockErrorText(r)}`);
+        rebuild.disabled = false;
+      },
+    },
+  }, '重新构建');
+  const pkg = infra.agentPackage;
+  return [
+    kv([
+      ['状态', IMAGE_STATES[img.state] ?? String(img.state), 'infra-image-state'],
+      ['claude 版本', img.state === 'ready' ? (img.agent?.claudeVersion ?? '') : '', 'infra-image-claude-version'],
+      img.state === 'ready' && ['构建时间', fmtLocal(img.agent?.builtAt)],
+      img.state === 'building' && ['进度', `正在构建${IMAGE_KINDS[img.kind] ?? String(img.kind)}，阶段：${BUILD_PHASES[img.phase] ?? String(img.phase)}`, 'infra-image-phase'],
+      img.state === 'building' && ['开始时间', fmtLocal(img.startedAt)],
+      img.state === 'failed' && ['失败原因', preText(img.error)],
+      img.state === 'failed' && ['失败时间', fmtLocal(img.at)],
+      pkg && ['中转端包版本', pkg.version ?? NO_AGENT_PACKAGE],
+    ]),
+    el('div', { class: 'actions' }, rebuild),
+    message,
+  ];
+}
+
+function networkView(infra, reload) {
+  const net = infra.network;
+  const fw = infra.firewall;
+  const message = blockMessage();
+  const addresses = Array.isArray(infra.hostAddresses) ? infra.hostAddresses : [];
+  const reinstall = confirmAction(
+    '重新安装网络',
+    {
+      testid: 'infra-network-reinstall',
+      promptTestid: 'infra-network-reinstall-prompt',
+      confirmTestid: 'infra-network-reinstall-confirm',
+      cancelTestid: 'infra-network-reinstall-cancel',
+      prompt: '会让所有 VM 暂时断网',
+      confirmLabel: '确认重新安装',
+      disabled: net.state === 'installing',
+    },
+    async () => {
+      const r = await api('POST', 'infra/network/reinstall');
+      if (r.status === 202) return reload();
+      if (r.status !== 401) showBlockMessage(message, `重新安装失败：${blockErrorText(r)}`);
+    },
+  );
+  return [
+    kv([
+      ['状态', NETWORK_STATES[net.state] ?? String(net.state), 'infra-network-state'],
+      net.state === 'failed' && ['错误', preText(net.error)],
+      net.state === 'failed' && ['失败时间', fmtLocal(net.at)],
+      net.state === 'failed' && typeof net.adminCommand === 'string' && ['以管理员身份运行', preText(net.adminCommand)],
+      ['宿主机公网地址（丢弃名单）', addresses.length > 0 ? addresses.join('、') : '无'],
+      fw && ['防火墙', FIREWALL_STATES[fw.state] ?? String(fw.state)],
+      fw?.state === 'blocked' && ['放行命令（以管理员身份在 PowerShell 里运行）', preText(fw.command)],
+      fw?.state === 'error' && ['检查出错的原因', preText(fw.error)],
+    ]),
+    reinstall,
+    message,
+  ];
+}
+
+/** 镜像和网络两块（同一个 GET infra）。回 true 表示有进行中的事，要再轮询。 */
+async function renderInfra(imageBody, networkBody) {
+  const r = await api('GET', 'infra');
+  if (r.status === 404) {
+    replace(imageBody, el('p', { class: 'muted' }, '没有启用 Hyper-V'));
+    replace(networkBody, el('p', { class: 'muted' }, '没有启用 Hyper-V'));
+    return false;
+  }
+  if (r.status !== 200 || r.body === null) {
+    const text = `读不到状态：${errorText(r)}`;
+    replace(imageBody, el('p', { class: 'error' }, text));
+    replace(networkBody, el('p', { class: 'error' }, text));
+    return false;
+  }
+  const reload = () => renderAndPoll(() => renderInfra(imageBody, networkBody));
+  replace(imageBody, imageView(r.body, reload));
+  // 确认框开着时不重画网络这一块，免得确认框被轮询冲掉
+  if (byTestId(networkBody, 'infra-network-reinstall-prompt') === null) replace(networkBody, networkView(r.body, reload));
+  const img = r.body.image?.state;
+  return img === 'building' || img === 'checking' || r.body.network?.state === 'installing';
+}
+
+const PUBLIC_ENTRY_STATES = { disabled: '未启用', invalid_binary: 'frpc 校验不通过', starting: '启动中', connected: '已连通', disconnected: '未连通' };
+
+function publicEntryView(view, body) {
+  const message = blockMessage();
+  const enabled = el('input', { testid: 'public-entry-enabled', name: 'enabled', type: 'checkbox' });
+  enabled.checked = view.enabled === true;
+  const addr = el('input', { testid: 'public-entry-server-addr', name: 'serverAddr', value: view.serverAddr ?? '', autocomplete: 'off' });
+  const port = el('input', { testid: 'public-entry-server-port', name: 'serverPort', type: 'number', min: 1, max: 65535, value: view.serverPort ?? '' });
+  const remote = el('input', { testid: 'public-entry-remote-port', name: 'remotePort', type: 'number', min: 1, max: 65535, value: view.remotePort ?? '' });
+  // token 只写不读：从不回填，GET 只给 tokenSet
+  const token = el('input', { testid: 'public-entry-token', name: 'token', type: 'password', autocomplete: 'new-password', placeholder: view.tokenSet ? '不改就留空' : '' });
+  const tokenSet = el('span', { testid: 'public-entry-token-set', class: 'muted' }, view.tokenSet ? '已设置' : '');
+  const form = el(
+    'form',
+    { testid: 'public-entry-form', class: 'inline' },
+    el('label', {}, '启用', enabled),
+    field('frps 地址', addr),
+    field('frps 端口', port),
+    el('label', {}, 'token', el('span', { class: 'actions' }, token, tokenSet)),
+    field('对外端口', remote),
+    el('button', { type: 'submit', testid: 'public-entry-save' }, '保存'),
+  );
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const req = { enabled: enabled.checked };
+    // 留空的项不发（接口不收 null，留空表示不改）
+    if (addr.value.trim() !== '') req.serverAddr = addr.value.trim();
+    if (port.value !== '') req.serverPort = Number(port.value);
+    if (remote.value !== '') req.remotePort = Number(remote.value);
+    if (token.value !== '') req.token = token.value;
+    // 成功失败都清掉输入的 token
+    token.value = '';
+    const r = await api('PUT', 'public-entry', req);
+    if (r.status === 200 && r.body !== null) {
+      replace(body, publicEntryView(r.body, body));
+      return;
+    }
+    if (r.status !== 401) showBlockMessage(message, `保存失败：${errorText(r)}`);
+  });
+  const reason = typeof view.reason === 'string' && view.reason !== '' ? view.reason : null;
+  return [
+    form,
+    kv([
+      ['状态', PUBLIC_ENTRY_STATES[view.status] ?? String(view.status ?? ''), 'public-entry-status'],
+      reason !== null && ['未连通原因', reason, 'public-entry-reason'],
+      ['公网地址', view.publicUrl ?? ''],
+    ]),
+    message,
+  ];
+}
+
+async function renderPublicEntry(body) {
+  const r = await api('GET', 'public-entry');
+  if (r.status === 404) return replace(body, el('p', { class: 'muted' }, '不可用'));
+  if (r.status !== 200 || r.body === null) return replace(body, el('p', { class: 'error' }, `读不到公网入口：${errorText(r)}`));
+  replace(body, publicEntryView(r.body, body));
+}
+
+const CLIENT_PACKAGE_STATES = { idle: '这次启动以来没有生成过', building: '生成中', succeeded: '成功', failed: '失败' };
+
+/** 使用端安装包这一块。回 true 表示正在生成，要再轮询。 */
+async function renderClientPackage(body) {
+  const r = await api('GET', 'client-package');
+  if (r.status === 404) {
+    replace(body, el('p', { class: 'muted' }, '不可用'));
+    return false;
+  }
+  if (r.status !== 200 || r.body === null) {
+    replace(body, el('p', { class: 'error' }, `读不到安装包的状态：${errorText(r)}`));
+    return false;
+  }
+  const s = r.body;
+  const message = blockMessage();
+  const reload = () => renderAndPoll(() => renderClientPackage(body));
+  const build = el('button', {
+    type: 'button',
+    disabled: s.state === 'building',
+    on: {
+      click: async () => {
+        build.disabled = true;
+        const b = await api('POST', 'client-package/build');
+        if (b.status === 202) return reload();
+        if (b.status !== 401) showBlockMessage(message, `生成失败：${blockErrorText(b)}`);
+        build.disabled = false;
+      },
+    },
+  }, '生成');
+  const c = s.current;
+  replace(
+    body,
+    c
+      ? [
+          c.outdated ? el('p', { class: 'warning' }, '安装包已过期，请重新生成') : null,
+          kv([
+            ['文件', c.fileName],
+            ['地址', c.url],
+            ['CA 指纹', el('span', { class: 'link-text' }, c.caFingerprint)],
+            ['使用端版本', c.clientVersion],
+            ['生成时间', fmtLocal(c.builtAt)],
+          ]),
+        ]
+      : el('p', { class: 'muted' }, '还没有安装包'),
+    kv([
+      ['最近一次生成', CLIENT_PACKAGE_STATES[s.state] ?? String(s.state)],
+      ['现在生成会用的地址', s.wouldUse?.url ?? '取不到（先启用公网入口，或在设置里给使用端入口填主机名）'],
+      s.state === 'failed' && s.failure && ['失败时间', fmtLocal(s.failure.at)],
+      s.state === 'failed' && s.failure && ['最后几行输出', preText(Array.isArray(s.failure.lines) ? s.failure.lines.join('\n') : '')],
+    ]),
+    el('div', { class: 'actions' }, build, c ? linkTo('/admin/api/client-package/download', { download: true }, '下载') : null),
+    message,
+  );
+  return s.state === 'building';
+}
+
+const BACKUP_ERRORS = { no_space: '磁盘空间不够', permission: '没有权限', acl: '设不了备份目录的访问权限', io: '读写出错' };
+
+/** 备份这一块。回 true 表示正在备份，要再轮询。 */
+async function renderBackup(body) {
+  const r = await api('GET', 'backup');
+  if (r.status === 404) {
+    replace(body, el('p', { class: 'muted' }, '不可用'));
+    return false;
+  }
+  if (r.status !== 200 || r.body === null) {
+    replace(body, el('p', { class: 'error' }, `读不到备份的状态：${errorText(r)}`));
+    return false;
+  }
+  const s = r.body;
+  const message = blockMessage();
+  const reload = () => renderAndPoll(() => renderBackup(body));
+  const run = el('button', {
+    type: 'button',
+    disabled: s.running === true,
+    on: {
+      click: async () => {
+        run.disabled = true;
+        const b = await api('POST', 'backup/run');
+        if (b.status === 202) return reload();
+        if (b.status !== 401) showBlockMessage(message, `备份失败：${blockErrorText(b)}`);
+        run.disabled = false;
+      },
+    },
+  }, '立即备份');
+  const last = s.last;
+  const errText = (code) => (typeof code === 'string' ? `${BACKUP_ERRORS[code] ?? '出错'}（${code}）` : '');
+  replace(
+    body,
+    kv([
+      ['最近一次', last ? fmtLocal(last.at) : '还没有备份过'],
+      last && ['结果', last.ok ? '成功' : '失败'],
+      last && !last.ok && ['错误类别', errText(last.error)],
+      last?.ok && typeof last.name === 'string' && ['文件', last.name],
+      last?.ok && typeof last.sizeBytes === 'number' && ['大小', `${fmtNum(last.sizeBytes)} 字节`],
+      s.running === true && ['现在', '正在备份'],
+      ['目录', s.dir ?? ''],
+      ['下次', fmtLocal(s.nextAt)],
+    ]),
+    el('div', { class: 'actions' }, run),
+    message,
+  );
+  return s.running === true;
+}
+
+async function infraPage() {
+  const image = infraBlock('infra-image', '镜像');
+  const network = infraBlock('infra-network', '网络');
+  const publicEntry = infraBlock(undefined, '公网入口');
+  const clientPackage = infraBlock('infra-client-package', '使用端安装包');
+  const backup = infraBlock('infra-backup', '备份');
+  // 五块各读各的接口，一块失败（包括接口回了认不出的形状）不影响别的块
+  const guard = (p, ...bodies) =>
+    p.catch((err) => {
+      for (const b of bodies) replace(b, el('p', { class: 'error' }, `显示出错：${err instanceof Error ? err.message : String(err)}`));
+    });
+  await Promise.all([
+    guard(renderAndPoll(() => renderInfra(image.body, network.body)), image.body, network.body),
+    guard(renderPublicEntry(publicEntry.body), publicEntry.body),
+    guard(renderAndPoll(() => renderClientPackage(clientPackage.body)), clientPackage.body),
+    guard(renderAndPoll(() => renderBackup(backup.body)), backup.body),
+  ]);
+  return el('section', {}, el('h2', {}, '基础设施'), image.section, network.section, publicEntry.section, clientPackage.section, backup.section);
+}
+
 // ---- 设置 ----
 
 const SETTING_LABELS = {
@@ -684,6 +1097,13 @@ const SETTING_LABELS = {
   'limits.client.framesPerSec': '使用端限速：每秒帧数',
   'limits.client.framesBurst': '使用端限速：帧突发',
   'limits.client.maxConnections': '使用端：每个子账号的连接数上限',
+  'hyperv.enabled': 'Hyper-V：启用（改了要重启）',
+  'hyperv.vmRoot': 'Hyper-V：VM 根目录（留空为数据目录下的 vms；改了要重启，有 VM 时不能改）',
+  'hyperv.imageCache': 'Hyper-V：镜像缓存目录（留空为数据目录下的 images；改了要重启）',
+  'hyperv.uplinkSwitch': 'Hyper-V：上行交换机名（改了要重启）',
+  'agentEntry.allowFrom': '中转端入口：来源限制（vm-network 只接 VM 网络，any 不限）',
+  'upgrade.auto': '自动升级中转端（没有对话在跑时）',
+  'login.ipAttemptsPerMinute': '每个地址每分钟的登录尝试次数（1 到 600）',
   'backup.hour': '备份：每天几点（0 到 23，本地时间）',
   'backup.keepDays': '备份：保留天数（1 到 365）',
   'backup.dir': '备份：目录（留空为数据目录下的 backups）',
@@ -803,6 +1223,7 @@ const PAGES = {
   audit: auditPage,
   usage: usagePage,
   alerts: alertsPage,
+  infra: infraPage,
   settings: settingsPage,
   admins: adminsPage,
 };
@@ -814,6 +1235,7 @@ async function route() {
   if (appView.hidden) return;
   const seq = ++routeSeq;
   clearSignInTimer();
+  clearInfraTimers();
   clearError();
   const name = location.hash.replace(/^#\/?/, '');
   const render = Object.hasOwn(PAGES, name) ? PAGES[name] : PAGES[''];

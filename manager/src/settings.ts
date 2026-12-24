@@ -35,6 +35,12 @@ export interface Settings {
   'limits.client.maxConnections': number;
   /** serve 在 Windows 上用不用 Hyper-V 的实现（p3b-vm-access 决策 2），改了要重启。 */
   'hyperv.enabled': boolean;
+  /** VM 根目录（p3b-vm-access 决策 2）：空字符串是 <数据目录>\vms，否则是绝对路径。改了要重启；有未销毁的 VM 时不能改。 */
+  'hyperv.vmRoot': string;
+  /** 镜像缓存目录：空字符串是 <数据目录>\images，否则是绝对路径。改了要重启。 */
+  'hyperv.imageCache': string;
+  /** 上行交换机名（路由 VM 的上行网卡接它），改了要重启。 */
+  'hyperv.uplinkSwitch': string;
   /** 自动升级中转端（p3b-vm-access 决策 9），立即生效。关掉后仍能在后台手动升级。 */
   'upgrade.auto': boolean;
   /** 每天几点备份（p3b-vm-access 决策 12），0 到 23，本地时间。立即生效（重排下一次）。 */
@@ -67,6 +73,9 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   'limits.client.framesBurst': DEFAULT_LIMITS.client.framesBurst,
   'limits.client.maxConnections': DEFAULT_LIMITS.client.maxConnections,
   'hyperv.enabled': true,
+  'hyperv.vmRoot': '',
+  'hyperv.imageCache': '',
+  'hyperv.uplinkSwitch': 'Default Switch',
   'upgrade.auto': true,
   'backup.hour': 3,
   'backup.keepDays': 14,
@@ -85,6 +94,9 @@ export const RESTART_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>([
   'clientEntry.hostnames',
   'admin.port',
   'hyperv.enabled',
+  'hyperv.vmRoot',
+  'hyperv.imageCache',
+  'hyperv.uplinkSwitch',
 ]);
 
 /** 中转端入口证书固定带的主机名。 */
@@ -106,6 +118,10 @@ const isPositive = (v: unknown): boolean => typeof v === 'number' && Number.isFi
 const isPort = (v: unknown): boolean => isInt(v, 0, 65535);
 /** 监听地址：IP 地址。 */
 const isListenHost = (v: unknown): boolean => typeof v === 'string' && net.isIP(v) !== 0;
+/** Hyper-V 的两个目录：规则同备份目录。 */
+const isAbsDirOrEmpty = (v: unknown): boolean => isBackupDir(v);
+/** 交换机名：1 到 100 个字符，没有控制字符，首尾没有空白（交给 PowerShell 时走参数，不拼命令）。 */
+const isSwitchName = (v: unknown): boolean => typeof v === 'string' && v.length >= 1 && v.length <= 100 && v.trim() === v && !/[\u0000-\u001f\u007f]/.test(v);
 /** 备份目录：空字符串（默认目录），或绝对路径（Windows 上是 X:\ 或 \\server\ 开头的），最长 1024 个字符，不含 NUL。 */
 const isBackupDir = (v: unknown): boolean =>
   v === '' ||
@@ -136,6 +152,9 @@ const VALIDATORS: { readonly [K in SettingKey]: (v: unknown) => boolean } = {
   'limits.client.framesBurst': (v) => isPositive(v) && (v as number) >= 1,
   'limits.client.maxConnections': (v) => isInt(v, 1, 1_000_000),
   'hyperv.enabled': (v) => typeof v === 'boolean',
+  'hyperv.vmRoot': isAbsDirOrEmpty,
+  'hyperv.imageCache': isAbsDirOrEmpty,
+  'hyperv.uplinkSwitch': isSwitchName,
   'upgrade.auto': (v) => typeof v === 'boolean',
   'backup.hour': (v) => isInt(v, 0, 23),
   'backup.keepDays': (v) => isInt(v, 1, 365),

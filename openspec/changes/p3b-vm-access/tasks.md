@@ -365,13 +365,18 @@
 
 ## 21. 后台页面和设置项（admin-console「后台的基础设施页」「P3b 新增的设置项」；design 决策 13）
 
-- [ ] 21.1 派子代理写场景测试：
+- [x] 21.1 派子代理写场景测试：
   - 集成层（`manager/test/scenarios/admin-console/`）：「P3b 新增的设置项」剩下的 4 个场景（来源限制的 2 个已在第 12 组）；
   - 界面层（`manager/test/ui/`，照 P2 后台界面测试的做法）：「后台的基础设施页」7 个场景里留「在页面上配公网入口」「未连通的原因按原文显示」「重新安装网络要确认」3 个；其余 4 个在集成层断言接口返回的数据（页面只是照着显示）。
   验证：测试能运行并失败。
-- [ ] 21.2 设置的新键和校验（`settings.ts`、`api-settings.ts`）。验证：设置项的场景通过。
-- [ ] 21.3 `admin/ui/`："基础设施"页五块；VM 页的版本、升级结果和"立即升级"；子账号页的最近登录；`data-testid` 进 `manager/test/ui/ids.ts`。数据一律用 `textContent`。验证：21.1 的测试全部通过。
-- [ ] 21.4 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/admin-console` 通过。
+  - 子代理写：admin-console 的 p3b-settings（4 个场景加对照，12 个用例）、p3b-infra-page.int（4 个场景在集成层断言接口数据）、界面层 p3b-infra-page.ui（5 个）和 p3b-vm-subs.ui（2 个），`ids.ts` 追加 30 个 data-testid；spec:coverage 第 21 组 13/13。「未连通的原因按原文显示」用 `page.route` 拦下 `GET public-entry` 回指定的原因（假 frpc 过不了 SHA-256 校验，"日志行到原因"由 public-entry 的测试覆盖）。
+- [x] 21.2 设置的新键和校验（`settings.ts`、`api-settings.ts`）。验证：设置项的场景通过。
+  - 新键 `hyperv.vmRoot`、`hyperv.imageCache`（空字符串或绝对路径）、`hyperv.uplinkSwitch`（1 到 100 个字符，没有控制字符、首尾没有空白），三个都进 RESTART_KEYS；有未销毁的 VM 时改 `hyperv.vmRoot` 回 409 `vms_exist`，整个请求不写；serve 按设置取 VM 根目录、镜像缓存目录和上行交换机（测试的 names 优先）。`ERROR_MESSAGES` 补了 P3b 新的错误代码。设置页加七个标签。
+- [x] 21.3 `admin/ui/`："基础设施"页五块；VM 页的版本、升级结果和"立即升级"；子账号页的最近登录；`data-testid` 进 `manager/test/ui/ids.ts`。数据一律用 `textContent`。验证：21.1 的测试全部通过。
+  - 页面由子代理按测试和 data-testid 实现（app.js、index.html、dom.js、style.css）。测试的 `waitExactText` 用 `hasText` 正则，Playwright 把正则序列化进选择器，文字里有引号就解析出错；主代理改成等可见后轮询 textContent 逐字相等（期限不变）。变异检查：未连通原因改用 innerHTML 显示，「未连通的原因按原文显示」失败。
+  - 界面层 p3b-infra-page 5 个、p3b-vm-subs 2 个、smoke 2 个、P2 的 web.ui 6 个通过；ids.test 通过。
+- [x] 21.4 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/admin-console` 通过。
+  - p3b-settings、p3b-infra-page.int、admin-session-api、p3b-agent-source-setting 40 个通过；pnpm typecheck 通过。使用端安装包那一块等第 19 组的路由注册后才有真实数据（现在接口 404 时显示"不可用"）。
 
 ## 22. 文档（design 决策 15；不写场景测试：纯文档）
 

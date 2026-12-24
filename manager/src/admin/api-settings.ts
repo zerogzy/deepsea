@@ -52,6 +52,10 @@ export function settingsRoutes(deps: SettingsDeps): Route[] {
         values[key] = value;
       }
       const before = resolveSettings(store.settings.all());
+      // 有未销毁的 VM 时不能改 VM 根目录（p3b-vm-access 决策 13）：它们的磁盘在原来的目录里。整个请求不写
+      if (Object.hasOwn(values, 'hyperv.vmRoot') && !same(values['hyperv.vmRoot'], before['hyperv.vmRoot'])) {
+        if (store.vms.list().some((v) => v.state !== 'destroyed')) return apiError(409, 'vms_exist');
+      }
       store.settings.setMany(values);
       const after = resolveSettings(store.settings.all());
       const changed = (Object.keys(values) as SettingKey[]).filter((k) => !RESTART_KEYS.has(k) && !same(before[k], after[k]));

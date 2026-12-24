@@ -47,7 +47,7 @@ const ALLOWED_ATTRS = new Set([
 ]);
 
 /** 页面自己的固定链接（同源、不来自数据）。 */
-const FIXED_LINKS = new Set(['/admin/api/ca.crt']);
+const FIXED_LINKS = new Set(['/admin/api/ca.crt', '/admin/api/client-package/download']);
 
 /**
  * 建一个 <a>：href 只能是固定链接，或通过 isSignInLink 校验的授权链接（design.md 决策 12 的规则）。

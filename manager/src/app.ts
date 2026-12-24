@@ -370,7 +370,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     // 中转端入口的来源限制（决策 6），改设置立即生效
     const agentSource = createAgentSourceFilter({
       allowFrom: settings['agentEntry.allowFrom'],
-      uplinkSwitch: options.hyperv?.names?.uplinkSwitch ?? DEFAULT_HYPERV_NAMES.uplinkSwitch,
+      uplinkSwitch: options.hyperv?.names?.uplinkSwitch ?? settings['hyperv.uplinkSwitch'],
       store,
       clock,
       logger: log,
@@ -385,6 +385,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         ? { provider: options.provider, infra: undefined }
         : hypervSetup(settings['hyperv.enabled'] ? options.hyperv : undefined, {
             dataDir,
+            settings,
             caPem: certs.ca,
             agentEntryPort: () => agentEntryPort,
             logger: log,
@@ -655,12 +656,14 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
  */
 function hypervSetup(
   hv: ManagerHyperVOptions | undefined,
-  ctx: { dataDir: string; caPem: string; agentEntryPort: () => number; logger: Logger; store: Store; clock: Clock; audit?: AuditSink },
+  ctx: { dataDir: string; settings: Settings; caPem: string; agentEntryPort: () => number; logger: Logger; store: Store; clock: Clock; audit?: AuditSink },
 ): { provider: VmProvider; infra: InfraPreparer | undefined } {
   if (hv === undefined) return { provider: new UnavailableProvider(), infra: undefined };
   const runner = runnerOf(hv.runner === undefined ? {} : { runner: hv.runner });
-  // VM 根目录默认 <数据目录>\vms（决策 2），P3a 的 createVm 和 installNetwork 要求它已经存在
-  const vmRoot = path.join(ctx.dataDir, 'vms');
+  // VM 根目录默认 <数据目录>\vms（决策 2），设置 hyperv.vmRoot 可以改（决策 13）；P3a 的 createVm 和 installNetwork 要求它已经存在
+  const vmRoot = ctx.settings['hyperv.vmRoot'] || path.join(ctx.dataDir, 'vms');
+  // 上行交换机：测试的 names 优先，其次设置 hyperv.uplinkSwitch
+  const names = { ...DEFAULT_HYPERV_NAMES, uplinkSwitch: ctx.settings['hyperv.uplinkSwitch'], ...hv.names };
   mkdirSync(vmRoot, { recursive: true });
   const preparer =
     hv.infra === undefined
@@ -668,14 +671,14 @@ function hypervSetup(
           store: ctx.store,
           clock: ctx.clock,
           logger: ctx.logger,
-          cacheDir: path.join(ctx.dataDir, 'images'),
+          cacheDir: ctx.settings['hyperv.imageCache'] || path.join(ctx.dataDir, 'images'),
           ...(hv.repoRoot === undefined ? {} : { repoRoot: hv.repoRoot }),
           ...(hv.build === undefined ? {} : { build: hv.build }),
           ...(hv.pidAlive === undefined ? {} : { pidAlive: hv.pidAlive }),
           ...(hv.hypervAvailable === undefined ? {} : { hypervAvailable: hv.hypervAvailable }),
           network: {
             runner,
-            names: { ...DEFAULT_HYPERV_NAMES, ...hv.names },
+            names,
             vmRoot,
             agentEntryPort: ctx.agentEntryPort,
             ...(hv.networkInterfaces === undefined ? {} : { networkInterfaces: hv.networkInterfaces }),
@@ -688,7 +691,7 @@ function hypervSetup(
   const infra: InfraView = hv.infra ?? preparer!;
   const provider = createHyperVProvider({
     runner,
-    names: { ...DEFAULT_HYPERV_NAMES, ...hv.names },
+    names,
     vmRoot,
     agentEntryPort: ctx.agentEntryPort,
     caPem: ctx.caPem,
