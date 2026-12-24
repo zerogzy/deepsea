@@ -62,7 +62,7 @@
 - [x] 2.1 扩展 `scripts/record-claude-cli.ts`，加决策 18「录制」的七项：`auth-login-incomplete`、`auth-login-rejected`、`auth-status-logged-out`、`auth-logout`（临时配置目录），`auth-status`、`mcp-list-vm`、`quota`（开发 VM 的登录）。
   - `auth-login-*` 先断言 stdout 里出现了合格的授权链接，没出现就判无效、非 0 退出（lessons「实测 claude 的探测脚本先断言进入了要测的状态」）；
   - `quota` 的 access token 只在内存里，不写进录制、不打印；
-  - 录制前后各取一次开发 VM `~/.claude/.credentials.json` 的哈希，不同就以 1 退出。
+  - 录制前后各取一次开发 VM `~/.claude/.credentials.json` 中 `claudeAiOauth` 部分的哈希，不同就以 1 退出；文件其他部分变了只打印提示（`claude mcp list` 会改写插件的 `mcpOAuth` 项，见 review.md 第 2 条；第 1 轮审查 E12 按实际做法改写）。
 
   验证：
   - `npx tsc --noEmit -p .` 通过；

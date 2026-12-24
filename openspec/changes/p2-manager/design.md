@@ -440,7 +440,7 @@
   2. 以管道启动 `claude auth login --claudeai`，环境是中转端的子进程环境（决策 15）加上 `BROWSER`；
   3. 同时扫 stdout、stderr 的每一行（去掉 ANSI 控制序列）和 BROWSER 写的文件（每 500 毫秒看一次），第一条合格的链接作为结果返回；
   4. 60 秒内没有，或者进程先退出了，就结束进程，回 `SIGN_IN_FAILED no_link`。
-  - 合格的链接：`https`，主机是 `claude.ai` 或 `claude.com`，路径是 `/oauth/authorize` 或 `/cai/oauth/authorize`，`redirect_uri` 如果有，不能指向 `localhost`、`127.0.0.1`、`[::1]`。
+  - 合格的链接：`https`，主机是 `claude.ai` 或 `claude.com`，路径是 `/oauth/authorize` 或 `/cai/oauth/authorize`，`redirect_uri` 如果有，不能指向本机，而且只能出现一次（出现多次按本机处理）。"本机"按解析出的主机判断：去掉末尾的点后是 `localhost` 或以 `.localhost` 结尾；IPv4 在 127.0.0.0/8 或是 0.0.0.0；IPv6 是 `::1`、`::` 或 IPv4 映射的上述地址（第 1 轮审查 B7、C5）。
 - `submit {code}`：
   - 没有进行中的授权回 `not_started`；
   - code 为 1 到 4096 个字符、不含空白和控制字符，否则回 `BAD_REQUEST`，免得多写出一行；
