@@ -634,7 +634,16 @@
 
 ## 16. 后台网页（admin-console「后台网页」；claude-sign-in「重新授权时的提醒」的网页部分；审计和用量的显示）
 
-- [ ] 16.1 先读「审查循环」的安全审查必查项。这一组涉及：后台页面显示来自子账号的内容（XSS 会拿到管理员的会话）。把要测的项写在本任务下面。验证：清单至少包括"审计正文按纯文本显示""授权链接校验通过才设 href""页面 CSP 不允许内联脚本"。
+- [x] 16.1 先读「审查循环」的安全审查必查项。这一组涉及：后台页面显示来自子账号的内容（XSS 会拿到管理员的会话）。把要测的项写在本任务下面。验证：清单至少包括"审计正文按纯文本显示""授权链接校验通过才设 href""页面 CSP 不允许内联脚本"。
+
+  清单（必查项里和本组相关的是"凭据有没有落地"；其余几项——分配关系、文件路径、拼命令、TLS——本组不涉及：网页只调已有的后台接口，接口的鉴权和校验在前面的组测过）：
+  - 审计正文按纯文本显示：子账号发的 `<img src=x onerror=...>` 在审计的对话视图里显示原文，页面里不多出 `img`、标题不变（场景测试 `web.ui`）；`app.js` 里放数据一律 `textContent`/`createElement`，`innerHTML` 只出现在不含数据的静态模板里并有注释（16.4 的 grep）；16.5 把一处 `textContent` 换成 `innerHTML` 做变异检查。
+  - 其他来自子账号或 VM 的字段也按纯文本：VM 名、子账号名、健康信息（Claude 账号邮箱、组织名、连接器名）、告警详情、用量里的模型名——同一个放数据的函数，单元测试不另写；场景测试里 VM 名和子账号名用带 `<b>` 的字符串时显示原文（如果用例能顺带覆盖就顺带）。
+  - 授权链接校验通过才设 `href`：网页上按决策 12 的规则（`https://claude.ai/` 或 `https://claude.com/` 开头、路径是 `/oauth/authorize` 或 `/cai/oauth/authorize`、不带用户名密码端口、`redirect_uri` 不是本机）再查一遍；不合格的只显示文字、不设 `href`；合格的带 `rel="noopener noreferrer"`、`target="_blank"`。`app.js` 里的检查函数写成可以单独 import 的模块，单元测试用 `link-check.test.ts` 同一批正反例跑（`javascript:`、`data:`、`https://claude.ai.example.invalid/...`、大写主机、带端口、`redirect_uri=http://localhost` 都不设 `href`）。
+  - 页面 CSP 不允许内联脚本：静态文件和接口的响应都带决策 7 的 CSP（`script-src 'self'`，没有 `unsafe-inline`、`unsafe-eval`），`index.html` 里没有内联 `<script>`、没有 `on*=` 属性、没有内联 `style`；冒烟测试断言页面加载时没有 CSP 违规（`securitypolicyviolation` 事件为 0）和页面错误。
+  - 静态文件只有固定的几个：`/`、`/index.html`、`/app.js`、`/link-check.js`（或同类）、`/style.css`，按名字查表提供，不按请求路径拼文件路径（不读 `ui/` 以外的文件，`/../`、编码过的 `%2e%2e` 都 404）；`Content-Type` 写死，带 `nosniff`；也要过 Host 检查（防 DNS 重绑定）。单元测试在 `admin-server.test.ts`。
+  - 凭据不落地：网页不把后台会话 cookie 以外的凭据存进 `localStorage`/`sessionStorage`，cookie 是 HttpOnly（第 4 组已做，这里只核对没有在 JS 里读它）；授权时管理员粘贴的 code 提交后立即清空输入框，不写进 URL（hash 路由里不带 code），不进 `console`。
+  - `fetch` 统一带 `X-Moor-Admin: 1`、同源，不带别的 origin。
 - [ ] 16.2 manager 加 devDependency `playwright` 1.66.1，用 `chromium.launch({ channel: 'msedge' })`；写 `manager/test/ui/ids.ts`（每个要断言的元素的 `data-testid`）和启动后台、登录的脚手架（决策 18「界面测试」）。不写场景测试：这一项是脚手架。补一个冒烟测试 `manager/test/ui/smoke.ui.test.ts`：打开后台首页，出现登录表单，没有页面错误。验证：`pnpm install --frozen-lockfile` 通过；`pnpm test:ui` 里冒烟测试通过；没有下载浏览器。
 - [ ] 16.3 派子代理写场景测试，放在 `manager/test/scenarios/admin-console/web.ui.test.ts`，按 `ids.ts` 找元素：
   - 「后台网页」的"用浏览器登录后台""在网页上建子账号并分配 VM""审计里的 HTML 按原文显示"；
