@@ -23,9 +23,11 @@ job（一次运行共 8 个）：
 |---|---|---|---|---|
 | `secrets` | ubuntu | `pnpm scan:secrets`，`fetch-depth: 0` 扫全部历史 | 无 | 约 20 秒 |
 | `typecheck` | ubuntu | `pnpm typecheck` | 无 | 约 20 秒 |
-| `host` | windows | `pnpm test:host --shard=<i>/3` | 3 片 | 约 2 分钟 |
+| `host` | windows | `pnpm test:host --shard=<i>/3`（`MOOR_MAX_WORKERS=2`） | 3 片 | 约 4 到 5 分钟（待新配置下实测） |
 | `ui` | windows | `pnpm test:ui --shard=<i>/2` | 2 片 | 约 4.5 分钟 |
 | `linux` | ubuntu | `pnpm test:linux` | 无 | 约 1 分钟 |
+
+host job 同时只跑 2 个测试文件（环境变量 `MOOR_MAX_WORKERS=2`，`vitest.config.ts` 取它和 CPU 数 - 1 中小的；只压 CI 的 host job，本机、开发 VM、ui 和 linux job 不变）。原因：p3b-vm-access 加了测试后，host (1) 这一片的文件耗时合计从 main 的约 300 秒涨到约 490 秒；4 核 runner 默认 3 个文件并发，运行 51666557154 和 51670128641 在这一片挂了 4 个不同的计时敏感用例（各自和不同的文件重叠，没有共同的肇事文件），同一片里只起很少东西的单元测试也慢了两三倍。为什么并发一高就出现 5 秒级的停顿没有查明，和上面 `maxWorkers` 注释里记的是同一类，按已有的做法压并发。
 
 分片用 vitest 的 `--shard`，按文件数平均分。调分片数的原则：最慢的 job 不超过 10 分钟，一次运行的 job 总数不超过 8 个（几个变更同时推送时免得排队太久）；改分片数要同时改 `matrix.shard` 和命令里的分母。
 

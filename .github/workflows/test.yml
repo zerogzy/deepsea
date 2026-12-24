@@ -63,6 +63,8 @@ jobs:
     timeout-minutes: 20
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      # 同时跑的测试文件压到 2 个（vitest.config.ts 的 maxWorkersCap；4 核 runner 默认算出 3），原因见 docs/ci.md
+      MOOR_MAX_WORKERS: '2'
     strategy:
       fail-fast: false
       matrix:
