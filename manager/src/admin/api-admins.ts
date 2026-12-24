@@ -8,6 +8,8 @@
 //   GET  me                                        → 200 {id, username}
 //   POST password  {oldPassword, newPassword}      → 204；依次查：锁定 423，旧密码不对 401 bad_credentials（计入锁定），
 //                  新密码不合规 400 weak_password；成功后这个管理员的其他会话作废，当前会话保留
+//   登录和改密码在 scrypt 之后同步地重新查锁定、按 ID 重读管理员（不在 401，哈希变了按密码不对计数）；
+//   改密码算完新哈希后再查当前会话还在、哈希没变，否则 401 unauthorized（第 1 轮审查 A2）
 //   GET  admins                                    → 200 {admins: [{id, username, createdAt}]}
 //   POST admins    {username, password}            → 201 {id, username}；400 bad_username / weak_password；
 //                  409 username_taken（和已有管理员同名，不分大小写；和子账号同名不算冲突）
@@ -37,6 +39,8 @@ export interface AdminAccountsDeps {
   throttle: LoginThrottle;
   gate: ScryptGate;
   audit?: AuditSink;
+  /** 算和校验密码哈希的函数，默认 password.ts 的；单元测试注入可控的。 */
+  passwords?: { hash: (password: string) => Promise<string>; verify: (stored: string, password: string) => Promise<boolean> };
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -50,6 +54,8 @@ function locked(retryAfterSec: number): ApiResponse {
 export function adminAccountRoutes(deps: AdminAccountsDeps): Route[] {
   const { store, clock, logger, sessions, throttle, gate } = deps;
   const audit = deps.audit ?? noAudit;
+  const hashPw = deps.passwords?.hash ?? hashPassword;
+  const verifyPw = deps.passwords?.verify ?? verifyPassword;
   const actorOf = (req: ApiRequest) => ({ id: req.admin!.adminId, username: req.admin!.username });
   const loginAudit = (action: 'login' | 'logout' | 'login_failed' | 'locked', username: string, accountId: number | null, error: string | null = null) =>
     audit.login({ who: 'admin', action, username, accountId, error });
@@ -83,12 +89,22 @@ export function adminAccountRoutes(deps: AdminAccountsDeps): Route[] {
         }
       }
       const admin = valid ? store.admins.byUsername(username) : undefined;
-      const v = await gated(() => verifyPassword(admin?.passwordHash ?? DUMMY_PASSWORD_HASH, password));
+      const v = await gated(() => verifyPw(admin?.passwordHash ?? DUMMY_PASSWORD_HASH, password));
       if (!v.ok) {
         loginAudit('login_failed', username, admin?.id ?? null, 'busy');
         return v.res;
       }
-      if (admin === undefined || !v.value) {
+      // scrypt 期间可能被锁定、改了密码或删除：从这里到签发都是同步的，先重新查锁定，
+      // 再按 ID 重读账号行，哈希变了按密码不对处理（第 1 轮审查 A2）
+      if (valid) {
+        const c = throttle.check(key);
+        if (c.locked) {
+          loginAudit('login_failed', username, admin?.id ?? null, 'locked');
+          return locked(c.retryAfterSec);
+        }
+      }
+      const current = admin === undefined ? undefined : store.admins.get(admin.id);
+      if (current === undefined || current.passwordHash !== admin!.passwordHash || !v.value) {
         if (valid) {
           const c = throttle.fail(key);
           if (c.locked) {
@@ -101,12 +117,12 @@ export function adminAccountRoutes(deps: AdminAccountsDeps): Route[] {
         return apiError(401, 'bad_credentials');
       }
       throttle.succeed(key);
-      const token = sessions.create(admin.id);
-      logger.info('admin_login', { adminId: admin.id });
-      loginAudit('login', admin.username, admin.id);
+      const token = sessions.create(current.id);
+      logger.info('admin_login', { adminId: current.id });
+      loginAudit('login', current.username, current.id);
       return {
         status: 200,
-        body: { admin: { id: admin.id, username: admin.username } },
+        body: { admin: { id: current.id, username: current.username } },
         headers: { 'set-cookie': sessionCookie(token) },
       };
     },
@@ -144,16 +160,25 @@ export function adminAccountRoutes(deps: AdminAccountsDeps): Route[] {
       if (c.locked) return locked(c.retryAfterSec);
       const admin = store.admins.get(principal.adminId);
       if (admin === undefined) return apiError(401, 'unauthorized');
-      const v = await gated(() => verifyPassword(admin.passwordHash, oldPassword));
+      const v = await gated(() => verifyPw(admin.passwordHash, oldPassword));
       if (!v.ok) return v.res;
-      if (!v.value) {
+      // 和登录一样，scrypt 之后同步地重新查锁定和账号行（第 1 轮审查 A2）
+      const relock = throttle.check(key);
+      if (relock.locked) return locked(relock.retryAfterSec);
+      const current = store.admins.get(admin.id);
+      if (current === undefined) return apiError(401, 'unauthorized');
+      if (!v.value || current.passwordHash !== admin.passwordHash) {
         const f = throttle.fail(key);
         return f.locked ? locked(f.retryAfterSec) : apiError(401, 'bad_credentials');
       }
       throttle.succeed(key);
       if (!isValidPassword(newPassword)) return apiError(400, 'weak_password');
-      const h = await gated(() => hashPassword(newPassword));
+      const h = await gated(() => hashPw(newPassword));
       if (!h.ok) return h.res;
+      // 算新哈希期间会话可能被退出、作废（别的会话改了密码、删了这个管理员），哈希也可能被换了：变了就不改
+      if (store.adminSessions.get(principal.sessionHash) === undefined || store.admins.get(admin.id)?.passwordHash !== admin.passwordHash) {
+        return apiError(401, 'unauthorized');
+      }
       store.transaction(() => {
         store.admins.setPassword(admin.id, h.value);
         sessions.destroyOthers(admin.id, principal.sessionHash);
@@ -183,7 +208,7 @@ export function adminAccountRoutes(deps: AdminAccountsDeps): Route[] {
       if (!isValidUsername(username)) return apiError(400, 'bad_username');
       if (!isValidPassword(password)) return apiError(400, 'weak_password');
       if (store.admins.byUsername(username) !== undefined) return apiError(409, 'username_taken');
-      const h = await gated(() => hashPassword(password));
+      const h = await gated(() => hashPw(password));
       if (!h.ok) return h.res;
       let row;
       try {

@@ -156,6 +156,156 @@ describe('管理员 API', () => {
   });
 });
 
+// 第 1 轮审查 A2：管理员登录、改密码在 scrypt 之后同步地重新查锁定、账号行和会话
+describe('scrypt 期间管理员账号变了（第 1 轮审查 A2）', () => {
+  interface H {
+    store: Store;
+    routes: Route[];
+    sessions: AdminSessions;
+    adminId: number;
+    /** 打开后 verify、hash 停在 scrypt 中，按调用先后排进 held。 */
+    hold: { verify: boolean; hash: boolean; held: Array<() => void> };
+  }
+  const setup = (): H => {
+    const store = open();
+    const clock = createFakeClock();
+    const sessions = new AdminSessions(store, clock);
+    const hold: H['hold'] = { verify: false, hash: false, held: [] };
+    const wait = (on: boolean): Promise<void> | undefined => (on ? new Promise<void>((r) => hold.held.push(r)) : undefined);
+    const routes = adminAccountRoutes({
+      store,
+      clock,
+      logger: createLogger(() => {}),
+      sessions,
+      throttle: new LoginThrottle(clock),
+      gate: new ScryptGate({ maxConcurrent: 8 }),
+      passwords: {
+        hash: async (p) => {
+          await wait(hold.hash);
+          return `fake:${p}`;
+        },
+        verify: async (stored, p) => {
+          await wait(hold.verify);
+          return stored === `fake:${p}`;
+        },
+      },
+    });
+    const adminId = store.admins.insert({ username: 'admin', passwordHash: 'fake:moor-test-pass-1', createdAt: 0 }).id;
+    return { store, routes, sessions, adminId, hold };
+  };
+  const login = (h: H, password: string): Promise<ApiResponse> =>
+    call(h.routes, 'POST', '/admin/api/login', { body: { username: 'admin', password } });
+  const signedIn = (h: H): AdminPrincipal => ({ adminId: h.adminId, username: 'admin', sessionHash: hashToken(h.sessions.create(h.adminId)) });
+  const change = (h: H, me: AdminPrincipal, oldPassword: string, newPassword = 'moor-test-pass-9'): Promise<ApiResponse> =>
+    call(h.routes, 'POST', '/admin/api/password', { body: { oldPassword, newPassword }, admin: me });
+  const sessionRows = (h: H): unknown => h.store.db.prepare('SELECT COUNT(*) AS n FROM admin_sessions').get();
+  /** 再错 n 次登录，返回最后一次的状态码。 */
+  const failTimes = async (h: H, n: number): Promise<number> => {
+    let s = 0;
+    for (let i = 0; i < n; i++) s = (await login(h, `moor-test-wrong-${i}`)).status;
+    return s;
+  };
+
+  test('登录在 scrypt 中时密码被改了：401 并计数，不签发会话', async () => {
+    const h = setup();
+    h.hold.verify = true;
+    const p = login(h, 'moor-test-pass-1');
+    expect(h.hold.held).toHaveLength(1);
+    h.store.admins.setPassword(h.adminId, 'fake:moor-test-pass-2');
+    h.hold.verify = false;
+    h.hold.held.shift()!();
+    expect((await p).status).toBe(401);
+    expect(sessionRows(h)).toEqual({ n: 0 });
+    expect(await failTimes(h, 4)).toBe(423);
+  });
+
+  test('登录在 scrypt 中时管理员被删除：401，不签发会话', async () => {
+    const h = setup();
+    h.store.admins.insert({ username: 'other', passwordHash: 'x', createdAt: 0 });
+    h.hold.verify = true;
+    const p = login(h, 'moor-test-pass-1');
+    h.store.admins.delete(h.adminId);
+    h.hold.held.shift()!();
+    expect((await p).status).toBe(401);
+    expect(sessionRows(h)).toEqual({ n: 0 });
+  });
+
+  test('同一用户名并发 5 次错误密码加 1 次正确密码：锁定后正确密码也回 423', async () => {
+    const h = setup();
+    h.hold.verify = true;
+    const wrong = [0, 1, 2, 3, 4].map((i) => login(h, `moor-test-wrong-${i}`));
+    const right = login(h, 'moor-test-pass-1');
+    expect(h.hold.held).toHaveLength(6);
+    for (let i = 0; i < 5; i++) h.hold.held.shift()!();
+    expect((await Promise.all(wrong))[4]!.status).toBe(423);
+    h.hold.held.shift()!();
+    expect((await right).status).toBe(423);
+    expect(sessionRows(h)).toEqual({ n: 0 });
+  });
+
+  test('改密码在验旧密码时密码被改了：按旧密码不对 401 并计数，哈希留着别人改的', async () => {
+    const h = setup();
+    const me = signedIn(h);
+    h.hold.verify = true;
+    const p = change(h, me, 'moor-test-pass-1');
+    h.store.admins.setPassword(h.adminId, 'fake:moor-test-pass-2');
+    h.hold.verify = false;
+    h.hold.held.shift()!();
+    const r = await p;
+    expect(r.status).toBe(401);
+    expect((r.body as { error: string }).error).toBe('bad_credentials');
+    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:moor-test-pass-2');
+    expect(await failTimes(h, 4)).toBe(423);
+  });
+
+  test('改密码在算新哈希时会话被退出：401，不换哈希', async () => {
+    const h = setup();
+    const me = signedIn(h);
+    h.hold.hash = true;
+    const p = change(h, me, 'moor-test-pass-1');
+    await new Promise((r) => setImmediate(r));
+    expect(h.hold.held).toHaveLength(1);
+    h.sessions.destroy(me.sessionHash);
+    h.hold.held.shift()!();
+    expect((await p).status).toBe(401);
+    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:moor-test-pass-1');
+  });
+
+  test('改密码在算新哈希时哈希被换了：401，不覆盖', async () => {
+    const h = setup();
+    const me = signedIn(h);
+    h.hold.hash = true;
+    const p = change(h, me, 'moor-test-pass-1');
+    await new Promise((r) => setImmediate(r));
+    expect(h.hold.held).toHaveLength(1);
+    h.store.admins.setPassword(h.adminId, 'fake:moor-test-pass-2');
+    h.hold.held.shift()!();
+    expect((await p).status).toBe(401);
+    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:moor-test-pass-2');
+  });
+
+  test('并发 5 次旧密码不对加 1 次对的改密码：锁定后对的也回 423', async () => {
+    const h = setup();
+    const me = signedIn(h);
+    h.hold.verify = true;
+    const wrong = [0, 1, 2, 3, 4].map((i) => change(h, me, `moor-test-wrong-${i}`));
+    const right = change(h, me, 'moor-test-pass-1');
+    expect(h.hold.held).toHaveLength(6);
+    for (let i = 0; i < 5; i++) h.hold.held.shift()!();
+    expect((await Promise.all(wrong))[4]!.status).toBe(423);
+    h.hold.held.shift()!();
+    expect((await right).status).toBe(423);
+    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:moor-test-pass-1');
+  });
+
+  test('没有并发时登录、改密码照常成功', async () => {
+    const h = setup();
+    expect((await login(h, 'moor-test-pass-1')).status).toBe(200);
+    expect((await change(h, signedIn(h), 'moor-test-pass-1')).status).toBe(204);
+    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:moor-test-pass-9');
+  });
+});
+
 describe('设置 API', () => {
   /** 每个键一个不合规的值。 */
   const BAD: Record<SettingKey, unknown> = {
