@@ -298,3 +298,9 @@
 - 现象：p2-manager 第 10 组让管理端在中转端连上时发 `agent.setReclaim`。实现和本组场景测试都过了，test:related 里第 7–9 组十几个场景测试失败：「中转端没有收到任何请求」的 `expectNoFrame(isRequest)` 收到了这条，`autoReply` 记下的请求多一条（101 条而不是 100 条）、第一条的 cid 是 `mgr`；断言 `frames.slice(mark)` 为空的用例在负载下时好时坏。
 - 原因：这些测试的前提是"中转端连上后，管理端不主动发东西"。新增连上即发的消息改了这个前提，写实现时只想到了本组的测试，没先搜依赖这个前提的旧测试。
 - 做法：给某条连接加"连上就发"的消息前，先 grep 用原始连接模拟这一端的测试（`connectAgent`、`ws.on('message')`、`expectNoFrame`、`frames.slice`），列出受影响的。能在测试脚手架里替测试应答的，就在脚手架里默认应答并且不放进 `frames`、`next`（时机和测试步骤无关，放进去会让"一段时间内没收到帧"的断言时好时坏），测这条消息本身的用例显式关掉；不逐个改断言。
+
+## 2026-12-24 中转端启动时就跑的后台检查，让直接调 startAgent 的测试碰到真 claude 和真凭据
+
+- 现象：p2-manager 第 12 组给中转端加了连接器和额度的后台检查（启动时跑一次 `claude mcp list`、读配置目录的 `.credentials.json` 请求额度接口），默认开着。test-kit 的 `startTestAgent` 关掉了它，本组测试都过；test:related 里 `mgr-methods.int` 断言"命令行一次都没启动"失败。再搜才发现 `sessions.int`、`client-gone.int`、`agent-open-token.int` 直接调 `startAgent`、没注入命令行回放，`main.int` 起真的 `main.ts`：它们照样通过，但会在宿主机上启动真的 `claude`，并拿本机 `~/.claude` 里的真凭据访问外网。
+- 原因：只给测试脚手架加了"测试里关掉"，没考虑绕过脚手架直接调库函数、直接起入口进程的测试；会碰外部资源的行为放在库的默认值里，任何漏配的调用方都会触发，而且不报错。
+- 做法：会启动外部程序、读本机凭据、访问网络的后台工作，库函数默认关，只在生产入口（`main.ts`）显式打开，并在起入口进程的测试里给假的路径（不存在的 `claudePath`、空的 `claudeConfigDir`）、断言它确实跑了一轮。加这类行为前先 grep 库函数的所有直接调用方（`startAgent(`、`spawnTracked(...MAIN`），逐个确认它们不会碰到真资源。
