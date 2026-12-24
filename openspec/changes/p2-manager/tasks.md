@@ -594,19 +594,24 @@
 
 ## 14. 用量（usage-report 全部）
 
-- [ ] 14.1 主代理写接口定义：管理端的统计和报表接口，中转端的 `agent/src/usage/` 和 `agent.usage` 的处理函数（决策 14）。验证：`pnpm typecheck` 通过。
-- [ ] 14.2 派子代理写场景测试：
+- [x] 14.1 主代理写接口定义：管理端的统计和报表接口，中转端的 `agent/src/usage/` 和 `agent.usage` 的处理函数（决策 14）。验证：`pnpm typecheck` 通过。
+- [x] 14.2 派子代理写场景测试：
   - `manager/test/scenarios/usage-report/manager-usage.int.test.ts`：「管理端自己统计用量」三个场景；
   - `agent/test/scenarios/usage-report/agent-usage.int.test.ts`：「中转端上报的用量」的中转端部分，会话记录用 `packages/test-kit/fixtures/transcripts/` 里的；
   - `manager/test/scenarios/usage-report/report.int.test.ts`：「中转端上报的用量」的管理端部分和「用量报表」（假时钟走一小时）。网页上的那一栏标题放第 16 组。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 14.3 从 orca 摘 `transcript-record-parser.ts`、`claude-usage-dedupe-key.ts`、`claude-model-pricing.ts` 到 `agent/src/usage/`，先原样摘入作为一个提交，文件头写来源，`THIRD_PARTY_NOTICES` 补上。验证：摘入的提交只加这三个文件和 `THIRD_PARTY_NOTICES` 的修改；`npx tsc --noEmit -p .` 通过。
-- [ ] 14.4 实现中转端的扫描和 `agent.usage`（决策 14），补单元测试：符号链接不跟；同一条记录在两个文件里只算一次；按（大小、修改时间）的缓存，文件没变时不重新解析；价格表里没有的模型 `costUsd` 为 `null`。验证：`pnpm test:related agent/src/usage/ agent/test/scenarios/usage-report/` 通过。
-- [ ] 14.5 实现管理端的统计、轮询和报表接口（决策 14）。验证：
+  - 结果：3 个文件 14 个用例（管理端 10 个、中转端 4 个），写好时全部因未实现失败（报表 404、`tm.app.usage` 不存在、`agent.usage` 回 INTERNAL），之后才接线。一处用例拨时钟 1 小时后后台会话过期，交回子代理改成重新登录（review.md 第 109 条）。
+- [x] 14.3 从 orca 摘 `transcript-record-parser.ts`、`claude-usage-dedupe-key.ts`、`claude-model-pricing.ts` 到 `agent/src/usage/`，先原样摘入作为一个提交，文件头写来源，`THIRD_PARTY_NOTICES` 补上。验证：摘入的提交只加这三个文件和 `THIRD_PARTY_NOTICES` 的修改；`npx tsc --noEmit -p .` 通过。
+  - 结果：dd174e3。同一个提交还在 tsconfig 里排除了两个编译不过的文件（review.md 第 103 条），0967f82 改写后去掉。
+- [x] 14.4 实现中转端的扫描和 `agent.usage`（决策 14），补单元测试：符号链接不跟；同一条记录在两个文件里只算一次；按（大小、修改时间）的缓存，文件没变时不重新解析；价格表里没有的模型 `costUsd` 为 `null`。验证：`pnpm test:related agent/src/usage/ agent/test/scenarios/usage-report/` 通过。
+  - 结果：`usage-parse.test.ts` 8 个、`usage-scan.test.ts` 11 个。变异：长上下文门槛 `>` 改 `>=`、去掉跨文件共用的去重 Map、缓存只比大小，各有用例失败；去掉跳过符号链接那一行测不出（review.md 第 110 条）。test:related 和 14.5 合并跑，见下。
+- [x] 14.5 实现管理端的统计、轮询和报表接口（决策 14）。验证：
   - `pnpm test:related manager/src/usage/ manager/src/agent-ops/ manager/test/scenarios/usage-report/` 通过；
   - 本组的场景测试全部通过。
-- [ ] 14.6 提交前自查：对照本组的规格逐条看。验证：查出的问题已改掉，或写明留到哪一组。
+  - 结果：`manager/test/usage.test.ts` 32 个。变异：去掉上报那份的子账号筛选（单元、场景各 1 个失败）、去掉 onResult 接线（6 个失败）、去掉 `usage.connected`（4 个失败）。test:related 按本组全部改动（中转端和管理端一起，238 个测试文件、1736 个用例）跑，3 个失败都是起子进程的 5 秒超时（`client/test/ui-kit/sandbox.int`、`desktop-client/exec-cli.int`，之前记过的负载敏感），这两个文件 `--maxWorkers=1` 重跑 14 个全部通过；没有留下本次启动的进程。本组场景测试 14 个全部通过。
+- [x] 14.6 提交前自查：对照本组的规格逐条看。验证：查出的问题已改掉，或写明留到哪一组。
+  - 结果：三条需求、七个场景都有场景测试；网页上的栏目标题留到第 16 组。自查记下的：删除子账号后上报的用量变成"没分配"（review.md 第 107 条，请用户定）；上限和改写 orca 时的出入（第 104、105 条）。
 
 ## 15. 中转端：停止时中断失败也停任务（agent-session「停止时一并停掉后台任务」）
 
