@@ -75,3 +75,66 @@ test('回复里的图片：http(s) 换成链接，data: 保留，本机 file: �
     await moor.close();
   }
 });
+
+// 第 1 轮审查 D2：img 的 src 之外，还有几种写法能让回复引用 file://主机/ 这类地址（CSP 的 img-src、media-src 都放行 file:）。
+// 这些属性和标签都要去掉；渲染时（renderMarkdown 在真实文档里建元素，图片、媒体会立即开始加载）主进程也记不到发往那里的请求。
+// 对照：页面里直接建的本机 file: 图片（应用自己的图标）会被记录器记下，说明 file: 的请求记得到。
+const FORBIDDEN_ATTRS = ['style', 'srcset', 'background', 'poster'];
+const FORBIDDEN_TAGS = ['video', 'audio', 'source', 'picture', 'input'];
+const UNC = 'file://moor-test-host/share';
+/** 对照用的本机图片：应用自己的图标（renderer/img 下），地址后面加上 CONTROL_MARK 好在记录里认出来。 */
+const CONTROL_IMG = 'moor-icon.png';
+const CONTROL_MARK = 'moor-test-markdown-images';
+/** 等对照请求出现在记录里的期限。 */
+const REQUEST_WAIT_MS = 10_000;
+
+test('回复里的图片（D2）：style、srcset、background、poster 属性和 video、audio、source、picture、input 标签都去掉，不发出 file://主机/ 的请求', async () => {
+  const moor = await launchMoor();
+  try {
+    await moor.app.evaluate(({ BrowserWindow }) => {
+      const g = globalThis as { __moorTestRequests?: string[] };
+      g.__moorTestRequests = [];
+      BrowserWindow.getAllWindows()[0]!.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+        g.__moorTestRequests!.push(details.url);
+        callback({});
+      });
+    });
+    const samples = [
+      `<span style="background-image:url(${UNC}/s.png)">s</span>`,
+      `<p style="background:url('${UNC}/p.png')">p</p>`,
+      `<img src="data:image/png;base64,iVBORw0KGgo=" srcset="${UNC}/set.png 2x" alt="set">`,
+      `<table background="${UNC}/t.png"><tr><td background="${UNC}/td.png">t</td></tr></table>`,
+      `<video poster="${UNC}/poster.png" src="${UNC}/v.mp4"></video>`,
+      `<video><source src="${UNC}/v2.mp4" type="video/mp4"></video>`,
+      `<audio src="${UNC}/a.mp3" autoplay></audio>`,
+      `<picture><source srcset="${UNC}/pic.png"><img src="data:image/png;base64,iVBORw0KGgo=" alt="pic"></picture>`,
+      `<input type="image" src="${UNC}/i.png" alt="i">`,
+    ];
+    for (const sample of samples) {
+      const r = await render(moor, `x ${sample} y`);
+      expect(r.html, sample).not.toContain('moor-test-host');
+      const found = await moor.window.evaluate(
+        ({ html, attrs, tags }) => {
+          interface Node { querySelectorAll(sel: string): ArrayLike<unknown>; innerHTML: string }
+          const doc = (globalThis as unknown as { document: { createElement(t: string): Node } }).document;
+          // 只用 template 解析（惰性文档，不加载资源），数出不该有的属性和标签
+          const t = doc.createElement('template') as unknown as Node & { content: Node };
+          t.innerHTML = html;
+          return [...attrs.filter((a) => t.content.querySelectorAll(`[${a}]`).length > 0), ...tags.filter((g) => t.content.querySelectorAll(g).length > 0)];
+        },
+        { html: r.html, attrs: FORBIDDEN_ATTRS, tags: FORBIDDEN_TAGS },
+      );
+      expect(found, sample).toEqual([]);
+    }
+    // 对照：页面里直接建一个本机 file: 图片（不经 renderMarkdown，DOMPurify 会去掉 file: 的 src），它的请求记得到
+    await moor.window.evaluate(({ name, mark }) => {
+      const doc = (globalThis as unknown as { document: { baseURI: string; createElement(t: string): { src: string } } }).document;
+      doc.createElement('img').src = new URL(`img/${name}?${mark}`, doc.baseURI).href;
+    }, { name: CONTROL_IMG, mark: CONTROL_MARK });
+    const requests = (): Promise<string[]> => moor.app.evaluate(() => (globalThis as { __moorTestRequests?: string[] }).__moorTestRequests ?? []);
+    await expect.poll(async () => ((await requests()).some((u) => u.includes(CONTROL_MARK)) ? 'ok' : '记录里还没有对照请求'), { timeout: REQUEST_WAIT_MS }).toBe('ok');
+    expect((await requests()).filter((u) => u.toLowerCase().includes('moor-test-host'))).toEqual([]);
+  } finally {
+    await moor.close();
+  }
+});

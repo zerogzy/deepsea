@@ -139,6 +139,13 @@ function imageReplacement(node) {
   }
   return document.createTextNode(label);
 }
+// img 的 src 之外，还能引用 file://主机/ 这类地址的写法（CSP 的 img-src、media-src 放行 file:）：style 里的 url()、
+// srcset、background、poster 属性，video、audio、source、picture、input 标签，一律去掉（p2-manager 第 1 轮审查 D2）。
+// marked 产出的 Markdown 不用这些（表格对齐用 align 属性）；表格列宽、代码块按钮的样式都是消毒之后由脚本加的
+const MD_PURIFY = {
+  FORBID_ATTR: ['style', 'srcset', 'background', 'poster'],
+  FORBID_TAGS: ['video', 'audio', 'source', 'picture', 'input'],
+};
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   if (node.tagName === 'IMG') {
     const r = imageReplacement(node);
@@ -165,7 +172,7 @@ function mdHtml(text) {
     mdCache.set(text, html);
     return html;
   }
-  html = DOMPurify.sanitize(marked.parse(text));
+  html = DOMPurify.sanitize(marked.parse(text), MD_PURIFY);
   const n = text.length + html.length;
   if (n > MD_CACHE_MAX / 4) return html;
   // 正在流式输出的那段每次都比上次长一点：上一版没用了，不留着占地方
