@@ -61,6 +61,9 @@ import type { FirewallCheck } from './infra/firewall-check.ts';
 import type { OpRunner } from './hyperv/vms.ts';
 import { infraRoutes } from './admin/api-infra.ts';
 import { backupRoutes } from './admin/api-backup.ts';
+import { clientPackageRoutes } from './admin/api-client-package.ts';
+import { createClientPackageBuilder } from './client-package/builder.ts';
+import type { ClientPackageBuilder, ClientPackageOptions } from './client-package/builder.ts';
 import { createBackupScheduler, resolveBackupDir } from './backup/schedule.ts';
 import type { BackupScheduler, BackupSchedulerDeps } from './backup/schedule.ts';
 import { runnerOf } from './hyperv/vms.ts';
@@ -112,6 +115,8 @@ export interface StartManagerOptions {
   upgradePackage?: () => Promise<AgentUpgradePackage | null>;
   /** 备份（p3b-vm-access 决策 12）的可注入部分：建硬链接、跳过 icacls、平台、跑 icacls、授权给谁、每一步开始前的钩子。 */
   backup?: Pick<BackupSchedulerDeps, 'link' | 'skipAcl' | 'platform' | 'runCommand' | 'aclPrincipal' | 'onStep'>;
+  /** 使用端安装包（决策 11）的可注入部分：打包脚本（测试换成假的构建）、Electron 的目录（测"依赖没装"）。 */
+  clientPackage?: ClientPackageOptions;
 }
 
 /** 管理端这份代码对应的中转端包：版本是 tar 的 SHA-256 前 16 个十六进制字符（决策 9）。 */
@@ -186,6 +191,8 @@ export interface ManagerApp {
   readonly publicEntry: PublicEntry;
   /** 备份（决策 12；测试的进程内句柄用：status、runNow）。 */
   readonly backup: BackupScheduler;
+  /** 使用端安装包（决策 11；测试的进程内句柄用：status、buildPid、idle）。 */
+  readonly clientPackage: ClientPackageBuilder;
   close(): Promise<void>;
 }
 
@@ -585,6 +592,21 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     });
     closers.unshift(() => publicEntry.close());
     adminApi.register(publicEntryRoutes({ publicEntry }));
+    // 使用端安装包（决策 11）：主机名取这次启动时生效的设置（改了要重启才进证书，同 settingsRoutes 的 running），
+    // 端口取使用端入口实际监听的；启动时清上次留下的临时目录；关闭时结束正在跑的打包子进程
+    const clientPackage = createClientPackageBuilder({
+      dataDir,
+      store,
+      clock,
+      logger: log,
+      audit,
+      clientEntryHostnames: () => settings['clientEntry.hostnames'],
+      clientEntryPort: () => gw.addresses[1]!.port,
+      ...options.clientPackage,
+    });
+    closers.unshift(() => clientPackage.close());
+    clientPackage.start();
+    adminApi.register(clientPackageRoutes({ builder: clientPackage, logger: log }));
     const [agentEntry, clientEntry] = gateway.addresses as [ListenAddress, ListenAddress];
     agentEntryPort = agentEntry.port;
     // 启动准备在监听起来之后在后台跑，不挡住启动（决策 3）
@@ -629,6 +651,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       usage,
       requestAgent: (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
       setClientEntryMode: (mode) => gw.setEntryMode('clientEntry', mode),
+      clientPackage,
       publicEntry,
       close() {
         closing ??= (async () => {

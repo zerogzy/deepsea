@@ -346,9 +346,12 @@
 
 ## 19. 使用端安装包：管理端（client-package「在后台生成安装包」「安装包过期时提示」「下载安装包」「安装包里没有凭据」；design 决策 11）
 
-- [ ] 19.1 派子代理写场景测试，放在 `manager/test/scenarios/client-package/`，集成层（打包的子进程换成注入的假构建：读连接文件、写一个里面有 `resources/moor-connection.json` 的 zip）：「在后台生成安装包」7 个、「安装包过期时提示」2 个、「下载安装包」3 个；「安装包里没有凭据」的「检查包的内容」在集成层用假构建测一次（看交给构建的连接文件），端到端层用真的包再测一次。验证：测试能运行并失败。
-- [ ] 19.2 `client-package/`：地址的取法、生成任务、`current.json`、过期判断、下载；`admin/api-client-package.ts`；审计 `client_package.build`。验证：19.1 的测试全部通过。
-- [ ] 19.3 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/client-package` 通过。
+- [x] 19.1 派子代理写场景测试，放在 `manager/test/scenarios/client-package/`，集成层（打包的子进程换成注入的假构建：读连接文件、写一个里面有 `resources/moor-connection.json` 的 zip）：「在后台生成安装包」7 个、「安装包过期时提示」2 个、「下载安装包」3 个；「安装包里没有凭据」的「检查包的内容」在集成层用假构建测一次（看交给构建的连接文件），端到端层用真的包再测一次。验证：测试能运行并失败。
+  - 写测试的子代理只看规格和接口：client-package 的 build（8）、outdated-download（5）、no-credentials（1），用假的打包命令；spec:coverage 第 19 组 13/13。
+- [x] 19.2 `client-package/`：地址的取法、生成任务、`current.json`、过期判断、下载；`admin/api-client-package.ts`；审计 `client_package.build`。验证：19.1 的测试全部通过。
+  - 实现子代理：`client-package/connection.ts`、`address.ts`、`builder.ts`、`admin/api-client-package.ts`，另加 lifecycle（3：启动清理、CA 变了判过期、关闭时结束打包子进程）；共用文件（app.ts、http.ts、server.ts、audit/types.ts、test-kit）由主代理按它的脚本接上。没启用公网入口时地址用这次启动生效的主机名和使用端入口实际监听的端口（改了没重启不进证书），加了对应用例。
+- [x] 19.3 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/client-package` 通过。
+  - 子代理在副本里做了 15 项变异检查，各自有用例失败（见 review.md）；接上后主代理补一项：去掉 `clientPackage.start()`，启动清理的用例失败。client-package、admin-console、admin-session-api 107 个通过；界面层 p3b-infra-page、smoke 6 个通过；pnpm typecheck 通过。
 
 ## 20. 备份（manager-backup「每天备份一次管理端的数据」「备份的保留」「备份失败时告警」「在后台看备份和手动备份」「备份里的秘密不进日志」；design 决策 12）
 

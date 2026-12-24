@@ -56,6 +56,8 @@ export interface TestManagerOptions {
   upgradePackage?: () => Promise<AgentUpgradePackage | null>;
   /** 备份的注入（建硬链接、icacls、每一步开始前的钩子），原样交给 startManager；skipAcl 默认 true（测试只用临时目录）。 */
   backup?: StartManagerOptions['backup'];
+  /** 使用端安装包的注入（假的构建脚本、Electron 的目录），原样交给 startManager。 */
+  clientPackage?: StartManagerOptions['clientPackage'];
 }
 
 /** 后台的一次 HTTP 响应。body 是解析后的 JSON（不是 JSON 时为 undefined），text 是原文。 */
@@ -275,6 +277,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       ...(opts.agentEntrySource !== undefined ? { agentEntrySource: opts.agentEntrySource } : {}),
       ...(opts.publicEntry !== undefined ? { publicEntry: opts.publicEntry } : {}),
       ...(opts.scryptGates !== undefined ? { scryptGates: opts.scryptGates } : {}),
+      ...(opts.clientPackage !== undefined ? { clientPackage: opts.clientPackage } : {}),
       upgradePackage: opts.upgradePackage ?? (async () => null),
       backup: { skipAcl: true, ...opts.backup },
     });

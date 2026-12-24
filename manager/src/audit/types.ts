@@ -93,6 +93,12 @@ export type AuditBody =
 /** 管理操作的动作（规格 audit-log「记录管理操作和登录」）。 */
 export type AdminAction =
   /**
+   * 生成使用端安装包（p3b-vm-access 决策 11）：target 是 {type: 'infra', id: 'client-package'}。拒绝时（busy、no_address、
+   * client_build_unavailable）outcome 是这个代码；跑完时 ok 或 failed。detail 有 url（取不到时 null），成功时还有 fileName、
+   * clientVersion、caFingerprint，失败时有 exitCode；没有 CA 证书的内容和构建的输出。
+   */
+  | 'client_package.build'
+  /**
    * 备份（p3b-vm-access 决策 12）：actor 为 null 表示到点自动跑的；outcome 是 ok、busy（正在备份时手动点）或失败的类别；
    * detail 是 {name, sizeBytes, removed}（成功）或 {step}（失败），没有文件内容。
    */

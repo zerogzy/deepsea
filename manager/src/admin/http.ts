@@ -33,6 +33,8 @@ export interface ApiResponse {
   body?: unknown;
   /** 非 JSON 的响应体（下载 CA 证书）。 */
   text?: { contentType: string; content: string };
+  /** 二进制的响应体（下载使用端安装包）。和 body、text 三选一，优先于它们。 */
+  bytes?: { contentType: string; content: Buffer };
   /** 额外的响应头（Set-Cookie 等）。 */
   headers?: Record<string, string | string[]>;
 }
