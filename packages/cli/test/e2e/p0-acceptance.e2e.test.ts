@@ -53,6 +53,24 @@ const isSessionFrame = (f: ReceivedFrame, sid: string): boolean =>
 /** 一段事件里全部 text_delta 的文字按顺序拼起来。 */
 const deltaText = (evs: Ev[]): string => evs.filter((e) => isTextDelta(e.msg)).map((e) => e.msg.event.delta.text as string).join('');
 
+/**
+ * 一段事件的类型摘要（失败说明用，不含正文）：assistant 写出内容块类型，stream_event 写出事件类型和 delta 类型，
+ * 例如 `3:stream_event/content_block_delta/thinking_delta 7:assistant[thinking]`。
+ */
+function typeSummary(evs: Ev[]): string {
+  return evs
+    .map((e, i) => {
+      const m = e.msg;
+      if (m?.type === 'assistant') {
+        const blocks = Array.isArray(m.message?.content) ? m.message.content.map((b: any) => String(b?.type)) : [];
+        return `${i}:assistant[${blocks.join(',')}]`;
+      }
+      if (m?.type === 'stream_event') return `${i}:stream_event/${String(m.event?.type)}${m.event?.delta?.type ? `/${String(m.event.delta.type)}` : ''}`;
+      return `${i}:${String(m?.type)}${m?.subtype ? `/${String(m.subtype)}` : ''}`;
+    })
+    .join(' ');
+}
+
 async function listSessions(conn: TestConnection): Promise<ListedSession[]> {
   return (await ok(conn, 'session.list', {}, RPC_TIMEOUT)).sessions as ListedSession[];
 }
@@ -224,8 +242,8 @@ describe('P0 端到端验收', () => {
     // 一轮回复的事件：先流式增量，再完整的回复消息，最后 result
     const firstDelta = t1.findIndex((e) => isTextDelta(e.msg));
     const firstAssistant = t1.findIndex((e) => e.msg.type === 'assistant');
-    expect(firstDelta).toBeGreaterThanOrEqual(0);
-    expect(firstAssistant).toBeGreaterThan(firstDelta);
+    expect(firstDelta, typeSummary(t1)).toBeGreaterThanOrEqual(0);
+    expect(firstAssistant, typeSummary(t1)).toBeGreaterThan(firstDelta);
     expect(t1.findIndex((e) => e.msg.type === 'result')).toBe(t1.length - 1);
 
     // 断线重连后补发：CLI 显示的第 1 轮文字与事件流里的增量完全一致，没有重复也没有缺失
