@@ -28,8 +28,9 @@
 //   - {"name": <秘密键名>, "value": …} 这种键值对，value 按秘密键处理
 //   - 键名按同样的规则替换（有的对象以 tool_use ID 作键）
 //   - 账号配置（用户决定不进仓库）：commands、skills、plugins、mcp_servers、agents、slash_commands
-//     这几个键的数组清空；tools 里 mcp__ 开头的工具（来自账号连接器）去掉；utilization 的数值换成 0；
-//     credential_expires_at 换成固定值
+//     这几个键的数组清空；tools 里 mcp__ 开头的工具（来自账号连接器）去掉；
+//     用量百分比：键名含 utilization 或 percent（不分大小写，如 utilization_precise、percent_of_limit）的数值换成 0，
+//     不是数字的值（null 等）不动；credential_expires_at 换成固定值
 //
 // 录制里 SDK 和 claude 之间的每一行通常是 JSON。先解析成对象，对每个字符串值做替换再重新编码，
 // 不在编码后的文本上直接替换：那样会把 `\n` 这类转义的一半替换掉，弄坏 JSON。
@@ -44,6 +45,8 @@ const PLACEHOLDER_UUID = /^00000000-0000-4000-8000-\d{12}$/;
 const TOKEN_PREFIX = /^(?:msg_|toolu_|srvtoolu_|req_|file_|sk-)/;
 /** 驼峰标识符：小写单词开头，后面是首字母大写的单词（至少 3 个字母）或 1–2 位数字（可带一个小写后缀，如 1h），且至少有一个大写字母。 */
 const CAMEL_IDENTIFIER = /^(?=.*[A-Z])[a-z]{2,}(?:[A-Z][a-z]{2,}|[0-9]{1,2}[a-z]?)+$/;
+/** 用量百分比的键名（P0 用户决定：用量百分比换成 0）：含 utilization 或 percent，不分大小写。 */
+const USAGE_PERCENT_KEY = /utilization|percent/i;
 
 /**
  * 账号信息字段：值整个换掉，不管格式。键名比较时忽略大小写和下划线。
@@ -394,7 +397,7 @@ export class Redactor {
       if (key === 'tools' && Array.isArray(v)) {
         return v.filter((t) => !(typeof t === 'string' && t.startsWith('mcp__'))).map((e) => this.value(e));
       }
-      if (key === 'utilization' && typeof v === 'number') return 0;
+      if (USAGE_PERCENT_KEY.test(key) && typeof v === 'number') return 0;
       if (key === 'credential_expires_at' && typeof v === 'string') return FIXED_CREDENTIAL_EXPIRY;
     }
     if (typeof v === 'string') {

@@ -197,6 +197,48 @@ describe('账号配置不进录制（design.md 决策 15）', () => {
   });
 });
 
+describe('用量百分比：键名含 utilization 或 percent 的数值换成 0（P0 用户决定；p2-manager 第 1 轮审查 E1）', () => {
+  // 额度接口回应的形状（数值是编出来的）
+  const quota = {
+    five_hour: { utilization: 31, utilization_precise: 31.4, resets_at: '2031-05-06T07:00:00+00:00' },
+    limits: [
+      { kind: 'session', percent: 31, percent_precise: 31.4, Percent_Of_Limit: 7 },
+      { kind: 'weekly', percent: [12, 13.5], scope: { USED_PERCENT_OF_WEEKLY: 44 } },
+    ],
+    seven_day_breakdown: { rows: [{ key: 'chat', percent_of_limit: 9 }] },
+    weekly_scoped_shares: [{ limit_index: 2, used_percent_of_weekly: 18, allowance_percent_of_weekly: 50 }],
+    meter: { show_from: 70, warning: 75, critical: 90 },
+    spend: { used: { amount_minor: 120, exponent: 2 }, percent: 3 },
+    extra_usage: { utilization: null, percent: 'n/a', percent_flags: [true, false], utilization_note: { a: 1 } },
+  };
+  const out = new Redactor().value(quota) as typeof quota;
+
+  test('正例：utilization_precise、percent、percent_precise、percent_of_limit、used_percent_of_weekly 嵌在数组和对象里都换成 0', () => {
+    expect(out.five_hour).toEqual({ utilization: 0, utilization_precise: 0, resets_at: '2031-05-06T07:00:00+00:00' });
+    expect(out.limits[0]).toEqual({ kind: 'session', percent: 0, percent_precise: 0, Percent_Of_Limit: 0 });
+    expect(out.limits[1]).toEqual({ kind: 'weekly', percent: [0, 0], scope: { USED_PERCENT_OF_WEEKLY: 0 } });
+    expect(out.seven_day_breakdown.rows[0]).toEqual({ key: 'chat', percent_of_limit: 0 });
+    expect(out.weekly_scoped_shares[0]).toEqual({ limit_index: 2, used_percent_of_weekly: 0, allowance_percent_of_weekly: 0 });
+    expect(out.spend.percent).toBe(0);
+  });
+
+  test('反例：键名不含这两个词的数值不动（show_from、exponent、limit_index 等）', () => {
+    expect(out.meter).toEqual({ show_from: 70, warning: 75, critical: 90 });
+    expect(out.spend.used).toEqual({ amount_minor: 120, exponent: 2 });
+    expect(out.weekly_scoped_shares[0]!.limit_index).toBe(2);
+  });
+
+  test('反例：键名含这两个词但值不是数字的不动（null、字符串、布尔、对象里键名不含这两个词的数值）', () => {
+    expect(out.extra_usage).toEqual({ utilization: null, percent: 'n/a', percent_flags: [true, false], utilization_note: { a: 1 } });
+  });
+
+  test('录制里一行 JSON 中的用量百分比同样换成 0', () => {
+    const o = redactRecording(rec('out', { type: 'result', rate: { limits: [{ percent_precise: 61.2, limit_index: 1 }] } }));
+    const l = JSON.parse((JSON.parse(o) as { line: string }).line) as { rate: { limits: unknown[] } };
+    expect(l.rate.limits).toEqual([{ percent_precise: 0, limit_index: 1 }]);
+  });
+});
+
 describe('全小写的字母数字 token 不能被当成驼峰标识符放过（第 2 组第 1 轮审查）', () => {
   const TOKENS = [
     'deadbeef0123456789abcdef01234567', // 字母开头的十六进制
