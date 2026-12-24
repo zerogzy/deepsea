@@ -469,17 +469,26 @@
 
 ## 12. 健康、额度和连接器（vm-health 全部；claude-sign-in「重复账号的警告」）
 
-- [ ] 12.1 先读「审查循环」的安全审查必查项。这一组涉及：读 `.credentials.json` 里的 access token、健康信息只给管理员看。把要测的项写在本任务下面。验证：清单至少包括"access token 不在日志和错误信息里""健康信息不经任何路径到使用端"。
-- [ ] 12.2 主代理写接口定义：`agent.health` 的结果类型（照决策 13 的代码块），中转端的 `health.ts`、`quota.ts`、`connectors.ts`，管理端的 `agent-ops/health.ts`。验证：`pnpm typecheck` 通过。
-- [ ] 12.3 派子代理写场景测试：
+- [x] 12.1 先读「审查循环」的安全审查必查项。这一组涉及：读 `.credentials.json` 里的 access token、健康信息只给管理员看。把要测的项写在本任务下面。验证：清单至少包括"access token 不在日志和错误信息里""健康信息不经任何路径到使用端"。
+  - 要测的项：
+    1. access token 不在日志和错误信息里：token 只在内存里组 `Authorization` 头；额度失败只给四种原因之一，不带响应正文、异常信息；注入假 token `moor-test-oauth-token` 跑成功、401、网络错误、格式不对、凭据文件损坏几种情况，中转端日志和 `agent.health` 的结果里都找不到它。
+    2. 凭据文件只读不写：只读 `<配置目录>/.credentials.json` 的 `claudeAiOauth.accessToken`，不刷新 token、不改文件；文件路径不出现在结果里。
+    3. 额度请求只发往 `https://api.anthropic.com/api/oauth/usage`，用 node 自带的证书校验（不关 TLS 校验），15 秒超时；测试一律注入请求函数，不连外网。
+    4. 健康信息不经任何路径到使用端：`agent.health` 只能以 cid `mgr` 调（第 9 组已测使用端调回 `UNKNOWN_METHOD`）；管理端取健康信息期间，同一台 VM 的使用端连接收到的帧里找不到 email、orgName、额度百分比；换票据的响应只有 `ticket`、`expiresInMs`、`vm.name`。
+    5. 健康信息只给管理员看：存进 `vms.health`，只经后台 `GET vms`、`GET vms/:id` 返回（要管理员会话）；子账号的 HTTPS API 不返回它。
+    6. 拼命令：`claude --version`、`claude auth status --json`、`claude mcp list` 以参数数组启动，不经 shell；`mcp list` 超时后按 PID 结束。
+    7. 子进程环境：`ENABLE_CLAUDEAI_MCP_SERVERS=false` 显式传给 SDK、exec、claude 命令行，检测连接器时只去掉这一个变量；不改中转端自己的 `process.env`。
+- [x] 12.2 主代理写接口定义：`agent.health` 的结果类型（照决策 13 的代码块），中转端的 `health.ts`、`quota.ts`、`connectors.ts`，管理端的 `agent-ops/health.ts`。验证：`pnpm typecheck` 通过。
+- [x] 12.3 派子代理写场景测试：
   - `agent/test/scenarios/vm-health/`：「健康信息」的"取健康信息""claude 命令失败"；「额度」两个场景（额度请求函数注入录制的回应和 401）；「关掉 claude.ai 连接器」（断言回放记下的 `env` 和 exec 的输出）；「检测 claude.ai 连接器」三个场景（`mcp-list-connectors`、`mcp-list-vm`、hold 住不结束的回放）；
   - `manager/test/scenarios/vm-health/`：「健康信息」的"每 60 秒取一次"（假时钟）；「登录失效时提示」两个场景（`auth-status-logged-out`）；「健康信息只给管理员看」；
   - `manager/test/scenarios/claude-sign-in/duplicate.int.test.ts`：「重复账号的警告」。
   - Linux 专有的放在 `agent/test/health.linux.test.ts`：`/proc/meminfo` 和 `statfs` 的数字是正整数、不大于总量。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 12.4 从 orca 摘 `claude-oauth-credentials.ts`、`claude-oauth-usage-request.ts` 的需要部分到 `agent/src/quota.ts`，文件头写来源和改动，`THIRD_PARTY_NOTICES` 补上。验证：文件头有 `摘自 orca … @ cb8c17e9（MIT）`；`npx tsc --noEmit -p .` 通过。
-- [ ] 12.5 实现中转端的健康、额度、连接器和子进程环境 `childEnv`（决策 13、15）。补单元测试：
+  - 结果：本组同样先写了实现，"因为还没有实现而失败"用 12.7 的变异检查代替。子代理写了 7 个文件 38 个用例（中转端 24、管理端 14）加 1 个 Linux 用例，全部通过，没发现实现和规格不符。"上一次还没回来时跳过"在场景层测不了（请求期限 30 秒短于轮询间隔，同一个时钟），由单元测试 `manager/test/health-poller.test.ts` 覆盖。子代理提的 test-kit 缺口（读 `version.jsonl`、`quota.json` 的函数）记下，场景测试先自己读。
+- [x] 12.4 从 orca 摘 `claude-oauth-credentials.ts`、`claude-oauth-usage-request.ts` 的需要部分到 `agent/src/quota.ts`，文件头写来源和改动，`THIRD_PARTY_NOTICES` 补上。验证：文件头有 `摘自 orca … @ cb8c17e9（MIT）`；`npx tsc --noEmit -p .` 通过。
+- [x] 12.5 实现中转端的健康、额度、连接器和子进程环境 `childEnv`（决策 13、15）。补单元测试：
   - `claude mcp list` 输出的解析：`claude.ai ` 开头的行、名字里有冒号、空输出；
   - 额度失败的四种原因各一个；
   - 错误信息和日志里没有注入的假 token `moor-test-oauth-token`。
@@ -487,10 +496,35 @@
   验证：
   - `pnpm test:related agent/src/health.ts agent/src/quota.ts agent/src/connectors.ts agent/src/agent.ts agent/test/scenarios/vm-health/` 通过；
   - `pnpm test:vm` 通过。
-- [ ] 12.6 实现管理端的健康轮询、三个标记和告警（决策 13）。同时补上第 9 组留下的：VM 销毁成功后，这台 VM 的未处理告警标为已处理（决策 8 第 7 步，review.md 第 63 条），加单元测试。验证：
+- [x] 12.6 实现管理端的健康轮询、三个标记和告警（决策 13）。同时补上第 9 组留下的：VM 销毁成功后，这台 VM 的未处理告警标为已处理（决策 8 第 7 步，review.md 第 63 条），加单元测试。验证：
   - `pnpm test:related manager/src/agent-ops/health.ts manager/test/scenarios/vm-health/ manager/test/scenarios/claude-sign-in/duplicate.int.test.ts` 通过；
   - 本组的场景测试全部通过。
-- [ ] 12.7 提交前自查：对照本组的规格逐条看；按 12.1 的清单逐条过一遍。验证：查出的问题已改掉，或写明留到哪一组。
+  - 结果（12.5、12.6 一起）：
+    - 第一次 test:related（中转端、管理端、test-kit 改动的文件和本组测试，213 个文件）：208 个通过，5 个失败。
+      - 真问题两处：`mgr-methods.int` 4 个用例（直接调 `startAgent` 时后台检查启动了 `mcp list`）和 `chat-controls.ui`「查看任务输出」（childEnv 启动时算好，看不到测试后设的 `TMPDIR`）；按 review.md 第 91、92 条改了实现。
+      - 另外 3 个（`exec-cli.int`、两个 `sandbox.int`）是超时，单独低并发重跑都通过。
+    - 改完重跑 test:related（212 个文件，和 `pnpm test:vm` 同时跑）：197 个通过，15 个失败，全是超时（连 `scripts/` 的单元测试也超时）；15 个文件 `--maxWorkers=1` 重跑全部通过；`chat-controls.ui` 单独跑通过。
+    - `pnpm test:vm`：29 个文件全部通过（含新的 `health.linux.test.ts`）。
+    - 新的单元测试：`agent/test/health-parts.test.ts`（21 个）、`manager/test/health-poller.test.ts`（13 个）、`vm-lifecycle.test.ts` +1、`config.test.ts` +1、`packages/test-kit/test/answer-health.test.ts`（3 个）。
+- [x] 12.7 提交前自查：对照本组的规格逐条看；按 12.1 的清单逐条过一遍。验证：查出的问题已改掉，或写明留到哪一组。
+  - 12.1 清单：
+    1. token：`agent/test/health-parts.test.ts` 和 `quota.int.test.ts` 在成功、401、403、500、网络错误（异常里带 token）、格式不对、凭据文件损坏、没有凭据几种情况下查结果、日志和发出的帧；
+    2. 凭据文件只读，`quota.int` 断言文件没被改，路径不在结果里；
+    3. 额度地址和 Bearer 头已断言；测试一律注入请求函数，test-kit 默认的请求函数直接失败；
+    4. `admin-only.int`：使用端帧里没有 email、orgName、orgId、额度百分比、连接器名，换票据只有三项；
+    5. 只经后台 `GET vms` 返回，子账号 API 不返回，没登录回 401；
+    6. 命令以参数数组交给 `runClaudeCli`，`mcp list` 超时被结束（`connectors.int`）；
+    7. childEnv 显式传给 SDK、exec、命令行，检测时只去掉一个变量，`process.env` 不变。
+  - 规格逐条：都有场景覆盖。"后台这台 VM 显示这句提示"本组只给出 `connectors` 列表和告警的 `message`，网页上的显示在第 16 组。
+  - 变异检查（各自确认守着的测试失败后还原，`git diff` 核对）：
+    - 去掉 loginInvalid 只告警一次的判断 → 1 个单元测试失败；
+    - 计时器不跳过正在取的 → 1 个失败；
+    - connectors 不比较列表 → 1 个失败；
+    - pollNow 不等正在取的再取一次 → 1 个失败；
+    - 账号键不转小写 → 2 个失败；
+    - 销毁时不处理告警 → `vm-lifecycle.test` 1 个失败；
+    - 检测连接器时不去掉变量 → `health-parts.test` 1 个失败；
+    - SDK 不传 env、exec 不传 env → `connectors.int` 各 1 个失败。
 
 ## 13. 审计（audit-log 全部）
 

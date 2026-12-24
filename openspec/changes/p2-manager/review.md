@@ -84,6 +84,21 @@
 80. **授权的审计记录在第 13 组接入**（任务 11.6）：本组只写日志（`admin_sign_in_started` / `_succeeded` / `_failed` / `_cancelled`，只有 vmId、管理员 ID 和结果类别）。"code 和链接不落地"的场景本组查日志和数据目录，审计文件那一半第 13 组补进同一个用例。
 81. **test-kit 的测试中转端总给 BROWSER 临时目录一个 moor-test- 开头的父目录**（任务 11.5）：中转端默认建在系统临时目录下、前缀 `moor-sign-in-`；测试只碰 `moor-test-` 开头的资源，`startTestAgent` 不传时用 `makeTempDir('sign-in')`。
 82. **创建超时在第 11 组补上**（任务 11.6，写测试的子代理发现还没做）：新建时定 15 分钟的计时器，管理端启动时对 `creating`、没标 `createFailed` 的按 `created_at` 补算（已过的立即到期）；中转端连上时取消，连上又断开也不再计时（"没连上过"以 `state` 还是 `creating` 为准）。到期时已标 `provider_error`、正在销毁或在线的不改。日志 `vm_create_timeout` 只记 vmId。
+83. **`claude auth status` 以非 0 退出时，只认 `loggedIn: false` 的输出**（任务 12.5）：开发 VM 录到的没登录的输出（`auth-status-logged-out`）是打出 JSON 后以 1 退出。规格"claude 命令失败"要求非 0 退出时 `auth` 为 null；照字面实现的话，登录失效永远测不出来。改成：退出码 0 照用；非 0 时输出是 `loggedIn` 为 `false` 的 JSON 才用，其余（包括 `loggedIn: true` 却非 0）为 null。
+84. **额度的百分比先取 `utilization_precise`**（任务 12.4）：orca 取 `utilization`；开发 VM 录到的回应里 `utilization` 是 0、`utilization_precise` 是 12.5（`quota.json`），只取 `utilization` 会一直显示 0%。依次取 `utilization_precise`、`utilization`、`used_percentage`，都不是有限的非负数时这个窗口算格式不对（`bad_response`）。
+85. **测试中转端默认不跑后台检查、额度请求默认失败、配置目录默认是空的临时目录**（任务 12.5）：后台检查会启动 `claude mcp list`，第 9 组按 `cli.spawns` 个数断言的测试会被打乱；`startTestAgent` 默认 `health.background: false`，测连接器和额度的用例显式打开。默认的额度请求函数直接失败，测试绝不访问真实网络。`claudeConfigDir` 不给时用 `<沙箱>/.claude` 或一个 moor-test- 开头的空临时目录，测试里的中转端绝不读本机真实的 `~/.claude`。
+86. **测试管理端的原始中转端连接默认替测试回掉 `agent.health`**（任务 12.6，同第 74 条的做法）：管理端每 60 秒取一次健康信息，推进假时钟的测试会收到这条请求。`TestManager.connectAgent` 默认 `answerHealth: EMPTY_HEALTH`（各项为 null），回掉的帧只记进 `answeredHealth`。测健康信息的传自己的一份或 `false`。补了 3 个单元测试。
+87. **管理端取健康信息的计时**（任务 12.6）：到点就排下一次、不等这次的回应，在线 3 分钟正好 3 次；上一次还没回来时这一次跳过。授权成功后的 `pollNow` 若碰上正在取的那次，等它结束再取一次（正在取的可能是授权前发出的，结果里还是没登录）。取失败只记 `health_poll_failed`（vmId、错误类别），不改数据库。
+88. **三个标记的细节**（任务 12.6）：
+    - `loginInvalid` 只在由不标变成标时告警；`auth` 为 null（命令失败）时不动；`awaiting_auth` 的 VM 不标。又是 `true` 时去掉标记，但不自动把告警标为已处理（告警由管理员处理）。
+    - `connectors` 列表为 null（检测失败）时不动；为空时清掉；和上次存的不同（按顺序比较）才再告警，detail 是 `{names}`。
+    - `duplicateAccount` 每次更新都在未销毁的 VM 里重算（账号的键取自各台存着的健康信息，离线的 VM 用它最后一次的）；只有这次更新的 VM 换了键，所以新出现的重复总包含它，告警挂在它上面，detail 是这一组的 `{vmIds}`。一台 VM 销毁后，和它重复的另一台要等下次更新（60 秒内）才去掉标记。
+    - 正在销毁的 VM 只存健康信息、不告警；已销毁的不更新。
+89. **告警接口的形状**（任务 12.6，决策 7 的表只列了路径）：`GET alerts` 新的在前，最多 500 条，`?unresolved=1` 只列未处理的；每条带服务端对照表给的中文 `message` 和现查的 `vmName`。`POST alerts/:id/resolve` 已处理过的照样回 `{}`、不改时间，没有这一条回 404。重复账号的提示写成"这几台 VM 授权的是同一个 Claude 账号"，外泄告警的提示先写好、第 13 组用。
+90. **VM 销毁成功时把它的未处理告警标为已处理**（任务 12.6，补第 63 条）：和标 `destroyed` 在同一个事务里；销毁失败不动。
+91. **`startAgent` 默认不跑连接器和额度的后台检查，`main.ts` 显式打开**（任务 12.5，单项测试发现）：原来按决策 13 默认开着，结果直接调 `startAgent`、没注入命令行回放的几个测试（`mgr-methods.int`、`sessions.int`、`client-gone.int`、`agent-open-token.int`）会在宿主机上启动真的 `claude mcp list`，并拿本机 `~/.claude` 里的凭据请求额度接口；`main.int` 起真的 `main.ts` 也一样。改成库的默认值为关、生产入口显式传 `background: true`（"想要的默认值显式传"）；`main.int` 的配置给一个不存在的 `claudePath` 和空的 `claudeConfigDir`，并断言后台检查跑了一轮（连接器 null、额度 `no_credentials`），去掉 `main.ts` 里那一行时这个测试失败。
+92. **childEnv 改为每次启动子进程时现算**（任务 12.5，单项测试发现）：`chat-controls.ui`「查看任务输出」在中转端启动之后才设 `process.env.TMPDIR`，启动时算好的一份看不到它。生产中 `process.env` 不变，两种算法等价；设计改为现算（决策 15 的措辞同步改了），界面层测试不动。
+93. **中转端配置的 `claudeConfigDir` 必须是绝对路径**（任务 12.5）：决策 15 写的是"绝对路径"，相对路径报 `claudeConfigDir must be an absolute path`（不回显路径），不像 `claudePath` 那样按配置文件目录解析。
 ## 范围外发现的问题（告诉用户）
 
 - 界面层测试超时后 Electron 没被结束（2026-12-24，第 9 组的单项测试）：宿主机负载高时 `login.ui`、`resume-conversations.ui` 等用例以 60 秒超时失败，测试跑完后还留着两个 Electron 进程（各带 GPU、utility、renderer 子进程），是这次 test:related 启动的，按 PID 结束了。超时的用例没有走到关闭应用那一步；这是 P1c 界面层测试的收尾问题，本组没有改。低负载下这几个文件单独跑全部通过。
