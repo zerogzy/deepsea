@@ -21,6 +21,12 @@ orca
     src/main/rate-limits/providers/claude/claude-oauth-usage-request.ts（部分：地址和请求头）
     src/main/rate-limits/providers/claude/claude-usage-window.ts（部分：窗口的映射、重置时间的解析）
     → agent/src/quota.ts
+  - src/main/claude-usage/transcript-record-parser.ts
+    → agent/src/usage/transcript-record-parser.ts
+  - src/main/claude-usage/claude-usage-dedupe-key.ts
+    → agent/src/usage/claude-usage-dedupe-key.ts
+  - src/main/claude-usage/claude-model-pricing.ts
+    → agent/src/usage/claude-model-pricing.ts
 许可证：MIT
 
 MIT License

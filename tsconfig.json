@@ -10,5 +10,5 @@
     "client/test/**/*.ts",
     "*.ts"
   ],
-  "exclude": ["**/node_modules/**", "reference/**", ".dev/**"]
+  "exclude": ["**/node_modules/**", "reference/**", ".dev/**", "agent/src/usage/claude-model-pricing.ts", "agent/src/usage/transcript-record-parser.ts"]
 }
