@@ -96,7 +96,7 @@
 81. **test-kit 的测试中转端总给 BROWSER 临时目录一个 moor-test- 开头的父目录**（任务 11.5）：中转端默认建在系统临时目录下、前缀 `moor-sign-in-`；测试只碰 `moor-test-` 开头的资源，`startTestAgent` 不传时用 `makeTempDir('sign-in')`。
 82. **创建超时在第 11 组补上**（任务 11.6，写测试的子代理发现还没做）：新建时定 15 分钟的计时器，管理端启动时对 `creating`、没标 `createFailed` 的按 `created_at` 补算（已过的立即到期）；中转端连上时取消，连上又断开也不再计时（"没连上过"以 `state` 还是 `creating` 为准）。到期时已标 `provider_error`、正在销毁或在线的不改。日志 `vm_create_timeout` 只记 vmId。
 83. **`claude auth status` 以非 0 退出时，只认 `loggedIn: false` 的输出**（任务 12.5）：开发 VM 录到的没登录的输出（`auth-status-logged-out`）是打出 JSON 后以 1 退出。规格"claude 命令失败"要求非 0 退出时 `auth` 为 null；照字面实现的话，登录失效永远测不出来。改成：退出码 0 照用；非 0 时输出是 `loggedIn` 为 `false` 的 JSON 才用，其余（包括 `loggedIn: true` 却非 0）为 null。
-84. **额度的百分比先取 `utilization_precise`**（任务 12.4）：orca 取 `utilization`；开发 VM 录到的回应里 `utilization` 是 0、`utilization_precise` 是 12.5（`quota.json`），只取 `utilization` 会一直显示 0%。依次取 `utilization_precise`、`utilization`、`used_percentage`，都不是有限的非负数时这个窗口算格式不对（`bad_response`）。
+84. **额度的百分比先取 `utilization_precise`**（任务 12.4）：orca 取 `utilization`；开发 VM 录到的回应里 `utilization` 是 0、`utilization_precise` 不是 0（`quota.json`；第 1 轮审查 E2 查明：录制里 `utilization` 的 0 是脱敏规则换出来的，不是 claude 的真实回应；按 P0 的用户决定，仓库里的录制现在所有用量百分比都是 0，"两者不同"的情形由测试在录制上派生），只取 `utilization` 会一直显示 0%。依次取 `utilization_precise`、`utilization`、`used_percentage`，都不是有限的非负数时这个窗口算格式不对（`bad_response`）。
 85. **测试中转端默认不跑后台检查、额度请求默认失败、配置目录默认是空的临时目录**（任务 12.5）：后台检查会启动 `claude mcp list`，第 9 组按 `cli.spawns` 个数断言的测试会被打乱；`startTestAgent` 默认 `health.background: false`，测连接器和额度的用例显式打开。默认的额度请求函数直接失败，测试绝不访问真实网络。`claudeConfigDir` 不给时用 `<沙箱>/.claude` 或一个 moor-test- 开头的空临时目录，测试里的中转端绝不读本机真实的 `~/.claude`。
 86. **测试管理端的原始中转端连接默认替测试回掉 `agent.health`**（任务 12.6，同第 74 条的做法）：管理端每 60 秒取一次健康信息，推进假时钟的测试会收到这条请求。`TestManager.connectAgent` 默认 `answerHealth: EMPTY_HEALTH`（各项为 null），回掉的帧只记进 `answeredHealth`。测健康信息的传自己的一份或 `false`。补了 3 个单元测试。
 87. **管理端取健康信息的计时**（任务 12.6）：到点就排下一次、不等这次的回应，在线 3 分钟正好 3 次；上一次还没回来时这一次跳过。授权成功后的 `pollNow` 若碰上正在取的那次，等它结束再取一次（正在取的可能是授权前发出的，结果里还是没登录）。取失败只记 `health_poll_failed`（vmId、错误类别），不改数据库。
@@ -295,6 +295,7 @@
 
 - 原来的历史留在只在本地的引用 `refs/backup/p2-before-privacy-rewrite`（dba9f0e）上，不推送，什么时候删由用户定。
 - 用 `git filter-branch --tree-filter` 改写了 `50eaa9c^..` 的 121 个提交（提案提交 b32baf9 变成 50eaa9c）。每个提交里：三份录制换成假的（用量百分比换成假值，`utilization_precise` 用 12.5 和 25.5 代替真实值，保留"和 `utilization` 不同"这一点让取值顺序的测试仍有意义；插件和连接器换成 `plugin:moor-test:*`、`claude.ai Moor Test Docs`），测试、规格、README、review.md 里的相同字样一并换掉。这是用脚本改文件的例外：改写历史只能这样做，替换用 `indexOf` 加 `slice` 的字面替换。
+- 改写之后接着在分支上往前改（ada1bcd、6beccb2、30a109b）：录制里的用量百分比按 P0 的决定全换成 0，"两者不同"由 `quota.int` 在录制上派生；脱敏规则把键名含 `utilization`、`percent` 的数值都换成 0；`recordings.test` 加自动检查，管理端录制里的插件只能是 `plugin:moor-test:` 开头、连接器只能是假名单里的、所有录制里这类数值都是 0。
 - 核对：在本分支的全部提交里用 `git log -S` 搜真实的百分比、连接器名、16 条插件的名字和地址，都搜不到。改写后的 8feb41a（录制那一个）、d1a2120（中转端健康）、8bde8ba（管理端健康）各在临时检出里跑了相关测试，分别 493、725、737 个用例全部通过；最新提交由 CI 跑。
 - review.md、tasks.md 里引用的提交号已改成新号；提交说明里写的旧号（如"引入：xxx"）改不了，按提交标题能对上。
 ## 范围外发现的问题（告诉用户）
