@@ -101,6 +101,7 @@ P2（`p2-manager`）做完了管理端的账号、VM 生命周期、授权、审
 
   - `validateSpec`（Hyper-V）：CPU 不超过 64 和宿主机的逻辑核数（`os.availableParallelism()`）；内存是偶数；磁盘不超过 65536。不合规时新建 VM 回 400 `bad_spec` 和 `field`，不建记录；
   - `readiness`：见决策 3。`ok: false` 时新建 VM 回 503，`error` 是给出的值，不建记录。
+- **期限**（P2 审查意见 B12：provider 的调用要保证会返回）：适配层不另加超时，靠 P3a 的 runner。`runnerOf` 给每个操作定了期限（`OP_TIMEOUTS_MS`：建、删 5 分钟，没列出的 2 分钟，关机和重启再加正常关机的等待），到期结束 PowerShell 进程，以 `HyperVOpError('timeout')` 失败。适配层的每个方法只调有限个操作，所以都会在有限时间内返回；新加的 `list-switch-vlans` 用默认的 2 分钟。超时和别的错误一样往上抛：新建标 `provider_error`，重启回 `restart_failed`，销毁回 `destroy_failed`（P2 的销毁可以重试）。测试里用假 runner 按操作名注入 `timeout`。
 - **日志**：只记操作名和 P3a 的错误码（`bad_param`、`exists`、`not_found`、`permission`、`hyperv`、`timeout`），不记参数的值。
 - **路径和名字**：
   - VM 根目录默认 `<数据目录>\vms`，镜像缓存默认 `<数据目录>\images`，设置 `hyperv.vmRoot`、`hyperv.imageCache` 可以改成别的绝对路径（管理员可能想放别的盘），改了要重启；

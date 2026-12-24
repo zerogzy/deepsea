@@ -116,11 +116,11 @@
 - [ ] 7.5 `agent/src/upgrade.ts` 和 `mgr-methods.ts` 的分发；`main.ts` 在升级脚本存在时给出 `upgrade`。验证：7.3 的集成测试全部通过。
 - [ ] 7.6 自查并提交。验证：`pnpm check` 带上 `agent/test/scenarios/agent-upgrade`、`packages/protocol/test` 通过。
 
-## 8. Hyper-V 适配层（hyperv-provider「Hyper-V 上的 VM 名和保存的数据」「VLAN 号的分配」「交给 Hyper-V 的建 VM 参数」「Hyper-V 建不出来的规格先拒绝」「销毁是幂等的」；design 决策 2）
+## 8. Hyper-V 适配层（hyperv-provider「Hyper-V 上的 VM 名和保存的数据」「VLAN 号的分配」「交给 Hyper-V 的建 VM 参数」「Hyper-V 建不出来的规格先拒绝」「销毁是幂等的」「Hyper-V 操作到期没有结果时按失败处理」；design 决策 2）
 
 - [ ] 8.1 先读安全审查必查项。本组涉及：接入凭据交给建 VM、日志。验证：清单至少包括"凭据不进日志和错误信息""VM 名只由 vmId 生成，管理员填的名字不到 Hyper-V"。
 - [ ] 8.2 接口：`VmProvider` 加 `validateSpec`、`readiness`（`vm/provider.ts`）；`createHyperVProvider(options)` 的选项类型；runner 的新操作 `list-switch-vlans` 的参数规则。验证：`npx tsc --noEmit -p .` 通过。
-- [ ] 8.3 派子代理写场景测试，放在 `manager/test/scenarios/hyperv-provider/`，都是集成层（`startTestManager` 加假的 Hyper-V）：「Hyper-V 上的 VM 名和保存的数据」2 个、「VLAN 号的分配」6 个、「交给 Hyper-V 的建 VM 参数」2 个、「Hyper-V 建不出来的规格先拒绝」3 个、「销毁是幂等的」2 个。验证：测试能运行并失败。
+- [ ] 8.3 派子代理写场景测试，放在 `manager/test/scenarios/hyperv-provider/`，都是集成层（`startTestManager` 加假的 Hyper-V）：「Hyper-V 上的 VM 名和保存的数据」2 个、「VLAN 号的分配」6 个、「交给 Hyper-V 的建 VM 参数」2 个、「Hyper-V 建不出来的规格先拒绝」3 个、「销毁是幂等的」2 个、「Hyper-V 操作到期没有结果时按失败处理」3 个（假 runner 按操作名注入 `timeout`）。验证：测试能运行并失败。
 - [ ] 8.4 runner 的 `list-switch-vlans`（`MoorHyperV.psm1`、`validate.ts`、`rules.json`、假 runner）。验证：规则一致性测试通过；假 runner 的单元测试补上这个操作。
 - [ ] 8.5 `vm/hyperv-provider.ts`；`vm/lifecycle.ts` 在新建时调 `validateSpec` 和 `readiness`（`readiness` 的实现在第 9 组，这里先接上调用）。验证：8.3 的测试全部通过；`manager/test/scenarios/vm-lifecycle/` 已有的测试通过。
 - [ ] 8.6 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/hyperv-provider` 通过。

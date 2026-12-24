@@ -84,6 +84,22 @@
 - **WHEN** 一台 VM 建失败、没有保存数据，但 Hyper-V 上留下了 `moor-<vmId>`，管理员销毁它
 - **THEN** Hyper-V 上的 `moor-<vmId>` 被删掉，VM 的 `state` 为 `destroyed`
 
+### Requirement: Hyper-V 操作到期没有结果时按失败处理
+
+适配层交给 Hyper-V 的每个操作 SHALL 有期限（沿用 vm-provisioning 各操作的期限）。到期没有结果时，这次调用 SHALL 以失败结束，MUST NOT 让管理端一直等：新建按建失败处理，重启、销毁向管理员报失败；这台 VM 之后的操作和别的 VM 的操作照常受理。
+
+#### Scenario: 建 VM 超时
+- **WHEN** 建 VM 的 Hyper-V 操作以超时失败
+- **THEN** 这台 VM 的 `createFailed` 为 `provider_error`；之后新建另一台 VM 成功
+
+#### Scenario: 重启超时
+- **WHEN** 重启的 Hyper-V 操作以超时失败
+- **THEN** 后台的重启请求返回失败，`error` 为 `restart_failed`；再发一次重启，Hyper-V 收到了第二次重启
+
+#### Scenario: 销毁超时
+- **WHEN** 销毁的 Hyper-V 操作以超时失败
+- **THEN** 后台的销毁请求返回失败，`error` 为 `destroy_failed`；再销毁一次成功，VM 的 `state` 为 `destroyed`
+
 ### Requirement: 已分配的 VM 被关机后自动开机
 
 管理端 SHALL 每 60 秒检查已分配的 VM：中转端离线超过 2 分钟、Hyper-V 上的状态是已关机的，把它开机，并记一条管理审计（操作者 `system`，动作 `vm.auto_start`）。同一台 VM 1 小时内已经自动开过 3 次的，MUST NOT 再开，改为记一条告警 `vm_stopped_repeatedly`；这台 VM 重新上线之前只告警一次。没有分配的 VM 不自动开机。

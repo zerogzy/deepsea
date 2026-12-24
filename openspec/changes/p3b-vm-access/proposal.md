@@ -31,7 +31,7 @@ P2 做完了管理端的账号、VM 生命周期和后台，但建 VM 只有一�
 
 ### New Capabilities
 
-- `hyperv-provider`：建 VM 的接口在 Hyper-V 上的实现：VM 名、VLAN 号的分配、规格的限制、销毁的幂等；已分配的 VM 被关机后自动开机；和 Hyper-V 核对。
+- `hyperv-provider`：建 VM 的接口在 Hyper-V 上的实现：VM 名、VLAN 号的分配、规格的限制、销毁的幂等、操作超时按失败处理；已分配的 VM 被关机后自动开机；和 Hyper-V 核对。
 - `host-infra`：管理端启动时准备镜像和隔离网络；没准备好时新建 VM 的回应；宿主机公网地址进丢弃名单；防火墙的只读检查；基础设施的状态接口。
 - `public-entry`：托管 frpc：来源和校验、后台配置、token 的保存、进程和状态；启用后使用端入口只接受带 PROXY v2 头的本机连接，并从头里取来源地址。
 - `agent-upgrade`：中转端的版本、升级包的传输和校验、VM 里的切换和退回、自动升级和立即升级。
