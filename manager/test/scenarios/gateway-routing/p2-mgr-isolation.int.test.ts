@@ -30,11 +30,19 @@ const event = (sid: string, seq: number, marker: string, cid: string) => ({ ch: 
 const isLost = (sid?: string) => (f: ReceivedFrame) =>
   typeof f === 'object' && f !== null && !Buffer.isBuffer(f) && f.ch === 'ctl' && f.type === 'subscription_lost' && (sid === undefined || f.sid === sid);
 
-/** alice 分到 vm-a，中转端（原始连接）在线，alice 连着。 */
+/**
+ * alice 分到 vm-a，中转端（原始连接）在线，alice 连着。
+ * 中转端连接传 answerAudit: false：这里的用例自己以 mgr 发 session.subscribe 并在 A 上读、自己回（mgrSubscribe），
+ * 测试工具默认的代回会把它吞掉。代价是管理端连上时以 cid mgr 发的审计 session.list 也要自己回：在这里读到它、
+ * 回空列表，免得管理端挂着一个没人回的请求。它只进 A.frames，不影响下面对 a 的帧断言。
+ */
 async function aliceOnVmA(m: TestManager): Promise<{ vmId: string; A: TestConnection; a: TestConnection }> {
   // 只登录一次后台（subWithVm 里每一步都重新登录）
   const x = await subWithVmAs(m, await m.adminSession(), 'alice', PASSWORD, 'vm-a');
-  const A = await mustConnectAgent(m, x.agentToken);
+  const A = await mustConnectAgent(m, x.agentToken, { answerAudit: false });
+  const list = await A.next((f) => isRequest(f) && f.method === 'session.list');
+  expect(list.cid).toBe(RESERVED_CID);
+  A.send({ ch: 'rpc', id: list.id, result: { sessions: [] } });
   const a = await mustConnectClient(m, await m.loginTicket('alice', PASSWORD));
   return { vmId: x.vmId, A, a };
 }

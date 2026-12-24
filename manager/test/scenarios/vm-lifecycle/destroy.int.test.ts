@@ -7,7 +7,9 @@
 // 决策 9（agent.logout 以 cid mgr 发，管理端等 30 秒）；api-vms.ts 文件头（POST vms/:id/destroy {confirmName} 的响应）；
 // tasks.md 9.1 清单第 5–10 条。
 //
-// "审计不随 VM 删除"要审计（第 13 组），留到那组。
+// "审计不随 VM 删除"和"每一步的结果都记进管理审计"（决策 8；review.md 第 64、65 条）在文件末尾，第 13 组补上：
+// 审计接口见 manager/src/audit/（vm.destroy 一条，操作者是管理员；vm.destroy_step 每步一条，outcome 为 ok 或失败的错误码），
+// 后台查询见 manager/src/admin/api-audit.ts（GET /admin/api/audit?vmId=）。
 //
 // 中转端多数用原始连接（tm.connectAgent）模拟，测试自己读 agent.logout、自己回，能精确看到先后顺序；
 // "收回"另有一个用真实中转端（startTestAgent）加回放的 claude 命令行（录制 auth-logout）的用例，
@@ -50,6 +52,7 @@ import {
   within,
 } from '../helpers.ts';
 import { ep } from '../sub-accounts/helpers.ts';
+import { call as auditCall, queryAudit, waitAudit } from '../audit-log/helpers.ts';
 import { expectError, fakeOf, getVm, ISO_RE } from './helpers.ts';
 
 const PASSWORD = 'moor-test-pass-1';
@@ -458,3 +461,90 @@ describe('gateway-routing / 分配关系变化时断开 / 收回时', () => {
     expect(B.frames.some(isLogout)).toBe(false);
   });
 });
+
+describe('vm-lifecycle / 收回和删除 / 审计不随 VM 删除', () => {
+  test('alice 在 vm-a 上执行过 exec，管理员收回 vm-a 之后：GET /admin/api/audit?vmId= 仍查得到这条 exec 记录（VM 名、子账号照旧）；管理端重启后也查得到', async () => {
+    const { m, s } = await setup();
+    const { subId, vmId, A, alice } = await aliceOnline(m, s);
+    await auditCall(alice, A, 'x1', 'exec', { command: 'echo keep-me' }, { result: execResult('keep-me\n') });
+    await waitAudit(m, (r) => r.some((x) => x.cat === 'exec'), 'exec 的记录');
+
+    const resP = destroy(s, vmId, 'vm-a');
+    const logout = await A.next(isLogout);
+    A.send({ ch: 'rpc', id: logout.id, result: {} });
+    expect((await resP).status).toBe(200);
+    expect((await getVm(s, vmId)).state).toBe('destroyed');
+
+    const expectKept = async (c: AdminClient): Promise<void> => {
+      const { records } = await queryAudit(c, { vmId, limit: 200 });
+      const ex = records.find((r) => r.cat === 'exec');
+      expect(ex, '收回后仍有这台 VM 的 exec 记录').toBeDefined();
+      expect(ex).toMatchObject({ command: 'echo keep-me', vm: { id: vmId, name: 'vm-a' }, sub: { id: subId, name: 'alice' } });
+      expect(ex!.stdout.text).toBe('keep-me\n');
+    };
+    await expectKept(s);
+    await m.restart();
+    await expectKept(await m.adminSession());
+  });
+});
+
+describe('vm-lifecycle / 收回和删除 / 每一步的结果记进管理审计', () => {
+  test('收回 vm-a（中转端在线、agent.logout 成功）：管理审计里有一条 vm.destroy，操作者是 admin；还有 vm.destroy_step 的记录，对象都是 vm-a', async () => {
+    const { m, s } = await setup();
+    const adminId = (await s.get('/admin/api/me')).body.id as number;
+    const { vmId, A } = await aliceOnline(m, s);
+    const resP = destroy(s, vmId, 'vm-a');
+    const logout = await A.next(isLogout);
+    A.send({ ch: 'rpc', id: logout.id, result: {} });
+    expect((await resP).status).toBe(200);
+
+    const recs = await waitAudit(m, (r) => r.some((x) => x.cat === 'admin' && x.action === 'vm.destroy'), 'vm.destroy 的管理操作');
+    const destroys = recs.filter((x) => x.cat === 'admin' && x.action === 'vm.destroy');
+    expect(destroys).toHaveLength(1);
+    expect(destroys[0]!.actor).toEqual({ id: adminId, username: 'admin' });
+    expect(destroys[0]!.target).toEqual({ type: 'vm', id: vmId, name: 'vm-a' });
+
+    // 查询是 id 倒序，翻过来按发生的先后
+    const steps = (await queryAudit(s, { vmId, category: 'admin', limit: 200 })).records.filter((x) => x.action === 'vm.destroy_step').reverse();
+    expect(steps.map((x) => x.detail?.step)).toEqual(DESTROY_STEPS);
+    for (const x of steps) {
+      expect(x.actor, `${x.detail?.step} 是系统做的`).toBeNull();
+      expect(x.vm?.id ?? x.target?.id).toBe(vmId);
+      expect(x.outcome, String(x.detail?.step)).toBe('ok');
+    }
+  });
+
+  test('agent.logout 回错误（EXEC_FAILED）时照常收回：vm.destroy_step 里有一条结果不是 ok 的记录', async () => {
+    const { m, s } = await setup();
+    const { vmId, A } = await aliceOnline(m, s);
+    const resP = destroy(s, vmId, 'vm-a');
+    const logout = await A.next(isLogout);
+    A.send({ ch: 'rpc', id: logout.id, error: { code: 'EXEC_FAILED', message: 'claude auth logout failed' } });
+    expect((await resP).status).toBe(200);
+
+    await waitAudit(m, (r) => r.some((x) => x.cat === 'admin' && x.action === 'vm.destroy'), 'vm.destroy 的管理操作');
+    const steps = (await queryAudit(s, { vmId, category: 'admin', limit: 200 })).records.filter((x) => x.action === 'vm.destroy_step').reverse();
+    expect(steps.map((x) => x.detail?.step)).toEqual(DESTROY_STEPS);
+    const outcomes = Object.fromEntries(steps.map((x) => [x.detail.step, x.outcome]));
+    expect(outcomes.logout, 'logout 这一步记失败').not.toBe('ok');
+    for (const step of DESTROY_STEPS.filter((x) => x !== 'logout')) expect(outcomes[step], step).toBe('ok');
+  });
+
+  test('销毁失败（502）时也记下这一步的结果', async () => {
+    const { m, s, fake } = await setup();
+    const { vmId } = await subWithVmAs(m, s, 'alice', PASSWORD, 'vm-a');
+    fake.failNext('destroy');
+    expectError(await destroy(s, vmId, 'vm-a'), 502, 'destroy_failed');
+    const recs = await waitAudit(m, (r) => r.some((x) => x.cat === 'admin' && x.action === 'vm.destroy_step' && x.outcome !== 'ok'), '失败的 vm.destroy_step');
+    const steps = recs.filter((x) => x.cat === 'admin' && x.action === 'vm.destroy_step');
+    expect(steps.map((x) => x.detail?.step)).toEqual(DESTROY_STEPS);
+    const outcomes = Object.fromEntries(steps.map((x) => [x.detail.step, x.outcome]));
+    expect(outcomes.provider_destroy, '销毁这一步记失败').not.toBe('ok');
+    // 中转端不在线，logout 这一步跳过（结果不是 ok，具体的值规格没写，不断言）；其余几步成功
+    for (const step of ['mark_destroying', 'close_clients', 'revoke_token']) expect(outcomes[step], step).toBe('ok');
+    expect(recs.some((x) => x.cat === 'admin' && x.action === 'vm.destroy' && x.actor?.username === 'admin')).toBe(true);
+  });
+});
+
+/** 收回的步骤（决策 8），vm.destroy_step 记录的 detail.step 依次取这些值。 */
+const DESTROY_STEPS = ['mark_destroying', 'close_clients', 'logout', 'revoke_token', 'provider_destroy'];

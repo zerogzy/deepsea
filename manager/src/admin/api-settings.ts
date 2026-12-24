@@ -9,6 +9,7 @@
 //                           不一样了，要重启才生效。
 //                           其余的项立即生效：写库后调 onChange(改了的键)，由 app.ts 下发回收时长、重建令牌桶（第 8、10 组）。
 //   GET ca.crt            → 200 text，CA 证书的 PEM（application/x-pem-file）。没有私钥。
+import type { AuditSink } from '../audit/index.ts';
 import { isSettingKey, isValidSetting, resolveSettings, RESTART_KEYS } from '../settings.ts';
 import type { Settings, SettingKey } from '../settings.ts';
 import type { Store } from '../store/index.ts';
@@ -22,6 +23,8 @@ export interface SettingsDeps {
   caPem: string;
   /** 立即生效的项改了以后调用。 */
   onChange?: (changed: SettingKey[], settings: Settings) => void;
+  /** 改了值时记一条管理操作 settings.update：改了的键和前后的值（设置里没有凭据）。 */
+  audit?: AuditSink;
 }
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
@@ -53,6 +56,15 @@ export function settingsRoutes(deps: SettingsDeps): Route[] {
       const after = resolveSettings(store.settings.all());
       const changed = (Object.keys(values) as SettingKey[]).filter((k) => !RESTART_KEYS.has(k) && !same(before[k], after[k]));
       if (changed.length > 0) onChange?.(changed, after);
+      const touched = (Object.keys(values) as SettingKey[]).filter((k) => !same(before[k], after[k]));
+      if (touched.length > 0 && req.admin !== undefined) {
+        deps.audit?.admin({
+          actor: { id: req.admin.adminId, username: req.admin.username },
+          action: 'settings.update',
+          target: { type: 'settings', id: null, name: null },
+          detail: { changes: Object.fromEntries(touched.map((k) => [k, { from: before[k], to: after[k] }])) },
+        });
+      }
       return view();
     },
   };

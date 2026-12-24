@@ -21,6 +21,9 @@ import { SubAccountService } from './accounts/sub-accounts.ts';
 import { LoginThrottle, ScryptGate } from './accounts/throttle.ts';
 import { TicketTable } from './accounts/tickets.ts';
 import { adminAccountRoutes } from './admin/api-admins.ts';
+import { auditRoutes } from './admin/api-audit.ts';
+import { createAudit } from './audit/index.ts';
+import type { Audit } from './audit/index.ts';
 import { subAccountRoutes } from './admin/api-sub-accounts.ts';
 import { vmRoutes } from './admin/api-vms.ts';
 import { settingsRoutes } from './admin/api-settings.ts';
@@ -71,6 +74,8 @@ export interface ManagerApp {
   readonly store: Store;
   /** VM 生命周期（测试的进程内句柄用：dropOwnerInMemory）。 */
   readonly vms: VmLifecycle;
+  /** 审计（测试的进程内句柄用：writer.flush、dir）。 */
+  readonly audit: Audit;
   /** 管理端以 mgr 向中转端发请求（决策 9；测试的进程内句柄用）。 */
   readonly requestAgent: Gateway['requestAgent'];
   close(): Promise<void>;
@@ -166,6 +171,18 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     const certs = await ensureEntryCerts(dataDir, settings, () => clock.now());
     if (certs.reissued.length > 0) log.info('entry_certs_reissued', { files: certs.reissued });
 
+    // 审计（决策 10、11）：先恢复索引、清理一次，再起入口；保留天数每次清理时从设置现取。网关关掉之后才关审计，
+    // 网关关闭时作废的请求还能记下来
+    const audit = createAudit({
+      dataDir,
+      store,
+      clock,
+      logger: log,
+      retentionDays: () => resolveSettings(store.settings.all())['audit.retentionDays'],
+    });
+    closers.push(() => audit.close());
+    await audit.start();
+
     // scrypt 的并发上限是整个管理端的（决策 4），后台和子账号共用一个队列；锁定各一份
     const gate = new ScryptGate();
     const tickets = new TicketTable(clock);
@@ -182,18 +199,33 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         onLoginsRevoked: (id, reason) => {
           gateway?.disconnectIdentity(subIdentity(id), reason === 'disabled' ? WS_CLOSE_CODES.accountDisabled : WS_CLOSE_CODES.loginInvalid);
         },
+        // 子账号的登录、失败、锁定和退出：记来源地址和使用端版本，不记密码
+        onLoginAttempt: (a) =>
+          audit.login({
+            who: 'sub',
+            action: a.ok ? 'login' : a.lockedNow === true ? 'locked' : 'login_failed',
+            username: a.username,
+            accountId: a.subAccountId ?? null,
+            error: a.ok ? null : (a.error ?? null),
+            remote: a.remote ?? null,
+            clientVersion: a.clientVersion ?? null,
+          }),
+        onLogout: (e) =>
+          audit.login({ who: 'sub', action: 'logout', username: e.username, accountId: e.subAccountId, remote: e.remote ?? null, clientVersion: e.clientVersion ?? null }),
       },
     });
     const clientApi = createClientApi({ accounts, logger: log });
     const sessions = new AdminSessions(store, clock);
     const adminApi = createAdminServer({ logger: log, authenticate: (cookie) => sessions.authenticate(cookie) });
-    adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate }));
-    const vms = new VmLifecycle({ store, clock, logger: log, provider: options.provider ?? new UnavailableProvider() });
+    adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate, audit }));
+    adminApi.register(auditRoutes({ query: audit.query }));
+    const vms = new VmLifecycle({ store, clock, logger: log, provider: options.provider ?? new UnavailableProvider(), audit });
     closers.push(() => vms.close());
     adminApi.register(
       subAccountRoutes({
         accounts,
         logger: log,
+        audit,
         // 删除子账号时按收回的流程销毁它的 VM（决策 7、8）；数据库里查，含上次没销毁成功、还在 destroying 的
         destroyVmOf: async (subId) => {
           const vmId = vms.liveVmOf(subId);
@@ -217,6 +249,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         store,
         running: settings,
         caPem: certs.ca,
+        audit,
         // 使用端的限速改了立即生效：已有的令牌桶截到新上限（决策 5）；回收时长改了下发给在线的中转端
         onChange: (changed, after) => {
           if (changed.some((k) => k.startsWith('limits.client.'))) gateway?.setClientLimits(clientLimitsOf(after));
@@ -227,7 +260,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     // 健康信息（决策 13）：中转端连上后每 60 秒取一次，授权成功后立即取一次；网关起来后接上 requestAgent
     const health = new HealthPoller({ store, clock, logger: log });
     closers.push(() => health.close());
-    adminApi.register(alertRoutes({ store, clock, logger: log }));
+    adminApi.register(alertRoutes({ store, clock, logger: log, audit }));
     // Claude 授权（决策 12）：网关起来后接上 requestAgent
     const signIn = new SignInOps({
       get: (id) => store.vms.get(id),
@@ -238,7 +271,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       logger: log,
     });
     adminApi.register(
-      vmRoutes({ vms, get: (id) => store.vms.get(id), list: () => store.vms.list(), logger: log, isOnline: (id) => vms.isOnline(id), signIn }),
+      vmRoutes({ vms, get: (id) => store.vms.get(id), list: () => store.vms.list(), logger: log, isOnline: (id) => vms.isOnline(id), signIn, audit }),
     );
 
     const adminServer = adminApi.server;
@@ -251,6 +284,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       logger: log,
       clock,
       directory: new DbDirectory({ accounts, vms }),
+      observer: audit.observer,
       entries: [
         {
           name: 'agentEntry',
@@ -276,8 +310,12 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
           vms.agentConnected(id);
           void reclaim.pushTo(id);
           health.connected(id);
+          audit.subscriber.connected(id).catch((err: unknown) => {
+            log.error('internal_error', { what: 'audit.connected', errorName: err instanceof Error ? err.name : typeof err });
+          });
         },
         disconnected: (id) => {
+          audit.subscriber.disconnected(id);
           health.disconnected(id);
           vms.agentDisconnected(id);
         },
@@ -290,6 +328,10 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     reclaim.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     signIn.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     health.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
+    audit.subscriber.attach(
+      (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
+      (agentId, paused) => gw.sendMgrFlow(agentId, paused),
+    );
     const [agentEntry, clientEntry] = gateway.addresses as [ListenAddress, ListenAddress];
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
     adminApi.setPort(admin.port);
@@ -316,6 +358,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       ca: certs.ca,
       store,
       vms,
+      audit,
       requestAgent: (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
       close() {
         closing ??= (async () => {

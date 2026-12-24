@@ -4,6 +4,7 @@
 //   每条：{id, at, kind, vmId, vmName, subAccountId, source, detail, message, resolvedAt}，时间是 ISO 字符串；
 //   message 是按种类给的中文提示（服务端的对照表），vmName 从数据库现查（VM 已删掉记录时为 null）。
 // POST /admin/api/alerts/:id/resolve  标为已处理，回 {}；已处理过的照样回 {}（不改时间）；没有这一条回 404 not_found。
+import type { AuditSink } from '../audit/index.ts';
 import type { Clock } from '../clock.ts';
 import type { Logger } from '../log.ts';
 import type { AlertKind, AlertRow, Store } from '../store/index.ts';
@@ -37,6 +38,8 @@ export interface AlertRoutesDeps {
   store: Store;
   clock: Clock;
   logger: Logger;
+  /** 标为已处理时记一条管理操作 alert.resolve。 */
+  audit?: AuditSink;
 }
 
 const iso = (ms: number | null): string | null => (ms === null ? null : new Date(ms).toISOString());
@@ -72,6 +75,13 @@ export function alertRoutes(deps: AlertRoutesDeps): Route[] {
         const id = /^[1-9][0-9]{0,15}$/.test(raw) ? Number(raw) : NaN;
         if (!Number.isSafeInteger(id) || !store.alerts.resolve(id, clock.now())) return apiError(404, 'not_found');
         logger.info('alert_resolved', { id, by: req.admin!.adminId });
+        const row = store.alerts.get(id);
+        deps.audit?.admin({
+          actor: { id: req.admin!.adminId, username: req.admin!.username },
+          action: 'alert.resolve',
+          target: { type: 'alert', id, name: row?.kind ?? null },
+          vmId: row?.vmId ?? null,
+        });
         return { status: 200, body: {} };
       },
     },

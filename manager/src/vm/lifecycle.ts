@@ -27,6 +27,7 @@
 // - 在线状态只在内存里；last_seen_at 在内存里随收到的帧更新，有在线的中转端时每 LAST_SEEN_FLUSH_MS 和断开时写回。
 import { randomBytes } from 'node:crypto';
 import { MANAGER_METHOD_TIMEOUT_MS, WS_CLOSE_CODES } from '@moor/protocol';
+import type { AuditSink } from '../audit/index.ts';
 import type { Clock, TimerHandle } from '../clock.ts';
 import type { Gateway } from '../gateway.ts';
 import type { Logger } from '../log.ts';
@@ -85,6 +86,8 @@ export interface VmLifecycleDeps {
   clock: Clock;
   logger: Logger;
   provider: VmProvider;
+  /** 收回每一步的结果记进管理审计（action vm.destroy_step，操作者为 null；决策 8）。 */
+  audit?: AuditSink;
 }
 
 /** VM 是否可以新建：建 VM 的接口不是 UnavailableProvider。 */
@@ -315,29 +318,48 @@ export class VmLifecycle {
     const vm = store.vms.get(vmId);
     if (vm === undefined) return { ok: false, error: 'not_found' };
     if (vm.state === 'destroyed') return { ok: false, error: 'destroyed' };
+    const step = (name: string, outcome: string, detail: Record<string, unknown> = {}): void => {
+      this.#d.audit?.admin({
+        actor: null,
+        action: 'vm.destroy_step',
+        target: { type: 'vm', id: vmId, name: vm.name },
+        vmId,
+        detail: { step: name, ...detail },
+        outcome,
+      });
+    };
     if (!vm.destroying) store.vms.update(vmId, { destroying: true });
     this.#owners.delete(vmId);
     logger.info('vm_destroying', { vmId });
+    step('mark_destroying', 'ok');
     if (vm.agentTokenHash !== null) {
       const agents = this.#agents;
       const kicked = agents?.disconnectAgentClients(vmId, WS_CLOSE_CODES.vmReclaimed) ?? 0;
       logger.info('vm_destroy_clients_closed', { vmId, count: kicked });
+      step('close_clients', 'ok', { count: kicked });
       if (agents !== undefined && this.isOnline(vmId)) {
         const r = await agents.requestAgent(vmId, 'agent.logout', {}, { timeoutMs: MANAGER_METHOD_TIMEOUT_MS['agent.logout'] });
         const outcome = r.ok ? 'ok' : r.error === 'rpc' ? r.rpc.code : r.error;
         (r.ok ? logger.info : logger.warn).call(logger, 'vm_destroy_logout', { vmId, outcome });
-      } else logger.info('vm_destroy_logout', { vmId, outcome: 'skipped_offline' });
+        step('logout', outcome);
+      } else {
+        logger.info('vm_destroy_logout', { vmId, outcome: 'skipped_offline' });
+        step('logout', 'skipped_offline');
+      }
       store.vms.update(vmId, { agentTokenHash: null });
       this.#agentTokens.delete(vm.agentTokenHash);
       const was = agents?.disconnectAgent(vmId) ?? false;
       logger.info('vm_destroy_token_revoked', { vmId, agentWasOnline: was });
+      step('revoke_token', 'ok', { agentWasOnline: was });
     }
     try {
       await provider.destroy(vmId, store.vms.get(vmId)!.providerData);
     } catch (err) {
       logger.warn('vm_destroy_failed', { vmId, errorName: errorName(err) });
+      step('provider_destroy', 'destroy_failed', { errorName: errorName(err) });
       return { ok: false, error: 'destroy_failed' };
     }
+    step('provider_destroy', 'ok');
     const at = clock.now();
     store.transaction(() => {
       store.vms.update(vmId, { state: 'destroyed', destroying: false, destroyedAt: at });

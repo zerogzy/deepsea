@@ -73,6 +73,8 @@ export interface LoginAttempt {
   ok: boolean;
   /** 失败的原因（LoginResult 的 error）。 */
   error?: string;
+  /** 这一次失败让账号进入锁定（之前已锁定、直接回 locked 的不算）。 */
+  lockedNow?: boolean;
   remote?: string;
   /** 已截到 CLIENT_VERSION_MAX 个字符。 */
   clientVersion?: string;
@@ -82,6 +84,8 @@ export interface SubAccountEvents {
   /** 一个子账号的全部登录被作废：改密码、重置密码为 'password'，停用为 'disabled'。 */
   onLoginsRevoked?(subAccountId: number, reason: 'password' | 'disabled'): void;
   onLoginAttempt?(attempt: LoginAttempt): void;
+  /** 用一个有效的记住登录凭据退出（审计）。 */
+  onLogout?(e: { subAccountId: number; username: string; remote?: string; clientVersion?: string }): void;
 }
 
 export interface SubAccountDeps {
@@ -183,12 +187,13 @@ export class SubAccountService {
 
   async login(username: string, password: string, meta: { remote?: string; clientVersion?: string } = {}): Promise<LoginResult> {
     const { store, throttle, logger, events } = this.#d;
-    const attempt = (r: LoginResult, subAccountId?: number): LoginResult => {
+    const attempt = (r: LoginResult, subAccountId?: number, lockedNow = false): LoginResult => {
       events?.onLoginAttempt?.({
         username,
         ...(subAccountId !== undefined ? { subAccountId } : {}),
         ok: r.ok,
         ...(r.ok ? {} : { error: r.error }),
+        ...(lockedNow ? { lockedNow } : {}),
         ...(meta.remote !== undefined ? { remote: meta.remote } : {}),
         ...(meta.clientVersion !== undefined ? { clientVersion: meta.clientVersion.slice(0, CLIENT_VERSION_MAX) } : {}),
       });
@@ -209,7 +214,7 @@ export class SubAccountService {
         const f = throttle.fail(key);
         if (f.locked) {
           logger.warn('sub_account_login_locked', { username: key });
-          return attempt({ ok: false, error: 'locked', retryAfterSec: f.retryAfterSec }, row?.id);
+          return attempt({ ok: false, error: 'locked', retryAfterSec: f.retryAfterSec }, row?.id, true);
         }
       }
       return attempt({ ok: false, error: 'bad_credentials' }, row?.id);
@@ -258,12 +263,21 @@ export class SubAccountService {
   }
 
   /** 作废这一个凭据。已作废、已过期的也回 ok；格式不对或查不到回 bad_credentials。 */
-  logout(refreshToken: string): LogoutResult {
+  logout(refreshToken: string, meta: { remote?: string; clientVersion?: string } = {}): LogoutResult {
     const c = this.checkRefresh(refreshToken);
     if (!c.ok && c.error === 'bad_credentials') return { ok: false, error: 'bad_credentials' };
     const hash = hashToken(refreshToken);
     const row = this.#d.store.refreshTokens.get(hash);
     if (row !== undefined && row.revokedAt === null) this.#d.store.refreshTokens.revoke(hash, this.#d.clock.now());
+    if (c.ok) {
+      const username = this.#d.store.subAccounts.get(c.subAccountId)?.username ?? String(c.subAccountId);
+      this.#d.events?.onLogout?.({
+        subAccountId: c.subAccountId,
+        username,
+        ...(meta.remote !== undefined ? { remote: meta.remote } : {}),
+        ...(meta.clientVersion !== undefined ? { clientVersion: meta.clientVersion.slice(0, CLIENT_VERSION_MAX) } : {}),
+      });
+    }
     return { ok: true };
   }
 

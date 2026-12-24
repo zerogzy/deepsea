@@ -2,8 +2,9 @@
 // 依据：openspec/changes/p2-manager/specs/claude-sign-in/spec.md
 //   「提交 code」的"授权成功""code 不含 #""code 被拒绝""claude 说 code 不完整"；
 //   「授权的超时和取消」的"10 分钟超时""取消"；
-//   「code 和链接不落地」的"授权一次后的记录"：日志和数据目录这一半。审计文件那一半（找不到 code 和链接、有开始和成功两条
-//   记录）在第 13 组接入审计后，在同一个用例里补查审计文件。
+//   「code 和链接不落地」的"授权一次后的记录"：日志、数据目录（含 moor.db 及 -wal、-shm）和审计文件里都找不到 code 和链接
+//   的查询部分；审计里有 sign_in.start、sign_in.succeeded 两条管理操作（第 13 组补上审计这一半；审计记录的格式见
+//   manager/src/audit/types.ts）。链接的路径部分（https://claude.ai/oauth/authorize）出现与否都不断言。
 // design.md 决策 12（管理端 submit：不含 # → 400 incomplete_code、含空白控制字符或超过 4096 个字符 → 400 bad_code，都不发给
 // 中转端；中转端结果的映射表：{} → 200，SIGN_IN_FAILED 的 code_rejected / incomplete_code / not_started / timeout / cancelled
 // → 409 同名，no_link → 502 no_link，等不到回应 → 504 agent_timeout；成功后 awaiting_auth 转为 ready）、决策 9（submit 等 90 秒）、
@@ -22,6 +23,7 @@ import {
   successScript,
 } from '../../../../agent/test/scenarios/claude-sign-in/derived-recordings.ts';
 import { expectNotInDataDir } from '../sub-accounts/helpers.ts';
+import { auditText, waitAudit } from '../audit-log/helpers.ts';
 import { createVmAs, subWithVmAs, within } from '../helpers.ts';
 import {
   answerSubmit,
@@ -245,7 +247,7 @@ describe('claude-sign-in / 授权的超时和取消 / 取消', () => {
 });
 
 describe('claude-sign-in / code 和链接不落地 / 授权一次后的记录', () => {
-  test(`开始授权、提交 ${SPEC_CODE} 并成功：管理端日志和数据目录里都找不到这个 code，也找不到授权链接的查询部分（审计文件在第 13 组补查）`, async () => {
+  test(`开始授权、提交 ${SPEC_CODE} 并成功：管理端日志、数据目录和审计文件里都找不到这个 code，也找不到授权链接的查询部分；审计里有开始和成功两条记录`, async () => {
     const { m, s } = await h.setup();
     const { vmId } = await startedWithReal(m, s, createCliReplay([successScript()]));
     const res = await signInSubmit(s, vmId, SPEC_CODE);
@@ -258,6 +260,32 @@ describe('claude-sign-in / code 和链接不落地 / 授权一次后的记录', 
     const v = await s.get(`/admin/api/vms/${vmId}`);
     expect(v.text.includes(LINK_QUERY)).toBe(false);
     expect(v.text.includes(SPEC_CODE)).toBe(false);
+
+    // 审计：开始和成功各一条管理操作（等写完再查）
+    const recs = await waitAudit(
+      m,
+      (r) => r.some((x) => x.cat === 'admin' && x.action === 'sign_in.succeeded'),
+      'sign_in.succeeded 的管理操作',
+    );
+    const signIn = recs.filter((x) => x.cat === 'admin' && typeof x.action === 'string' && x.action.startsWith('sign_in.'));
+    expect(signIn.map((x) => x.action)).toEqual(['sign_in.start', 'sign_in.succeeded']);
+    for (const x of signIn) {
+      expect(x.actor?.username, x.action).toBe('admin');
+      expect(x.vm?.id ?? x.target?.id, x.action).toBe(vmId);
+    }
+    // 审计文件里找不到 code（整串和 # 两边）和链接的查询部分；数据目录（含 moor.db*）在写完之后再查一遍
+    const text = await auditText(m);
+    expect(text.length, '前提：审计文件不是空的').toBeGreaterThan(0);
+    const [left, right] = SPEC_CODE.split('#') as [string, string];
+    for (const [what, needle] of [
+      ['code', SPEC_CODE],
+      ['code 的 # 左边', left],
+      ['code 的 # 右边', right],
+      ['授权链接的查询部分', LINK_QUERY],
+    ] as const) {
+      expect(text.includes(needle), `${what}出现在审计文件里`).toBe(false);
+    }
+    expectNoTrace(m, SPEC_CODE);
   });
 });
 

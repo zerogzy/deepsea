@@ -81,6 +81,14 @@ export function autoReply(agent: TestConnection): ReceivedFrame[] {
     // （TestManager.connectAgent 的 answerSetReclaim）；这里直接挂在 ws 上看得到它，跳过，免得记进 seen、重复回复。
     // 对 answerSetReclaim: false 的连接不要用 autoReply：这一帧就没人回了。
     if (f.method === 'agent.setReclaim' && f.cid === RESERVED_CID) return;
+    // 同样的理由：审计订阅（design.md 决策 10）在中转端连上时以 cid mgr 发 session.list、转发的 session.open 成功时
+    // 以 cid mgr 发 session.subscribe，测试工具默认已经代回（answerAudit，记进 answeredAudit），这里跳过。
+    // 对 answerAudit: false 的连接不要用 autoReply：这两帧就没人回了。
+    if ((f.method === 'session.list' || f.method === 'session.subscribe') && f.cid === RESERVED_CID) return;
+    // agent.health（决策 13）也以 cid mgr 发，测试工具默认代回 EMPTY_HEALTH（answerHealth）。它在连上 60 秒后、
+    // 以及授权成功后（pollNow）才发，真时钟的测试一般碰不到；但碰到时这里再回一次 {} 就是对同一 id 的重复回复，
+    // 还会多记一条 seen，所以一并跳过。对 answerHealth: false 的连接同样不要用 autoReply。
+    if (f.method === 'agent.health' && f.cid === RESERVED_CID) return;
     seen.push(f);
     agent.send({ ch: 'rpc', id: f.id, result: resultFor(f.method) });
   });

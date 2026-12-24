@@ -165,7 +165,7 @@ export function createClientApi(deps: ClientApiDeps): (req: IncomingMessage, res
       if (!r.ok) return err(401, r.error);
       return { status: 200, body: { ticket: r.ticket, expiresInMs: r.expiresInMs, vm: r.vm } };
     }
-    const r = accounts.logout(token);
+    const r = accounts.logout(token, req.socket.remoteAddress !== undefined ? { remote: req.socket.remoteAddress } : {});
     return r.ok ? { status: 204 } : err(401, r.error);
   };
 

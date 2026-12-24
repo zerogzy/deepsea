@@ -22,6 +22,9 @@
 //    subAccountId, subAccountName, createdAt, assignedAt, destroyedAt, seedEjected,
 //    health, healthAt, loginInvalid, duplicateAccount, connectors}
 // 不含 providerData 和接入凭据的哈希。
+import { noAudit } from '../audit/index.ts';
+import type { AuditSink } from '../audit/index.ts';
+import type { AdminAction } from '../audit/types.ts';
 import type { Logger } from '../log.ts';
 import type { VmRow } from '../store/index.ts';
 import type { VmLifecycle } from '../vm/lifecycle.ts';
@@ -63,6 +66,8 @@ export interface VmRoutesDeps {
   isOnline?: (vmId: string) => boolean;
   /** Claude 授权；不给时没有 sign-in 的路由。 */
   signIn?: Pick<SignInOps, 'start' | 'submit' | 'cancel'>;
+  /** 审计：新建、分配、重启、收回（删除）和授权的开始、成功、失败、取消各记一条管理操作（不记 code 和链接）。 */
+  audit?: AuditSink;
 }
 
 const iso = (t: number | null): string | null => (t === null ? null : new Date(t).toISOString());
@@ -117,6 +122,18 @@ export function vmRoutes(deps: VmRoutesDeps): Route[] {
   const { vms, logger } = deps;
   const online = (id: string): boolean => deps.isOnline?.(id) ?? false;
   const view = (vm: VmRow): VmView => toVmView(vm, online(vm.id));
+  const audit = deps.audit ?? noAudit;
+  /** 记一条对这台 VM 的管理操作；记录的 sub 由写入方按这一刻的分配关系填。 */
+  const record = (req: ApiRequest, action: AdminAction, vmId: string, outcome: string, detail: Record<string, unknown> | null = null): void => {
+    audit.admin({
+      actor: { id: req.admin!.adminId, username: req.admin!.username },
+      action,
+      target: { type: 'vm', id: vmId, name: deps.get(vmId)?.name ?? null },
+      vmId,
+      detail,
+      outcome,
+    });
+  };
   const withVm =
     (fn: (vmId: string, req: ApiRequest) => ApiResponse | Promise<ApiResponse>) =>
     (req: ApiRequest): ApiResponse | Promise<ApiResponse> => {
@@ -140,6 +157,7 @@ export function vmRoutes(deps: VmRoutesDeps): Route[] {
         const r = vms.create({ name: b.name, cpuCount: b.cpuCount, memoryMiB: b.memoryMiB, diskGiB: b.diskGiB });
         if (!r.ok) return r.error === 'bad_spec' ? failed('bad_spec', { field: r.field }) : failed(r.error);
         logger.info('admin_vm_created', { vmId: r.vm.id, by: req.admin!.adminId });
+        record(req, 'vm.create', r.vm.id, 'ok', { cpuCount: r.vm.cpuCount, memoryMiB: r.vm.memoryMib, diskGiB: r.vm.diskGib });
         return { status: 201, body: view(r.vm) };
       },
     },
@@ -156,14 +174,16 @@ export function vmRoutes(deps: VmRoutesDeps): Route[] {
         const sub = isRecord(b) ? b.subAccountId : undefined;
         if (typeof sub !== 'number' || !Number.isSafeInteger(sub) || sub < 1) return apiError(400, 'bad_request');
         const r = await vms.assign(id, sub);
+        record(req, 'vm.assign', id, r.ok ? 'ok' : r.error, { subAccountId: sub });
         return r.ok ? { status: 200, body: view(r.vm) } : failed(r.error);
       }),
     },
     {
       method: 'POST',
       pattern: '/admin/api/vms/:id/restart',
-      handler: withVm(async (id) => {
+      handler: withVm(async (id, req) => {
         const r = await vms.restart(id);
+        record(req, 'vm.restart', id, r.ok ? 'ok' : r.error);
         return r.ok ? { status: 200, body: view(r.vm) } : failed(r.error);
       }),
     },
@@ -174,10 +194,12 @@ export function vmRoutes(deps: VmRoutesDeps): Route[] {
         const b = req.body;
         const r = await vms.destroy(id, isRecord(b) ? b.confirmName : undefined);
         if (r.ok) logger.info('admin_vm_destroyed', { vmId: id, by: req.admin!.adminId });
+        // 名字没对上的什么都没做，不记
+        if (r.ok || r.error !== 'confirm_mismatch') record(req, 'vm.destroy', id, r.ok ? 'ok' : r.error);
         return r.ok ? { status: 200, body: view(r.vm) } : failed(r.error);
       }),
     },
-    ...signInRoutes(deps.signIn, withVm),
+    ...signInRoutes(deps.signIn, withVm, record),
   ];
 }
 
@@ -186,23 +208,36 @@ const outcome = <T>(r: SignInOutcome<T>): ApiResponse => (r.ok ? { status: 200, 
 function signInRoutes(
   signIn: VmRoutesDeps['signIn'],
   withVm: (fn: (vmId: string, req: ApiRequest) => ApiResponse | Promise<ApiResponse>) => Route['handler'],
+  record: (req: ApiRequest, action: AdminAction, vmId: string, outcome: string, detail?: Record<string, unknown> | null) => void,
 ): Route[] {
   if (signIn === undefined) return [];
+  // 只记开始、成功、失败（哪一步、错误码）和取消；链接和 code 不进审计
+  const audited = <T>(req: ApiRequest, vmId: string, step: 'start' | 'submit', r: SignInOutcome<T>): SignInOutcome<T> => {
+    if (r.ok) record(req, step === 'start' ? 'sign_in.start' : 'sign_in.succeeded', vmId, 'ok');
+    else record(req, 'sign_in.failed', vmId, r.error, { step });
+    return r;
+  };
   return [
     {
       method: 'POST',
       pattern: '/admin/api/vms/:id/sign-in/start',
-      handler: withVm(async (id, req) => outcome(await signIn.start(id, req.admin!.adminId))),
+      handler: withVm(async (id, req) => outcome(audited(req, id, 'start', await signIn.start(id, req.admin!.adminId)))),
     },
     {
       method: 'POST',
       pattern: '/admin/api/vms/:id/sign-in/submit',
-      handler: withVm(async (id, req) => outcome(await signIn.submit(id, isRecord(req.body) ? req.body.code : undefined, req.admin!.adminId))),
+      handler: withVm(async (id, req) =>
+        outcome(audited(req, id, 'submit', await signIn.submit(id, isRecord(req.body) ? req.body.code : undefined, req.admin!.adminId))),
+      ),
     },
     {
       method: 'POST',
       pattern: '/admin/api/vms/:id/sign-in/cancel',
-      handler: withVm(async (id, req) => outcome(await signIn.cancel(id, req.admin!.adminId))),
+      handler: withVm(async (id, req) => {
+        const r = await signIn.cancel(id, req.admin!.adminId);
+        if (r.ok) record(req, 'sign_in.cancel', id, 'ok');
+        return outcome(r);
+      }),
     },
   ];
 }

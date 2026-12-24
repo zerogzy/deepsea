@@ -14,6 +14,9 @@
 //   DELETE admins/:id                              → 204；删自己 409 cannot_delete_self；删最后一个 409 last_admin；
 //                  没有这个 ID 404 not_found
 // 时间（createdAt）是 ISO 字符串。密码不进日志和错误响应。
+// 审计（p2-manager 决策 10）：登录、登出、失败、锁定记登录记录（用户名，不记密码）；新建、删除管理员、改密码记管理操作。
+import { noAudit } from '../audit/index.ts';
+import type { AuditSink } from '../audit/index.ts';
 import { DUMMY_PASSWORD_HASH, hashPassword, isValidPassword, isValidUsername, usernameKey, verifyPassword } from '../accounts/password.ts';
 import { BusyError } from '../accounts/throttle.ts';
 import type { ScryptGate, LoginThrottle } from '../accounts/throttle.ts';
@@ -22,7 +25,7 @@ import type { Logger } from '../log.ts';
 import { UniqueError } from '../store/index.ts';
 import type { Store } from '../store/index.ts';
 import { apiError } from './http.ts';
-import type { ApiResponse, Route } from './http.ts';
+import type { ApiRequest, ApiResponse, Route } from './http.ts';
 import { clearedSessionCookie, sessionCookie } from './session.ts';
 import type { AdminSessions } from './session.ts';
 
@@ -33,6 +36,7 @@ export interface AdminAccountsDeps {
   sessions: AdminSessions;
   throttle: LoginThrottle;
   gate: ScryptGate;
+  audit?: AuditSink;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -45,6 +49,10 @@ function locked(retryAfterSec: number): ApiResponse {
 
 export function adminAccountRoutes(deps: AdminAccountsDeps): Route[] {
   const { store, clock, logger, sessions, throttle, gate } = deps;
+  const audit = deps.audit ?? noAudit;
+  const actorOf = (req: ApiRequest) => ({ id: req.admin!.adminId, username: req.admin!.username });
+  const loginAudit = (action: 'login' | 'logout' | 'login_failed' | 'locked', username: string, accountId: number | null, error: string | null = null) =>
+    audit.login({ who: 'admin', action, username, accountId, error });
 
   /** 经 scrypt 队列执行；排队满时回 503 busy。 */
   const gated = async <T>(fn: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false; res: ApiResponse }> => {
@@ -69,24 +77,33 @@ export function adminAccountRoutes(deps: AdminAccountsDeps): Route[] {
       const key = usernameKey(username);
       if (valid) {
         const c = throttle.check(key);
-        if (c.locked) return locked(c.retryAfterSec);
+        if (c.locked) {
+          loginAudit('login_failed', username, store.admins.byUsername(username)?.id ?? null, 'locked');
+          return locked(c.retryAfterSec);
+        }
       }
       const admin = valid ? store.admins.byUsername(username) : undefined;
       const v = await gated(() => verifyPassword(admin?.passwordHash ?? DUMMY_PASSWORD_HASH, password));
-      if (!v.ok) return v.res;
+      if (!v.ok) {
+        loginAudit('login_failed', username, admin?.id ?? null, 'busy');
+        return v.res;
+      }
       if (admin === undefined || !v.value) {
         if (valid) {
           const c = throttle.fail(key);
           if (c.locked) {
             logger.warn('admin_login_locked', { username: key });
+            loginAudit('locked', username, admin?.id ?? null, 'bad_credentials');
             return locked(c.retryAfterSec);
           }
         }
+        loginAudit('login_failed', username, admin?.id ?? null, 'bad_credentials');
         return apiError(401, 'bad_credentials');
       }
       throttle.succeed(key);
       const token = sessions.create(admin.id);
       logger.info('admin_login', { adminId: admin.id });
+      loginAudit('login', admin.username, admin.id);
       return {
         status: 200,
         body: { admin: { id: admin.id, username: admin.username } },
@@ -100,6 +117,7 @@ export function adminAccountRoutes(deps: AdminAccountsDeps): Route[] {
     pattern: '/admin/api/logout',
     handler(req) {
       sessions.destroy(req.admin!.sessionHash);
+      loginAudit('logout', req.admin!.username, req.admin!.adminId);
       return { status: 204, headers: { 'set-cookie': clearedSessionCookie() } };
     },
   };
@@ -141,6 +159,7 @@ export function adminAccountRoutes(deps: AdminAccountsDeps): Route[] {
         sessions.destroyOthers(admin.id, principal.sessionHash);
       });
       logger.info('admin_password_changed', { adminId: admin.id });
+      audit.admin({ actor: actorOf(req), action: 'admin.change_password', target: { type: 'admin', id: admin.id, name: admin.username } });
       return { status: 204 };
     },
   };
@@ -175,6 +194,7 @@ export function adminAccountRoutes(deps: AdminAccountsDeps): Route[] {
         throw err;
       }
       logger.info('admin_created', { adminId: row.id, by: req.admin!.adminId });
+      audit.admin({ actor: actorOf(req), action: 'admin.create', target: { type: 'admin', id: row.id, name: row.username } });
       return { status: 201, body: { id: row.id, username: row.username } };
     },
   };
@@ -186,14 +206,18 @@ export function adminAccountRoutes(deps: AdminAccountsDeps): Route[] {
       const raw = req.params.id!;
       const id = /^[1-9][0-9]{0,15}$/.test(raw) ? Number(raw) : NaN;
       if (id === req.admin!.adminId) return apiError(409, 'cannot_delete_self');
+      let name: string | null = null;
       const result = store.transaction((): ApiResponse | undefined => {
-        if (!Number.isSafeInteger(id) || store.admins.get(id) === undefined) return apiError(404, 'not_found');
+        const row = Number.isSafeInteger(id) ? store.admins.get(id) : undefined;
+        if (row === undefined) return apiError(404, 'not_found');
         if (store.admins.count() <= 1) return apiError(409, 'last_admin');
+        name = row.username;
         store.admins.delete(id);
         return undefined;
       });
       if (result !== undefined) return result;
       logger.info('admin_deleted', { adminId: id, by: req.admin!.adminId });
+      audit.admin({ actor: actorOf(req), action: 'admin.delete', target: { type: 'admin', id, name } });
       return { status: 204 };
     },
   };
