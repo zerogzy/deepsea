@@ -3,6 +3,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { MAX_CONNECTOR_NAME_LENGTH, MAX_CONNECTORS } from '@moor/protocol';
 import { createCliReplay, loadCliRecording, makeTempDir } from '../../packages/test-kit/src/index.ts';
 import { buildChildEnv, CONNECTOR_SWITCH, resolveClaudeConfigDir, withoutConnectorSwitch } from '../src/child-env.ts';
 import { parseConnectors } from '../src/connectors.ts';
@@ -49,6 +50,16 @@ describe('parseConnectors', () => {
 
   it('行中间出现 claude.ai 不算；只有前缀没有名字的不算；重复的只记一次', () => {
     expect(parseConnectors('my claude.ai thing: x\nclaude.ai : x\nclaude.ai A: 1\nclaude.ai A: 2')).toEqual(['claude.ai A']);
+  });
+
+  it('名字超过协议上限的跳过，最多取协议允许的个数（第 1 轮审查 C2：结果要过得了管理端的校验）', () => {
+    const okName = `claude.ai ${'n'.repeat(MAX_CONNECTOR_NAME_LENGTH - 'claude.ai '.length)}`;
+    const longName = `${okName}x`;
+    expect(parseConnectors(`${longName}: x\n${okName}: y\n`)).toEqual([okName]);
+    const many = Array.from({ length: MAX_CONNECTORS + 5 }, (_, i) => `claude.ai C${i}: x`).join('\n');
+    const names = parseConnectors(many);
+    expect(names).toHaveLength(MAX_CONNECTORS);
+    expect(names[MAX_CONNECTORS - 1]).toBe(`claude.ai C${MAX_CONNECTORS - 1}`);
   });
 });
 

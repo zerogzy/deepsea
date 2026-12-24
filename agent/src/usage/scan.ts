@@ -15,6 +15,7 @@ import type { Dirent } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { MAX_USAGE_MODEL_LENGTH } from '@moor/protocol';
 import type { AgentUsageDay } from '@moor/protocol';
 import { estimateTurnCostUsd } from './claude-model-pricing.ts';
 import { dedupeUsageTurns, parseUsageLine } from './transcript-record-parser.ts';
@@ -23,7 +24,7 @@ import type { UsageTurn } from './transcript-record-parser.ts';
 export const USAGE_READ_CONCURRENCY = 8;
 export const USAGE_REPORT_DAYS = 400;
 export const UNKNOWN_MODEL = 'unknown';
-export const USAGE_MAX_MODEL_NAME = 128;
+export const USAGE_MAX_MODEL_NAME = MAX_USAGE_MODEL_LENGTH;
 export const USAGE_MAX_MODELS_PER_DAY = 50;
 
 const DAY_MS = 86_400_000;

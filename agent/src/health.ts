@@ -14,6 +14,7 @@
 // 日志只记结果的类别（连接器个数、额度失败原因），不记账号信息和 token。
 import { readFile, statfs } from 'node:fs/promises';
 import os from 'node:os';
+import { MAX_HEALTH_TEXT_LENGTH } from '@moor/protocol';
 import type { AgentHealth, HealthAuth, QuotaError, QuotaWindow } from '@moor/protocol';
 import { runClaudeCli } from './claude-cli.ts';
 import type { CliProcess, SpawnClaudeCli } from './claude-cli.ts';
@@ -27,7 +28,8 @@ export const VERSION_TIMEOUT_MS = 10_000;
 export const AUTH_TIMEOUT_MS = 15_000;
 /** 连接器和额度的后台检查间隔。 */
 export const BACKGROUND_INTERVAL_MS = 600_000;
-const MAX_TEXT = 1024;
+/** 文本字段截到协议的上限，管理端才收。 */
+const MAX_TEXT = MAX_HEALTH_TEXT_LENGTH;
 
 export interface HealthTimeouts {
   versionMs: number;
