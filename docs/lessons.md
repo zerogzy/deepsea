@@ -442,3 +442,9 @@
 - 现象：p3b-vm-access 第 17 组之后重建 agent 镜像，构建 VM 里 `install-agent.sh` 那一行失败，串口只有"failed line 61"。第 13 组在根 `package.json` 加了 `"postinstall": "node scripts/fetch-frp.ts --best-effort"`，当时只在宿主机跑了单项测试和 `pnpm install`，镜像要到端到端才建，没人发现。
 - 原因：中转端包（镜像和在线升级用的 agent.tar）按 `isAgentPackageFile` 收文件，根 `package.json` 在里面、`scripts/` 不在；pnpm 带 `--filter "@moor/agent..."` 装依赖时仍跑根项目的 `postinstall`（在临时目录里实测 pnpm 11.5.2），找不到脚本就失败。
 - 做法：往根 `package.json`、`pnpm-workspace.yaml` 或 `agent/`、`packages/protocol` 的 `package.json` 加东西前，先看 `manager/src/hyperv/image/inputs.ts` 的 `isAgentPackageFile`：进中转端包的文件在 VM 里要能独立成立。只给宿主机用的装依赖脚本放 `manager/package.json`。`manager/test/hyperv-unit/agent-package-scripts.test.ts` 守着"中转端包里没有装依赖时跑的脚本"。改了镜像输入的组，提交前在后台建一次镜像，不等端到端。
+
+## 2026-12-25 子代理用命令替换算出的路径当 rm -rf 的目标，被安全检查拦下卡住
+
+- 现象：p3b-vm-access 第 19 组的子代理在检查假安装包之后用 `rm -rf "$(dirname "$(dirname "$f")")"` 清理临时目录，Claude Code 的安全检查拦下等人确认（免审批模式下也弹），没人点就一直卡着；协调会话替用户选了"否"。
+- 原因：删除的目标由命令替换算出，`$f` 为空或不是预期路径时，两层 `dirname` 可能落到用户目录甚至更上层，这类命令被当成高风险。
+- 做法：不拿命令替换的输出或没核对过的变量当 `rm -rf` 的目标。清理临时目录让创建它的 node 脚本自己在结尾 `fs.rmSync(dir, { recursive: true, force: true })`，删之前断言它在系统临时目录之下、名字带 `moor-test-` 前缀；或者先打印出来，核对后用写死的字面路径删。派子代理时把这一条写进提示词。
