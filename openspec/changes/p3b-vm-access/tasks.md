@@ -382,9 +382,12 @@
 
 - [x] 22.1 `docs/architecture.md`：第 7 节 P3b、P4 两行，第 5 节"v1 先不做"那行，4.4 的 Hyper-V 编排和 frpc 两条。第 1 节不改。单独提交。验证：`git diff` 里没有第 1 节的改动。
   - 改了 4.4 的 Hyper-V 编排（加 P3b 的四条）和 frpc、第 5 节"不做"那行和"品牌"那行、第 7 节 P3b 和 P4 两行；`git diff` 的改动从第 218 行开始，第 1 节（第 5 到 29 行）没动。P3b 那行的验收写明端到端测试用户决定不做。
-- [ ] 22.2 `docs/operations.md`（新）：部署步骤、防火墙要放行的那一条、frps 的推荐配置、公网入口怎么填、安装包怎么发、备份和恢复、旧镜像怎么清理、升级失败怎么看、给 `manager\vendor\frp` 加杀毒排除。验证：文件里这九项都有；里面的命令在本机核对过能跑（只读的那些）。
-- [ ] 22.3 `docs/hyperv.md`：`dropAddresses`、`list-switch-vlans`、`salt` 和进度、token 的新规则、seed 写 resolv.conf。验证：每一项在文档里搜得到。
-- [ ] 22.4 踩坑记录：实施中记下的，核对 `docs/lessons.md` 和 `docs/lessons-summary.md` 各有对应的一条。验证：两个文件的条数对得上。
+- [x] 22.2 `docs/operations.md`（新）：部署步骤、防火墙要放行的那一条、frps 的推荐配置、公网入口怎么填、安装包怎么发、备份和恢复、旧镜像怎么清理、升级失败怎么看、给 `manager\vendor\frp` 加杀毒排除。验证：文件里这九项都有；里面的命令在本机核对过能跑（只读的那些）。
+  - 文档由子代理先按设计写，第 16–21 组实现后另一个子代理逐条按代码核对、改正（恢复步骤整个重写：VM 开着时数据目录改不了名，改成只挪开备份里有的那几样）。九项都在；只读命令在本机跑过（fetch-frp、Get-FileHash、Get-NetFirewallRule、preflight.ps1、Get-MpPreference、frps verify 等，结果见 review.md）。第 5 节安装包等第 19 组实现后再对一遍。
+- [x] 22.3 `docs/hyperv.md`：`dropAddresses`、`list-switch-vlans`、`salt` 和进度、token 的新规则、seed 写 resolv.conf。验证：每一项在文档里搜得到。
+  - `dropAddresses`、`list-switch-vlans`、`salt` 和进度、token 规则（base64url）、seed 写 resolv.conf 五项都在，和代码一致。
+- [x] 22.4 踩坑记录：实施中记下的，核对 `docs/lessons.md` 和 `docs/lessons-summary.md` 各有对应的一条。验证：两个文件的条数对得上。
+  - 本变更记了 4 条（f18bf67、77b5891、5f0b77f，以及更早的），`docs/lessons.md` 71 条、`docs/lessons-summary.md` 71 行，对得上。
 
 ## 23. 收尾
 
