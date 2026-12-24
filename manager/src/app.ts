@@ -190,8 +190,8 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       clock,
       logger: log,
       retentionDays: () => resolveSettings(store.settings.all())['audit.retentionDays'],
-      // 管理端自己统计用量（决策 14）：审计订阅收到的 result（已按游标判重）
-      onResult: (vmId, _sid, msg) => recordResult({ store, clock, logger: log }, vmId, msg),
+      // 管理端自己统计用量（决策 14）：审计订阅收到的 result，按（VM、会话、序号）只算一次
+      onResult: (vmId, sid, seq, msg) => recordResult({ store, clock, logger: log }, vmId, sid, seq, msg),
     });
     closers.push(() => audit.close());
     await audit.start();

@@ -30,8 +30,8 @@ export interface AuditSubscriberDeps {
   logger: Logger;
   writer: Pick<AuditWriter, 'append' | 'afterQueued'>;
   leak: Pick<LeakAlerter, 'report'>;
-  /** 收到一条 result 消息（用量统计，第 14 组接）。 */
-  onResult?: (vmId: string, sid: string, msg: Record<string, unknown>) => void;
+  /** 收到一条 result 消息（用量统计，第 14 组接）：会话 sid 里序号为 seq 的一条。 */
+  onResult?: (vmId: string, sid: string, seq: number, msg: Record<string, unknown>) => void;
 }
 
 type Request = Gateway['requestAgent'];
@@ -129,7 +129,7 @@ export class AuditSubscriber {
       if (hasLeakDeep(msg)) leak.report({ vmId, subAccountId: this.#subOf(vmId), source: 'chat', auditId: id });
       if (msg.type === 'result') {
         try {
-          this.#d.onResult?.(vmId, sid, msg);
+          this.#d.onResult?.(vmId, sid, seq, msg);
         } catch (err) {
           this.#d.logger.error('internal_error', { what: 'audit.onResult', errorName: err instanceof Error ? err.name : typeof err });
         }

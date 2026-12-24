@@ -136,6 +136,15 @@ export const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (vm_id, day, model)
   );
   `,
+  // 2：管理端统计用量已算到的序号（design.md 决策 14；第 1 轮审查 B6）
+  `
+  CREATE TABLE usage_counted (
+    vm_id TEXT NOT NULL,
+    sid TEXT NOT NULL,
+    last_seq INTEGER NOT NULL,
+    PRIMARY KEY (vm_id, sid)
+  );
+  `,
 ];
 
 /** 代码认得的最新版本。 */

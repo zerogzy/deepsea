@@ -263,6 +263,11 @@ export interface Store {
   usageManager: {
     /** 加到（day、subAccountId、vmId、model）这一格上；美元为 null 的不加（这一格原来也是 null 时保持 null）。 */
     add(row: UsageManagerRow): void;
+    /**
+     * 一条 result 的各格在一个事务里加上，并把（vmId、sid）已统计到的序号记成 seq（usage_counted）。
+     * seq 不大于已记下的什么都不做，返回 false（决策 14：同一序号只算一次）。
+     */
+    addOnce(vmId: string, sid: string, seq: number, rows: UsageManagerRow[]): boolean;
     /** subAccountId 给出时只取这个子账号的。 */
     list(filter: UsageFilter & { subAccountId?: number }): UsageManagerRow[];
   };
@@ -762,6 +767,19 @@ export function openStore(file: string): Store {
           r.cacheWrite,
           r.costUsd,
         ),
+      addOnce: (vmId, sid, seq, rows) =>
+        transaction(() => {
+          const prev = one('SELECT last_seq FROM usage_counted WHERE vm_id = ? AND sid = ?', vmId, sid);
+          if (prev !== undefined && seq <= num(prev.last_seq)) return false;
+          for (const r of rows) store.usageManager.add(r);
+          run(
+            'INSERT INTO usage_counted (vm_id, sid, last_seq) VALUES (?, ?, ?) ON CONFLICT(vm_id, sid) DO UPDATE SET last_seq = excluded.last_seq',
+            vmId,
+            sid,
+            seq,
+          );
+          return true;
+        }),
       list: (f) => {
         const { where, args } = usageWhere(f);
         if (f.subAccountId !== undefined) {

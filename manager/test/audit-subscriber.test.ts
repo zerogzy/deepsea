@@ -32,12 +32,12 @@ function setup(o: { sessions?: string[]; subscribeFails?: boolean } = {}) {
   const dir = path.join(root, 'audit');
   const calls: Call[] = [];
   const flows: Array<[string, boolean]> = [];
-  const results: Array<{ vmId: string; sid: string; msg: Record<string, unknown> }> = [];
+  const results: Array<{ vmId: string; sid: string; seq: number; msg: Record<string, unknown> }> = [];
   let sub: AuditSubscriber | undefined;
   const writer = new AuditWriter({ dir, store, clock, logger, onPending: (n) => sub?.onPending(n) });
   writers.push(writer);
   const leak = new LeakAlerter({ store, clock, logger });
-  sub = new AuditSubscriber({ store, clock, logger, writer, leak, onResult: (vmId, sid, msg) => results.push({ vmId, sid, msg }) });
+  sub = new AuditSubscriber({ store, clock, logger, writer, leak, onResult: (vmId, sid, seq, msg) => results.push({ vmId, sid, seq, msg }) });
   let failSubscribe = o.subscribeFails ?? false;
   const request = (async (vmId: string, method: string, params: Record<string, unknown>) => {
     calls.push({ vmId, method, params });
@@ -175,7 +175,7 @@ describe('事件和游标', () => {
     const t = setup();
     t.event('s1', 1, { type: 'assistant' });
     t.event('s1', 2, { type: 'result', total_cost_usd: 0.1 });
-    expect(t.results).toEqual([{ vmId: VM, sid: 's1', msg: { type: 'result', total_cost_usd: 0.1 } }]);
+    expect(t.results).toEqual([{ vmId: VM, sid: 's1', seq: 2, msg: { type: 'result', total_cost_usd: 0.1 } }]);
   });
 
   test('消息里有 Claude 凭据时写外泄告警，来源 chat，带审计 ID', async () => {

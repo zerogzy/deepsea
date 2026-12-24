@@ -33,8 +33,8 @@ export interface AuditDeps {
   logger: Logger;
   /** 保留天数（设置 audit.retentionDays），每次清理时现取。 */
   retentionDays?: () => number;
-  /** 收到 result 消息（用量统计）。 */
-  onResult?: (vmId: string, sid: string, msg: Record<string, unknown>) => void;
+  /** 收到 result 消息（用量统计）：会话 sid 里序号为 seq 的一条。 */
+  onResult?: (vmId: string, sid: string, seq: number, msg: Record<string, unknown>) => void;
 }
 
 /** 一条管理操作。actor 为 null 表示系统自己做的（例如收回的后续步骤）。 */

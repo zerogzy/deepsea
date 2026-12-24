@@ -1,6 +1,7 @@
 // 管理端自己统计用量（p2-manager design.md 决策 14；规格 usage-report「管理端自己统计用量」）。
 //
-// - 来源是审计订阅收到的 result（subscriber 的 onResult：已按审计游标判重，同一序号只来一次）。
+// - 来源是审计订阅收到的 result（subscriber 的 onResult）。审计游标只挡住内存里处理过的，重启后可能重收几条，
+//   所以按（VM、会话、序号）另记一次：usage_counted 里已统计到的序号不大于它的跳过。
 // - 按收到时刻的 UTC 日期归到某一天；子账号取这一刻 VM 分配给的人，没分配（或已销毁、查不到）记 0。
 // - modelUsage 里每个模型取 inputTokens、outputTokens、cacheReadInputTokens、cacheCreationInputTokens、costUSD，加到
 //   （日期、子账号、VM、模型）这一格上。没有 modelUsage（或它不是对象、一个模型也没有）时，用 usage 的 input_tokens、
@@ -80,14 +81,20 @@ export function cellsOf(msg: Record<string, unknown>): Cell[] {
   return cells.filter((c) => c.input + c.output + c.cacheRead + c.cacheWrite > 0 || c.costUsd !== null);
 }
 
-/** 把一条 result 记进用量（审计订阅的 onResult）。 */
-export function recordResult(deps: ManagerUsageDeps, vmId: string, msg: Record<string, unknown>): void {
+/**
+ * 把会话 sid 里序号为 seq 的一条 result 记进用量（审计订阅的 onResult）。这个（VM、会话）已统计到 seq 或更后面的
+ * 就跳过（usage_counted，和累加在同一个事务里写；第 1 轮审查 B6）。
+ */
+export function recordResult(deps: ManagerUsageDeps, vmId: string, sid: string, seq: number, msg: Record<string, unknown>): void {
   const cells = cellsOf(msg);
   if (cells.length === 0) return;
   const day = new Date(deps.clock.now()).toISOString().slice(0, 10);
   const vm = deps.store.vms.get(vmId);
   const subAccountId = vm === undefined || vm.state === 'destroyed' ? 0 : (vm.assignedTo ?? 0);
-  for (const c of cells) {
-    deps.store.usageManager.add({ day, subAccountId, vmId, ...c });
-  }
+  deps.store.usageManager.addOnce(
+    vmId,
+    sid,
+    seq,
+    cells.map((c) => ({ day, subAccountId, vmId, ...c })),
+  );
 }

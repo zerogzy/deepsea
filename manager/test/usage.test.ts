@@ -20,7 +20,8 @@ afterEach(() => {
 const DAY = new Date(FAKE_CLOCK_START).toISOString().slice(0, 10);
 
 function setup() {
-  const store = openStore(path.join(makeTempDir('usage-unit'), 'moor.db'));
+  const file = path.join(makeTempDir('usage-unit'), 'moor.db');
+  const store = openStore(file);
   opened.push(store);
   const clock: FakeClock = createFakeClock();
   const logs: string[] = [];
@@ -34,7 +35,7 @@ function setup() {
     return id;
   };
   const sub = (username: string): number => store.subAccounts.insert({ username, passwordHash: 'x', disabled: false, createdAt: 1 }).id;
-  return { store, clock, logs, logger, vm, sub };
+  return { store, clock, logs, logger, vm, sub, file };
 }
 
 const t = (input: number, output: number, cacheRead: number, cacheWrite: number, costUsd: number | null): UsageTotals => ({ input, output, cacheRead, cacheWrite, costUsd });
@@ -93,14 +94,14 @@ describe('recordResult', () => {
     const free = vm();
     const gone = vm(alice, 'destroyed');
     const deps = { store, clock, logger };
-    recordResult(deps, a, { modelUsage: { m: { inputTokens: 1, costUSD: null } } });
-    recordResult(deps, a, { modelUsage: { m: { inputTokens: 2, costUSD: 0.25 } } });
-    recordResult(deps, a, { modelUsage: { m: { inputTokens: 4, costUSD: 0.5 } } });
-    recordResult(deps, free, { modelUsage: { m: { outputTokens: 1 } } });
-    recordResult(deps, gone, { modelUsage: { m: { outputTokens: 2 } } });
-    recordResult(deps, 'vm-0000000000ff', { modelUsage: { m: { outputTokens: 3 } } });
+    recordResult(deps, a, 's1', 1, { modelUsage: { m: { inputTokens: 1, costUSD: null } } });
+    recordResult(deps, a, 's1', 2, { modelUsage: { m: { inputTokens: 2, costUSD: 0.25 } } });
+    recordResult(deps, a, 's1', 3, { modelUsage: { m: { inputTokens: 4, costUSD: 0.5 } } });
+    recordResult(deps, free, 's1', 1, { modelUsage: { m: { outputTokens: 1 } } });
+    recordResult(deps, gone, 's1', 1, { modelUsage: { m: { outputTokens: 2 } } });
+    recordResult(deps, 'vm-0000000000ff', 's1', 1, { modelUsage: { m: { outputTokens: 3 } } });
     clock.advance(86_400_000);
-    recordResult(deps, a, { modelUsage: { m: { inputTokens: 8 } } });
+    recordResult(deps, a, 's1', 4, { modelUsage: { m: { inputTokens: 8 } } });
     const next = new Date(FAKE_CLOCK_START + 86_400_000).toISOString().slice(0, 10);
     expect(store.usageManager.list({}).map((r) => [r.day, r.subAccountId, r.vmId, r.input, r.output, r.costUsd])).toEqual([
       [DAY, 0, free, 0, 1, null],
@@ -108,6 +109,35 @@ describe('recordResult', () => {
       [DAY, 0, 'vm-0000000000ff', 0, 3, null],
       [DAY, alice, a, 7, 0, 0.75],
       [next, alice, a, 8, 0, null],
+    ]);
+  });
+
+  // 第 1 轮审查 B6
+  test('同一（VM、会话）序号不大于已统计到的跳过；别的会话、别的 VM 的同一序号照算；重新打开数据库后仍记得', () => {
+    const { store, clock, logger, vm, sub, file } = setup();
+    const alice = sub('alice');
+    const a = vm(alice);
+    const b = vm();
+    const deps = { store, clock, logger };
+    const msg = { modelUsage: { m: { inputTokens: 1 } } };
+    recordResult(deps, a, 's1', 5, msg);
+    recordResult(deps, a, 's1', 5, msg);
+    recordResult(deps, a, 's1', 4, msg);
+    recordResult(deps, a, 's2', 5, msg);
+    recordResult(deps, b, 's1', 5, msg);
+    const inputs = (s: typeof store): Array<[string, number]> => s.usageManager.list({}).map((r) => [r.vmId, r.input]);
+    expect(inputs(store)).toEqual([
+      [b, 1],
+      [a, 2],
+    ]);
+    // 另开一个连接，模拟重启后的管理端（内存里什么都没有）
+    const again = openStore(file);
+    opened.push(again);
+    recordResult({ store: again, clock, logger }, a, 's1', 5, msg);
+    recordResult({ store: again, clock, logger }, a, 's1', 6, msg);
+    expect(inputs(again)).toEqual([
+      [b, 1],
+      [a, 3],
     ]);
   });
 });

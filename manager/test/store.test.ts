@@ -5,7 +5,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { makeTempDir } from '../../packages/test-kit/src/index.ts';
 import { openStore, StoreVersionError, UniqueError } from '../src/store/index.ts';
 import type { NewVm, Store } from '../src/store/index.ts';
-import { SCHEMA_VERSION } from '../src/store/schema.ts';
+import { MIGRATIONS, SCHEMA_VERSION } from '../src/store/schema.ts';
 
 const opened: Store[] = [];
 afterEach(() => {
@@ -35,7 +35,7 @@ describe('迁移', () => {
     expect(s.version).toBe(SCHEMA_VERSION);
     expect((s.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(SCHEMA_VERSION);
     const tables = (s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name);
-    for (const t of ['admins', 'admin_sessions', 'sub_accounts', 'refresh_tokens', 'vms', 'settings', 'alerts', 'audit_index', 'audit_cursors', 'usage_manager', 'usage_reported']) {
+    for (const t of ['admins', 'admin_sessions', 'sub_accounts', 'refresh_tokens', 'vms', 'settings', 'alerts', 'audit_index', 'audit_cursors', 'usage_manager', 'usage_reported', 'usage_counted']) {
       expect(tables).toContain(t);
     }
     expect((s.db.prepare('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode).toBe('wal');
@@ -50,6 +50,21 @@ describe('迁移', () => {
     const b = open(file);
     expect(b.version).toBe(SCHEMA_VERSION);
     expect(b.settings.all()).toEqual({ 'audit.retentionDays': 30 });
+  });
+
+  // 第 1 轮审查 B6 加了第 2 个迁移：已有的数据目录（版本 1）打开时补上 usage_counted，原有数据不动
+  test('版本 1 的库打开时补上 usage_counted，原有数据还在', () => {
+    const file = path.join(makeTempDir('store'), 'moor.db');
+    const raw = new DatabaseSync(file);
+    raw.exec(MIGRATIONS[0]!);
+    raw.exec('PRAGMA user_version = 1');
+    raw.exec(`INSERT INTO settings (key, value) VALUES ('audit.retentionDays', '30')`);
+    raw.close();
+    const s = open(file);
+    expect(s.version).toBe(SCHEMA_VERSION);
+    expect(SCHEMA_VERSION).toBe(2);
+    expect(s.settings.all()).toEqual({ 'audit.retentionDays': 30 });
+    expect(s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'usage_counted'").all()).toHaveLength(1);
   });
 
   test('user_version 比代码新时拒绝打开，库不变', () => {
