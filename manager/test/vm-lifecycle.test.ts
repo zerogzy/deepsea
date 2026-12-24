@@ -488,6 +488,46 @@ describe('收回和删除（任务 9.5，决策 8）', () => {
     expect(row.destroying).toBe(false);
   });
 
+  // 第 1 轮审查 B2：标了 destroying、还没作废凭据时管理端停了，重启后这台 VM 不能恢复分配关系和接入凭据缓存
+  test('重启时 destroying 的 VM 不进分配关系和凭据缓存；重试收回按中转端不在线处理', async () => {
+    const { store, id, sub, token, steps, clock, provider } = await destroyable();
+    store.vms.update(id, { destroying: true });
+    expect(store.vms.get(id)!.agentTokenHash).not.toBeNull();
+    const again = new VmLifecycle({ store, clock, logger: createLogger(() => {}), provider });
+    expect(again.ownerOf(id)).toBeUndefined();
+    expect(again.vmOf(sub.id)).toBeUndefined();
+    expect(again.authenticateAgent(token)).toBeNull();
+    // 对照：没在销毁的同一行照常恢复
+    store.vms.update(id, { destroying: false });
+    const control = new VmLifecycle({ store, clock, logger: createLogger(() => {}), provider });
+    expect(control.authenticateAgent(token)).toEqual({ agentId: id, label: 'vm-a' });
+    expect(control.ownerOf(id)).toBe(sub.id);
+    store.vms.update(id, { destroying: true });
+    // 重试收回：中转端连不上，不发 agent.logout，照常作废凭据、销毁
+    const logs: string[] = [];
+    const retry = new VmLifecycle({ store, clock, logger: createLogger((l) => logs.push(l)), provider });
+    steps.length = 0;
+    retry.attachAgents({
+      disconnectAgentClients: () => {
+        steps.push({ step: 'clients' });
+        return 0;
+      },
+      requestAgent: (async () => {
+        steps.push({ step: 'request' });
+        return { ok: true, result: {} };
+      }) as never,
+      disconnectAgent: () => {
+        steps.push({ step: 'agent' });
+        return false;
+      },
+    });
+    expect((await retry.destroy(id, 'vm-a')).ok).toBe(true);
+    expect(steps.map((s) => s.step)).toEqual(['clients', 'agent']);
+    expect(store.vms.get(id)!.agentTokenHash).toBeNull();
+    expect(store.vms.get(id)!.state).toBe('destroyed');
+    expect(logs.some((l) => l.includes('"vm_destroy_logout"') && l.includes('skipped_offline'))).toBe(true);
+  });
+
   test('销毁成功后这台 VM 的未处理告警标为已处理；失败时不动；别的 VM 的告警不动（决策 8 第 7 步）', async () => {
     const { store, vms, id, provider, clock } = await destroyable();
     const other = newVm(vms, 'vm-b');

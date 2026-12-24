@@ -15,7 +15,8 @@
 //   assignedUsername（快照）、assignedAt，更新内存里的分配关系。
 // - 重启：destroyed → 409 destroyed；createFailed → 409 create_failed；否则调 provider.restart，失败回 restart_failed
 //   （日志只记错误的类型名）。不改状态。
-// - 内存里的分配关系（vmId → 子账号 ID）启动时从库里读出，分配、销毁时同步更新；网关转发前的 ownsNow 查它。
+// - 内存里的分配关系（vmId → 子账号 ID）启动时从库里读出（已销毁、正在销毁的不读），分配、销毁时同步更新；
+//   网关转发前的 ownsNow 查它。
 //   接入凭据也有一份内存缓存（哈希 → vmId），中转端握手时查，命中后再对一遍库里的行（哈希清空、已销毁的不认）。
 // - 中转端连上（网关的 agentEvents）：creating 且没标 createFailed 的转为 awaiting_auth；seed 没弹出的排进队列
 //   （在 create 之后）调 ejectSeed，成功置 seed_ejected，失败记 eject_seed_failed、下次连上再试。标了 createFailed 的
@@ -133,7 +134,9 @@ export class VmLifecycle {
   constructor(deps: VmLifecycleDeps) {
     this.#d = deps;
     for (const vm of deps.store.vms.list()) {
-      if (vm.state === 'destroyed') continue;
+      // 上次标了 destroying、没销毁完就停了的 VM：不恢复分配关系和接入凭据缓存，中转端连不上、使用端换不到它，
+      // 等管理员重试收回（按中转端不在线处理，第 1 轮审查 B2）
+      if (vm.state === 'destroyed' || vm.destroying) continue;
       if (vm.assignedTo !== null) this.#owners.set(vm.id, vm.assignedTo);
       if (vm.agentTokenHash !== null) this.#agentTokens.set(vm.agentTokenHash, vm.id);
       // 创建超时（决策 8）：启动时对还在 creating（没连上过）、没标 createFailed 的，按 created_at 补算剩下的时间
