@@ -122,7 +122,7 @@
     - 凭据和建 VM 的数据：`agent_token_hash`（销毁时清空）、`provider_data`（JSON）；
     - 分配：`assigned_to`（→ sub_accounts，ON DELETE SET NULL）、`assigned_username`（快照，列表和审计显示用）；
     - 时间：`created_at`、`assigned_at`、`destroyed_at`、`last_seen_at`；
-    - 其他：`seed_ejected`、`health`（JSON）、`health_at`、`login_invalid`、`duplicate_account`、`connectors`。
+    - 其他：`seed_ejected`、`health`（JSON）、`health_at`、`login_invalid`、`duplicate_account`、`connectors`、`account_key`（查重复账号用的账号键，决策 13，由第 3 个迁移加）。
   - `vms` 上两个部分唯一索引：`name WHERE state != 'destroyed'`、`assigned_to WHERE state != 'destroyed'`。后一个是"一个子账号只有一台 VM"的最后一道防线。
   - `settings(key PK, value)`，值是 JSON。
   - `alerts(id, at, kind, vm_id, sub_account_id, source, detail, resolved_at)`
@@ -509,7 +509,7 @@
 - 中转端连上后，用时钟每 60 秒取一次，第一次在连上 60 秒后。结果存进 `vms.health`，同时更新几个标记：
   - `loginInvalid`：`ready` 或 `assigned` 的 VM，`auth.loggedIn` 为 `false` 时标上，告警一次。重新授权成功，或者之后又是 `true`，就去掉。
   - `connectors`：列表不为空时标上；列表变了才再告警一次。
-  - `duplicateAccount`：账号的键是 `orgId + '\n' + email` 转小写。每次更新健康信息时，在未销毁、有账号信息的 VM 里重算；新出现的重复，在告警页记一条。
+  - `duplicateAccount`：账号的键是 `orgId + '\n' + email` 转小写。每次更新健康信息时，在未销毁、有账号信息的 VM 里重算；新出现的重复，在告警页记一条。键存在 `vms.account_key`：某次取不到 `auth`（命令失败，为 `null`）时沿用上次存下的键，不因此去掉标记、恢复后也不再告警；`auth` 有但缺 `orgId` 或 `email`（比如没登录）时键清空。VM 销毁成功后也重算一次，剩下的那台不再标着（第 1 轮审查 B11）。
 - 这些信息只经 `mgr` 通道到管理端，后台之外没有出口。
 
 ### 14. 用量
