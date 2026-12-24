@@ -99,7 +99,12 @@ export interface TestManager {
   agentTarget(agentToken: string): AgentTarget;
   /** 用任意凭据连使用端入口的 /client（undefined 时不带 Authorization 头）。stop 时断开。 */
   connectClient(token: string | undefined, options?: ConnectOptions): Promise<ConnectResult>;
-  /** 用任意凭据连中转端入口的 /agent。stop 时断开。 */
+  /**
+   * 用任意凭据连中转端入口的 /agent。stop 时断开。
+   * 管理端在中转端连上时会以 cid mgr 发 agent.setReclaim（p2-manager design.md 决策 15）；这条连接默认替测试回 {}，
+   * 记进 answeredSetReclaim，不进 frames、也不交给 next，免得每个用原始连接模拟中转端的测试都先处理它。
+   * 要自己读、自己回（测下发本身）的，传 answerSetReclaim: false。
+   */
   connectAgent(token: string | undefined, options?: ConnectOptions): Promise<ConnectResult>;
   /**
    * 测试专用：只从内存的分配关系里去掉这台 VM，不改数据库、不断开连接（模拟"分配关系改了、断开的通知还没执行"）。
@@ -280,7 +285,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       return openTestConnection(`wss://localhost:${app.clientEntry.port}`, '/client', app.ca, token, o, (c) => conns.add(c));
     },
     connectAgent(token, o) {
-      return openTestConnection(`wss://localhost:${app.agentEntry.port}`, '/agent', app.ca, token, o, (c) => conns.add(c));
+      return openTestConnection(`wss://localhost:${app.agentEntry.port}`, '/agent', app.ca, token, { answerSetReclaim: true, ...o }, (c) => conns.add(c));
     },
     dropOwnerInMemory(vmId) {
       app.vms.dropOwner(vmId);

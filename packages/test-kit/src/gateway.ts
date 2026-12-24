@@ -23,7 +23,7 @@
 // 端口由系统分配（监听 0）。
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
-import { decodeStreamFrame, encodeStreamFrame } from '../../protocol/src/index.ts';
+import { RESERVED_CID, decodeStreamFrame, encodeStreamFrame } from '../../protocol/src/index.ts';
 import type { AgentStreamFrame, StreamFrame } from '../../protocol/src/index.ts';
 import { DEFAULT_HEARTBEAT, DEFAULT_LIMITS, parseConfig } from '../../../manager/src/config.ts';
 import type { ClientLimits, Heartbeat, Limits, ManagerConfig, RateLimit } from '../../../manager/src/config.ts';
@@ -72,6 +72,12 @@ const DEFAULT_TIMEOUT_MS = 5000;
 /** 测试连接收到的流帧：/agent 上的带 cid。 */
 export type ReceivedStreamFrame = StreamFrame & { cid?: string };
 
+function isSetReclaimRequest(f: ReceivedFrame): f is { ch: 'rpc'; id: string; method: string; cid: string } {
+  if (typeof f !== 'object' || f === null || Buffer.isBuffer(f)) return false;
+  const o = f as Record<string, unknown>;
+  return o.ch === 'rpc' && o.method === 'agent.setReclaim' && o.cid === RESERVED_CID && typeof o.id === 'string';
+}
+
 /** 一条测试用的 WebSocket 连接（模拟中转端或使用端）。 */
 export class TestConnection {
   readonly ws: WebSocket;
@@ -79,15 +85,18 @@ export class TestConnection {
   readonly streamWithCid: boolean;
   /** 收到的全部帧，按到达顺序，不受 next() 消费影响。 */
   readonly frames: ReceivedFrame[] = [];
+  /** answerSetReclaim 开着时自动回掉的 agent.setReclaim 请求（不进 frames）。 */
+  readonly answeredSetReclaim: ReceivedFrame[] = [];
   /** 连接关闭时 resolve，带关闭码和原因。 */
   readonly closed: Promise<CloseInfo>;
   private readonly pending: ReceivedFrame[] = [];
   private readonly waiters = new Set<() => void>();
   private closeInfo: CloseInfo | undefined;
 
-  constructor(ws: WebSocket, options: { streamWithCid?: boolean } = {}) {
+  constructor(ws: WebSocket, options: { streamWithCid?: boolean; answerSetReclaim?: boolean } = {}) {
     this.ws = ws;
     this.streamWithCid = options.streamWithCid === true;
+    const answerSetReclaim = options.answerSetReclaim === true;
     ws.on('message', (data: RawData, isBinary: boolean) => {
       const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
       let frame: ReceivedFrame;
@@ -99,6 +108,11 @@ export class TestConnection {
         } catch {
           frame = text;
         }
+      }
+      if (answerSetReclaim && isSetReclaimRequest(frame)) {
+        this.answeredSetReclaim.push(frame);
+        this.send({ ch: 'rpc', id: frame.id, result: {} });
+        return;
       }
       this.frames.push(frame);
       this.pending.push(frame);
@@ -230,6 +244,12 @@ export class TestConnection {
 export interface ConnectOptions {
   header?: string;
   autoPong?: boolean;
+  /**
+   * 为 true 时，收到 cid 为 mgr 的 agent.setReclaim 请求就自动回 {}，这帧只记进 answeredSetReclaim，不进 frames，
+   * 也不交给 next、expectNoFrame（下发的时机和测试的步骤无关，进了 frames 会让"某段时间内没收到帧"的断言时好时坏）。
+   * 测试管理端的 connectAgent 默认开（见那里的说明），其他连接默认关。
+   */
+  answerSetReclaim?: boolean;
 }
 
 export interface TestGateway {
@@ -289,7 +309,7 @@ export function openTestConnection(
     else if (token !== undefined) headers.authorization = `Bearer ${token}`;
     // 只信任测试 CA；不关 TLS 校验
     const ws = new WebSocket(`${baseUrl}${path}`, { ca, headers, maxPayload: 64 * 1024 * 1024, autoPong: opts.autoPong ?? true });
-    const conn = new TestConnection(ws, { streamWithCid: path === '/agent' });
+    const conn = new TestConnection(ws, { streamWithCid: path === '/agent', answerSetReclaim: opts.answerSetReclaim === true });
     let settled = false;
     ws.once('open', () => {
       settled = true;
