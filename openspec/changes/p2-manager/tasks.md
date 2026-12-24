@@ -253,7 +253,7 @@
 
   自查结果：
   - 6.1 的清单逐条都有测试：场景测试在 `manager/test/scenarios/sub-accounts/`（8 个文件 42 个用例）和 `admin-console/listen.int.test.ts`；边界在 `manager/test/sub-accounts.test.ts`、`manager/test/client-api.int.test.ts`、`packages/client-core/test/account-api.int.test.ts`。
-  - 查出并改掉：ScryptGate 在 `.finally` 里才让出位置，调用方拿到结果马上再排队会被误判为 busy（提交 042ca49）。
+  - 查出并改掉：ScryptGate 在 `.finally` 里才让出位置，调用方拿到结果马上再排队会被误判为 busy（提交 55b126f）。
   - 留到后面的组：停用、重置密码、改密码时断开连接（`onLoginsRevoked` 已留好，第 8 组接到网关）；票据在握手时的一次性、过期、重启作废（第 8 组）；删除子账号（第 9 组）；登录审计（`onLoginAttempt` 已留好，审计那一组接上）；「登录凭据不进日志」的完整流程（第 8 组）。
   - 变异检查：让不存在的用户名跳过 scrypt，`sub-accounts.test.ts` 的"用户名不存在时拿假哈希照样算一遍"失败；去掉登录时的锁定检查，"锁定期间不校验密码"和 4 个场景测试（"第 5 次输错后锁定""锁定期满后可以登录"、改密码"计入连续失败次数"、"子账号 admin 被锁不影响管理员"）失败。两处都已还原。
 
@@ -603,7 +603,7 @@
   验证：测试能运行，并且因为还没有实现而失败。
   - 结果：3 个文件 14 个用例（管理端 10 个、中转端 4 个），写好时全部因未实现失败（报表 404、`tm.app.usage` 不存在、`agent.usage` 回 INTERNAL），之后才接线。一处用例拨时钟 1 小时后后台会话过期，交回子代理改成重新登录（review.md 第 109 条）。
 - [x] 14.3 从 orca 摘 `transcript-record-parser.ts`、`claude-usage-dedupe-key.ts`、`claude-model-pricing.ts` 到 `agent/src/usage/`，先原样摘入作为一个提交，文件头写来源，`THIRD_PARTY_NOTICES` 补上。验证：摘入的提交只加这三个文件和 `THIRD_PARTY_NOTICES` 的修改；`npx tsc --noEmit -p .` 通过。
-  - 结果：dd174e3。同一个提交还在 tsconfig 里排除了两个编译不过的文件（review.md 第 103 条），0967f82 改写后去掉。
+  - 结果：e4bdd34。同一个提交还在 tsconfig 里排除了两个编译不过的文件（review.md 第 103 条），5c47e00 改写后去掉。
 - [x] 14.4 实现中转端的扫描和 `agent.usage`（决策 14），补单元测试：符号链接不跟；同一条记录在两个文件里只算一次；按（大小、修改时间）的缓存，文件没变时不重新解析；价格表里没有的模型 `costUsd` 为 `null`。验证：`pnpm test:related agent/src/usage/ agent/test/scenarios/usage-report/` 通过。
   - 结果：`usage-parse.test.ts` 8 个、`usage-scan.test.ts` 11 个。变异：长上下文门槛 `>` 改 `>=`、去掉跨文件共用的去重 Map、缓存只比大小，各有用例失败；去掉跳过符号链接那一行测不出（review.md 第 110 条）。test:related 和 14.5 合并跑，见下。
 - [x] 14.5 实现管理端的统计、轮询和报表接口（决策 14）。验证：
@@ -628,7 +628,7 @@
   - `pnpm test:related agent/src/sessions.ts packages/protocol/src/ agent/test/scenarios/agent-session/` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
-  - 结果：2668819。另补 1 个单元测试（中断和停任务都失败时取中断那一步；"停任务的失败覆盖中断的失败"这个变异原先没有用例抓到）。test:related（271 个测试文件、3045 个用例）5 个失败：`desktop-client/caps-cli.int` 4 个、`exec-cli.int` 1 个，其中 4 个是 5 秒超时，1 个是 caps-cli「列出插件」的断言（`plugin list` 被调用了两次），这两个文件 `--maxWorkers=1` 重跑 17 个全部通过，记进 review.md 范围外。`pnpm test:vm` 29 个文件 101 个用例全部通过。本组场景测试和 stop-and-list 全部通过。
+  - 结果：10a72a6。另补 1 个单元测试（中断和停任务都失败时取中断那一步；"停任务的失败覆盖中断的失败"这个变异原先没有用例抓到）。test:related（271 个测试文件、3045 个用例）5 个失败：`desktop-client/caps-cli.int` 4 个、`exec-cli.int` 1 个，其中 4 个是 5 秒超时，1 个是 caps-cli「列出插件」的断言（`plugin list` 被调用了两次），这两个文件 `--maxWorkers=1` 重跑 17 个全部通过，记进 review.md 范围外。`pnpm test:vm` 29 个文件 101 个用例全部通过。本组场景测试和 stop-and-list 全部通过。
 - [x] 15.4 提交前自查：对照本组的规格逐条看；`git diff` 里测试文件的删除行只有 15.1 清单里的。验证：查出的问题已改掉，或写明留到哪一组。
   - 结果：规格的 8 个场景都有用例（回复进行中停止、空闲时停掉、停止指令被拒绝、休眠时停止、stopTasks 不是布尔值在 stop-and-list；中断被拒绝、中断超时、不带 stopTasks 时中断失败在 stop-steps）。删除行只有清单里的两处：`stop-and-list.int.test.ts` 那一行调用、`session-helpers.ts` 的 `controlFails` 注释和 `toEqual({ reason })`。
 
@@ -721,16 +721,16 @@
     - 第二个：界面层 `login.ui`（12，按 REMOVED 改写）、`no-vm.ui`（2）、`password.ui`（3）、`closed-by-manager.ui`（3）、`title.ui`（1）、`isolation.ui` 加 2、`secrets.ui`（4，改形状）；除「主窗口的 CSP」（CSP 已先改好）外都因缺登录页的元素而失败。删掉的旧用例只有「必须先登录 / token 不对」（由"密码不对""被锁定""账号已停用"取代）。
     - 两处测试本身的错交回子代理改（review.md 第 120 条）；第二个子代理违规用了一次 heredoc（第 121 条）。
 - [x] 18.5 实现登录页、`auth-store`、取票据、改密码、退出、没有 VM 的页面、被断开的处理、标题（决策 17），补单元测试：旧格式的 `auth.json` 读到时当作没登录，删掉 token 字段；423 的分钟数向上取整。验证：`pnpm test:related client/src/main/ client/test/scenarios/desktop-client/` 通过（集成层）。
-  - 结果：提交 4b14b88（日志脱敏的格式规则）、e8c74eb（登录、取票据、改密码、退出、没有 VM、被断开、标题）。单元测试：`auth-store.test`（含旧格式）、`connection.int`（`loginFailureText` 含 423 向上取整，握手 401 重试、换票据 403/500 等，40 个）、`log-redact`。集成层场景 10 个通过。变异检查：握手 401 重试、4002 标记、4001 删凭据、标题、PEM 当证书问题，各自的测试都失败，已恢复；`main.js` 交给 ConnectionManager 的 `addSecret` 测不出（第二层格式规则兜住，review.md 第 123 条）。界面测试发现自己写错的一处（选 CA 冲掉密码框，第 124 条），已改。
+  - 结果：提交 ef74c83（日志脱敏的格式规则）、800ec78（登录、取票据、改密码、退出、没有 VM、被断开、标题）。单元测试：`auth-store.test`（含旧格式）、`connection.int`（`loginFailureText` 含 423 向上取整，握手 401 重试、换票据 403/500 等，40 个）、`log-redact`。集成层场景 10 个通过。变异检查：握手 401 重试、4002 标记、4001 删凭据、标题、PEM 当证书问题，各自的测试都失败，已恢复；`main.js` 交给 ConnectionManager 的 `addSecret` 测不出（第二层格式规则兜住，review.md 第 123 条）。界面测试发现自己写错的一处（选 CA 冲掉密码框，第 124 条），已改。
 - [x] 18.6 实现停止的中文提示和 `step` 为 `stop_task` 时按已停止收尾（决策 17）。验证：`pnpm test:related client/src/main/session-bridge.ts client/test/scenarios/desktop-client/` 通过。
-  - 结果：提交 8d7e2b5。`stop-prompts.int` 5 个、`session-bridge.test` 60 个通过；漏列的旧测试（`session-bridge.test` 一个、`chat-turn.ui` 两个）按 MODIFIED 的「停止」改了断言的文字（review.md 第 117 条）。变异检查 `stop_task` 的 `stopped` 改成 false 时单元测试和场景测试都失败。
+  - 结果：提交 7f0225c。`stop-prompts.int` 5 个、`session-bridge.test` 60 个通过；漏列的旧测试（`session-bridge.test` 一个、`chat-turn.ui` 两个）按 MODIFIED 的「停止」改了断言的文字（review.md 第 117 条）。变异检查 `stop_task` 的 `stopped` 改成 false 时单元测试和场景测试都失败。
 - [x] 18.7 实现 CSP 和远程图片显示成链接（决策 17「CSP」），`crpage://` 的 CSP 不改。补单元测试：Markdown 图片、HTML `<img>`、`data:` 图片（保留）、`file:` 图片（保留）。验证：
   - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
   - `pnpm test:ui` 里 `client/test/` 下的界面测试全部通过；
   - 本组的场景测试全部通过。
-  - 结果：提交 6cd981d。图片的"单元测试"写成界面层 `client/test/ui/markdown-images.ui.test.ts`（渲染层没有 DOM 的单元测试环境，review.md 第 122 条）。`pnpm test:ui client/test/` 33 个文件 129 个用例里 127 个通过，失败的 2 个是 `chat-turn.ui` 断言旧停止文字的用例，改后这个文件 6 个全部通过；`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 61 个文件 379 个用例全部通过（2026-12-24）。
+  - 结果：提交 236bf8d。图片的"单元测试"写成界面层 `client/test/ui/markdown-images.ui.test.ts`（渲染层没有 DOM 的单元测试环境，review.md 第 122 条）。`pnpm test:ui client/test/` 33 个文件 129 个用例里 127 个通过，失败的 2 个是 `chat-turn.ui` 断言旧停止文字的用例，改后这个文件 6 个全部通过；`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 61 个文件 379 个用例全部通过（2026-12-24）。
 - [x] 18.8 提交前自查：对照本组的规格逐条看；按 18.1 的清单逐条过一遍；`git diff` 里测试文件的删除行只有 18.3 清单里的。验证：查出的问题已改掉，或写明留到哪一组。
-  - 结果：18.1 清单逐条对过：退出登录的顺序是先关连接、再请管理端作废、最后删本地凭据（"先作废后删本地"成立）；`file:` 图片"保留"的含义见 review.md 第 122 条。测试删除行：`connection.int` 按新接口整个重写（18.3 清单里），其中旧 `openGateway` 的"CA 不是 PEM""网关不在"两个用例没有对应的新用例，补了（提交 d9f4397）；`login.ui`、`secrets.ui`、`auth-store`、`crash-dialog` 的删除都是改名或按 REMOVED 改写；清单外的删除是停止的三个用例（改写，见 18.6）。
+  - 结果：18.1 清单逐条对过：退出登录的顺序是先关连接、再请管理端作废、最后删本地凭据（"先作废后删本地"成立）；`file:` 图片"保留"的含义见 review.md 第 122 条。测试删除行：`connection.int` 按新接口整个重写（18.3 清单里），其中旧 `openGateway` 的"CA 不是 PEM""网关不在"两个用例没有对应的新用例，补了（提交 1192636）；`login.ui`、`secrets.ui`、`auth-store`、`crash-dialog` 的删除都是改名或按 REMOVED 改写；清单外的删除是停止的三个用例（改写，见 18.6）。
 
 ## 19. 收尾
 
@@ -744,7 +744,7 @@
 
   验证：在 `MOOR_E2E=1` 下能运行；不设时不收集。
 
-  结果（23e900b）：不设 `MOOR_E2E` 时收集的 322 个文件里没有 `*.e2e.test.ts`；设了能列出 `manager/test/e2e/p2.e2e.test.ts`。真跑在 19.4。授权期限经测试专用入口 `scripts/lib/e2e-agent-main.ts` 传入（review.md 第 126 条）。
+  结果（bb023f9）：不设 `MOOR_E2E` 时收集的 322 个文件里没有 `*.e2e.test.ts`；设了能列出 `manager/test/e2e/p2.e2e.test.ts`。真跑在 19.4。授权期限经测试专用入口 `scripts/lib/e2e-agent-main.ts` 传入（review.md 第 126 条）。
 - [ ] 19.2 统一审查：按 `docs/review-and-testing.md`「审查循环」做功能审查和安全审查。送审前主代理先做场景对照：列出本变更十二份规格的全部场景，逐个写上对应的测试文件和测试名，缺的先补上测试，对照表写进 `review.md` 开头。改动从提案提交算起（`git diff <提案提交>..HEAD`），按模块拆给多个审查子代理：
   - `manager/src/accounts`、`manager/src/admin`、`manager/src/gateway.ts`、`router.ts`、`directory.ts`；
   - `manager/src/vm`、`manager/src/agent-ops`、`manager/src/audit`、`manager/src/usage`、`manager/src/store`、`main.ts`、`app.ts`；
