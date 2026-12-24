@@ -240,6 +240,21 @@ describe('admin-console / P3b 新增的设置项 / 改了 Hyper-V 的设置', ()
     },
     TEST_TIMEOUT_MS,
   );
+
+  test(
+    '上行交换机名 Hyper-V 编排不认的（空、首尾空白、控制字符、引号、超过 64 个字符）：400 bad_setting，能存下的名字装网络时也能用',
+    async () => {
+      const { s } = await setup();
+      const before = await settingsOf(s);
+      for (const value of ['', ' Default Switch', 'Default\nSwitch', "a'b", 'a"b', 'a;b', 'x'.repeat(65)]) {
+        expectBadSetting(await s.put('/admin/api/settings', { 'hyperv.uplinkSwitch': value }), 'hyperv.uplinkSwitch', JSON.stringify(value));
+      }
+      expect((await settingsOf(s)).settings).toEqual(before.settings);
+      const ok = await s.put('/admin/api/settings', { 'hyperv.uplinkSwitch': 'External (LAN) 1' });
+      expect(ok.status).toBe(200);
+    },
+    TEST_TIMEOUT_MS,
+  );
 });
 
 describe('admin-console / P3b 新增的设置项 / 备份钟点不合规', () => {

@@ -7,6 +7,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { MAX_FRAME_BYTES } from '@moor/protocol';
 import { DEFAULT_LIMITS } from './config.ts';
+import { SWITCH_REF_PATTERN } from './hyperv/validate.ts';
 
 export interface Settings {
   'agentEntry.host': string;
@@ -120,8 +121,9 @@ const isPort = (v: unknown): boolean => isInt(v, 0, 65535);
 const isListenHost = (v: unknown): boolean => typeof v === 'string' && net.isIP(v) !== 0;
 /** Hyper-V 的两个目录：规则同备份目录。 */
 const isAbsDirOrEmpty = (v: unknown): boolean => isBackupDir(v);
-/** 交换机名：1 到 100 个字符，没有控制字符，首尾没有空白（交给 PowerShell 时走参数，不拼命令）。 */
-const isSwitchName = (v: unknown): boolean => typeof v === 'string' && v.length >= 1 && v.length <= 100 && v.trim() === v && !/[\u0000-\u001f\u007f]/.test(v);
+/** 交换机名：和 Hyper-V 编排校验 switchRef 的规则一样（hyperv/validate.ts），能存下的名字装网络时也能用。 */
+const SWITCH_REF_RE = new RegExp(SWITCH_REF_PATTERN);
+const isSwitchName = (v: unknown): boolean => typeof v === 'string' && SWITCH_REF_RE.test(v);
 /** 备份目录：空字符串（默认目录），或绝对路径（Windows 上是 X:\ 或 \\server\ 开头的），最长 1024 个字符，不含 NUL。 */
 const isBackupDir = (v: unknown): boolean =>
   v === '' ||
