@@ -61,4 +61,19 @@ describe('createFakeClock', () => {
     expect(() => clock.advance(-1)).toThrow();
     expect(() => clock.advance(Number.NaN)).toThrow();
   });
+
+  // 第 1 轮审查 E10：真的 setTimeout 遇到超过 2^31-1 毫秒的时长会改成 1 毫秒立刻触发，假时钟不能替被测代码掩盖这个问题
+  test('setTimeout 的时长超过 2^31-1 毫秒抛错，正好 2^31-1 照常登记', () => {
+    const clock = createFakeClock();
+    expect(() => clock.setTimeout(() => {}, 2 ** 31)).toThrow(/2147483647/);
+    expect(() => clock.setTimeout(() => {}, Number.POSITIVE_INFINITY)).toThrow(/2147483647/);
+    expect(clock.pending()).toBe(0);
+    let fired = false;
+    clock.setTimeout(() => (fired = true), 2 ** 31 - 1);
+    expect(clock.pending()).toBe(1);
+    clock.advance(2 ** 31 - 2);
+    expect(fired).toBe(false);
+    clock.advance(1);
+    expect(fired).toBe(true);
+  });
 });

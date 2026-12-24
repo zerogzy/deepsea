@@ -7,6 +7,7 @@
 //
 // 到期顺序：按到期时刻，同一时刻按登记顺序。回调里新登记的计时器，到期时刻在这次 advance 的终点之内的，这次也执行。
 // 执行某个计时器时 now() 等于它的到期时刻，全部执行完后 now() 等于终点。
+// setTimeout 的时长超过 2^31-1 毫秒时抛错（真的 setTimeout 会改成 1 毫秒立刻触发）。
 import type { Clock, TimerHandle } from '../../../manager/src/clock.ts';
 
 interface Timer {
@@ -25,6 +26,8 @@ export interface FakeClock extends Clock {
 }
 
 export const FAKE_CLOCK_START = Date.parse('2026-12-24T00:00:00.000Z');
+/** 真的 setTimeout 能接受的最长时长（2^31-1 毫秒，约 24.8 天）。 */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 
 /** 让出 n 轮事件循环。 */
 async function yieldLoop(n = 5): Promise<void> {
@@ -62,6 +65,8 @@ export function createFakeClock(start = FAKE_CLOCK_START): FakeClock {
   return {
     now: () => now,
     setTimeout(fn, ms) {
+      // 真的 setTimeout 把超过 2^31-1 的时长改成 1 毫秒（立刻触发）：被测代码这样用就是 bug，这里直接报出来
+      if (ms > MAX_TIMEOUT_MS) throw new Error(`setTimeout: ${ms} ms exceeds ${MAX_TIMEOUT_MS} ms; a real timer would fire after 1 ms`);
       const id = nextId++;
       const delay = Number.isFinite(ms) && ms > 0 ? ms : 0;
       timers.set(id, { id, at: now + delay, fn });
