@@ -81,6 +81,7 @@
 - 给 claude 命令行传提示词时前面加 `--` 或走 stdin：`--tools` 等可变参数会吞掉后面的提示词；照参考代码搬参数时连输入的送法一起对照。
 - 实测 claude 的探测脚本先断言进入了要测的状态，没进入就判无效；让一轮保持运行用单独一条消息加 python 等待，claude 会拦下单独的 `sleep`。
 - 断言真实 claude 的事件顺序按内容块类型分：开着 thinking 时只含 thinking 块的完整 assistant 消息先于第一条文字增量；失败说明里放事件类型摘要。
+- 根 `package.json` 和 agent、protocol 的 `package.json` 进中转端包（`isAgentPackageFile`），VM 里 pnpm 带 `--filter` 也跑根的 `postinstall`：只给宿主机的装依赖脚本放 `manager/package.json`；改了镜像输入就在后台建一次镜像。
 - 新 worktree 跑 Hyper-V 端到端前，先从主仓库 `.dev/vm-images/` 复制哈希对得上的镜像，否则从头构建要几个小时。
 - 跑端到端前先单独跑一次 shared.ui（平时 40 秒左右），明显慢就先查宿主机上别的重负载（如别的工作区编译 Rust）；Electron 慢到分钟级时先查宿主机，不先怀疑退出路径。
 - 改协议形状的那一组，同时排上"改断言了旧形状的测试"，先 grep 出它们。

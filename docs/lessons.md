@@ -436,3 +436,9 @@
 - 现象：p3b-vm-access 第 15 组，写测试的子代理指出 Windows 上 `child.kill()` 直接结束 serve，它的退出处理不会跑，"管理端退出后 frpc 不在"似乎需要额外的机制。主代理写了一个看门的 node 进程（IPC 断开就结束 frpc），还改了测试帮手去找孙进程。变异检查去掉看门进程的处理，frpc 照样跟着结束；加上"frpc 已连上、不再写输出"的用例也一样。
 - 原因：libuv 在 Windows 上把不带 `detached` 的子进程放进一个 kill-on-close 的作业对象，父进程没了，它起的整棵子进程树都被系统结束。不是"frpc 写不进输出才退出"。
 - 做法：要给子进程加"父进程没了就跟着结束"的机制之前，先在 Windows 上用最简单的直接 `spawn` 实测一次（父进程被直接结束后查子进程还在不在）；新加的机制先做变异检查，去掉它测试照样过就说明多余。
+
+## 2026-12-25 根 package.json 加了 postinstall，它也进了中转端包，VM 里装中转端时失败
+
+- 现象：p3b-vm-access 第 17 组之后重建 agent 镜像，构建 VM 里 `install-agent.sh` 那一行失败，串口只有"failed line 61"。第 13 组在根 `package.json` 加了 `"postinstall": "node scripts/fetch-frp.ts --best-effort"`，当时只在宿主机跑了单项测试和 `pnpm install`，镜像要到端到端才建，没人发现。
+- 原因：中转端包（镜像和在线升级用的 agent.tar）按 `isAgentPackageFile` 收文件，根 `package.json` 在里面、`scripts/` 不在；pnpm 带 `--filter "@moor/agent..."` 装依赖时仍跑根项目的 `postinstall`（在临时目录里实测 pnpm 11.5.2），找不到脚本就失败。
+- 做法：往根 `package.json`、`pnpm-workspace.yaml` 或 `agent/`、`packages/protocol` 的 `package.json` 加东西前，先看 `manager/src/hyperv/image/inputs.ts` 的 `isAgentPackageFile`：进中转端包的文件在 VM 里要能独立成立。只给宿主机用的装依赖脚本放 `manager/package.json`。`manager/test/hyperv-unit/agent-package-scripts.test.ts` 守着"中转端包里没有装依赖时跑的脚本"。改了镜像输入的组，提交前在后台建一次镜像，不等端到端。
