@@ -125,11 +125,23 @@ export interface ClientConn {
 
 /** 路由转发的一个使用端请求（审计用）。 */
 export interface ObservedRequest {
+  /** 管理端换成的请求 ID（m<n>），request 和 outcome 用它对上。 */
+  requestId: string;
   agentId: string;
   cid: string;
   identity: string;
+  /** 使用端连接的显示名（子账号用户名或客户端名）。 */
+  name: string;
   method: Method;
   params: unknown;
+}
+
+/** 一个流因连接断开而结束（使用端断开或中转端离线），没有 END、ERROR、CANCEL 帧。 */
+export interface ObservedStreamClosed {
+  agentId: string;
+  cid: string;
+  streamId: number;
+  reason: 'client_gone' | 'agent_offline';
 }
 
 /**
@@ -145,6 +157,8 @@ export interface RouterObserver {
   stream?(e: { agentId: string; cid: string; identity: string; direction: 'up' | 'down'; frame: StreamFrame }): void;
   /** 中转端发来 cid 为 mgr 的帧（解码后的帧或流帧）。 */
   mgr?(agentId: string, frame: unknown): void;
+  /** 一个已登记的流因连接断开而结束。 */
+  streamClosed?(e: ObservedStreamClosed): void;
 }
 
 export interface RouterOptions {
@@ -192,6 +206,8 @@ interface Pending {
   sid: string | undefined;
   /** 打开流的请求：登记的流（打开失败时据此注销，成功时标为已打开）。 */
   stream: StreamEntry | undefined;
+  /** 交给审计的请求（决策 10）。 */
+  observed: ObservedRequest;
 }
 
 function utf8Length(text: string): number {
@@ -278,8 +294,18 @@ export class Router {
     if (!state.open) return;
     state.open = false;
     this.clients.delete(state.cid);
-    for (const [id, p] of this.pending) if (p.client === state) this.pending.delete(id);
+    for (const [id, p] of [...this.pending]) {
+      if (p.client !== state) continue;
+      this.pending.delete(id);
+      this.observe('outcome', () => this.options.observer?.outcome?.({ ...p.observed, abandoned: true }));
+    }
     // 中转端收到 client_gone 后自己结束这条连接上的流，不发帧
+    for (const entry of state.streams.values()) {
+      if (!entry.opened) continue;
+      this.observe('streamClosed', () =>
+        this.options.observer?.streamClosed?.({ agentId: state.agentId, cid: state.cid, streamId: entry.streamId, reason: 'client_gone' }),
+      );
+    }
     state.streams.clear();
     this.log.info('client_disconnected', { cid: state.cid, client: state.name });
     const agent = this.agents.get(state.agentId);
@@ -408,10 +434,20 @@ export class Router {
         client.streams.set(streamId, stream);
       }
       const sid = req.method === 'session.subscribe' ? req.params.sid : undefined;
-      this.pending.set(id, { agent, client, originalId: req.id, method: req.method, sid, stream });
+      const observed: ObservedRequest = {
+        requestId: id,
+        agentId: client.agentId,
+        cid: client.cid,
+        identity: client.identity,
+        name: client.name,
+        method: req.method,
+        params: req.params,
+      };
+      this.pending.set(id, { agent, client, originalId: req.id, method: req.method, sid, stream, observed });
       forwardedId = id;
       if (sid !== undefined) client.subscribing.set(sid, (client.subscribing.get(sid) ?? 0) + 1);
       agent.peer.send(text);
+      this.observe('request', () => this.options.observer?.request?.(observed));
       if (this.onForward !== undefined) {
         try {
           this.onForward({ agentId: client.agentId, method: req.method, params: req.params });
@@ -422,9 +458,10 @@ export class Router {
     } catch (err) {
       this.log.error('internal_error', { path: '/client', cid: client.cid, errorName: errorName(err) });
       if (forwardedId !== undefined) {
-        const stream = this.pending.get(forwardedId)?.stream;
-        if (stream !== undefined) this.unregisterStream(client, stream);
+        const p = this.pending.get(forwardedId);
+        if (p?.stream !== undefined) this.unregisterStream(client, p.stream);
         this.completePending(forwardedId);
+        if (p !== undefined) this.observe('outcome', () => this.options.observer?.outcome?.({ ...p.observed, abandoned: true }));
       }
       if (requestId !== undefined && client.open) {
         try {
@@ -486,6 +523,9 @@ export class Router {
     }
     this.completePending(frame.id);
     const ok = 'result' in frame;
+    this.observe('outcome', () =>
+      this.options.observer?.outcome?.('result' in frame ? { ...p.observed, result: frame.result } : { ...p.observed, error: { code: frame.error.code } }),
+    );
     if (p.stream !== undefined) {
       // 打开失败：注销（这个 streamId 之后可以再用）；成功：标为已打开
       if (!ok) this.unregisterStream(p.client, p.stream);
@@ -551,6 +591,9 @@ export class Router {
     // 没登记的流：悄悄丢弃（流结束前后帧在路上交错是正常的）
     if (entry === undefined || this.agents.get(client.agentId) !== entry.agent) return;
     entry.agent.peer.send(encodeStreamFrame(frame, client.cid));
+    this.observe('stream', () =>
+      this.options.observer?.stream?.({ agentId: client.agentId, cid: client.cid, identity: client.identity, direction: 'up', frame }),
+    );
   }
 
   /** 中转端的流帧：方向对、cid 连在这台中转端上、这条连接登记了这个流并且是经这条中转端连接打开的，去掉 cid 转给使用端。 */
@@ -567,6 +610,28 @@ export class Router {
     if (frame.op === 'end' || frame.op === 'error') this.unregisterStream(client, entry);
     const { cid: _cid, ...out } = frame;
     client.peer.send(encodeStreamFrame(out as StreamFrame));
+    this.observe('stream', () =>
+      this.options.observer?.stream?.({ agentId: agent.agentId, cid: client.cid, identity: client.identity, direction: 'down', frame: out as StreamFrame }),
+    );
+  }
+
+  /** 调审计的回调；异常接住记 internal_error，不影响转发（决策 5）。 */
+  private observe(what: string, fn: () => void): void {
+    if (this.options.observer === undefined) return;
+    try {
+      fn();
+    } catch (err) {
+      this.log.error('internal_error', { what: `observer.${what}`, errorName: errorName(err) });
+    }
+  }
+
+  /** 管理端以 cid mgr 给中转端发 client_flow（审计订阅的背压，决策 10）。中转端不在线时不发，返回是否发出。 */
+  sendMgrFlow(agentId: string, paused: boolean): boolean {
+    const agent = this.agents.get(agentId);
+    if (agent === undefined) return false;
+    const ctl: ClientFlowCtl = { ch: 'ctl', type: 'client_flow', cid: RESERVED_CID, paused };
+    agent.peer.send(encodeFrame(ctl));
+    return true;
   }
 
   private unregisterStream(client: ClientState, entry: StreamEntry): void {
@@ -579,6 +644,11 @@ export class Router {
       for (const entry of [...c.streams.values()]) {
         if (entry.agent !== agent) continue;
         c.streams.delete(entry.streamId);
+        if (entry.opened) {
+          this.observe('streamClosed', () =>
+            this.options.observer?.streamClosed?.({ agentId: agent.agentId, cid: c.cid, streamId: entry.streamId, reason: 'agent_offline' }),
+          );
+        }
         if (entry.opened) c.peer.send(encodeStreamFrame(streamErrorFrame(entry.streamId, rpcError('AGENT_OFFLINE', 'agent offline'))));
       }
     }
@@ -622,6 +692,7 @@ export class Router {
     for (const [id, p] of [...this.pending]) {
       if (p.agent !== agent) continue;
       this.completePending(id);
+      this.observe('outcome', () => this.options.observer?.outcome?.({ ...p.observed, abandoned: true }));
       if (p.client.open) p.client.peer.send(encodeFrame(errorFrame(p.originalId, rpcError('AGENT_OFFLINE', 'agent offline'))));
     }
     for (const [id, m] of [...this.mgrPending]) if (m.agent === agent) this.finishMgr(id, { ok: false, error: 'agent_offline' });

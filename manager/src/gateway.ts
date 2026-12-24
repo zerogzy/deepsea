@@ -165,6 +165,8 @@ export interface Gateway {
   isAgentOnline(agentId: string): boolean;
   /** 管理端以 cid mgr 向中转端发请求（决策 9），见 Router.requestAgent。 */
   requestAgent<M extends MgrMethod>(agentId: string, method: M, params: MgrParamsOf<M>, opts: { timeoutMs: number }): Promise<AgentRequestResult<M>>;
+  /** 以 cid mgr 给中转端发 client_flow（审计订阅的背压，决策 10），见 Router.sendMgrFlow。 */
+  sendMgrFlow(agentId: string, paused: boolean): boolean;
   /** 停止接受新连接，关闭所有现有连接（关闭码 1001），等服务器关闭后返回。 */
   close(): Promise<void>;
 }
@@ -727,6 +729,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     },
     isAgentOnline: (agentId) => router.isAgentOnline(agentId),
     requestAgent: (agentId, method, params, opts) => router.requestAgent(agentId, method, params, opts),
+    sendMgrFlow: (agentId, paused) => router.sendMgrFlow(agentId, paused),
     async close() {
       for (const ws of sockets) ws.close(CLOSE_CODES.shutdown, 'shutdown');
       // 不等对端回关闭帧：给一点时间发出关闭帧后直接断开

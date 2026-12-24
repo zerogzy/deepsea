@@ -100,6 +100,37 @@ export interface AlertRow {
 
 export type NewAlert = Omit<AlertRow, 'id' | 'resolvedAt'>;
 
+/** 审计的检索信息（决策 10）：正文在 audit/<day>.jsonl 的 fileOffset 处，长 length 字节（含换行）。 */
+export interface AuditIndexRow {
+  id: number;
+  at: number;
+  /** UTC 日期 YYYY-MM-DD。 */
+  day: string;
+  category: string;
+  kind: string;
+  subAccountId: number | null;
+  subAccountName: string | null;
+  vmId: string | null;
+  vmName: string | null;
+  sid: string | null;
+  seq: number | null;
+  fileOffset: number;
+  length: number;
+}
+
+export interface AuditIndexFilter {
+  subAccountId?: number;
+  vmId?: string;
+  category?: string;
+  /** at 不早于 from（毫秒）。 */
+  from?: number;
+  /** at 早于 to（毫秒）。 */
+  to?: number;
+  /** id 小于 before（分页）。 */
+  before?: number;
+  limit: number;
+}
+
 /** 新建 VM 时给出的字段；其余取默认值（布尔为 false，createFailed、时间和 JSON 为 null）。 */
 export type NewVm = Pick<VmRow, 'id' | 'name' | 'cpuCount' | 'memoryMib' | 'diskGib' | 'state' | 'agentTokenHash' | 'createdAt'>;
 
@@ -170,6 +201,31 @@ export interface Store {
     resolve(id: number, at: number): boolean;
     /** 这台 VM 的未处理告警全部标为已处理（销毁成功时，决策 8 第 7 步）；kind 给出时只处理这一种。返回处理了几条。 */
     resolveForVm(vmId: string, at: number, kind?: AlertKind): number;
+    /** 换掉 detail（外泄告警合并时加次数）。 */
+    setDetail(id: number, detail: unknown): void;
+  };
+  auditIndex: {
+    /** id 由写入方给出（和审计文件里那一行的 id 相同）。 */
+    insert(row: AuditIndexRow): void;
+    /** 用过的最大 ID（删掉的也算），没有时为 0。 */
+    lastId(): number;
+    /** 这一天索引到的文件末尾（最大的 offset + length），没有时为 0。 */
+    endOf(day: string): number;
+    /** 按条件查，id 倒序，最多 limit 条。 */
+    query(filter: AuditIndexFilter): AuditIndexRow[];
+    /** 一个会话的全部记录（消息、缺口、指令），按 at、id 排列。 */
+    session(vmId: string, sid: string): AuditIndexRow[];
+    get(id: number): AuditIndexRow | undefined;
+    /** 有索引的日期，从早到晚。 */
+    days(): string[];
+    /** 删掉 day 早于 beforeDay 的行，返回删了几行。 */
+    deleteBefore(beforeDay: string): number;
+  };
+  auditCursors: {
+    get(vmId: string, sid: string): number | undefined;
+    set(vmId: string, sid: string, lastSeq: number): void;
+    delete(vmId: string, sid: string): void;
+    listForVm(vmId: string): Array<{ sid: string; lastSeq: number }>;
   };
   settings: {
     /** 全部设置，值是 JSON 解析后的。 */
@@ -220,6 +276,24 @@ function subAccountFrom(r: Row): SubAccountRow {
     passwordHash: String(r.password_hash),
     disabled: bool(r.disabled),
     createdAt: num(r.created_at),
+  };
+}
+
+function auditIndexFrom(r: Row): AuditIndexRow {
+  return {
+    id: num(r.id),
+    at: num(r.at),
+    day: String(r.day),
+    category: String(r.category),
+    kind: String(r.kind),
+    subAccountId: numOrNull(r.sub_account_id),
+    subAccountName: strOrNull(r.sub_account_name),
+    vmId: strOrNull(r.vm_id),
+    vmName: strOrNull(r.vm_name),
+    sid: strOrNull(r.sid),
+    seq: numOrNull(r.seq),
+    fileOffset: num(r.file_offset),
+    length: num(r.length),
   };
 }
 
@@ -528,6 +602,71 @@ export function openStore(file: string): Store {
             ? run('UPDATE alerts SET resolved_at = ? WHERE vm_id = ? AND resolved_at IS NULL', at, vmId).changes
             : run('UPDATE alerts SET resolved_at = ? WHERE vm_id = ? AND kind = ? AND resolved_at IS NULL', at, vmId, kind).changes,
         ),
+      setDetail: (id, detail) => void run('UPDATE alerts SET detail = ? WHERE id = ?', toJson(detail), id),
+    },
+
+    auditIndex: {
+      insert: (r) =>
+        void run(
+          'INSERT INTO audit_index (id, at, day, category, kind, sub_account_id, sub_account_name, vm_id, vm_name, sid, seq, file_offset, length) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          r.id,
+          r.at,
+          r.day,
+          r.category,
+          r.kind,
+          r.subAccountId,
+          r.subAccountName,
+          r.vmId,
+          r.vmName,
+          r.sid,
+          r.seq,
+          r.fileOffset,
+          r.length,
+        ),
+      lastId() {
+        const seq = one("SELECT seq FROM sqlite_sequence WHERE name = 'audit_index'");
+        const max = one('SELECT MAX(id) AS m FROM audit_index');
+        return Math.max(seq === undefined ? 0 : num(seq.seq), max === undefined || max.m === null ? 0 : num(max.m));
+      },
+      endOf(day) {
+        const r = one('SELECT MAX(file_offset + length) AS e FROM audit_index WHERE day = ?', day);
+        return r === undefined || r.e === null ? 0 : num(r.e);
+      },
+      query(f) {
+        const where: string[] = [];
+        const args: SQLInputValue[] = [];
+        if (f.subAccountId !== undefined) (where.push('sub_account_id = ?'), args.push(f.subAccountId));
+        if (f.vmId !== undefined) (where.push('vm_id = ?'), args.push(f.vmId));
+        if (f.category !== undefined) (where.push('category = ?'), args.push(f.category));
+        if (f.from !== undefined) (where.push('at >= ?'), args.push(f.from));
+        if (f.to !== undefined) (where.push('at < ?'), args.push(f.to));
+        if (f.before !== undefined) (where.push('id < ?'), args.push(f.before));
+        const sql = `SELECT * FROM audit_index ${where.length === 0 ? '' : `WHERE ${where.join(' AND ')} `}ORDER BY id DESC LIMIT ?`;
+        return all(sql, ...args, f.limit).map(auditIndexFrom);
+      },
+      session: (vmId, sid) => all('SELECT * FROM audit_index WHERE vm_id = ? AND sid = ? ORDER BY at, id', vmId, sid).map(auditIndexFrom),
+      get: (id) => {
+        const r = one('SELECT * FROM audit_index WHERE id = ?', id);
+        return r && auditIndexFrom(r);
+      },
+      days: () => all('SELECT DISTINCT day FROM audit_index ORDER BY day').map((r) => String(r.day)),
+      deleteBefore: (beforeDay) => run('DELETE FROM audit_index WHERE day < ?', beforeDay).changes,
+    },
+
+    auditCursors: {
+      get: (vmId, sid) => {
+        const r = one('SELECT last_seq FROM audit_cursors WHERE vm_id = ? AND sid = ?', vmId, sid);
+        return r === undefined ? undefined : num(r.last_seq);
+      },
+      set: (vmId, sid, lastSeq) =>
+        void run(
+          'INSERT INTO audit_cursors (vm_id, sid, last_seq) VALUES (?, ?, ?) ON CONFLICT(vm_id, sid) DO UPDATE SET last_seq = excluded.last_seq',
+          vmId,
+          sid,
+          lastSeq,
+        ),
+      delete: (vmId, sid) => void run('DELETE FROM audit_cursors WHERE vm_id = ? AND sid = ?', vmId, sid),
+      listForVm: (vmId) => all('SELECT sid, last_seq FROM audit_cursors WHERE vm_id = ? ORDER BY sid', vmId).map((r) => ({ sid: String(r.sid), lastSeq: num(r.last_seq) })),
     },
 
     settings: {
