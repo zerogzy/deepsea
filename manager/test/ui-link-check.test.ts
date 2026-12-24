@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest';
 import { checkSignInLink } from '../src/agent-ops/link-check.ts';
 import { isSignInLink, MAX_LINK_LENGTH } from '../src/admin/ui/link-check.js';
 import { MAX_SIGN_IN_URL_LENGTH } from '@moor/protocol';
+import { LOCAL_CALLBACKS, REMOTE_CALLBACKS, withRedirect } from './link-check-cases.ts';
 
 const GOOD = [
   'https://claude.ai/oauth/authorize?code=true&state=x',
@@ -74,6 +75,19 @@ describe('网页的授权链接检查', () => {
     for (const u of BAD) {
       expect(isSignInLink(u), String(u)).toBe(false);
       expect(checkSignInLink(u), `服务端 ${String(u)}`).toBe(false);
+    }
+  });
+
+  test('回调是本机的各种写法、redirect_uri 出现两次，两边都不收；不是本机的两边都收（第 1 轮审查 B7 前半、C5）', () => {
+    const ok = encodeURIComponent('https://platform.claude.com/oauth/code/callback');
+    const bad = [...LOCAL_CALLBACKS.map(withRedirect), `https://claude.com/cai/oauth/authorize?redirect_uri=${ok}&redirect_uri=${ok}`];
+    for (const u of bad) {
+      expect(isSignInLink(u), u).toBe(false);
+      expect(checkSignInLink(u), `服务端 ${u}`).toBe(false);
+    }
+    for (const u of REMOTE_CALLBACKS.map(withRedirect)) {
+      expect(isSignInLink(u), u).toBe(true);
+      expect(checkSignInLink(u), `服务端 ${u}`).toBe(true);
     }
   });
 

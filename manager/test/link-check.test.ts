@@ -1,6 +1,7 @@
 // 管理端对授权链接的兜底检查（p2-manager design.md 决策 12；tasks 11.6、11.1 第 3 项）。
 import { describe, expect, test } from 'vitest';
 import { checkSignInLink } from '../src/agent-ops/link-check.ts';
+import { LOCAL_CALLBACKS, REMOTE_CALLBACKS, withRedirect } from './link-check-cases.ts';
 
 describe('合格的', () => {
   test('两个主机、两种路径，带查询或片段，回调不是本机', () => {
@@ -87,5 +88,22 @@ describe('不合格的', () => {
     for (const cb of ['http://localhost:54545/callback', 'http://LocalHost/cb', 'http://127.0.0.1/cb', 'http://[::1]/cb', 'nope']) {
       expect(checkSignInLink(`https://claude.com/cai/oauth/authorize?redirect_uri=${encodeURIComponent(cb)}`), cb).toBe(false);
     }
+  });
+
+  // 第 1 轮审查 B7 前半、C5：按解析出的地址判断本机；redirect_uri 只能出现一次
+  test.each(LOCAL_CALLBACKS)('回调 %s 算本机，不收', (cb) => {
+    expect(checkSignInLink(withRedirect(cb)), cb).toBe(false);
+  });
+
+  test('redirect_uri 出现两次不收（哪怕两个都不是本机）', () => {
+    const ok = encodeURIComponent('https://platform.claude.com/oauth/code/callback');
+    expect(checkSignInLink(`https://claude.com/cai/oauth/authorize?redirect_uri=${ok}&redirect_uri=${ok}`)).toBe(false);
+    expect(checkSignInLink(`https://claude.com/cai/oauth/authorize?redirect_uri=${ok}&redirect_uri=${encodeURIComponent('http://localhost/cb')}`)).toBe(false);
+  });
+});
+
+describe('回调不是本机的照收（第 1 轮审查 B7 前半、C5 的反例）', () => {
+  test.each(REMOTE_CALLBACKS)('回调 %s 收', (cb) => {
+    expect(checkSignInLink(withRedirect(cb)), cb).toBe(true);
   });
 });
