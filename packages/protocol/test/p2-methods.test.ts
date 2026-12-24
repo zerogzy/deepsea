@@ -125,3 +125,82 @@ describe('中转端解码管理端专用方法（决策 9，任务 9.4）', () =
     expect(at({ ch: 'rpc', id: 'm2', method: 'session.list', params: {}, cid: 'mgr' }).kind).toBe('ok');
   });
 });
+
+describe('结果里字段的大小上限（第 1 轮审查 C2）', () => {
+  const auth = {
+    loggedIn: true,
+    authMethod: 'claude.ai',
+    email: 'user@example.invalid',
+    orgId: 'org',
+    orgName: 'Org',
+    subscriptionType: 'max',
+    planTier: 'max_5x',
+    loginExpiresAt: '2027-01-01T00:00:00.000Z',
+  };
+  const quota = { fiveHour: { percent: 1, resetsAt: '2026-12-24T05:00:00.000Z' }, sevenDay: { percent: 2, resetsAt: null } };
+  const full: AgentHealth = { ...health, auth, connectorsCheckedAt: 'x', quota, quotaCheckedAt: 'x' };
+  const ok = (h: unknown): boolean => parseManagerResult('agent.health', h).ok;
+  const usageRow = (over: Record<string, unknown> = {}) => ({
+    day: '2026-12-24',
+    model: 'm',
+    inputTokens: 1,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: null,
+    ...over,
+  });
+  const okDays = (days: unknown[]): boolean => parseManagerResult('agent.usage', { days }).ok;
+
+  test('合法的基准结果通过', () => {
+    expect(ok(full)).toBe(true);
+  });
+
+  const textFields: [string, (h: AgentHealth, v: string) => AgentHealth][] = [
+    ['claudeVersion', (h, v) => ({ ...h, claudeVersion: v })],
+    ['connectorsCheckedAt', (h, v) => ({ ...h, connectorsCheckedAt: v })],
+    ['quotaCheckedAt', (h, v) => ({ ...h, quotaCheckedAt: v })],
+    ...(['authMethod', 'email', 'orgId', 'orgName', 'subscriptionType', 'planTier', 'loginExpiresAt'] as const).map(
+      (k): [string, (h: AgentHealth, v: string) => AgentHealth] => [`auth.${k}`, (h, v) => ({ ...h, auth: { ...auth, [k]: v } })],
+    ),
+    ['quota.fiveHour.resetsAt', (h, v) => ({ ...h, quota: { ...quota, fiveHour: { percent: 1, resetsAt: v } } })],
+  ];
+
+  test.each(textFields)('%s 正好 1024 个字符通过，1025 个不通过', (_name, set) => {
+    expect(ok(set(full, 'a'.repeat(1024)))).toBe(true);
+    expect(ok(set(full, 'a'.repeat(1025)))).toBe(false);
+  });
+
+  test('连接器名字正好 256 个字符通过，257 个不通过', () => {
+    expect(ok({ ...full, connectors: ['a'.repeat(256)] })).toBe(true);
+    expect(ok({ ...full, connectors: ['ok', 'a'.repeat(257)] })).toBe(false);
+  });
+
+  test('连接器正好 100 个通过，101 个不通过', () => {
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `c${i}`);
+    expect(ok({ ...full, connectors: names(100) })).toBe(true);
+    expect(ok({ ...full, connectors: names(101) })).toBe(false);
+  });
+
+  test('模型名正好 128 个字符通过，129 个不通过', () => {
+    expect(okDays([usageRow({ model: 'm'.repeat(128) })])).toBe(true);
+    expect(okDays([usageRow({ model: 'm'.repeat(129) })])).toBe(false);
+  });
+
+  test('days 正好 401×51 行通过，多一行不通过', () => {
+    const rows = Array.from({ length: 401 * 51 }, () => usageRow());
+    expect(okDays(rows)).toBe(true);
+    expect(okDays([...rows, usageRow()])).toBe(false);
+  });
+
+  test.each(['2026-02-29', '2026-02-30', '2026-13-01', '2026-00-10', '2026-12-00', '2026-12-32', '2026-04-31'])(
+    'day 为不存在的日期 %s 不通过',
+    (day) => {
+      expect(okDays([usageRow({ day })])).toBe(false);
+    },
+  );
+
+  test('闰年的 2 月 29 日、年末通过', () => {
+    expect(okDays([usageRow({ day: '2024-02-29' }), usageRow({ day: '2026-12-31' }), usageRow({ day: '2027-01-01' })])).toBe(true);
+  });
+});

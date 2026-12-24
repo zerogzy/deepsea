@@ -33,6 +33,18 @@ export const MAX_SIGN_IN_CODE_LENGTH = 4096;
 export const MAX_SIGN_IN_URL_LENGTH = 8192;
 /** agent.setReclaim 两个时长的上限（毫秒），0 表示永不（和中转端配置的 idleMs、unattendedMs 相同）。 */
 export const MAX_RECLAIM_MS = 2147483647;
+/** agent.health 里文本字段（版本、账号各项、时间）最长多少个字符（中转端也按它截取）。 */
+export const MAX_HEALTH_TEXT_LENGTH = 1024;
+/** agent.health 的连接器名字最长多少个字符、最多几个。 */
+export const MAX_CONNECTOR_NAME_LENGTH = 256;
+export const MAX_CONNECTORS = 100;
+/** agent.usage 的模型名最长多少个字符（中转端超过的记在 unknown 上）。 */
+export const MAX_USAGE_MODEL_LENGTH = 128;
+/**
+ * agent.usage 最多多少行：中转端报最近 400 天，再加上可能早于本机时钟的"明天"（中转端只滤掉晚于今天加 1 天的），
+ * 共 401 天；每天最多 50 个模型加一行 unknown。
+ */
+export const MAX_USAGE_ROWS = 401 * 51;
 
 /** SIGN_IN_FAILED 错误 data.reason 的取值（规格 claude-sign-in）。 */
 export const SIGN_IN_FAIL_REASONS = ['no_link', 'code_rejected', 'incomplete_code', 'timeout', 'not_started', 'cancelled'] as const;
@@ -97,7 +109,10 @@ export interface AgentUsageDay {
  * 各方法的参数和结果（决策 9 的表）。参数和结果里多余的字段都不通过（和 METHODS 去掉多余字段不同：
  * 这些帧只在管理端和中转端之间走，两边同一版本发布，多出来的字段说明对端不对）。
  * - signIn.submit 的 code 非空、不含控制字符、最长 MAX_SIGN_IN_CODE_LENGTH；
- * - setReclaim 的两个时长是 0 到 MAX_RECLAIM_MS 的整数。
+ * - setReclaim 的两个时长是 0 到 MAX_RECLAIM_MS 的整数；
+ * - health、usage 的结果来自 VM（谁都能改那里的文件），字段有大小上限：文本 MAX_HEALTH_TEXT_LENGTH，连接器名字
+ *   MAX_CONNECTOR_NAME_LENGTH、最多 MAX_CONNECTORS 个，模型名 MAX_USAGE_MODEL_LENGTH，最多 MAX_USAGE_ROWS 行，
+ *   day 必须是真实存在的日期。
  */
 export interface ManagerMethodSpec {
   'agent.signIn.start': { params: Record<string, never>; result: { url: string } };
@@ -139,7 +154,16 @@ const reclaimMsSchema = z.number().int().min(0).max(MAX_RECLAIM_MS);
 
 /** 字节数、token 数：不小于 0 的整数。 */
 const countSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-const nullableText = z.string().nullable();
+const nullableText = z.string().max(MAX_HEALTH_TEXT_LENGTH).nullable();
+
+/** YYYY-MM-DD 且是真实存在的日期（2026-02-30 这类不通过）。 */
+const dayStringSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine((v) => {
+    const t = Date.parse(`${v}T00:00:00.000Z`);
+    return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v;
+  });
 
 const quotaWindowSchema = z.strictObject({ percent: z.number().min(0), resetsAt: nullableText });
 
@@ -159,7 +183,7 @@ const agentHealthSchema = z.strictObject({
   auth: healthAuthSchema.nullable(),
   disk: z.strictObject({ totalBytes: countSchema, freeBytes: countSchema }).nullable(),
   memory: z.strictObject({ totalBytes: countSchema, availableBytes: countSchema }).nullable(),
-  connectors: failFastArray(z.string()).nullable(),
+  connectors: failFastArray(z.string().max(MAX_CONNECTOR_NAME_LENGTH), MAX_CONNECTORS).nullable(),
   connectorsCheckedAt: nullableText,
   quota: z.strictObject({ fiveHour: quotaWindowSchema, sevenDay: quotaWindowSchema }).nullable(),
   quotaError: z.enum(QUOTA_ERRORS).nullable(),
@@ -167,8 +191,8 @@ const agentHealthSchema = z.strictObject({
 });
 
 const usageDaySchema = z.strictObject({
-  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  model: z.string().min(1),
+  day: dayStringSchema,
+  model: z.string().min(1).max(MAX_USAGE_MODEL_LENGTH),
   inputTokens: countSchema,
   outputTokens: countSchema,
   cacheReadTokens: countSchema,
@@ -192,7 +216,7 @@ export const managerResultSchemas: { [M in ManagerMethod]: z.ZodType<ManagerResu
   'agent.signIn.cancel': empty,
   'agent.logout': empty,
   'agent.health': agentHealthSchema,
-  'agent.usage': z.strictObject({ days: failFastArray(usageDaySchema) }),
+  'agent.usage': z.strictObject({ days: failFastArray(usageDaySchema, MAX_USAGE_ROWS) }),
   'agent.setReclaim': empty,
 };
 
