@@ -90,7 +90,11 @@ export interface TestManager {
    * 只能和默认的假接口一起用；不是 201 时抛错。
    */
   createVm(name: string, spec?: { cpuCount?: number; memoryMiB?: number; diskGiB?: number }): Promise<{ vmId: string; agentToken: string }>;
-  /** 测试专用：直接改数据库把 VM 置为 ready，跳过真实授权。只在进程内的句柄上有，没有 HTTP 入口。 */
+  /**
+   * 测试专用：直接改数据库把 VM 置为 ready，跳过真实授权。只在进程内的句柄上有，没有 HTTP 入口。
+   * 只接受 creating、awaiting_auth 且不在销毁中的 VM，做和授权成功一样的更新（state ready、loginInvalid false）；
+   * 别的状态、不存在的 VM 抛错。
+   */
   markReady(vmId: string): void;
   /** 经后台 API 分配，返回响应（不检查状态码）。 */
   assign(vmId: string, subAccountId: number): Promise<AdminHttpResponse>;
@@ -281,7 +285,12 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       return { vmId, agentToken };
     },
     markReady(vmId) {
-      app.store.vms.update(vmId, { state: 'ready' });
+      // 只接受真实流程里授权成功之前的状态，做和授权成功（lifecycle.signedIn）一样的更新
+      const vm = app.store.vms.get(vmId);
+      if (vm === undefined) throw new Error(`markReady: no such vm ${vmId}`);
+      if (vm.destroying) throw new Error(`markReady: vm ${vmId} is destroying`);
+      if (vm.state !== 'creating' && vm.state !== 'awaiting_auth') throw new Error(`markReady: vm ${vmId} is ${vm.state}, expected creating or awaiting_auth`);
+      app.store.vms.update(vmId, { state: 'ready', loginInvalid: false });
     },
     async assign(vmId, subAccountId) {
       const s = await tm.adminSession();
