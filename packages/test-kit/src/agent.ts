@@ -24,6 +24,7 @@ import { testShell } from './shell.ts';
 import { makeTempDir } from './temp.ts';
 import type { SignInTimeouts } from '../../../agent/src/sign-in/sign-in-manager.ts';
 import type { HealthTimeouts } from '../../../agent/src/health.ts';
+import type { UpgradeOptions } from '../../../agent/src/upgrade.ts';
 import type { QuotaFetch } from '../../../agent/src/quota.ts';
 import path from 'node:path';
 
@@ -87,6 +88,8 @@ export interface TestAgentOptions {
   };
   /** 握手成功后写版本的文件（决策 9）；不给时不写。 */
   connectedFile?: string;
+  /** 升级收包（p3b-vm-access 决策 9）：暂存目录和假的 apply。不给时升级方法回 unsupported。 */
+  upgrade?: UpgradeOptions;
 }
 
 /** 默认的额度请求：不访问网络，直接失败。 */
@@ -167,6 +170,7 @@ export async function startTestAgent(gw: AgentTarget, options: TestAgentOptions)
     ...(options.heartbeat === undefined ? {} : { heartbeat: options.heartbeat }),
     ...(homeDir === undefined ? {} : { homeDir }),
     ...(options.connectedFile === undefined ? {} : { connectedFile: options.connectedFile }),
+    ...(options.upgrade === undefined ? {} : { upgrade: options.upgrade }),
   });
   const waitConnected = async (timeoutMs = 5000): Promise<void> => {
     const deadline = Date.now() + timeoutMs;

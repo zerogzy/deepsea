@@ -16,6 +16,11 @@ export const MANAGER_METHODS = [
   'agent.health',
   'agent.usage',
   'agent.setReclaim',
+  // P3b：中转端升级（p3b-vm-access design.md 决策 9）
+  'agent.upgrade.begin',
+  'agent.upgrade.chunk',
+  'agent.upgrade.commit',
+  'agent.upgrade.abort',
 ] as const;
 
 export type ManagerMethod = (typeof MANAGER_METHODS)[number];
@@ -140,6 +145,37 @@ export interface ManagerMethodSpec {
   'agent.health': { params: Record<string, never>; result: AgentHealth };
   'agent.usage': { params: Record<string, never>; result: { days: AgentUsageDay[] } };
   'agent.setReclaim': { params: { idleMs: number; unattendedMs: number }; result: Record<string, never> };
+  'agent.upgrade.begin': { params: UpgradeBeginParams; result: Record<string, never> };
+  'agent.upgrade.chunk': { params: UpgradeChunkParams; result: { received: number } };
+  'agent.upgrade.commit': { params: Record<string, never>; result: Record<string, never> };
+  'agent.upgrade.abort': { params: Record<string, never>; result: Record<string, never> };
+}
+
+/** agent.upgrade.begin 的参数：version 16 个小写十六进制字符，size 1 到 MAX_UPGRADE_PACKAGE_BYTES，sha256 64 个小写十六进制字符。 */
+export interface UpgradeBeginParams {
+  version: string;
+  size: number;
+  sha256: string;
+}
+
+/** agent.upgrade.chunk 的参数：offset 非负整数；data 是 base64，解出来 1 到 MAX_UPGRADE_CHUNK_BYTES 字节。 */
+export interface UpgradeChunkParams {
+  offset: number;
+  data: string;
+}
+
+/** 升级包的大小上限：64 MiB。 */
+export const MAX_UPGRADE_PACKAGE_BYTES = 64 * 1024 * 1024;
+/** 一块解出来的大小上限：1 MiB。 */
+export const MAX_UPGRADE_CHUNK_BYTES = 1024 * 1024;
+
+/** UPGRADE_FAILED 错误 data.reason 的取值（规格 agent-upgrade、wire-protocol「P3b 新增的错误码」）。 */
+export const UPGRADE_FAIL_REASONS = ['unsupported', 'busy', 'bad_offset', 'too_large', 'bad_package', 'not_started', 'script_failed'] as const;
+export type UpgradeFailReason = (typeof UPGRADE_FAIL_REASONS)[number];
+
+/** UPGRADE_FAILED 错误的 data。 */
+export interface UpgradeFailedData {
+  reason: UpgradeFailReason;
 }
 
 export type ManagerParamsOf<M extends ManagerMethod> = ManagerMethodSpec[M]['params'];
@@ -154,6 +190,10 @@ export const MANAGER_METHOD_TIMEOUT_MS: { readonly [M in ManagerMethod]: number 
   'agent.health': 30_000,
   'agent.usage': 120_000,
   'agent.setReclaim': 10_000,
+  'agent.upgrade.begin': 10_000,
+  'agent.upgrade.chunk': 30_000,
+  'agent.upgrade.commit': 60_000,
+  'agent.upgrade.abort': 10_000,
 };
 
 // ---------- schema ----------
@@ -173,6 +213,34 @@ const reclaimMsSchema = z.number().int().min(0).max(MAX_RECLAIM_MS);
 /** 字节数、token 数：不小于 0 的整数。 */
 const countSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const nullableText = z.string().max(MAX_HEALTH_TEXT_LENGTH).nullable();
+
+// ---------- 升级（p3b-vm-access design.md 决策 9；wire-protocol「升级方法的参数」）----------
+/** 1 MiB 解出来对应的 base64 长度（带填充）。 */
+const MAX_CHUNK_BASE64_LENGTH = Math.ceil(MAX_UPGRADE_CHUNK_BYTES / 3) * 4;
+const BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * 标准 base64（带填充）解出来的字节数；不是合法的 base64 时为 -1。先按长度挡掉超长的，正则只在长度合格时跑（线性）。
+ */
+export function base64DecodedLength(data: string): number {
+  if (data.length === 0 || data.length % 4 !== 0 || data.length > MAX_CHUNK_BASE64_LENGTH) return -1;
+  if (!BASE64_PATTERN.test(data)) return -1;
+  const pad = data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0;
+  return (data.length / 4) * 3 - pad;
+}
+
+const upgradeBeginSchema = z.strictObject({
+  version: z.string().regex(AGENT_VERSION_PATTERN),
+  size: z.number().int().min(1).max(MAX_UPGRADE_PACKAGE_BYTES),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/),
+});
+const upgradeChunkSchema = z.strictObject({
+  offset: z.number().int().min(0).max(MAX_UPGRADE_PACKAGE_BYTES),
+  data: z.string().refine((d) => {
+    const n = base64DecodedLength(d);
+    return n >= 1 && n <= MAX_UPGRADE_CHUNK_BYTES;
+  }),
+});
 
 /** YYYY-MM-DD 且是真实存在的日期（2026-02-30 这类不通过）。 */
 const dayStringSchema = z
@@ -235,6 +303,10 @@ export const managerParamSchemas: { [M in ManagerMethod]: z.ZodType<ManagerParam
   'agent.health': empty,
   'agent.usage': empty,
   'agent.setReclaim': z.strictObject({ idleMs: reclaimMsSchema, unattendedMs: reclaimMsSchema }),
+  'agent.upgrade.begin': upgradeBeginSchema,
+  'agent.upgrade.chunk': upgradeChunkSchema,
+  'agent.upgrade.commit': empty,
+  'agent.upgrade.abort': empty,
 };
 
 export const managerResultSchemas: { [M in ManagerMethod]: z.ZodType<ManagerResultOf<M>> } = {
@@ -245,6 +317,10 @@ export const managerResultSchemas: { [M in ManagerMethod]: z.ZodType<ManagerResu
   'agent.health': agentHealthSchema,
   'agent.usage': z.strictObject({ days: failFastArray(usageDaySchema, MAX_USAGE_ROWS) }),
   'agent.setReclaim': empty,
+  'agent.upgrade.begin': empty,
+  'agent.upgrade.chunk': z.strictObject({ received: z.number().int().min(0).max(MAX_UPGRADE_PACKAGE_BYTES) }),
+  'agent.upgrade.commit': empty,
+  'agent.upgrade.abort': empty,
 };
 
 const signInFailedDataSchema = z.object({ reason: z.enum(SIGN_IN_FAIL_REASONS) });
@@ -273,6 +349,17 @@ export function parseManagerResult<M extends ManagerMethod>(
  * 读 SIGN_IN_FAILED 错误的 data。reason 不在 SIGN_IN_FAIL_REASONS 里、data 不是 {reason: 字符串} 时，
  * 原因按 'unknown' 处理（规格 wire-protocol「原因不在列表里」）。
  */
+/**
+ * 读 UPGRADE_FAILED 错误的 data。reason 不在 UPGRADE_FAIL_REASONS 里、data 不是 {reason: 字符串} 时，原因按 'unknown' 处理
+ * （规格 wire-protocol「原因不在列表里」）。
+ */
+export function parseUpgradeFailedData(data: unknown): { reason: UpgradeFailReason | 'unknown' } {
+  const r = upgradeFailedDataSchema.safeParse(data);
+  return { reason: r.success ? r.data.reason : 'unknown' };
+}
+
+const upgradeFailedDataSchema = z.object({ reason: z.enum(UPGRADE_FAIL_REASONS) });
+
 export function parseSignInFailedData(data: unknown): { reason: SignInFailReason | 'unknown' } {
   const r = signInFailedDataSchema.safeParse(data);
   return { reason: r.success ? r.data.reason : 'unknown' };

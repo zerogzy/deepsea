@@ -198,7 +198,8 @@ describe('wire-protocol / 管理端专用的方法和保留的 cid：常量', ()
     expect(RESERVED_CID).toBe('mgr');
   });
 
-  it('MANAGER_METHODS 正好是规格列出的七个', () => {
+  // p3b-vm-access 的 MODIFIED「管理端专用的方法和保留的 cid」加了升级的四个方法，共十一个
+  it('MANAGER_METHODS 正好是规格列出的十一个', () => {
     expect([...MANAGER_METHODS].sort()).toEqual(
       [
         'agent.signIn.start',
@@ -208,6 +209,10 @@ describe('wire-protocol / 管理端专用的方法和保留的 cid：常量', ()
         'agent.health',
         'agent.usage',
         'agent.setReclaim',
+        'agent.upgrade.begin',
+        'agent.upgrade.chunk',
+        'agent.upgrade.commit',
+        'agent.upgrade.abort',
       ].sort(),
     );
   });

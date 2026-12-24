@@ -74,6 +74,8 @@ import { buildChildEnv, resolveClaudeConfigDir } from './child-env.ts';
 import { HealthMonitor } from './health.ts';
 import type { HealthTimeouts } from './health.ts';
 import { readAgentVersion, writeConnectedMarker } from './version.ts';
+import { UpgradeReceiver } from './upgrade.ts';
+import type { UpgradeOptions } from './upgrade.ts';
 import type { QuotaFetch } from './quota.ts';
 import { UsageScanner } from './usage/scan.ts';
 import type { SignInTimeouts } from './sign-in/sign-in-manager.ts';
@@ -129,6 +131,11 @@ export interface AgentOptions {
    * DEFAULT_CONNECTED_FILE。版本为 null、目录不存在时不写，不报错。
    */
   connectedFile?: string;
+  /**
+   * 升级（p3b-vm-access 决策 9）：暂存目录和交给升级脚本的函数。不给时 agent.upgrade.* 都回 UPGRADE_FAILED（unsupported）；
+   * main.ts 在 /usr/local/sbin/moor-agent-upgrade 存在时给出。
+   */
+  upgrade?: UpgradeOptions;
   eventBufferSize?: number;
   /** 中断的超时，默认 30000。 */
   interruptTimeoutMs?: number;
@@ -227,7 +234,10 @@ export function startAgent(options: AgentOptions): Agent {
   // 上报的用量（决策 14）：管理端每小时来取一次；同时来的几次共用一遍扫描
   const usageScanner = new UsageScanner({ configDir: resolveClaudeConfigDir(process.env, options.claudeConfigDir) });
   let usageScan: Promise<AgentUsageDay[]> | null = null;
+  // 升级收包（p3b-vm-access 决策 9）：管理端连接断开时丢掉收到一半的包
+  const upgrade = new UpgradeReceiver(options.upgrade, logger);
   const mgrHandlers = createMgrHandlers({
+    upgrade,
     spawnCli,
     env: childEnv,
     signIn,
@@ -283,6 +293,7 @@ export function startAgent(options: AgentOptions): Agent {
       ? {}
       : { onConnected: () => writeConnectedMarker(options.connectedFile!, readAgentVersion(options.health?.versionFile)) }),
     onDisconnected: () => {
+      upgrade.discard();
       streams.dropAll();
       sessions.dropAllSubscriptions();
       flow.forgetAll();
@@ -298,6 +309,7 @@ export function startAgent(options: AgentOptions): Agent {
     close() {
       closing ??= (async () => {
         health.close();
+        upgrade.close();
         for (const proc of cliProcs) proc.kill('SIGKILL');
         await signIn.close();
         await sessions.closeAll();

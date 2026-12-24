@@ -18,6 +18,8 @@ export const ERROR_CODES = [
   'CANCELLED',
   // P2：Claude 授权失败，data 见 manager-methods.ts 的 SignInFailedData
   'SIGN_IN_FAILED',
+  // P3b：中转端升级失败，data 见 manager-methods.ts 的 UpgradeFailedData
+  'UPGRADE_FAILED',
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];

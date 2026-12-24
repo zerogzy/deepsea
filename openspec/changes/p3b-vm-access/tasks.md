@@ -125,16 +125,23 @@
 
 ## 7. 升级的协议和中转端收包（wire-protocol「管理端专用的方法和保留的 cid」MODIFIED、「P3b 新增的错误码」「升级方法的参数」；agent-upgrade「升级包分块传给中转端并校验」；design 决策 9）
 
-- [ ] 7.1 先读安全审查必查项。本组涉及：只有管理端能调、收到的包要校验、往磁盘写对端给的内容。验证：清单至少包括"cid 不是 `mgr` 不执行""校验不过不执行、不留文件""写入的路径不含对端给的任何字符串（版本先过格式校验）""大小有上限"。
-- [ ] 7.2 接口：protocol 的四个方法的 schema、`UPGRADE_FAILED` 和原因；`AgentOptions.upgrade`。验证：`npx tsc --noEmit -p .` 通过。
-- [ ] 7.3 派子代理写场景测试：
+- [x] 7.1 先读安全审查必查项。本组涉及：只有管理端能调、收到的包要校验、往磁盘写对端给的内容。验证：清单至少包括"cid 不是 `mgr` 不执行""校验不过不执行、不留文件""写入的路径不含对端给的任何字符串（版本先过格式校验）""大小有上限"。
+  - cid 不是 `mgr` 的四个方法在解码时回 UNKNOWN_METHOD，不到收包；使用端发给管理端的 `agent.*` 按前缀回 UNKNOWN_METHOD，不转发；
+  - commit 时核对大小和 SHA-256，对不上删掉 `.part`、不调 apply；apply 失败删掉 `<版本>.tar`；
+  - 写入的路径只有 `<暂存目录>/incoming.part` 和 `<暂存目录>/<版本>.tar`，版本先过 16 位小写十六进制的格式校验；
+  - 大小有上限：包 1 到 64 MiB，一块解出来 1 到 1 MiB；base64 先按长度挡掉超长的再跑（线性的）正则；
+  - 错误的 message、data 里只有固定文字和原因码，不含包的内容；日志只记版本、大小和错误的类型名。
+- [x] 7.2 接口：protocol 的四个方法的 schema、`UPGRADE_FAILED` 和原因；`AgentOptions.upgrade`。验证：`npx tsc --noEmit -p .` 通过。
+- [x] 7.3 派子代理写场景测试：
   - 单元层（`packages/protocol/test/`）：wire-protocol「管理端认得 UPGRADE_FAILED」「原因不在列表里」「chunk 太大」「data 不是 base64」「合规的 chunk」；
   - 集成层（`agent/test/scenarios/agent-upgrade/`，`apply` 用假的）：agent-upgrade 这条需求的 9 个场景；wire-protocol「使用端调不到升级的方法」；
   - 集成层（`manager/test/scenarios/gateway-routing/`）：wire-protocol「管理端不转发使用端发来的升级方法」。
   验证：测试能运行并失败。
-- [ ] 7.4 protocol 的 schema 和错误码。验证：7.3 的单元测试通过；用"帧上限内塞满非法元素"测一次 `chunk` 的解码耗时（lessons），记在本任务下面。
-- [ ] 7.5 `agent/src/upgrade.ts` 和 `mgr-methods.ts` 的分发；`main.ts` 在升级脚本存在时给出 `upgrade`。验证：7.3 的集成测试全部通过。
-- [ ] 7.6 自查并提交。验证：`pnpm check` 带上 `agent/test/scenarios/agent-upgrade`、`packages/protocol/test` 通过。
+- [x] 7.4 protocol 的 schema 和错误码。验证：7.3 的单元测试通过；用"帧上限内塞满非法元素"测一次 `chunk` 的解码耗时（lessons），记在本任务下面。
+  - `p3b-upgrade.test.ts` 的四种满帧（约 16 MiB 的 data：全是 `*`、末尾一个非法字符、合法但解出约 12 MiB、全是 `=`）各 0.2–0.35 秒回 BAD_REQUEST（含造字符串和 JSON 解析），期限 2 秒。
+- [x] 7.5 `agent/src/upgrade.ts` 和 `mgr-methods.ts` 的分发；`main.ts` 在升级脚本存在时给出 `upgrade`。验证：7.3 的集成测试全部通过。
+- [x] 7.6 自查并提交。验证：`pnpm check` 带上 `agent/test/scenarios/agent-upgrade`、`packages/protocol/test` 通过。
+  - 实际跑的：`pnpm typecheck`；vitest 跑 `packages/protocol/test`（1188 个）、`agent/test/scenarios/agent-upgrade`、`manager/test/scenarios/gateway-routing/p3b-upgrade.int.test.ts` 全部通过；断开时丢包的接线做了变异检查。按 MODIFIED、ADDED 的需求更新了旧测试：方法列表（十一个）、等待时长的表、错误码列表（十五个）、`p2-methods.test.ts` 各方法的合格参数。
 
 ## 8. Hyper-V 适配层（hyperv-provider「Hyper-V 上的 VM 名和保存的数据」「VLAN 号的分配」「交给 Hyper-V 的建 VM 参数」「Hyper-V 建不出来的规格先拒绝」「销毁是幂等的」「Hyper-V 操作到期没有结果时按失败处理」；design 决策 2）
 
