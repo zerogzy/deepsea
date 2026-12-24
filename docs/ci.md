@@ -13,6 +13,7 @@
 - runner 固定 `windows-2025`、`ubuntu-24.04`，不用 latest。
 - Node：Windows 上 26.14.0（和宿主机一致），Ubuntu 上 24.24.0（和开发 VM 一致）。pnpm 用 `npm install -g pnpm@11.5.2`。
 - 依赖 `pnpm install --frozen-lockfile`，pnpm store 用 actions/cache 缓存，key 是操作系统加 `pnpm-lock.yaml` 的哈希。不需要 Electron 的 job 设 `ELECTRON_SKIP_BINARY_DOWNLOAD=1`。
+- frp（p3b-vm-access 决策 7）：根 `package.json` 的 `postinstall` 带 `--best-effort` 跑 `scripts/fetch-frp.ts`，下载失败只警告。要跑 frp 集成测试的 host job 在装依赖之后再跑一次不带 `--best-effort` 的 `node scripts/fetch-frp.ts`，下载或校验失败在这一步就报出来；typecheck、linux、ui 这几个 job 用不到 frp，设 `MOOR_SKIP_FRP=1` 跳过下载（Linux 上脚本本来也什么都不做）。
 - 每个 job 设 `MOOR_CI=1`，不设 `MOOR_E2E`。
 - 同一分支有新推送时取消旧的运行，main 除外；每个 job 都有 `timeout-minutes`。
 

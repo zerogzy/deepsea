@@ -41,6 +41,7 @@ jobs:
     timeout-minutes: 15
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      MOOR_SKIP_FRP: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,11 +81,14 @@ jobs:
           path: ${{ env.PNPM_STORE }}
           key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm install --frozen-lockfile
+      - run: node scripts/fetch-frp.ts
       - run: pnpm test:host --shard=${{ matrix.shard }}/3
 
   ui:
     runs-on: windows-2025
     timeout-minutes: 20
+    env:
+      MOOR_SKIP_FRP: '1'
     strategy:
       fail-fast: false
       matrix:
@@ -110,6 +114,7 @@ jobs:
     timeout-minutes: 20
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      MOOR_SKIP_FRP: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
