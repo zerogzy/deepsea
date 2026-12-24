@@ -10,7 +10,9 @@
 //
 // 测试管理端的中转端入口端口是 0（每次启动换一个）。"配置和上次一样"的用例在重启前把当前端口写进设置，
 // 重启后用同一个端口；"中转端口改了"让它保持 0，重启后换成另一个端口。
+import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
+import { makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 import { waitAudit } from '../audit-log/helpers.ts';
 import type { Rec } from '../audit-log/helpers.ts';
 import {
@@ -215,6 +217,59 @@ describe('host-infra / 启动时准备网络', () => {
       const hits = recs.filter(isReinstall);
       expect(hits).toHaveLength(1);
       expect(hits[0]!.actor?.username, '操作者是 admin').toBe('admin');
+    },
+    INFRA_TEST_TIMEOUT_MS,
+  );
+
+  // 审查意见 F5：期望的路由配置还要比上行交换机和 VM 根目录，改了设置重启后重建路由 VM，不判 ready 了事
+  test(
+    'host-infra / 启动时准备网络：上行交换机改了，重启后路由 VM 重建、接到新交换机上（审查意见 F5）',
+    async () => {
+      env = await startInfraEnv({ mode: 'succeed', existingSwitch: false });
+      const { hv } = env;
+      await waitNetworkReady(env.s);
+      const uplinkOf = (): string | undefined => hv.vm(ROUTER)?.adapters.find((a) => a.name === 'uplink')?.switchName;
+      expect(uplinkOf(), '前提：路由 VM 的上行网卡接在 Default Switch 上').toBe('Default Switch');
+      pinAgentPort(env);
+      const NEW_UPLINK = 'moor-test-uplink-2';
+      hv.addSwitch(NEW_UPLINK, 'Internal');
+      env.m.app.store.settings.setMany({ 'hyperv.uplinkSwitch': NEW_UPLINK });
+
+      const from = hv.calls.length;
+      const s2 = await env.restart();
+      await waitReady(s2);
+      await waitHvCall(hv, (c) => hv.calls.indexOf(c) >= from && c.op === 'createRouterVm', '重建路由 VM（createRouterVm）');
+      await waitNetworkReady(s2);
+
+      expect(callsSince(hv, from, 'removeVm').map((c) => c.params.name), '删掉了旧的路由 VM').toEqual([ROUTER]);
+      expect(callsSince(hv, from, 'createRouterVm').map((c) => c.params.uplinkSwitch), '按新的上行交换机重建了一次').toEqual([NEW_UPLINK]);
+      expect(uplinkOf(), '新的路由 VM 接在新的上行交换机上').toBe(NEW_UPLINK);
+    },
+    INFRA_TEST_TIMEOUT_MS,
+  );
+
+  test(
+    'host-infra / 启动时准备网络：VM 根目录改了，重启后按旧目录删掉路由 VM、在新目录里重建（审查意见 F5）',
+    async () => {
+      env = await startInfraEnv({ mode: 'succeed', existingSwitch: false });
+      const { hv } = env;
+      await waitNetworkReady(env.s);
+      const oldRoot = path.join(env.m.dir, 'vms');
+      expect(hv.vm(ROUTER)?.path.toLowerCase(), '前提：路由 VM 在默认的 VM 根目录里').toBe(path.win32.join(oldRoot, ROUTER).toLowerCase());
+      pinAgentPort(env);
+      const newRoot = makeTempDir('vmroot2');
+      env.m.app.store.settings.setMany({ 'hyperv.vmRoot': newRoot });
+
+      const from = hv.calls.length;
+      const s2 = await env.restart();
+      await waitReady(s2);
+      await waitHvCall(hv, (c) => hv.calls.indexOf(c) >= from && c.op === 'createRouterVm', '重建路由 VM（createRouterVm）');
+      const net = await waitNetworkReady(s2);
+      expect(net.state).toBe('ready');
+
+      expect(callsSince(hv, from, 'removeVm').map((c) => c.params.name), '删掉了旧的路由 VM').toEqual([ROUTER]);
+      expect(callsSince(hv, from, 'createRouterVm').map((c) => String(c.params.vmRoot).toLowerCase()), '在新目录里重建了一次').toEqual([newRoot.toLowerCase()]);
+      expect(hv.vm(ROUTER)?.path.toLowerCase(), '新的路由 VM 在新的 VM 根目录里').toBe(path.win32.join(newRoot, ROUTER).toLowerCase());
     },
     INFRA_TEST_TIMEOUT_MS,
   );

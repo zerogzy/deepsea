@@ -13,9 +13,9 @@
 //   锁着的进程还在时不构建（failed，错误里有那个 PID），不在了就接管；构建结束删锁。
 // - 不在 git 检出里（列不出中转端包的文件）：failed，错误写明"管理端要在 git 检出的仓库里运行"。
 // - 网络（给了 options.network 时）：镜像 ready 之后 pending → installing → ready / failed。
-//   期望的路由配置 {routerImage, relayPort, dropAddresses} 和 settings 表的 infra.router（上次装成功的）比较：
+//   期望的路由配置 {routerImage, relayPort, dropAddresses, uplinkSwitch, vmRoot} 和 settings 表的 infra.router（上次装成功的）比较：
 //   一样且路由 VM 在：关着就开机，然后 ready；不一样或路由 VM 不在：removeNetwork({keepSwitch}) 再 installNetwork，
-//   成功后更新 infra.router。失败：failed，告警 network_failed；权限失败时带要以管理员身份运行的命令。
+//   成功后更新 infra.router。旧记录里没有 uplinkSwitch、vmRoot 时算不一样；删旧路由 VM 按记录里的 vmRoot。失败：failed，告警 network_failed；权限失败时带要以管理员身份运行的命令。
 //   "重新安装网络"强制拆了重装，记管理审计 infra.network_reinstall。
 // - 宿主机公网地址（决策 5）：每 ADDRESS_CHECK_MS 比对一次；和 infra.router 里的不一样、并且连续两次查到的相同，
 //   就重建路由 VM（离上次因地址重建不到 ROUTER_REBUILD_MIN_INTERVAL_MS 就等到满了再建），记审计 infra.router_rebuilt
@@ -23,7 +23,7 @@
 // - 防火墙：网络 ready 之后、每次比对时只读检查一次（firewall-check.ts），不改防火墙。
 // - readiness()：镜像 ready 且网络 ready（没给 network 时不看网络）才是 {ok: true}；Hyper-V 不可用时 hyperv_unavailable；
 //   网络没 ready 时 network_not_ready。
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Clock } from '../clock.ts';
 import { agentPackageEntries, gitLsFiles } from '../hyperv/image/agent-package.ts';
@@ -91,6 +91,13 @@ export interface RouterConfig {
   routerImage: string;
   relayPort: number;
   dropAddresses: string[];
+  /**
+   * 路由 VM 上行网卡接的交换机（设置 hyperv.uplinkSwitch，改了要重启）。中转端入口的来源检查按设置里的交换机判断，
+   * 路由 VM 还接在旧交换机上时所有中转端连接都会被拒，所以变了就重建（审查意见 F5）。比较不分大小写（Hyper-V 的名字不分）。
+   */
+  uplinkSwitch: string;
+  /** 路由 VM 所在的 VM 根目录（设置 hyperv.vmRoot，改了要重启）。变了就按旧目录删掉、在新目录里重建。 */
+  vmRoot: string;
 }
 
 /** 公网地址多久比对一次（毫秒）。 */
@@ -285,15 +292,32 @@ export function createInfraPreparer(options: InfraPreparerOptions): InfraPrepare
   const firewallCheck: FirewallCheck = net?.firewallCheck ?? (async () => ({ state: 'unknown' }));
   const readAddresses = (): string[] => hostPublicAddresses((net?.networkInterfaces ?? osNetworkInterfaces)());
   const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
-  const storedRouter = (): RouterConfig | undefined => {
+  /**
+   * 上次装成功的配置。uplinkSwitch、vmRoot 是后来加的两项：旧记录里没有时为 undefined，sameConfig 按"不一样"处理、
+   * 重建一次（不知道旧路由 VM 接在哪个交换机上，宁可多断网约 30 秒，也不把接错的判成 ready）。
+   */
+  const storedRouter = (): (Omit<RouterConfig, 'uplinkSwitch' | 'vmRoot'> & Partial<Pick<RouterConfig, 'uplinkSwitch' | 'vmRoot'>>) | undefined => {
     const v = settings()[INFRA_ROUTER_KEY] as Partial<RouterConfig> | undefined;
     if (v === undefined || v === null || typeof v !== 'object') return undefined;
     if (typeof v.routerImage !== 'string' || !Number.isInteger(v.relayPort) || !Array.isArray(v.dropAddresses)) return undefined;
     if (!v.dropAddresses.every((a) => typeof a === 'string')) return undefined;
-    return { routerImage: v.routerImage, relayPort: v.relayPort!, dropAddresses: [...v.dropAddresses] };
+    return {
+      routerImage: v.routerImage,
+      relayPort: v.relayPort!,
+      dropAddresses: [...v.dropAddresses],
+      ...(typeof v.uplinkSwitch === 'string' ? { uplinkSwitch: v.uplinkSwitch } : {}),
+      ...(typeof v.vmRoot === 'string' ? { vmRoot: v.vmRoot } : {}),
+    };
   };
-  const sameConfig = (a: RouterConfig, b: RouterConfig): boolean =>
-    a.routerImage.toLowerCase() === b.routerImage.toLowerCase() && a.relayPort === b.relayPort && sameList(a.dropAddresses, b.dropAddresses);
+  const samePathText = (a: string, b: string): boolean => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+  const sameConfig = (a: NonNullable<ReturnType<typeof storedRouter>>, b: RouterConfig): boolean =>
+    a.routerImage.toLowerCase() === b.routerImage.toLowerCase() &&
+    a.relayPort === b.relayPort &&
+    sameList(a.dropAddresses, b.dropAddresses) &&
+    a.uplinkSwitch !== undefined &&
+    a.uplinkSwitch.toLowerCase() === b.uplinkSwitch.toLowerCase() &&
+    a.vmRoot !== undefined &&
+    samePathText(a.vmRoot, b.vmRoot);
 
   const checkFirewall = async (): Promise<void> => {
     if (net === undefined) return;
@@ -312,12 +336,21 @@ export function createInfraPreparer(options: InfraPreparerOptions): InfraPrepare
       runner: n.runner,
       ...(n.imageVirtualSizeBytes === undefined ? {} : { imageVirtualSizeBytes: n.imageVirtualSizeBytes }),
     };
-    const want: RouterConfig = { routerImage: images!.router.path, relayPort: n.agentEntryPort(), dropAddresses: [...hostAddrs] };
     const { switchName, routerName, uplinkSwitch } = n.names;
+    const want: RouterConfig = {
+      routerImage: images!.router.path,
+      relayPort: n.agentEntryPort(),
+      dropAddresses: [...hostAddrs],
+      uplinkSwitch,
+      vmRoot: n.vmRoot,
+    };
+    const prev = storedRouter();
+    // 旧路由 VM 在上次装时的 VM 根目录里：按那个目录删（P3a 的 removeVm 只删 <vmRoot>\<name> 下的 VM）。
+    // 旧记录里没有、或那个目录已经不在了，按现在的目录删
+    const removeRoot = prev?.vmRoot !== undefined && existsSync(prev.vmRoot) ? prev.vmRoot : n.vmRoot;
     netState = { state: 'installing' };
     try {
       if (reason === 'startup') {
-        const prev = storedRouter();
         const vmState = await getVmState(routerName, hv);
         if (prev !== undefined && sameConfig(prev, want) && vmState !== 'missing') {
           if (vmState === 'stopped') {
@@ -328,7 +361,7 @@ export function createInfraPreparer(options: InfraPreparerOptions): InfraPrepare
           return;
         }
       }
-      await removeNetwork({ switchName, routerName, vmRoot: n.vmRoot, keepSwitch: true }, hv);
+      await removeNetwork({ switchName, routerName, vmRoot: removeRoot, keepSwitch: true }, hv);
       await installNetwork(
         { switchName, routerName, uplinkSwitch, routerImage: want.routerImage, vmRoot: n.vmRoot, relayPort: want.relayPort, dropAddresses: want.dropAddresses },
         hv,
