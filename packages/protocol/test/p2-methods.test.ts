@@ -6,6 +6,7 @@ import {
   MANAGER_METHOD_TIMEOUT_MS,
   METHODS,
   decodeAtAgent,
+  decodeFromClient,
   parseManagerParams,
   parseManagerResult,
   parseSignInFailedData,
@@ -96,6 +97,32 @@ describe('中转端解码管理端专用方法（决策 9，任务 9.4）', () =
       expect(r.kind, cid).toBe('reply');
       if (r.kind === 'reply') expect(r.error.code, cid).toBe('UNKNOWN_METHOD');
     }
+  });
+
+  // 第 1 轮审查 C9：每个管理端方法都要守住，不只 agent.logout。参数照各方法合格的给，排除"参数不对"的干扰
+  const VALID_PARAMS: { [M in (typeof MANAGER_METHODS)[number]]: unknown } = {
+    'agent.signIn.start': {},
+    'agent.signIn.submit': { code: 'moor-test-code' },
+    'agent.signIn.cancel': {},
+    'agent.logout': {},
+    'agent.health': {},
+    'agent.usage': {},
+    'agent.setReclaim': { idleMs: 1, unattendedMs: 2 },
+  };
+
+  test.each([...MANAGER_METHODS])('%s：cid 为 mgr 时解出（前提），cid 不是 mgr 时回 UNKNOWN_METHOD', (method) => {
+    expect(at({ ch: 'rpc', id: 'm1', method, params: VALID_PARAMS[method], cid: 'mgr' }).kind).toBe('ok');
+    for (const cid of ['c3', 'MGR', 'mgr1', 'c1']) {
+      const r = at({ ch: 'rpc', id: 'm1', method, params: VALID_PARAMS[method], cid });
+      expect(r.kind, cid).toBe('reply');
+      if (r.kind === 'reply') expect(r.error.code, cid).toBe('UNKNOWN_METHOD');
+    }
+  });
+
+  test.each([...MANAGER_METHODS])('%s：使用端发给管理端时回 UNKNOWN_METHOD', (method) => {
+    const r = decodeFromClient({ data: JSON.stringify({ ch: 'rpc', id: 'r1', method, params: VALID_PARAMS[method] }), binary: false });
+    expect(r.kind).toBe('reply');
+    if (r.kind === 'reply') expect(r.error.code).toBe('UNKNOWN_METHOD');
   });
 
   test('cid 缺失或不合格：回 BAD_REQUEST', () => {
