@@ -119,6 +119,12 @@ export function createFakeHyperV(): FakeHyperV {
     return found[0];
   };
   const assertSwitchUnique = (op: string, name: string): FakeSwitch => findSwitch(op, name) ?? fail(op, 'not_found', 'switch not found');
+  /** Get-MoorPrivateSwitch：中转端 VM 和路由 VM 的 trunk 网卡只接 Private 交换机（p3b-vm-access 决策 14 的 R4-S-1）。 */
+  const privateSwitch = (op: string, name: string): FakeSwitch => {
+    const sw = assertSwitchUnique(op, name);
+    if (sw.switchType !== 'Private') fail(op, 'exists', 'the switch exists and is not Private');
+    return sw;
+  };
   const assertVmAbsent = (op: string, name: string): void => {
     if (vms.some((v) => v.name.toLowerCase() === name.toLowerCase())) fail(op, 'exists', 'vm already exists');
   };
@@ -128,7 +134,7 @@ export function createFakeHyperV(): FakeHyperV {
   const ops: Record<OpName, (p: Record<string, any>) => unknown> = {
     createVm(p) {
       assertVmAbsent('createVm', p.name);
-      const sw = assertSwitchUnique('createVm', p.switchName);
+      const sw = privateSwitch('createVm', p.switchName);
       vms.push({
         name: p.name,
         state: 'Running',
@@ -143,7 +149,7 @@ export function createFakeHyperV(): FakeHyperV {
     },
     createRouterVm(p) {
       assertVmAbsent('createRouterVm', p.name);
-      const trunk = assertSwitchUnique('createRouterVm', p.switchName);
+      const trunk = privateSwitch('createRouterVm', p.switchName);
       const uplink = assertSwitchUnique('createRouterVm', p.uplinkSwitch);
       vms.push({
         name: p.name,

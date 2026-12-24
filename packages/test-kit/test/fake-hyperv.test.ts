@@ -111,6 +111,16 @@ describe('createFakeHyperV', () => {
     expect((await rejection(createVm(params({ name: 'moor-vm-000000000003', switchName: 'moor-sw3' }), opts()))).code).toBe('exists');
   });
 
+  test('路由 VM 的 trunk 交换机不是 Private：以 exists 失败；上行交换机不查类型', async () => {
+    hv.addSwitch('Default Switch', 'Internal');
+    hv.addSwitch('moor-int', 'Internal');
+    const p = { name: 'moor-router', switchName: 'moor-int', uplinkSwitch: 'Default Switch', baseImage, vmRoot, seedPath: path.win32.join(vmRoot, 'seed.iso'), trunkMac: '02AABBCCDDEE', uplinkMac: '02AABBCCDDEF' };
+    expect((await rejection(hv.runner('createRouterVm', p))).code).toBe('exists');
+    expect(hv.vm('moor-router')).toBeUndefined();
+    await hv.runner('createRouterVm', { ...p, switchName: 'moor-sw' });
+    expect(hv.vm('moor-router')?.adapters.map((a) => a.switchName)).toEqual(['moor-sw', 'Default Switch']);
+  });
+
   test('参数先过 validateOpParams：不合格以 bad_param 失败，带参数名', async () => {
     const err = await rejection(hv.runner('startVm', { name: 'Bad Name' }));
     expect(err.code).toBe('bad_param');

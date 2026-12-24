@@ -6,16 +6,20 @@
 //       「开机、关机、重启和查状态」（关机再开机、查一台不存在的 VM）、
 //       「删除 VM」（删除后什么都不剩、删除不存在的 VM）；
 //       tasks.md 10.1；design.md 决策 3（目录、状态归类、关机）、决策 5（seed）、决策 10。
+//       openspec/changes/p3b-vm-access/specs/vm-provisioning/spec.md「接交换机之前确认它是 Private」（交换机不是 Private）；
+//       p3b-vm-access design.md 决策 14 的 R4-S-1。
 //
 // 一台 VM：CPU 2、内存 2048 MiB、磁盘 40 GiB、VLAN 100（规格"VM 的设置""磁盘扩到要的大小"给的值）。
 // 用例按顺序跑、共用这台 VM：先读设置和 VM 里的文件，再试同名重建，然后弹出 seed、重启、关机再开机，最后删除。
 // 读回 Hyper-V 设置用 runner 的 inspectVm（形状见 MoorHyperV.psm1 Get-MoorVmInfo）。
 // 准备和收尾见 ../hyperv-e2e.ts。只在 MOOR_E2E=1 时收集。
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { HyperVOpError } from '../../../src/hyperv/errors.ts';
+import { defaultPowerShellPath } from '../../../src/hyperv/powershell.ts';
 import { vlanAddresses } from '../../../src/hyperv/vlan.ts';
 import { createVm, ejectSeed, getVmState, removeVm, restartVm, startVm, stopVm } from '../../../src/hyperv/vms.ts';
 import { resourceName } from '../../hyperv/resources.ts';
@@ -42,6 +46,9 @@ import type { HyperVE2eEnv, HyperVE2eState, TestVm } from '../hyperv-e2e.ts';
 const VM = resourceName('prov');
 /** 从没建过的名字。 */
 const MISSING = resourceName('none');
+/** 「交换机不是 Private」：测试自己建的 Internal 交换机，和想接到它上面的 VM（不该建出来）。 */
+const INTERNAL_SW = resourceName('intsw');
+const ON_INTERNAL = resourceName('onintsw');
 const VLAN = 100;
 const CPUS = 2;
 const MEMORY_MIB = 2048;
@@ -84,6 +91,18 @@ afterAll(async () => {
 function sha256File(file: string): string {
   return createHash('sha256').update(readFileSync(file)).digest('hex');
 }
+
+/** 直接跑一段 PowerShell（只用在测试准备和收尾上；脚本里的名字和 Id 都由测试自己生成或校验过，只含安全字符）。 */
+function ps(script: string): string {
+  const r = spawnSync(defaultPowerShellPath(), ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; ${script}`], {
+    encoding: 'utf8',
+    timeout: OP_MS,
+  });
+  if (r.status !== 0) throw new Error(`powershell failed (${String(r.status)}): ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 describe('vm-provisioning：建出的 VM 的设置', () => {
   test('VM 的设置', async () => {
@@ -178,6 +197,50 @@ describe('vm-provisioning：同名的 VM', () => {
     expect(sha256File(vm.seedPath)).toBe(seedBefore);
     expect(env.gateway.isOnline(VM)).toBe(true);
   }, CREATE_VM_OP_MS + 2 * OP_MS + 10_000);
+});
+
+describe('vm-provisioning / 接交换机之前确认它是 Private / 交换机不是 Private', () => {
+  test('用 Internal 交换机建 VM：以 exists 失败，Hyper-V 上没有这台 VM，没有 VM 目录', async () => {
+    // runner 只建 Private 交换机，Internal 的直接用 PowerShell 建；名字不分大小写先确认没有重名的
+    const sameName = Number(ps(`@(Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ieq '${INTERNAL_SW}' }).Count`));
+    expect(sameName, `前提：没有叫 ${INTERNAL_SW} 的交换机`).toBe(0);
+    // 建出之后按返回对象的 Id 操作，不再按名字找（docs/lessons.md）
+    const id = ps(`$sw = Hyper-V\\New-VMSwitch -Name '${INTERNAL_SW}' -SwitchType Internal; $sw.Id.Guid`).toLowerCase();
+    expect(id, `New-VMSwitch returned ${JSON.stringify(id)}`).toMatch(GUID);
+    try {
+      expect(ps(`(Hyper-V\\Get-VMSwitch -Id '${id}').SwitchType.ToString()`), '前提：交换机是 Internal').toBe('Internal');
+      expect(await getVmState(ON_INTERNAL), '前提：还没有这台 VM').toBe('missing');
+
+      const err = await createVm(
+        {
+          name: ON_INTERNAL,
+          cpus: 1,
+          memoryMiB: 1024,
+          diskGiB: DISK_GIB,
+          vlan: VLAN + 1,
+          managerUrl: env.gateway.managerUrl,
+          caPem: env.gateway.caPem,
+          token: env.gateway.agentToken(VM),
+          switchName: INTERNAL_SW,
+          baseImage: env.agentImage.path,
+          vmRoot: env.vmRoot,
+        },
+        { log: e2eLog },
+      ).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(err, 'creating a vm on an internal switch should fail').toBeInstanceOf(HyperVOpError);
+      expect((err as HyperVOpError).code).toBe('exists');
+      expect(await getVmState(ON_INTERNAL)).toBe('missing');
+      expect(existsSync(path.join(env.vmRoot, ON_INTERNAL))).toBe(false);
+    } finally {
+      // 万一建出了 VM（检查漏了），先删 VM，网卡还接着时删不掉交换机
+      if ((await getVmState(ON_INTERNAL)) !== 'missing') await removeVm(ON_INTERNAL, env.vmRoot, { log: e2eLog });
+      ps(`Hyper-V\\Get-VMSwitch -Id '${id}' | Hyper-V\\Remove-VMSwitch -Force -Confirm:$false`);
+    }
+    expect(Number(ps(`@(Hyper-V\\Get-VMSwitch | Where-Object { $_.Id -eq '${id}' }).Count`)), 'the internal switch should be removed').toBe(0);
+  }, CREATE_VM_OP_MS + 5 * 60_000 + 8 * OP_MS + 10_000);
 });
 
 describe('vm-provisioning：弹出 seed', () => {

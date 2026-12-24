@@ -22,8 +22,11 @@ export const VLAN_MIN = 2;
 export const VLAN_MAX = 4094;
 /** managerUrl 只能是这个形状，端口另外检查 1–65535。 */
 export const MANAGER_URL_PATTERN = '^wss://moor-manager:([1-9][0-9]{0,4})/agent$';
-/** token：非空，不含空白。 */
-export const TOKEN_PATTERN = '^\\S+$';
+/**
+ * token：1–512 个 base64url 字符（p3b-vm-access design.md 决策 14 的 A14）。P2 签发的 `moor_at_` 加 base64url 在范围内；
+ * 只禁空白时 U+0085 这类字符经 YAML 会变样，所以收紧到不可能被 YAML、ISO 文件名或 shell 解释的字符。
+ */
+export const TOKEN_PATTERN = '^[A-Za-z0-9_-]{1,512}$';
 /**
  * Windows 绝对路径：盘符加至少一段；每段不含 Windows 不允许的字符，
  * 也不含 PowerShell -Path 参数当通配符解释的 `[`、`]`、`*`、`?` 和转义字符反引号。
@@ -237,10 +240,10 @@ export function validateCaPem(value: unknown, param = 'caPem'): string {
   return value;
 }
 
-/** 校验 token：非空、不含空白。错误信息不含 token。 */
+/** 校验 token：TOKEN_PATTERN。错误信息不含 token。 */
 export function validateToken(value: unknown, param = 'token'): string {
   if (typeof value !== 'string' || fullMatch(TOKEN_PATTERN, value) === null) {
-    throw new HyperVParamError(param, 'must be non-empty and contain no whitespace');
+    throw new HyperVParamError(param, 'must be 1-512 characters from A-Z a-z 0-9 _ -');
   }
   return value;
 }

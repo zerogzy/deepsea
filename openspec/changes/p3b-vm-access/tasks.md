@@ -50,15 +50,20 @@
 
 ## 2. token 的字符范围和按对象接交换机（vm-provisioning「建 VM 的参数先校验」MODIFIED、「接交换机之前确认它是 Private」；design 决策 14 的 A14、R4-S-1）
 
-- [ ] 2.1 先读安全审查必查项。本组涉及：凭据经 YAML 进 seed、拼 PowerShell 命令。把要测的项写在本任务下面。验证：清单至少包括"范围之外的 token 不写 seed""错误信息不回显 token""交换机不是 Private 不建 VM"。
-- [ ] 2.2 派子代理写场景测试，放在 `manager/test/scenarios/vm-provisioning/`：
+- [x] 2.1 先读安全审查必查项。本组涉及：凭据经 YAML 进 seed、拼 PowerShell 命令。把要测的项写在本任务下面。验证：清单至少包括"范围之外的 token 不写 seed""错误信息不回显 token""交换机不是 Private 不建 VM"。
+  - 范围之外的 token（U+0085、`:`、`#`、中文）不写 seed：参数错误，runner 没被调用，vmRoot 下没有 VM 目录（`token-range.test.ts`）；
+  - 错误信息不回显 token：message、stack、JSON、inspect 里没有 token 的任何一段（同上）；
+  - 交换机不是 Private 不建 VM：Internal、External 都以 `exists` 失败，没有 VM、没有目录（`switch-private.test.ts`；真实 Hyper-V 在 `provisioning.e2e.test.ts`）；路由 VM 的 trunk 同样（`fake-hyperv.test.ts`）；
+  - 拼 PowerShell 命令：psm1 只把参数值交给 cmdlet 的参数，交换机按对象接（`Connect-VMNetworkAdapter -VMSwitch`），没有拼字符串；`powershell-files.int.test.ts` 的静态检查照旧；
+  - token 只进 seed ISO，不交给 runner：没改（P3a 的测试照旧）。
+- [x] 2.2 派子代理写场景测试，放在 `manager/test/scenarios/vm-provisioning/`：
   - 单元层：「token 里有范围之外的字符」「管理端签发的接入凭据合规」；先 grep 出断言旧规则（含空白以外都放行）的测试一并改，包括 `rules.json` 的一致性测试；
   - 单元层（用 1.1 的假 runner 和 PowerShell 侧的规则测试）：「交换机不是 Private」「交换机是 Private」；
   - 端到端层（并进 `provisioning.e2e.test.ts`，第 23 组跑）：「交换机不是 Private」在真实 Hyper-V 上再测一次，用 `moor-test-` 的 Internal 交换机。
   验证：新测试能运行，因为还没有实现而失败。
-- [ ] 2.3 `validate.ts` 的 `TOKEN_PATTERN` 改成 `^[A-Za-z0-9_-]{1,512}$`，跑 `node manager/src/hyperv/write-rules.ts` 重新生成 `rules.json`。验证：2.2 的 token 测试和规则一致性测试通过。
-- [ ] 2.4 `MoorHyperV.psm1`：接网卡改成先取唯一的交换机对象、中转端 VM 和路由 trunk 网卡确认 `SwitchType` 是 Private、再按对象接；`createVm` 在建 VM 之前查。验证：2.2 的交换机测试通过；`manager/test/scenarios/vm-provisioning/` 的单元和集成测试全部通过。
-- [ ] 2.5 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/vm-provisioning` 通过。
+- [x] 2.3 `validate.ts` 的 `TOKEN_PATTERN` 改成 `^[A-Za-z0-9_-]{1,512}$`，跑 `node manager/src/hyperv/write-rules.ts` 重新生成 `rules.json`。验证：2.2 的 token 测试和规则一致性测试通过。
+- [x] 2.4 `MoorHyperV.psm1`：接网卡改成先取唯一的交换机对象、中转端 VM 和路由 trunk 网卡确认 `SwitchType` 是 Private、再按对象接；`createVm` 在建 VM 之前查。验证：2.2 的交换机测试通过；`manager/test/scenarios/vm-provisioning/` 的单元和集成测试全部通过。
+- [x] 2.5 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/vm-provisioning` 通过。
 
 ## 3. 丢弃集合补全和宿主机公网地址（vm-network-isolation「VM 访问不到内网和宿主机的其他端口」MODIFIED；design 决策 5、14 的 B7）
 

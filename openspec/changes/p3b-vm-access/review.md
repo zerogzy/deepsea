@@ -7,3 +7,6 @@
 ## 实施中自己定下的事项
 
 1. 第 1 组的提交前检查：`pnpm check packages/test-kit` 带上的是 test-kit 的源码目录，`vitest related` 由它找出几乎全部测试（agent、manager、client），宿主机忙时到处 5 秒超时、每次不同。本组只加了新文件 `fake-hyperv.ts` 和两处类型、透传，改成跑 `pnpm typecheck` 加 test-kit 自己的测试目录（`pnpm test:related packages/test-kit/test`）。其中 `sandbox.int.test.ts` 的 3 个用例和 `temp.test.ts` 的 1 个用例单独跑也超时（每个用例要起几次 Git Bash，宿主机上另有十个 rustc 在编译），和本组的改动无关，留给 CI 判定。
+2. 第 2 组：`powershell-files.int.test.ts` 的「交换机名不合格：退出码 2」单独跑也超时（7.9 秒）。宿主机上 `powershell.exe -Command "exit 0"` 冷启动要 6.2 秒，用例没有单独给期限，用的是集成层默认的期限；这个文件和 `install-network-admin.ps1` 本组都没改，留给 CI 判定，不放宽期限。
+3. 第 2 组：「接交换机之前确认它是 Private」在单元层由假 runner（照 psm1 的规则）测，psm1 本身的检查只在真实 Hyper-V 的端到端里测（`provisioning.e2e.test.ts`）。没有在 TS 一侧再加一次 `getSwitch` 查类型：会改变 `createVm` 交给 runner 的调用序列，P3a 的测试按这个序列断言。
+4. 第 2 组：端到端的「交换机不是 Private」由测试自己用 `New-VMSwitch -SwitchType Internal` 建交换机。宿主机上普通用户建不了交换机时这一步会失败（P3a 因此给 Private 交换机准备了共用的 `moor-test-shared-sw`），第 23 组跑时再看。
