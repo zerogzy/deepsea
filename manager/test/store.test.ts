@@ -103,6 +103,30 @@ describe('迁移', () => {
     expect(cols).toEqual(expect.arrayContaining(['agent_version', 'upgrade']));
   });
 
+  // 统一审查 F2：design.md Migration Plan「已有的数据目录升级后 agentEntry.allowFrom 没有值时按 any 处理」。
+  // 已初始化过的库（有管理员）迁移时写入 any；已有值的不动；还没初始化的空库不写（init 随后写 vm-network）
+  test('版本 3 的已初始化库迁移后 agentEntry.allowFrom 为 any，已有的值不动，没有管理员的库不写', () => {
+    const setup = (extra: string): string => {
+      const file = path.join(makeTempDir('store'), 'moor.db');
+      const raw = new DatabaseSync(file);
+      for (const m of MIGRATIONS.slice(0, 3)) raw.exec(m);
+      raw.exec('PRAGMA user_version = 3');
+      raw.exec(`INSERT INTO settings (key, value) VALUES ('audit.retentionDays', '30')`);
+      raw.exec(extra);
+      raw.close();
+      return file;
+    };
+    const admin = `INSERT INTO admins (username, username_key, password_hash, created_at) VALUES ('admin', 'admin', 'h', 1);`;
+    const old = open(setup(admin));
+    expect(old.settings.all()).toEqual({ 'audit.retentionDays': 30, 'agentEntry.allowFrom': 'any' });
+
+    const kept = open(setup(`${admin} INSERT INTO settings (key, value) VALUES ('agentEntry.allowFrom', '"vm-network"');`));
+    expect(kept.settings.all()['agentEntry.allowFrom']).toBe('vm-network');
+
+    const noAdmin = open(setup(''));
+    expect(noAdmin.settings.all()).toEqual({ 'audit.retentionDays': 30 });
+  });
+
   test('user_version 比代码新时拒绝打开，库不变', () => {
     const file = path.join(makeTempDir('store'), 'moor.db');
     const raw = new DatabaseSync(file);
