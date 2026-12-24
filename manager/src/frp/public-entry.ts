@@ -1,7 +1,7 @@
 // 公网入口（p3b-vm-access design.md 决策 7）：配置、token、托管 frpc、状态和立即生效，供 admin/api-public-entry.ts 和 app.ts 用。
 //
 // - 保存（update）：校验并合进已有配置，token 写进文件，记管理审计 public_entry.update（token 只记 tokenChanged），
-//   地址变了就重签使用端入口的证书并换上（setClientTls），再按新配置 apply；
+//   地址变了就先重签使用端入口的证书并换上（在写任何东西之前，失败时整个不生效），再按新配置 apply；
 // - apply：停掉旧的 frpc；没启用 → 使用端入口切回 direct，状态 disabled；启用 → 切到 proxy（只听 127.0.0.1），
 //   校验 frpc.exe，不对就状态 invalid_binary、告警 frpc_invalid、不启动；对了就写配置文件、起 frpc，状态 starting；
 // - 状态：每 statusIntervalMs 读一次状态接口（启动后和 frpc 打出登录、代理成功的日志时也读一次），running → connected
@@ -271,6 +271,10 @@ export function createPublicEntry(options: PublicEntryOptions): PublicEntry {
         const m = mergePublicEntry(config, body, readToken(dataDir) !== undefined);
         if (!m.ok) return m;
         const before = config;
+        // 重签证书放在写任何东西之前（统一审查 F17）：重签会失败（写证书文件、签发），失败时这次保存整个不生效，
+        // 配置、token、审计都不动，管理员看到错误再保存一次即可；写库和 apply 之间不再有会抛错的步骤，
+        // 不会留下"配置已写、frpc 和模式没切"的状态。重签成功而后面失败时，证书里多一个主机名，不影响连接。
+        if (before.serverAddr !== m.config.serverAddr) await options.reissueClientCert(m.config.serverAddr);
         if (m.token !== undefined) writeToken(dataDir, m.token);
         writePublicEntry(store, m.config);
         config = m.config;
@@ -281,7 +285,6 @@ export function createPublicEntry(options: PublicEntryOptions): PublicEntry {
         }
         if (m.token !== undefined) detail['tokenChanged'] = true;
         options.audit?.admin({ actor, action: 'public_entry.update', target: { type: 'infra', id: 'public-entry', name: null }, detail, outcome: 'ok' });
-        if (before.serverAddr !== config.serverAddr) await options.reissueClientCert(config.serverAddr);
         await apply();
         return { ok: true, view: view() };
       }),

@@ -63,4 +63,28 @@ describe('公网入口保存的失败路径', () => {
     expect(r.ok).toBe(true);
     expect(modeCalls).toEqual(['proxy', 'direct']);
   });
+
+  // 统一审查 F17：地址变了要重签使用端入口的证书，重签失败时这次保存整个不生效（配置、token 都不写），
+  // 不能留下"配置已写、frpc 和模式没切"的状态；再保存一次能做完
+  test('重签证书失败：配置和 token 都没写、模式没切；再保存一次时重签并生效', async () => {
+    let fail = true;
+    const reissued: Array<string | null> = [];
+    const { entry, modeCalls } = setup({
+      reissueClientCert: async (addr) => {
+        if (fail) {
+          fail = false;
+          throw new Error('reissue failed');
+        }
+        reissued.push(addr);
+      },
+    });
+    await expect(entry.update(ENABLE, actor)).rejects.toThrow('reissue failed');
+    expect(entry.view()).toMatchObject({ enabled: false, serverAddr: null, tokenSet: false });
+    expect(modeCalls).toEqual([]);
+    const r = await entry.update(ENABLE, actor);
+    expect(r.ok).toBe(true);
+    expect(reissued).toEqual(['frps.example.com']);
+    expect(modeCalls).toEqual(['proxy']);
+    expect(entry.view()).toMatchObject({ enabled: true, serverAddr: 'frps.example.com', tokenSet: true, status: 'invalid_binary' });
+  });
 });
