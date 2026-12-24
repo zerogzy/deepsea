@@ -22,6 +22,7 @@
 
 ## 测试脚本和 Node 进程
 
+- Windows 上 Node 起的子进程（不带 detached）在父进程被直接结束时跟着结束（libuv 的作业对象）；加看门进程之前先实测，新机制先做变异检查。
 - 测试脚本对拿不准的输入一律非 0 退出；写完用几种错误输入实际跑一遍。
 - 遍历目录自己写递归，跳过符号链接（pnpm 的 junction）和 `node_modules`、`.git`、`.dev`、`reference/`；删除前先 `lstat`。
 - 等子进程结束用 `exit` 不用 `close`；脚本开头设 `process.exitCode = 1`；故意放一个失败的测试，确认退出码不是 0。
