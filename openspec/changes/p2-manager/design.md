@@ -130,6 +130,7 @@
   - `audit_cursors(vm_id, sid, last_seq, PK(vm_id, sid))`
   - `usage_manager(day, sub_account_id, vm_id, model, input, output, cache_read, cache_write, cost_usd)`：没分配时 `sub_account_id` 记 0。
   - `usage_reported(vm_id, day, model, input, output, cache_read, cache_write, cost_usd, reported_at)`
+  - `usage_counted(vm_id, sid, last_seq, PK(vm_id, sid))`：管理端统计用量已算到的序号（决策 14），由第 2 个迁移加。
 - 内存里另有几份由数据库派生的缓存，数据库改完同步更新：分配关系（vmId → 子账号 ID）、中转端凭据的哈希（哈希 → vmId）。
 
 ### 4. 凭据的格式和保存
@@ -517,7 +518,7 @@
   - 来源是审计订阅收到的 `result`，按收到时刻的 UTC 日期归到某一天；
   - `modelUsage` 里每个模型取 `inputTokens`、`outputTokens`、`cacheReadInputTokens`、`cacheCreationInputTokens`、`costUSD`，加到（日期、子账号、VM、模型）这一格上；
   - 没有 `modelUsage` 时，用 `usage` 和 `total_cost_usd` 记在模型为 `unknown` 的那一格上；
-  - 靠审计游标去重，同一序号只算一次。
+  - 同一序号只算一次：审计游标只挡住内存里已处理过的，数据库里的游标落后于记录（中途停掉时会重收几条），所以另用 `usage_counted` 表记每个（VM、会话）已统计到的最大序号，和累加在同一个事务里写；序号不大于记下的就跳过（第 1 轮审查 B6）。
 - 中转端上报（`agent/src/usage/`）：
   - 照 orca 的 `transcript-record-parser.ts`、`claude-usage-dedupe-key.ts`、`claude-model-pricing.ts` 摘，文件头写来源；
   - 扫 `<配置目录>/projects` 下的全部 `*.jsonl`：自己写递归，跳过符号链接；按固定并发 8 读；
