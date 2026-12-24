@@ -197,6 +197,53 @@ test('停止 / 中断没成功（P1c 停止没有完成）', async () => {
   });
 });
 
+// 规格场景「有任务没停掉」的界面部分（第 1 轮审查 D10；桥接返回值和 stopped 事件在 stop-prompts.int.test.ts）：
+// 提示规格原文「有后台任务没能停掉」，不加「，可以再点一次停止」（中断已成，再点也没用）；回复区显示已停止，
+// 12 秒的兜底收尾照常计时，拨过之后停止按钮消失。
+// 造数据同 stop-prompts.int.test.ts「有任务没停掉」：录制 stop-tasks（SDK 依次写入 interrupt → stop_task → stop_task），
+// 在第一个 stop_task 的成功回应之前 hold（用例结束时放行），中转端的控制指令期限 controlTimeoutMs 设成 STOP_TASK_TIMEOUT_MS：
+// 中断照录制成功，两个 stop_task 都等满期限，中转端回 CONTROL_FAILED {reason:'timeout', step:'stop_task'}。
+// 依据：hold 只拉长 claude 回应的时间，内容不变。用自己的应用（chatScenario）：回放停着、控制期限改过，都不留给后面的用例。
+const STOP_TASK_TIMEOUT_MS = 300;
+test('停止 / 有任务没停掉（第 1 轮审查 D10）：提示"有后台任务没能停掉"，不提示再点一次，按已停止收尾', async () => {
+  const gate = holdGate();
+  const script = recording('stop-tasks', (s) => {
+    const [stopTask] = controlInputs(s, 'stop_task');
+    expect(stopTask, 'stop-tasks 里有 stop_task').toBeDefined();
+    return [{ kind: 'hold', beforeLine: lineOf(s, (o) => o.type === 'control_response', stopTask!.fileLine), until: gate.until }];
+  });
+  try {
+    await chatScenario(
+      [script],
+      async ({ rpcs, w }) => {
+        await newChat(w);
+        await send(w, userInputText(script));
+        const stop = w.getByTestId(ids.composer.stop);
+        await visible(stop);
+        await w.clock.install();
+        await stop.first().click({ timeout: UI_WAIT_MS });
+
+        const p = await waitRpc(rpcs, 'session.interrupt');
+        expect(p.stopTasks).toBe(true);
+        await expectToast(w, '有后台任务没能停掉', '应提示有后台任务没能停掉');
+        const notice = await w.getByTestId(ids.main.toast).allTextContents();
+        expect(notice.length, `提示条应恰好一条，实际：${JSON.stringify(notice)}`).toBe(1);
+        expect(notice[0]).toContain('有后台任务没能停掉');
+        expect(notice[0]).not.toContain(STOP_AGAIN_TEXT);
+        // 中断已成：回复区显示已停止；兜底收尾照常计时，拨过 13 秒后这一轮结束、停止按钮消失
+        await expectText(w.getByTestId(ids.messages.stopped), (t) => t.includes('已停止'), '回复区应显示已停止');
+        await w.clock.runFor(13_000);
+        await hidden(stop);
+        expect(rpcs('session.interrupt').length).toBe(1);
+      },
+      {},
+      { controlTimeoutMs: STOP_TASK_TIMEOUT_MS },
+    );
+  } finally {
+    gate.release();
+  }
+});
+
 // 审查第 3 轮 G1：停止请求还没有回音时，12 秒的兜底收尾不开始计时（F2：只在停止请求成功之后计时）。
 // 上一个用例里中转端很快就回了错误，计时从点击时开始、失败时清掉的实现也能过；这里让停止请求一直卡着。
 // 故障依据：录制 interrupt 里第 13 行是 claude 对中断请求（第 12 行）的成功回应，内容不改，只在它之前等 10 分钟：
