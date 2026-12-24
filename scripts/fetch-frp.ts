@@ -1,5 +1,5 @@
 // 下载并校验 frp（p3b-vm-access design.md 决策 7）：node scripts/fetch-frp.ts [--best-effort]
-// 根 package.json 的 postinstall 带 --best-effort 跑它。MOOR_SKIP_FRP=1 时跳过。主体在 scripts/lib/fetch-frp.ts。
+// manager/package.json 的 postinstall 带 --best-effort 跑它（不放根 package.json：根 package.json 在中转端包里，VM 里装依赖时会跑它）。MOOR_SKIP_FRP=1 时跳过。主体在 scripts/lib/fetch-frp.ts。
 import { FRP_FILES, FRP_VENDOR_DIR, FRP_ZIP_SHA256, FRP_ZIP_URL } from '../manager/src/frp/binary.ts';
 import { httpDownload } from '../manager/src/hyperv/image/download.ts';
 import { fetchFrp, parseFetchFrpArgs } from './lib/fetch-frp.ts';

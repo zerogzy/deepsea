@@ -8,7 +8,6 @@
     "node": ">=24"
   },
   "scripts": {
-    "postinstall": "node scripts/fetch-frp.ts --best-effort",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:related": "node scripts/test-related.ts",
     "test:host": "node scripts/lib/vitest-cli.ts run --project unit --project integration",

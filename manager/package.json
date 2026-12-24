@@ -7,6 +7,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "postinstall": "node ../scripts/fetch-frp.ts --best-effort"
+  },
   "dependencies": {
     "@moor/protocol": "workspace:*",
     "@peculiar/x509": "3.1.0",
