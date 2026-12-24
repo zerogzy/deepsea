@@ -1,0 +1,238 @@
+// 场景测试：agent-upgrade / 升级的结果和失败后的处理（管理端这一侧，集成层）
+// 依据：p3b-vm-access 的 specs/agent-upgrade「升级的结果和失败后的处理」，design.md 决策 9「管理端」。
+//
+// 中转端用原始连接扮演（helpers.ts 的 FakeAgent）。"成功"＝commit 之后断开、用同一凭据重新连上，下一次健康检查报目标版本；
+// "失败"＝commit 之后断开、30 秒后以旧版本重新连上（升级脚本回滚），报 lastUpgrade，推过 commit 后 180 秒（failAfterCommit）。
+// 审计读 audit-log/helpers.ts 的 auditRecords（管理操作 vm.upgrade，开始和结果各一条，自动的 actor 为 null 即 system）。
+import { afterEach, describe, expect, test } from 'vitest';
+import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
+import { getVm } from '../vm-health/helpers.ts';
+import {
+  addAgent,
+  alertsOf,
+  CASE_MS,
+  failAfterCommit,
+  failThreeTimes,
+  nextPoll,
+  OLD_VERSION,
+  results,
+  settle,
+  setup,
+  starts,
+  waitAnyBegin,
+  waitCommit,
+  waitUpgrade,
+  waitUpgradeAudits,
+  waitVmCond,
+  WAIT_MS,
+} from './helpers.ts';
+import type { Ctx, UpgradeBehavior } from './helpers.ts';
+
+let tm: TestManager | undefined;
+afterEach(async () => {
+  await tm?.stop();
+  tm = undefined;
+});
+
+async function start(): Promise<Ctx> {
+  const ctx = await setup();
+  tm = ctx.m;
+  return ctx;
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+describe('agent-upgrade / 升级的结果和失败后的处理 / 升级成功', () => {
+  test(
+    '一台 VM 升级后重新连上，报的版本是目标版本：后台这台 VM 显示新版本，最近一次升级的结果是成功；审计里有 vm.upgrade 的开始和成功两条，操作者是 system',
+    async () => {
+      const ctx = await start();
+      const a = await addAgent(ctx, 'vm-a');
+      await nextPoll(ctx, [a]);
+      const startedAt = ctx.clock.now();
+      await waitCommit(ctx, a.vmId);
+
+      // 升级脚本重启了服务：断开、以新版本重新连上
+      a.report(ctx.pkg!.version);
+      await a.reconnect();
+      await nextPoll(ctx, [a]);
+      const vm = await waitVmCond(ctx.s, a.vmId, (v) => v.upgrade?.phase === 'done', 'upgrade done');
+      expect(vm.agentVersion).toBe(ctx.pkg!.version);
+      expect(vm.upToDate).toBe(true);
+      expect(vm.upgrade).toEqual({
+        target: ctx.pkg!.version,
+        phase: 'done',
+        startedAt: iso(startedAt),
+        finishedAt: iso(ctx.clock.now()),
+        ok: true,
+        reason: null,
+        failures: 0,
+      });
+
+      const recs = await waitUpgradeAudits(ctx.m, a.vmId, 2);
+      expect(recs).toHaveLength(2);
+      expect(recs[0]).toMatchObject({ actor: null, action: 'vm.upgrade', outcome: 'started', detail: { target: ctx.pkg!.version, phase: 'start', reason: null } });
+      expect(recs[1]).toMatchObject({ actor: null, action: 'vm.upgrade', outcome: 'ok', detail: { target: ctx.pkg!.version, phase: 'result', reason: null } });
+
+      // 之后的健康检查不再升级
+      await nextPoll(ctx, [a]);
+      await settle();
+      expect(ctx.log.upgrades(a.vmId).filter((e) => e.method === 'agent.upgrade.begin')).toHaveLength(1);
+    },
+    CASE_MS,
+  );
+});
+
+describe('agent-upgrade / 升级的结果和失败后的处理 / 升级后还是旧版本', () => {
+  test(
+    '一台 VM 在 commit 之后 180 秒报的仍是旧版本，lastUpgrade.reason 为 no_connect：后台这台 VM 最近一次升级的结果是失败，原因 no_connect；审计里有一条失败的 vm.upgrade',
+    async () => {
+      const ctx = await start();
+      const a = await addAgent(ctx, 'vm-a');
+      await nextPoll(ctx, [a]);
+      const commit = await waitCommit(ctx, a.vmId);
+      await failAfterCommit(ctx, a, commit.at, 'no_connect');
+
+      // 期限（commit 后 180 秒）过了、下一次健康检查（210 秒）还没到：已经是失败
+      const vm = await waitVmCond(ctx.s, a.vmId, (v) => v.upgrade?.phase === 'done', 'upgrade done');
+      expect(vm.agentVersion).toBe(OLD_VERSION);
+      expect(vm.upToDate).toBe(false);
+      expect(vm.upgrade).toMatchObject({ target: ctx.pkg!.version, phase: 'done', ok: false, reason: 'no_connect', failures: 1, startedAt: iso(commit.at) });
+      const finished = Date.parse(vm.upgrade.finishedAt);
+      expect(finished).toBeGreaterThanOrEqual(commit.at + WAIT_MS);
+      expect(finished).toBeLessThanOrEqual(ctx.clock.now());
+
+      const recs = await waitUpgradeAudits(ctx.m, a.vmId, 2);
+      expect(starts(recs)).toHaveLength(1);
+      expect(results(recs)).toHaveLength(1);
+      expect(results(recs)[0]).toMatchObject({ actor: null, outcome: 'no_connect', detail: { target: ctx.pkg!.version, phase: 'result', reason: 'no_connect' } });
+    },
+    CASE_MS,
+  );
+
+  test(
+    '补充（决策 9）：commit 之后 180 秒仍是旧版本、中转端没报 lastUpgrade：失败，原因 timeout',
+    async () => {
+      const ctx = await start();
+      const a = await addAgent(ctx, 'vm-a');
+      await nextPoll(ctx, [a]);
+      const commit = await waitCommit(ctx, a.vmId);
+      await failAfterCommit(ctx, a, commit.at, null);
+      const vm = await waitVmCond(ctx.s, a.vmId, (v) => v.upgrade?.phase === 'done', 'upgrade done');
+      expect(vm.upgrade).toMatchObject({ ok: false, reason: 'timeout', failures: 1 });
+      const recs = await waitUpgradeAudits(ctx.m, a.vmId, 2);
+      expect(results(recs)[0]).toMatchObject({ actor: null, outcome: 'timeout', detail: { phase: 'result', reason: 'timeout' } });
+    },
+    CASE_MS,
+  );
+
+  test(
+    '补充（决策 9）：commit 之后不到 180 秒仍报旧版本不算结果（还在等）',
+    async () => {
+      const ctx = await start();
+      const a = await addAgent(ctx, 'vm-a');
+      await nextPoll(ctx, [a]);
+      const commit = await waitCommit(ctx, a.vmId);
+      // 不断开，60、120 秒的健康检查都报旧版本
+      await nextPoll(ctx, [a]);
+      await nextPoll(ctx, [a]);
+      await ctx.clock.advanceAsync(commit.at + WAIT_MS - 1_000 - ctx.clock.now());
+      await settle();
+      const vm = await getVm(ctx.s, a.vmId);
+      expect(vm.upgrade).toMatchObject({ phase: 'waiting', ok: null, finishedAt: null });
+      expect(results(await waitUpgradeAudits(ctx.m, a.vmId, 1))).toEqual([]);
+    },
+    CASE_MS,
+  );
+});
+
+describe('agent-upgrade / 升级的结果和失败后的处理 / 连续三次失败', () => {
+  test(
+    '一台 VM 对同一个目标版本连续失败 3 次：告警列表里有一条 upgrade_failed，对象是这台 VM；之后的健康检查不再对它发起自动升级',
+    async () => {
+      const ctx = await start();
+      const a = await addAgent(ctx, 'vm-a');
+      const lastCommit = await failThreeTimes(ctx, a);
+
+      const vm = await getVm(ctx.s, a.vmId);
+      expect(vm.upgrade).toMatchObject({ target: ctx.pkg!.version, phase: 'done', ok: false, reason: 'no_connect', failures: 3 });
+      let alerts = await alertsOf(ctx.s, 'upgrade_failed', a.vmId);
+      expect(alerts).toHaveLength(1);
+      expect(alerts[0]).toMatchObject({ kind: 'upgrade_failed', vmId: a.vmId, vmName: 'vm-a', resolvedAt: null, detail: { target: ctx.pkg!.version, reason: 'no_connect' } });
+      expect(results(await waitUpgradeAudits(ctx.m, a.vmId, 6))).toHaveLength(3);
+
+      // 第 4、5 次健康检查（commit 后 210、270 秒）：不再发起，也不再告警
+      await nextPoll(ctx, [a], lastCommit + 210_000 - ctx.clock.now());
+      await nextPoll(ctx, [a]);
+      await settle();
+      expect(ctx.log.upgrades(a.vmId).filter((e) => e.method === 'agent.upgrade.begin')).toHaveLength(3);
+      alerts = await alertsOf(ctx.s, 'upgrade_failed', a.vmId);
+      expect(alerts).toHaveLength(1);
+      expect((await getVm(ctx.s, a.vmId)).upgrade).toMatchObject({ phase: 'done', failures: 3 });
+    },
+    CASE_MS,
+  );
+
+  test(
+    '补充（决策 9）：前两次失败不告警，失败之后的下一次健康检查自动再试',
+    async () => {
+      const ctx = await start();
+      const a = await addAgent(ctx, 'vm-a');
+      await nextPoll(ctx, [a]);
+      const c1 = await waitCommit(ctx, a.vmId, 1);
+      await failAfterCommit(ctx, a, c1.at, 'no_connect');
+      await waitVmCond(ctx.s, a.vmId, (v) => v.upgrade?.phase === 'done' && v.upgrade?.failures === 1, 'failure #1');
+      expect(await alertsOf(ctx.s, 'upgrade_failed', a.vmId)).toEqual([]);
+      await nextPoll(ctx, [a], c1.at + 210_000 - ctx.clock.now());
+      await waitUpgrade(ctx, a.vmId, 'agent.upgrade.begin', 2);
+    },
+    CASE_MS,
+  );
+});
+
+/** 两台 VM 都要升级，先收到 begin 的那台按 drop 掉线，另一台照常。 */
+async function dropWhileSending(drop: 'drop_on_begin' | 'drop_on_chunk'): Promise<void> {
+  const ctx = await start();
+  const a = await addAgent(ctx, 'vm-a');
+  const b = await addAgent(ctx, 'vm-b');
+  let dropped = false;
+  const behavior = (): UpgradeBehavior => {
+    if (dropped) return 'answer';
+    dropped = true;
+    return drop;
+  };
+  a.onUpgrade = behavior;
+  b.onUpgrade = behavior;
+
+  await nextPoll(ctx, [a, b]);
+  const firstId = await waitAnyBegin(ctx);
+  const secondId = firstId === a.vmId ? b.vmId : a.vmId;
+
+  // 不推时钟：掉线本身就让这次失败
+  const vm = await waitVmCond(ctx.s, firstId, (v) => v.upgrade?.phase === 'done', 'dropped upgrade done');
+  expect(vm.upgrade).toMatchObject({ target: ctx.pkg!.version, ok: false, reason: 'agent_offline', failures: 1 });
+  const recs = await waitUpgradeAudits(ctx.m, firstId, 2);
+  expect(results(recs)).toHaveLength(1);
+  expect(results(recs)[0]).toMatchObject({ actor: null, outcome: 'agent_offline', detail: { phase: 'result', reason: 'agent_offline' } });
+
+  // 前提：断开的时机对
+  const firstUps = ctx.log.upgrades(firstId).map((e) => e.method);
+  expect(firstUps).toEqual(drop === 'drop_on_begin' ? ['agent.upgrade.begin'] : ['agent.upgrade.begin', 'agent.upgrade.chunk']);
+
+  // 队列接着处理下一台
+  await waitCommit(ctx, secondId);
+}
+
+describe('agent-upgrade / 升级的结果和失败后的处理 / 传包时掉线', () => {
+  test(
+    '管理端正在给一台 VM 传升级包（收到 begin 后），它的中转端断开：这次升级记为失败，原因 agent_offline；队列接着处理下一台',
+    () => dropWhileSending('drop_on_begin'),
+    CASE_MS,
+  );
+
+  test(
+    '管理端正在给一台 VM 传升级包（收到第一个 chunk 后），它的中转端断开：这次升级记为失败，原因 agent_offline；队列接着处理下一台',
+    () => dropWhileSending('drop_on_chunk'),
+    CASE_MS,
+  );
+});

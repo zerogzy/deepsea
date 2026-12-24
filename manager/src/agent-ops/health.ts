@@ -27,6 +27,8 @@ export interface HealthPollerDeps {
   store: Store;
   clock: Clock;
   logger: Logger;
+  /** 存下一次健康信息之后调（升级调度，p3b-vm-access 决策 9）。 */
+  onHealth?: (vmId: string, health: AgentHealth) => void;
 }
 
 /** 健康信息里的账号键（orgId + '\n' + email 转小写）；缺一项时为 null。stored 是数据库里原样存的 JSON。 */
@@ -129,6 +131,12 @@ export class HealthPoller {
       this.apply(vmId, r.result as AgentHealth);
     } catch (err) {
       logger.error('health_apply_failed', { vmId, errorName: err instanceof Error ? err.name : typeof err });
+      return;
+    }
+    try {
+      this.#d.onHealth?.(vmId, r.result as AgentHealth);
+    } catch (err) {
+      logger.error('internal_error', { what: 'health.onHealth', vmId, errorName: err instanceof Error ? err.name : typeof err });
     }
   }
 
@@ -145,7 +153,7 @@ export class HealthPoller {
         store.alerts.insert({ at: now, kind, vmId, subAccountId: vm.assignedTo, source: null, detail });
         logger.info('alert_raised', { kind, vmId });
       };
-      const patch: Partial<VmRow> = { health, healthAt: now };
+      const patch: Partial<VmRow> = { health, healthAt: now, agentVersion: health.agentVersion };
 
       if (health.auth !== null) {
         const live = vm.state === 'ready' || vm.state === 'assigned';

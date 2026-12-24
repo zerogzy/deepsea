@@ -1,6 +1,7 @@
 // 后台的基础设施接口（p3b-vm-access design.md 决策 3；规格 host-infra）。都要管理员会话，只在后台入口上。
 //
-// GET  /admin/api/infra                    → 200 { image, network, hostAddresses, firewall }（中转端包版本由第 17 组加）
+// GET  /admin/api/infra                    → 200 { image, network, hostAddresses, firewall, agentPackage }
+//      agentPackage：{version, reason: null}，算不出这份代码的中转端包时 {version: null, reason: 'no_package'}（升级功能关闭，决策 9）
 // POST /admin/api/infra/image/rebuild      → 202 {}；正在构建（或正在检查缓存）回 409 busy。记管理审计 infra.image_rebuild。
 // POST /admin/api/infra/network/reinstall  → 202 {}；镜像没就绪或网络正在装回 409 busy。装完记管理审计 infra.network_reinstall。
 import type { AuditSink } from '../audit/index.ts';
@@ -13,7 +14,11 @@ export interface InfraRoutesDeps {
   infra: InfraPreparer;
   logger: Logger;
   audit?: AuditSink;
+  /** 管理端这份代码的中转端包版本；null 表示算不出来、升级功能关闭。 */
+  agentPackageVersion?: string | null;
 }
+
+export type InfraView = InfraResponse & { agentPackage: { version: string; reason: null } | { version: null; reason: 'no_package' } };
 
 export function infraRoutes(deps: InfraRoutesDeps): Route[] {
   const { infra, logger } = deps;
@@ -22,7 +27,14 @@ export function infraRoutes(deps: InfraRoutesDeps): Route[] {
       method: 'GET',
       pattern: '/admin/api/infra',
       handler: () => {
-        const body: InfraResponse = { image: infra.image(), network: infra.network(), hostAddresses: infra.hostAddresses(), firewall: infra.firewall() };
+        const version = deps.agentPackageVersion ?? null;
+        const body: InfraView = {
+          image: infra.image(),
+          network: infra.network(),
+          hostAddresses: infra.hostAddresses(),
+          firewall: infra.firewall(),
+          agentPackage: version === null ? { version: null, reason: 'no_package' } : { version, reason: null },
+        };
         return { status: 200, body };
       },
     },

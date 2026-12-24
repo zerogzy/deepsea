@@ -83,6 +83,10 @@ export interface VmRow {
   connectors: string[] | null;
   /** 查重复账号用的账号键（agent-ops/health.ts 的 accountKey）；取不到 auth 时沿用上次的，没有时为 null。 */
   accountKey: string | null;
+  /** 中转端最近一次报的版本（p3b-vm-access 决策 9），只用来显示和决定要不要升级。 */
+  agentVersion: string | null;
+  /** 最近一次升级（upgrade/upgrader.ts 的 UpgradeRecord，JSON），没升级过为 null。 */
+  upgrade: unknown;
 }
 
 /**
@@ -92,6 +96,8 @@ export interface VmRow {
 export type AlertKind =
   /** 备份失败（p3b-vm-access 决策 12）：detail 是 {error（类别）, step}。 */
   | 'backup_failed'
+  /** 对同一目标版本连续 3 次升级失败（p3b-vm-access 决策 9）：detail 是 {target, reason}。每个目标版本一次。 */
+  | 'upgrade_failed'
   | 'login_invalid'
   | 'connectors'
   | 'duplicate_account'
@@ -433,6 +439,8 @@ function vmFrom(r: Row): VmRow {
     duplicateAccount: bool(r.duplicate_account),
     connectors: jsonOrNull(r.connectors) as string[] | null,
     accountKey: strOrNull(r.account_key),
+    agentVersion: strOrNull(r.agent_version),
+    upgrade: jsonOrNull(r.upgrade),
   };
 }
 
@@ -459,6 +467,8 @@ const VM_COLUMNS: { [K in keyof VmPatch]-?: [string, (v: NonNullable<VmPatch>[K]
   duplicateAccount: ['duplicate_account', (v) => (v ? 1 : 0)],
   connectors: ['connectors', (v) => toJson(v)],
   accountKey: ['account_key', (v) => (v ?? null) as string | null],
+  agentVersion: ['agent_version', (v) => (v ?? null) as string | null],
+  upgrade: ['upgrade', (v) => toJson(v)],
 };
 
 /** 在一个事务里补上缺的迁移。数据库比代码新时抛 StoreVersionError。返回迁移后的版本。 */

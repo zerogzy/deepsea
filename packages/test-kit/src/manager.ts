@@ -275,7 +275,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       ...(opts.agentEntrySource !== undefined ? { agentEntrySource: opts.agentEntrySource } : {}),
       ...(opts.publicEntry !== undefined ? { publicEntry: opts.publicEntry } : {}),
       ...(opts.scryptGates !== undefined ? { scryptGates: opts.scryptGates } : {}),
-      ...(opts.upgradePackage !== undefined ? { upgradePackage: opts.upgradePackage } : {}),
+      upgradePackage: opts.upgradePackage ?? (async () => null),
       backup: { skipAcl: true, ...opts.backup },
     });
 

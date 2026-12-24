@@ -301,11 +301,18 @@
 
 ## 17. 管理端的升级调度（agent-upgrade「自动升级不打断对话」「升级的结果和失败后的处理」「立即升级」；design 决策 9）
 
-- [ ] 17.1 接口：`upgrade/package.ts` 的 `agentPackage(): Promise<{version, tar} | null>`；`upgrade/upgrader.ts` 的类型；`POST vms/:id/upgrade`。验证：`npx tsc --noEmit -p .` 通过。
-- [ ] 17.2 派子代理写场景测试，放在 `manager/test/scenarios/agent-upgrade/`，集成层（`startTestManager` 的 `upgradePackage` 给假的包和版本；进程内中转端的 `upgrade.apply` 由测试控制：改它报告的版本后重连、或者不改；时钟注入）：这三条需求的 15 个场景。验证：测试能运行并失败。
-- [ ] 17.3 `upgrade/package.ts`（版本是 tar 的 SHA-256 前 16 位；算不出来返回 `null`）。验证：单元测试覆盖"同样的文件算出同样的版本""改一个字节版本就变""列不出文件时返回 `null`"。
-- [ ] 17.4 `upgrade/upgrader.ts`、健康轮询后的判断、队列、结果写 `vms.upgrade`、审计、告警；`api-vms.ts` 的立即升级；VM 接口带上版本和升级结果。验证：17.2 的测试全部通过。
-- [ ] 17.5 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/agent-upgrade` 通过。
+- [x] 17.1 接口：`upgrade/package.ts` 的 `agentPackage(): Promise<{version, tar} | null>`；`upgrade/upgrader.ts` 的类型；`POST vms/:id/upgrade`。验证：`npx tsc --noEmit -p .` 通过。
+  - 接口：`upgrade/package.ts`（`packageVersion`、`agentPackage(repoRoot?, lister?)`）、`upgrade/upgrader.ts`（`Upgrader`、`UpgradeRecord`、常量）；VmView 加 `agentVersion`、`upToDate`、`upgrade`；设置 `upgrade.auto`；告警 `upgrade_failed`；审计 `vm.upgrade`。`GET infra` 加 `agentPackage: {version, reason}`（算不出包时 reason 为 `no_package`）。
+- [x] 17.2 派子代理写场景测试，放在 `manager/test/scenarios/agent-upgrade/`，集成层（`startTestManager` 的 `upgradePackage` 给假的包和版本；进程内中转端的 `upgrade.apply` 由测试控制：改它报告的版本后重连、或者不改；时钟注入）：这三条需求的 15 个场景。验证：测试能运行并失败。
+  - 子代理用原始连接扮演中转端（不用进程内中转端：时机和回应更好控制），回 `agent.health`、`session.list` 和 `agent.upgrade.*`，按顺序记下收到的 mgr 请求；15 个场景加 chunk 的大小和顺序、`timeout` 原因、179 秒时还在等、前两次失败不告警、在等时点立即升级、没报版本时立即升级，共 28 个用例（含单元测试 6 个），spec:coverage 15/15。
+- [x] 17.3 `upgrade/package.ts`（版本是 tar 的 SHA-256 前 16 位；算不出来返回 `null`）。验证：单元测试覆盖"同样的文件算出同样的版本""改一个字节版本就变""列不出文件时返回 `null`"。
+  - `upgrade-package.test.ts`：同样的文件同样的版本、改一个字节版本就变、不进包的文件改了版本不变、lister 抛错和文件不在磁盘上时返回 null。
+- [x] 17.4 `upgrade/upgrader.ts`、健康轮询后的判断、队列、结果写 `vms.upgrade`、审计、告警；`api-vms.ts` 的立即升级；VM 接口带上版本和升级结果。验证：17.2 的测试全部通过。
+  - HealthPoller 存下健康信息时一并存 `vms.agent_version`，之后调 `onHealth`；失败在 commit 后 180 秒的计时器到期时判定，原因取 commit 之后报上来的、版本是目标版本、ok 为 false 的 `lastUpgrade.reason`，否则 `timeout`。test-kit 不给 `upgradePackage` 时升级功能关闭（不现算仓库的包，别的测试不变慢）。
+- [x] 17.5 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/agent-upgrade` 通过。
+
+  - 变异检查：不看有没有对话在跑 3 个失败；不看 upgrade.auto 1 个；三次失败后照样重试 1 个；失败原因不取 lastUpgrade 2 个；不限一次一台 1 个。"传包时断开立即记失败"那一处去掉后全部通过（路由对在途请求回 agent_offline，#run 已经据此记失败），删掉了这个多余的分支。
+  - 回归（vm-health、host-infra、vm-lifecycle、admin-console、agent-upgrade、claude-sign-in、usage-report 等 45 个文件）：VmView 形状断言（`VM_VIEW_KEYS`、「新建成功（列表和详情的形状）」）按 ADDED 的需求补上三个字段；3 个 5 秒超时单独重跑通过（宿主机负载）；admin-console 的 `p3b-settings` 是第 21 组还没实现的新测试。
 
 ## 18. 使用端安装包：打包脚本和使用端（client-package「连接文件的格式」；desktop-client「必须用子账号登录」MODIFIED、「安装包自带连接信息」「手选的 CA 文件只保存证书」「重连时证书校验失败要说明原因」；design 决策 11）
 

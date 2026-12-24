@@ -97,6 +97,11 @@ export type AdminAction =
    * detail 是 {name, sizeBytes, removed}（成功）或 {step}（失败），没有文件内容。
    */
   | 'backup.run'
+  /**
+   * 中转端升级（p3b-vm-access 决策 9）：开始和结果各一条。actor 为 null 是自动的（system）。detail 是 {target, phase: 'start' | 'result',
+   * reason}；outcome 开始时是 started，结果是 ok 或失败的原因。
+   */
+  | 'vm.upgrade'
   | 'sub_account.create'
   | 'sub_account.delete'
   | 'sub_account.disable'

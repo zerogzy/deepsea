@@ -34,6 +34,10 @@ export const VM_VIEW_KEYS = [
   'state',
   'subAccountId',
   'subAccountName',
+  // p3b-vm-access 决策 9：中转端版本、是否最新、最近一次升级
+  'agentVersion',
+  'upToDate',
+  'upgrade',
 ].sort();
 
 /** startTestManager 默认注入的是 test-kit 的假接口；句柄上的类型是 VmProvider，这里收窄。 */

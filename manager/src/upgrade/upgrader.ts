@@ -1,0 +1,328 @@
+// 管理端的中转端升级调度（p3b-vm-access design.md 决策 9；规格 agent-upgrade）。
+//
+// - 每次拿到一台 VM 的健康信息（HealthPoller 存下之后）判断要不要升级，条件全满足才排进队列：
+//   upgrade.auto 为真；agentVersion 不是 null 而且和管理端这份的不同；这台没在升级；对这个目标版本连续失败不到 3 次；
+//   以 mgr 调 session.list，没有 running 的会话。
+// - 队列一次只升级一台：begin → 逐块 chunk（UPGRADE_CHUNK_BYTES）→ commit；之后最多等 UPGRADE_WAIT_MS：
+//   这台的健康信息报目标版本算成功；到时仍不是，失败，原因取 lastUpgrade.reason（版本是目标版本、ok 为 false 时），没有就是 timeout。
+//   传包时中转端断开：失败，原因 agent_offline。
+// - 结果写 vms.upgrade（UpgradeRecord），开始和结果各记一条管理审计 vm.upgrade（自动的 actor 为 null，即 system）。
+// - 对同一目标版本连续第 3 次失败：告警 upgrade_failed（每个目标版本一次），不再自动重试，直到目标版本变了或手动升级。
+// - 立即升级：不看会话，排到队首；409 agent_offline / up_to_date / upgrade_in_progress / unsupported，升级功能关闭时
+//   upgrade_unavailable（503）。
+import { createHash } from 'node:crypto';
+import { MANAGER_METHOD_TIMEOUT_MS } from '@moor/protocol';
+import type { AgentHealth } from '@moor/protocol';
+import type { AgentUpgradePackage } from '../app.ts';
+import type { AuditSink } from '../audit/index.ts';
+import type { Clock, TimerHandle } from '../clock.ts';
+import type { Gateway } from '../gateway.ts';
+import type { Logger } from '../log.ts';
+import type { MgrParamsOf } from '../router.ts';
+import type { Store } from '../store/index.ts';
+
+export const UPGRADE_CHUNK_BYTES = 256 * 1024;
+/** commit 之后等新版本报上来的期限。 */
+export const UPGRADE_WAIT_MS = 180_000;
+/** 对同一目标版本连续失败这么多次后告警、停止自动重试。 */
+export const UPGRADE_MAX_FAILURES = 3;
+
+/** queued：排着；sending：在传包；waiting：commit 之后等新版本；done：有了结果。 */
+export type UpgradePhase = 'queued' | 'sending' | 'waiting' | 'done';
+
+/** vms.upgrade 里存的最近一次升级（时间是毫秒）。failures 是对 target 连续失败的次数。 */
+export interface UpgradeRecord {
+  target: string;
+  phase: UpgradePhase;
+  startedAt: number;
+  finishedAt: number | null;
+  ok: boolean | null;
+  reason: string | null;
+  failures: number;
+}
+
+export type UpgradeNowError = 'not_found' | 'agent_offline' | 'up_to_date' | 'upgrade_in_progress' | 'unsupported' | 'upgrade_unavailable';
+export type UpgradeNowResult = { ok: true } | { ok: false; error: UpgradeNowError };
+
+export interface UpgraderDeps {
+  store: Store;
+  clock: Clock;
+  logger: Logger;
+  audit: AuditSink;
+  /** 管理端这份代码的中转端包；null 表示升级功能关闭。 */
+  pkg: AgentUpgradePackage | null;
+  /** 设置 upgrade.auto。 */
+  auto: () => boolean;
+  /** 中转端此刻是否连着。 */
+  isOnline: (vmId: string) => boolean;
+}
+
+interface Job {
+  vmId: string;
+  /** null 是自动的（system）。 */
+  actor: { id: number; username: string } | null;
+}
+
+interface Active extends Job {
+  target: string;
+  startedAt: number;
+  failuresBefore: number;
+  phase: 'sending' | 'waiting';
+  /** commit 完成的时间：之后到的健康信息才用来判断结果。 */
+  waitingSince: number;
+  timer: TimerHandle | undefined;
+  done: boolean;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** vms.upgrade 里存的 JSON → UpgradeRecord；读不懂为 null。 */
+export function upgradeRecordOf(v: unknown): UpgradeRecord | null {
+  if (!isRecord(v) || typeof v.target !== 'string' || typeof v.failures !== 'number') return null;
+  return v as unknown as UpgradeRecord;
+}
+
+export class Upgrader {
+  readonly #d: UpgraderDeps;
+  #request: Gateway['requestAgent'] | undefined;
+  readonly #queue: Job[] = [];
+  #active: Active | undefined;
+  /** 正在查 session.list 的 VM：同一台不并发查。 */
+  readonly #checking = new Set<string>();
+  #closed = false;
+
+  constructor(deps: UpgraderDeps) {
+    this.#d = deps;
+  }
+
+  /** 管理端这份的版本；升级功能关闭时为 null。 */
+  get version(): string | null {
+    return this.#d.pkg?.version ?? null;
+  }
+
+  /** 接上网关（app 在网关起来后调）。 */
+  attach(request: Gateway['requestAgent']): void {
+    this.#request = request;
+  }
+
+  /** HealthPoller 存下一次健康信息之后调。 */
+  onHealth(vmId: string, health: AgentHealth): void {
+    if (this.#closed) return;
+    const a = this.#active;
+    if (a !== undefined && a.vmId === vmId) {
+      if (a.phase === 'waiting' && health.agentVersion === a.target) this.#finish(a, true, null);
+      return;
+    }
+    const pkg = this.#d.pkg;
+    if (pkg === null || !this.#d.auto()) return;
+    if (health.agentVersion === null || health.agentVersion === pkg.version) return;
+    if (this.#queued(vmId) || this.#checking.has(vmId)) return;
+    if (this.#failuresFor(vmId, pkg.version) >= UPGRADE_MAX_FAILURES) return;
+    this.#checking.add(vmId);
+    void this.#idle(vmId)
+      .then((idle) => {
+        if (!idle || this.#closed || this.#queued(vmId) || this.#active?.vmId === vmId) return;
+        this.#queue.push({ vmId, actor: null });
+        this.#d.logger.info('upgrade_queued', { vmId, auto: true });
+        this.#pump();
+      })
+      .finally(() => this.#checking.delete(vmId));
+  }
+
+  /**
+   * 中转端断开：排着的自动升级撤掉。传包时断开不用在这里处理：路由对在途的请求回 agent_offline，#run 据此记失败；
+   * commit 之后断开是升级脚本在重启服务，照常等。
+   */
+  disconnected(vmId: string): void {
+    for (let i = this.#queue.length - 1; i >= 0; i--) {
+      const j = this.#queue[i]!;
+      if (j.vmId === vmId && j.actor === null) this.#queue.splice(i, 1);
+    }
+  }
+
+  /** 立即升级（后台）：不看会话，排到队首。actor 是点按钮的管理员。 */
+  upgradeNow(vmId: string, actor: { id: number; username: string }): UpgradeNowResult {
+    const pkg = this.#d.pkg;
+    if (pkg === null) return { ok: false, error: 'upgrade_unavailable' };
+    const vm = this.#d.store.vms.get(vmId);
+    if (vm === undefined || vm.state === 'destroyed') return { ok: false, error: 'not_found' };
+    if (!this.#d.isOnline(vmId)) return { ok: false, error: 'agent_offline' };
+    if (this.#active?.vmId === vmId || this.#queue.some((j) => j.vmId === vmId && j.actor !== null)) return { ok: false, error: 'upgrade_in_progress' };
+    if (vm.agentVersion === null) return { ok: false, error: 'unsupported' };
+    if (vm.agentVersion === pkg.version) return { ok: false, error: 'up_to_date' };
+    // 排着的自动升级换成这次手动的
+    for (let i = this.#queue.length - 1; i >= 0; i--) if (this.#queue[i]!.vmId === vmId) this.#queue.splice(i, 1);
+    this.#queue.unshift({ vmId, actor });
+    this.#d.logger.info('upgrade_queued', { vmId, auto: false });
+    this.#pump();
+    return { ok: true };
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#queue.length = 0;
+    const a = this.#active;
+    if (a?.timer !== undefined) this.#d.clock.clearTimeout(a.timer);
+  }
+
+  #queued(vmId: string): boolean {
+    return this.#queue.some((j) => j.vmId === vmId);
+  }
+
+  /** 对 target 连续失败的次数（vms.upgrade 里记的是别的目标版本时为 0）。 */
+  #failuresFor(vmId: string, target: string): number {
+    const rec = upgradeRecordOf(this.#d.store.vms.get(vmId)?.upgrade);
+    return rec !== null && rec.target === target ? rec.failures : 0;
+  }
+
+  /** 以 mgr 调 session.list：没有 running 的会话为真；调不通为假（下次健康检查再看）。 */
+  async #idle(vmId: string): Promise<boolean> {
+    const request = this.#request;
+    if (request === undefined) return false;
+    try {
+      const r = await request(vmId, 'session.list', {}, { timeoutMs: MANAGER_METHOD_TIMEOUT_MS['agent.health'] });
+      if (!r.ok) return false;
+      return !r.result.sessions.some((s) => s.state === 'running');
+    } catch {
+      return false;
+    }
+  }
+
+  #pump(): void {
+    if (this.#closed || this.#active !== undefined) return;
+    const job = this.#queue.shift();
+    if (job === undefined) return;
+    void this.#run(job).catch((err: unknown) => {
+      this.#d.logger.error('upgrade_internal_error', { vmId: job.vmId, errorName: err instanceof Error ? err.name : typeof err });
+      const a = this.#active;
+      if (a !== undefined && !a.done) this.#finish(a, false, 'internal');
+    });
+  }
+
+  #write(a: Active, patch: Partial<UpgradeRecord>): void {
+    const rec: UpgradeRecord = {
+      target: a.target,
+      phase: a.phase,
+      startedAt: a.startedAt,
+      finishedAt: null,
+      ok: null,
+      reason: null,
+      failures: a.failuresBefore,
+      ...patch,
+    };
+    this.#d.store.vms.update(a.vmId, { upgrade: rec });
+  }
+
+  #audit(a: Active, phase: 'start' | 'result', outcome: string, reason: string | null): void {
+    this.#d.audit.admin({
+      actor: a.actor,
+      action: 'vm.upgrade',
+      target: { type: 'vm', id: a.vmId, name: this.#d.store.vms.get(a.vmId)?.name ?? null },
+      vmId: a.vmId,
+      detail: { target: a.target, phase, reason },
+      outcome,
+    });
+  }
+
+  async #run(job: Job): Promise<void> {
+    const { store, clock, logger } = this.#d;
+    const pkg = this.#d.pkg!;
+    const request = this.#request;
+    const vm = store.vms.get(job.vmId);
+    if (vm === undefined || vm.state === 'destroyed') {
+      this.#pump();
+      return;
+    }
+    const a: Active = {
+      ...job,
+      target: pkg.version,
+      startedAt: clock.now(),
+      failuresBefore: this.#failuresFor(job.vmId, pkg.version),
+      phase: 'sending',
+      waitingSince: 0,
+      timer: undefined,
+      done: false,
+    };
+    this.#active = a;
+    this.#write(a, {});
+    this.#audit(a, 'start', 'started', null);
+    logger.info('upgrade_started', { vmId: a.vmId, target: a.target, auto: a.actor === null });
+    if (request === undefined || !this.#d.isOnline(a.vmId)) {
+      this.#finish(a, false, 'agent_offline');
+      return;
+    }
+
+    const call = async <M extends 'agent.upgrade.begin' | 'agent.upgrade.chunk' | 'agent.upgrade.commit'>(
+      method: M,
+      params: MgrParamsOf<M>,
+    ): Promise<string | null> => {
+      const r = await request(a.vmId, method, params, { timeoutMs: MANAGER_METHOD_TIMEOUT_MS[method] });
+      if (r.ok) return null;
+      if (r.error !== 'rpc') return r.error;
+      const data = r.rpc.data as { reason?: unknown } | undefined;
+      return typeof data?.reason === 'string' ? data.reason : r.rpc.code;
+    };
+
+    const tar = pkg.tar;
+    const sha256 = createHash('sha256').update(tar).digest('hex');
+    let failed = await call('agent.upgrade.begin', { version: a.target, size: tar.length, sha256 });
+    for (let offset = 0; failed === null && offset < tar.length; offset += UPGRADE_CHUNK_BYTES) {
+      if (a.done) return;
+      const data = tar.subarray(offset, Math.min(offset + UPGRADE_CHUNK_BYTES, tar.length)).toString('base64');
+      failed = await call('agent.upgrade.chunk', { offset, data });
+    }
+    if (a.done) return;
+    if (failed === null) failed = await call('agent.upgrade.commit', {});
+    if (a.done) return;
+    if (failed !== null) {
+      // 传包、commit 失败：告诉中转端丢掉收到一半的包（不等结果）
+      if (failed !== 'agent_offline') void request(a.vmId, 'agent.upgrade.abort', {}, { timeoutMs: MANAGER_METHOD_TIMEOUT_MS['agent.upgrade.abort'] }).catch(() => {});
+      this.#finish(a, false, failed);
+      return;
+    }
+    a.phase = 'waiting';
+    a.waitingSince = clock.now();
+    this.#write(a, {});
+    a.timer = clock.setTimeout(() => {
+      a.timer = undefined;
+      if (a.done) return;
+      const now = store.vms.get(a.vmId);
+      if (now?.agentVersion === a.target && (now.healthAt ?? 0) >= a.waitingSince) {
+        this.#finish(a, true, null);
+        return;
+      }
+      // 原因取 commit 之后报上来的 lastUpgrade（是这个目标版本、失败的），没有就是 timeout
+      let reason = 'timeout';
+      const h = now?.health as AgentHealth | null | undefined;
+      const last = h?.lastUpgrade;
+      if ((now?.healthAt ?? 0) >= a.waitingSince && last != null && last.version === a.target && !last.ok && typeof last.reason === 'string') reason = last.reason;
+      this.#finish(a, false, reason);
+    }, UPGRADE_WAIT_MS);
+  }
+
+  #finish(a: Active, ok: boolean, reason: string | null): void {
+    if (a.done) return;
+    a.done = true;
+    const { store, clock, logger } = this.#d;
+    if (a.timer !== undefined) clock.clearTimeout(a.timer);
+    a.timer = undefined;
+    const failures = ok ? 0 : a.failuresBefore + 1;
+    const vm = store.vms.get(a.vmId);
+    if (vm !== undefined && vm.state !== 'destroyed') {
+      store.vms.update(a.vmId, {
+        upgrade: { target: a.target, phase: 'done', startedAt: a.startedAt, finishedAt: clock.now(), ok, reason, failures } satisfies UpgradeRecord,
+      });
+      // 连续第 3 次失败告警一次（之后不再自动重试；手动再失败不重复告警）
+      if (!ok && failures === UPGRADE_MAX_FAILURES) {
+        store.alerts.insert({ at: clock.now(), kind: 'upgrade_failed', vmId: a.vmId, subAccountId: vm.assignedTo, source: null, detail: { target: a.target, reason } });
+        logger.info('alert_raised', { kind: 'upgrade_failed', vmId: a.vmId });
+      }
+    }
+    this.#audit(a, 'result', ok ? 'ok' : (reason ?? 'failed'), reason);
+    logger.info('upgrade_finished', { vmId: a.vmId, target: a.target, ok, reason, failures });
+    if (this.#active === a) this.#active = undefined;
+    this.#pump();
+  }
+}

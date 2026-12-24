@@ -15,6 +15,7 @@ export const ALERT_LIST_LIMIT = 500;
 
 /** 每种告警的提示（规格 vm-health、claude-sign-in、audit-log 的原话）。 */
 export const ALERT_MESSAGES: Record<AlertKind, string> = {
+  upgrade_failed: '这台 VM 的中转端连续 3 次没升级成功，已停止自动重试；看 VM 详情里最近一次升级的原因，处理后点"立即升级"',
   backup_failed: '备份失败，看备份页里最近一次的错误类别，处理后点"立即备份"，或等下一次到点',
   login_invalid: '这台 VM 的 Claude 登录已失效，请重新授权',
   connectors: '这个订阅账号接了 claude.ai 连接器，子账号能用到，请到 claude.ai 断开',

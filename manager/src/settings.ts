@@ -35,6 +35,8 @@ export interface Settings {
   'limits.client.maxConnections': number;
   /** serve 在 Windows 上用不用 Hyper-V 的实现（p3b-vm-access 决策 2），改了要重启。 */
   'hyperv.enabled': boolean;
+  /** 自动升级中转端（p3b-vm-access 决策 9），立即生效。关掉后仍能在后台手动升级。 */
+  'upgrade.auto': boolean;
   /** 每天几点备份（p3b-vm-access 决策 12），0 到 23，本地时间。立即生效（重排下一次）。 */
   'backup.hour': number;
   /** 备份保留天数，1 到 365。 */
@@ -65,6 +67,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   'limits.client.framesBurst': DEFAULT_LIMITS.client.framesBurst,
   'limits.client.maxConnections': DEFAULT_LIMITS.client.maxConnections,
   'hyperv.enabled': true,
+  'upgrade.auto': true,
   'backup.hour': 3,
   'backup.keepDays': 14,
   'backup.dir': '',
@@ -133,6 +136,7 @@ const VALIDATORS: { readonly [K in SettingKey]: (v: unknown) => boolean } = {
   'limits.client.framesBurst': (v) => isPositive(v) && (v as number) >= 1,
   'limits.client.maxConnections': (v) => isInt(v, 1, 1_000_000),
   'hyperv.enabled': (v) => typeof v === 'boolean',
+  'upgrade.auto': (v) => typeof v === 'boolean',
   'backup.hour': (v) => isInt(v, 0, 23),
   'backup.keepDays': (v) => isInt(v, 1, 365),
   'backup.dir': isBackupDir,

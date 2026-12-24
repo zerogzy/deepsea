@@ -36,6 +36,8 @@ import { vmRoutes } from './admin/api-vms.ts';
 import { settingsRoutes } from './admin/api-settings.ts';
 import { ReclaimPusher } from './agent-ops/reclaim.ts';
 import { SignInOps } from './agent-ops/sign-in.ts';
+import { agentPackage } from './upgrade/package.ts';
+import { Upgrader } from './upgrade/upgrader.ts';
 import { HealthPoller } from './agent-ops/health.ts';
 import { alertRoutes } from './admin/api-alerts.ts';
 import { createAdminServer } from './admin/server.ts';
@@ -351,7 +353,20 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     adminApi.register(auditRoutes({ query: audit.query }));
     adminApi.register(usageRoutes({ store }));
     // 健康信息（决策 13）：中转端连上后每 60 秒取一次，授权成功后立即取一次；网关起来后接上 requestAgent
-    const health = new HealthPoller({ store, clock, logger: log });
+    // 中转端升级（决策 9）：启动时算一次这份代码的包，算不出来时升级功能关闭
+    const upgradePkg = await (options.upgradePackage ?? (() => agentPackage()))();
+    if (upgradePkg === null) log.warn('upgrade_unavailable', { reason: 'no_package' });
+    const upgrader = new Upgrader({
+      store,
+      clock,
+      logger: log,
+      audit,
+      pkg: upgradePkg,
+      auto: () => resolveSettings(store.settings.all())['upgrade.auto'],
+      isOnline: (id) => vms.isOnline(id),
+    });
+    closers.push(() => upgrader.close());
+    const health = new HealthPoller({ store, clock, logger: log, onHealth: (id, h) => upgrader.onHealth(id, h) });
     // 中转端入口的来源限制（决策 6），改设置立即生效
     const agentSource = createAgentSourceFilter({
       allowFrom: settings['agentEntry.allowFrom'],
@@ -380,7 +395,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     const provider: VmProvider = hv.provider;
     if (hv.infra !== undefined) {
       const infra = hv.infra;
-      adminApi.register(infraRoutes({ infra, logger: log, audit }));
+      adminApi.register(infraRoutes({ infra, logger: log, audit, agentPackageVersion: upgradePkg?.version ?? null }));
       closers.push(() => infra.close());
     }
     const vms = new VmLifecycle({
@@ -471,7 +486,16 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       logger: log,
     });
     adminApi.register(
-      vmRoutes({ vms, get: (id) => store.vms.get(id), list: () => store.vms.list(), logger: log, isOnline: (id) => vms.isOnline(id), signIn, audit }),
+      vmRoutes({
+        vms,
+        get: (id) => store.vms.get(id),
+        list: () => store.vms.list(),
+        logger: log,
+        isOnline: (id) => vms.isOnline(id),
+        signIn,
+        audit,
+        ...(upgradePkg !== null ? { upgrader } : {}),
+      }),
     );
 
     const adminServer = adminApi.server;
@@ -523,6 +547,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
           audit.subscriber.disconnected(id);
           health.disconnected(id);
           usage.disconnected(id);
+          upgrader.disconnected(id);
           vms.agentDisconnected(id);
         },
         seen: (id) => vms.agentSeen(id),
@@ -534,6 +559,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     reclaim.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     signIn.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     health.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
+    upgrader.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     usage.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     audit.subscriber.attach(
       (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),

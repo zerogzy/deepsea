@@ -328,6 +328,7 @@ describe('设置 API', () => {
     'limits.client.framesBurst': 0.5,
     'limits.client.maxConnections': 0,
     'hyperv.enabled': 'yes',
+    'upgrade.auto': 'yes',
     'backup.hour': 24,
     'backup.keepDays': 0,
     'backup.dir': 'backups',
