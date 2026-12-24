@@ -15,7 +15,7 @@ export type { TrackOptions } from './processes.ts';
 export { createRecordingSpawn, LineSplitter } from './recording.ts';
 export type { ClaudeSpawnOptions, RecordDirection, RecordingSpawnOptions } from './recording.ts';
 export { findSecrets, redactRecording, redactTranscript, Redactor } from './redact.ts';
-export { openTestConnection, startTestGateway, TestConnection } from './gateway.ts';
+export { EMPTY_HEALTH, openTestConnection, startTestGateway, TestConnection } from './gateway.ts';
 export type { CloseInfo, ConnectOptions, ConnectResult, ReceivedFrame, ReceivedStreamFrame, RecordedRpc, TestGateway, TestGatewayOptions } from './gateway.ts';
 export { startBadTlsServer, startTcpProxy } from './net.ts';
 export type { BadTlsServer, TcpProxy } from './net.ts';

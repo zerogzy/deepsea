@@ -19,7 +19,7 @@ import { login as accountLogin, ticket as accountTicket } from '../../client-cor
 import type { AgentTarget } from './agent.ts';
 import { createFakeProvider } from './fake-provider.ts';
 import type { FakeProvider } from './fake-provider.ts';
-import { openTestConnection } from './gateway.ts';
+import { EMPTY_HEALTH, openTestConnection } from './gateway.ts';
 import type { ConnectOptions, ConnectResult, TestConnection } from './gateway.ts';
 import { makeTempDir } from './temp.ts';
 import type { Settings } from '../../../manager/src/settings.ts';
@@ -104,6 +104,8 @@ export interface TestManager {
    * 管理端在中转端连上时会以 cid mgr 发 agent.setReclaim（p2-manager design.md 决策 15）；这条连接默认替测试回 {}，
    * 记进 answeredSetReclaim，不进 frames、也不交给 next，免得每个用原始连接模拟中转端的测试都先处理它。
    * 要自己读、自己回（测下发本身）的，传 answerSetReclaim: false。
+   * 管理端还每 60 秒以 cid mgr 发 agent.health（决策 13）：同样默认替测试回 EMPTY_HEALTH，记进 answeredHealth；
+   * 要自己回（测健康信息）的，传 answerHealth: false 或一份自己的健康信息。
    */
   connectAgent(token: string | undefined, options?: ConnectOptions): Promise<ConnectResult>;
   /**
@@ -285,7 +287,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       return openTestConnection(`wss://localhost:${app.clientEntry.port}`, '/client', app.ca, token, o, (c) => conns.add(c));
     },
     connectAgent(token, o) {
-      return openTestConnection(`wss://localhost:${app.agentEntry.port}`, '/agent', app.ca, token, { answerSetReclaim: true, ...o }, (c) => conns.add(c));
+      return openTestConnection(`wss://localhost:${app.agentEntry.port}`, '/agent', app.ca, token, { answerSetReclaim: true, answerHealth: EMPTY_HEALTH, ...o }, (c) => conns.add(c));
     },
     dropOwnerInMemory(vmId) {
       app.vms.dropOwner(vmId);
