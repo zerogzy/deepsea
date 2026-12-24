@@ -375,7 +375,8 @@
 
 ## 22. 文档（design 决策 15；不写场景测试：纯文档）
 
-- [ ] 22.1 `docs/architecture.md`：第 7 节 P3b、P4 两行，第 5 节"v1 先不做"那行，4.4 的 Hyper-V 编排和 frpc 两条。第 1 节不改。单独提交。验证：`git diff` 里没有第 1 节的改动。
+- [x] 22.1 `docs/architecture.md`：第 7 节 P3b、P4 两行，第 5 节"v1 先不做"那行，4.4 的 Hyper-V 编排和 frpc 两条。第 1 节不改。单独提交。验证：`git diff` 里没有第 1 节的改动。
+  - 改了 4.4 的 Hyper-V 编排（加 P3b 的四条）和 frpc、第 5 节"不做"那行和"品牌"那行、第 7 节 P3b 和 P4 两行；`git diff` 的改动从第 218 行开始，第 1 节（第 5 到 29 行）没动。P3b 那行的验收写明端到端测试用户决定不做。
 - [ ] 22.2 `docs/operations.md`（新）：部署步骤、防火墙要放行的那一条、frps 的推荐配置、公网入口怎么填、安装包怎么发、备份和恢复、旧镜像怎么清理、升级失败怎么看、给 `manager\vendor\frp` 加杀毒排除。验证：文件里这九项都有；里面的命令在本机核对过能跑（只读的那些）。
 - [ ] 22.3 `docs/hyperv.md`：`dropAddresses`、`list-switch-vlans`、`salt` 和进度、token 的新规则、seed 写 resolv.conf。验证：每一项在文档里搜得到。
 - [ ] 22.4 踩坑记录：实施中记下的，核对 `docs/lessons.md` 和 `docs/lessons-summary.md` 各有对应的一条。验证：两个文件的条数对得上。
