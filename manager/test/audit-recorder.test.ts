@@ -271,6 +271,28 @@ describe('exec.stream', () => {
     ]);
   });
 
+  // 第 1 轮审查 B3
+  test('mcp add-json 的 stdin 按 JSON 打码；超过 256 KiB 被截断的整段省略；字节数和 SHA-256 按原文；不是 mcp add-json 的原样', () => {
+    const t = setup();
+    const cmd = 'claude mcp add-json -s user -- m1 -';
+    const small = '{"command":"x","env":{"K":"moor-mcp-secret"}}';
+    t.req('exec.stream', { streamId: 1, command: cmd, stdin: small.slice(0, 5) });
+    t.frame('c1', 'up', data(1, small.slice(5)));
+    t.frame('c1', 'down', streamEndFrame(1, { exitCode: 0, signal: null, timedOut: false }));
+    const big = `{"command":"x","env":{"K":"moor-mcp-secret"},"pad":"${'a'.repeat(AUDIT_CAPTURE_BYTES)}"}`;
+    t.req('exec.stream', { streamId: 2, command: cmd });
+    t.frame('c1', 'up', data(2, big));
+    t.frame('c1', 'down', streamEndFrame(2, { exitCode: 0, signal: null, timedOut: false }));
+    t.req('exec.stream', { streamId: 3, command: 'cat' });
+    t.frame('c1', 'up', data(3, small));
+    t.frame('c1', 'down', streamEndFrame(3, { exitCode: 0, signal: null, timedOut: false }));
+    const stdins = t.bodies().map((b) => (b as { stdin: { text: string; bytes: number; sha256: string } }).stdin);
+    expect(JSON.parse(stdins[0]!.text)).toEqual({ command: 'x', env: { K: VALUE_MASK } });
+    expect(stdins[0]).toMatchObject({ bytes: Buffer.byteLength(small), sha256: sha(small) });
+    expect(stdins[1]).toEqual({ text: UNPARSABLE_MASK, bytes: Buffer.byteLength(big), sha256: sha(big) });
+    expect(stdins[2]).toEqual(captureText(small));
+  });
+
   test('不同连接的同一个 streamId 分开记', () => {
     const t = setup();
     t.req('exec.stream', { streamId: 1, command: 'a' }, 'c1');

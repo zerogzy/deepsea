@@ -118,4 +118,35 @@ describe('audit-log / 记录 exec / 添加 MCP 时的 stdin', () => {
     expect(r.stdout.text).toBe('Added stdio MCP server m1\n');
     expect(await auditText(m)).not.toContain('moor-mcp-secret');
   });
+
+  // 第 1 轮审查 B3：exec.stream 的 stdin 照 exec 的规则打码，字节数和哈希按原文算
+  test('用 exec.stream 执行 claude mcp add-json，stdin 分两段经 DATA 发出（参数里也带一段）：审计里 env、headers 都是 [已打码]，字节数和 SHA-256 按原文；审计文件里找不到 moor-mcp-secret', async () => {
+    const { m, ctx } = await setup();
+    const command = 'claude mcp add-json -s user -- m1 -';
+    const stdin = '{"command":"x","env":{"API_KEY":"moor-mcp-secret"},"headers":{"Authorization":"Bearer moor-mcp-secret2"}}';
+    const [p0, p1, p2] = [stdin.slice(0, 10), stdin.slice(10, 50), stdin.slice(50)];
+    sendRpc(ctx.c, 'open-1', 'exec.stream', { streamId: 1, command, stdin: p0 });
+    const req = await ctx.A.next(isClientRequest('exec.stream'));
+    const cid = req.cid as string;
+    ctx.A.send({ ch: 'rpc', id: req.id, result: {} });
+    expect((await ctx.c.next(isResponse('open-1'))).error).toBeUndefined();
+    ctx.c.sendStream({ op: 'data', streamId: 1, data: enc(p1) });
+    ctx.c.sendStream({ op: 'data', streamId: 1, data: enc(p2) });
+    for (let i = 0; i < 2; i++) await ctx.A.nextStream((f) => f.op === 'data' && f.streamId === 1);
+    agentStream(ctx.A, cid, { op: 'data', streamId: 1, data: enc('Added stdio MCP server m1\n') });
+    agentStream(ctx.A, cid, streamEndFrame(1, { exitCode: 0, signal: null, timedOut: false }));
+    await collectStream(ctx.c, 1);
+
+    const recs = await waitAudit(m, (r) => execRecs(r).length >= 1, 'exec.stream 的记录');
+    const r = execRecs(recs)[0]!;
+    expect(r.kind).toBe('exec_stream');
+    expect(r.command).toBe(command);
+    const parsed = JSON.parse(r.stdin.text) as Rec;
+    expect(parsed.command).toBe('x');
+    expect(parsed.env).toEqual({ API_KEY: VALUE_MASK });
+    expect(parsed.headers).toEqual({ Authorization: VALUE_MASK });
+    expect(r.stdin.bytes).toBe(Buffer.byteLength(stdin));
+    expect(r.stdin.sha256).toBe(sha256(stdin));
+    expect(await auditText(m)).not.toContain('moor-mcp-secret');
+  });
 });

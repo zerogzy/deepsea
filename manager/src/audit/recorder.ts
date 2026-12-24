@@ -79,6 +79,15 @@ export function captureText(text: string): CapturedText {
 
 const emptyCapture = (): CapturedText => captureText('');
 
+/**
+ * exec.stream 收集到的 stdin 照 exec 的规则打码（第 1 轮审查 B3）：命令行含 mcp add-json 时按 JSON 打码存下的前一段
+ * （超过上限被截断的一般解析不了，整段换成 [无法解析，已省略]；截掉的部分本来就不存）；字节数和哈希按原文。
+ */
+function redactStreamStdin(command: string, raw: CapturedText): CapturedText {
+  if (raw.bytes === 0 || !isMcpAddJson(command)) return raw;
+  return { ...captureText(redactMcpStdin(raw.text)), bytes: raw.bytes, sha256: raw.sha256 };
+}
+
 interface ExecStreamState {
   kind: 'exec';
   req: ObservedRequest;
@@ -310,7 +319,7 @@ export class AuditRecorder implements RouterObserver {
     const vmId = st.req.agentId;
     if (st.kind === 'exec') {
       const p = st.req.params as { command: string; cwd?: string };
-      const stdin = st.stdin.done();
+      const stdin = redactStreamStdin(p.command, st.stdin.done());
       const stdout = st.stdout.done();
       const stderr = st.stderr.done();
       const id = this.#write(vmId, {
