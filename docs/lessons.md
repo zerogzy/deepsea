@@ -322,3 +322,21 @@
 - 现象：p2-manager 第 18 组的 18.3 按任务写的词（`token`、`auth.json`、"token 不对"、`connect-src`、`img-src`）grep 出受影响的旧测试。实现停止提示后，`session-bridge.test` 的「停止失败：抛出错误……」（断言 `stop()` 抛错）在单项测试里失败；全量界面测试时 `chat-turn.ui` 的「停止没有完成」「没连上时停止」（断言旧文字"停止没有完成：<原因>""没连上 VM"）失败。三个都不在清单里，只好在组末另派子代理改。
 - 原因：MODIFIED 的需求改的是提示文字和函数的返回方式（抛错改成返回值），清单只 grep 了任务里点名的标识符，没按"本组改了哪些可见文字和函数契约"去搜。
 - 做法：列受影响的测试时，先从本组的 MODIFIED、REMOVED 需求里摘出要换掉的旧文字（规格和旧实现里的提示原文）和要改契约的函数名（`stop(`、`rejects.toThrow`），连同任务点名的词一起 grep `client/test/`、`packages/*/test/`，逐个写进清单。
+
+## 2026-12-24 往临时检出里接 node_modules 时漏了根目录那个，pnpm exec 自动安装，把主工作区的链接改指到临时目录
+
+- 现象：p2-manager 19.2 为了在临时 worktree 里试跑测试，用 PowerShell 循环把主工作区的 8 个 `node_modules` 用 junction 接过去。根目录那一项的路径是空字符串，`Join-Path` 报错没接上。随后 `pnpm exec vitest` 发现根目录没有 `node_modules`，自动装了一份，顺带重建各子包的链接。子包的 `node_modules` 是指向主工作区的 junction，结果主工作区 29 个依赖链接和 `.bin` 里的脚本都改指到了临时目录。`pnpm install --force`、`pnpm rebuild` 都报"已是最新"，不修。
+- 原因：循环里的错误只打印、不中断，后面照样运行 pnpm；pnpm 在缺依赖时会自动安装，写穿 junction 改到了别的工作区。
+- 做法：
+  - 接 junction 的脚本遇错就停（`$ErrorActionPreference = 'Stop'`），接完先逐个确认 8 个都是指向主工作区的 junction，再跑命令；
+  - 临时检出里不用 `pnpm exec`，直接用 `node node_modules/vitest/vitest.mjs` 之类的路径，不给 pnpm 自动安装的机会；
+  - 已经被改坏时：找出主工作区里指向临时目录的 junction，按相同的相对路径改指回主工作区的 `node_modules/.pnpm`；`.bin` 从同一份锁文件的另一个 worktree 复制，把路径里的目录名换掉；删临时目录前先确认里面没有指向外面的链接。
+
+## 2026-12-24 录制把账号的用量百分比和插件、连接器名单带进了仓库
+
+- 现象：p2-manager 第 2 组录的 `quota.json`（额度接口的回应）和 `mcp-list-vm.jsonl`、`mcp-list-connectors.jsonl`（`claude mcp list` 的输出），带着开发账号真实的用量百分比（`utilization_precise`、`percent`、`percent_of_limit` 等）、16 条插件和账号接的连接器名。P0 用户定过"账号配置、用量百分比不进仓库"，统一审查才查出来。分支还没推送，只好改写历史。
+- 原因：脱敏规则只认凭据格式和几个固定键名（`utilization`、`mcp_servers`、`plugins`）。额度接口回应里的新键、命令行的纯文本输出都不经过这些规则；录完只跑了凭据扫描，没有对照 P0 的那条决定逐项核对账号数据。
+- 做法：
+  - 录新类型的回应（新的接口、新的命令）时，先把回应里所有和账号有关的内容列出来（用量、额度、插件、连接器、组织、计划），按 P0 的决定换成固定假值，写进录制的 README；
+  - 测试里加一道自动检查（`packages/test-kit/test/recordings.test.ts`）：管理端录制里的插件只能是 `plugin:moor-test:` 开头，`claude.ai ` 连接器只能是假名单里的名字，名字里带 `percent`、`utilization` 的键只能是规定的假值；新录制不符合就失败；
+  - 推送前发现了：先把原来的历史留在本地备份引用上，再改写，最后在分支全部提交里搜一遍真实值，确认搜不到。
