@@ -418,9 +418,19 @@
 
 ## 11. Claude 授权（claude-sign-in 全部，"重复账号的警告"除外；wire-protocol"原因不在列表里"；vm-lifecycle 用到开始授权的场景）
 
-- [ ] 11.1 先读「审查循环」的安全审查必查项。这一组涉及：授权的 code 和链接不落地、链接的校验（中转端一份、管理端一份）、写进 claude stdin 的内容、BROWSER 脚本的权限、结束进程只按 PID 和进程组。把要测的项写在本任务下面。验证：清单至少包括"code 不在日志、审计、数据库和错误信息里""不合格的链接不显示""code 里的换行不会多写出一行""BROWSER 脚本的目录是 0700、用完删掉"。
-- [ ] 11.2 主代理写接口定义：中转端的 `SignInManager` 和三个 `agent.signIn.*` 处理函数，管理端的 `agent-ops/sign-in.ts`、`link-check.ts` 和三个后台接口（决策 12）。验证：`pnpm typecheck` 通过。
-- [ ] 11.3 派子代理写场景测试：
+- [x] 11.1 先读「审查循环」的安全审查必查项。这一组涉及：授权的 code 和链接不落地、链接的校验（中转端一份、管理端一份）、写进 claude stdin 的内容、BROWSER 脚本的权限、结束进程只按 PID 和进程组。把要测的项写在本任务下面。验证：清单至少包括"code 不在日志、审计、数据库和错误信息里""不合格的链接不显示""code 里的换行不会多写出一行""BROWSER 脚本的目录是 0700、用完删掉"。
+  - 要测的项：
+    1. code 不在日志、审计、数据库和错误信息里：中转端和管理端的日志、后台响应的 `message`、RPC 错误的 `message` 都是固定文字；成功、被拒、不完整、超时各跑一次后，日志行、数据目录的文件里都找不到 code。审计在第 13 组接入，那时同一个用例再查审计文件。
+    2. 授权链接不落地：链接只出现在 `agent.signIn.start` 的结果和后台 `start` 的响应里；中转端不记 claude 的 stdout、stderr，管理端日志、数据库里找不到链接的查询部分；BROWSER 写的文件授权结束后删掉。
+    3. 不合格的链接不显示：中转端按协议、主机、路径、本机回调筛；管理端 `link-check.ts` 独立再查一遍，多查用户名密码、非默认端口、主机名大小写和 `claude.ai.example.invalid` 这类后缀，不合格回 502 `bad_link` 并发 `agent.signIn.cancel`，响应里没有这条链接。
+    4. code 里的换行不会多写出一行：管理端和中转端都拒绝含空白、控制字符、超过 4096 个字符的 code（`bad_code` / `BAD_REQUEST`），回放收到的输入行数不变；不含 `#` 的在管理端就回 `incomplete_code`，中转端收不到请求。
+    5. BROWSER 脚本：放在 `mkdtemp` 建的 0700 目录里，脚本本身 0700，授权结束（成功、失败、超时、取消、中转端关闭）后整个目录删掉；脚本只把 `$1` 追加进同目录的文件，不经 shell 拼接参数（Linux 测试，`sign-in.linux.test.ts`）。
+    6. 结束进程只按 PID 和进程组：claude 以独立进程组启动，结束时向 `-pid` 发信号，失败才只结束这个子进程；不按名字找进程（Linux 测试断言整组都结束）。
+    7. 拼命令：`claude auth login --claudeai` 以参数数组启动，不经 shell；code 只写进 stdin，不进命令行参数。
+    8. 分配关系：授权只在后台（管理员会话）能调；使用端发 `agent.signIn.*` 回 `UNKNOWN_METHOD`（第 9 组已测）。
+- [x] 11.2 主代理写接口定义：中转端的 `SignInManager` 和三个 `agent.signIn.*` 处理函数，管理端的 `agent-ops/sign-in.ts`、`link-check.ts` 和三个后台接口（决策 12）。验证：`pnpm typecheck` 通过。
+  - 结果：中转端 `agent/src/sign-in/sign-in-manager.ts`（`SignInManager`、`SignInTimeouts`），`AgentOptions.signIn`、test-kit `startTestAgent` 的 `signIn`；`SpawnClaudeCli` 加 `detached`、`CliProcess` 加 `pid`。管理端 `agent-ops/sign-in.ts`（`SignInOps`、`resultError`）、`agent-ops/link-check.ts`（`checkSignInLink`）、`VmLifecycle.signedIn`，`POST vms/:id/sign-in/{start,submit,cancel}`。typecheck 通过。
+- [x] 11.3 派子代理写场景测试：
   - `agent/test/scenarios/claude-sign-in/sign-in.int.test.ts`：中转端这一侧，用回放的 `auth-login-incomplete`、`auth-login-rejected`、`auth-login-link-localhost`，授权期限和找链接的期限用配置的短时长；
   - `manager/test/scenarios/claude-sign-in/`：「开始授权」「识别授权链接」「提交 code」「授权的超时和取消」「code 和链接不落地」「重新授权时的提醒」的接口部分（`warning` 为 `assigned_vm`）；网页上显示提示的那一半放第 16 组；"重复账号的警告"放第 12 组；
   - wire-protocol"原因不在列表里"放在 `manager/test/scenarios/claude-sign-in/unknown-reason.int.test.ts`：断言 409 `sign_in_failed` 和 `message` 为"授权失败"；
@@ -428,11 +438,13 @@
   - Linux 专有的放在 `agent/test/sign-in.linux.test.ts`：结束授权时整个进程组都结束；BROWSER 脚本的目录权限和清理。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 11.4 从 orca 摘 `claude-pasted-code-login.ts`、`claude-command-process.ts`（只要 Linux 分支）、`claude-sign-in-browser.ts` 到 `agent/src/sign-in/`，文件头写来源和改动，`THIRD_PARTY_NOTICES` 补上文件清单。先原样摘进来作为一个提交，再在后续提交里改（CLAUDE.md「参考代码」）。验证：
+  - 结果：子代理只读规格和接口写了 5 个测试文件、48 个用例：`agent/test/scenarios/claude-sign-in/sign-in.int.test.ts` 14、`manager/test/scenarios/claude-sign-in/` 的 start 10、submit 13、unknown-reason 1，`manager/test/scenarios/vm-lifecycle/sign-in-states.int.test.ts` 4，`agent/test/sign-in.linux.test.ts` 6；另有 `derived-recordings.ts`（在真实录制上改出的成功、先打出别的链接、两次不完整、hold 住的录制，各写明依据）和管理端的 `helpers.ts`。和前两组一样先写了实现，"因为还没有实现而失败"由 11.7 的变异检查代替；只有"创建超时"一个用例在实现之前跑过并失败（创建超时原本排在本组，还没做），补上实现后通过。
+- [x] 11.4 从 orca 摘 `claude-pasted-code-login.ts`、`claude-command-process.ts`（只要 Linux 分支）、`claude-sign-in-browser.ts` 到 `agent/src/sign-in/`，文件头写来源和改动，`THIRD_PARTY_NOTICES` 补上文件清单。先原样摘进来作为一个提交，再在后续提交里改（CLAUDE.md「参考代码」）。验证：
   - 摘入的提交只加这三个文件和 `THIRD_PARTY_NOTICES` 的修改；
   - 每个文件头有 `摘自 orca … @ cb8c17e9（MIT）`；
   - `npx tsc --noEmit -p .` 通过（摘入的提交里，文件不被 import 也要能编译；编译不过的先在同一个提交里排除出 tsconfig，下一个提交改好再加回）。
-- [ ] 11.5 实现中转端的授权（决策 12），补单元测试：
+  - 结果：摘入的提交只有三个文件、`THIRD_PARTY_NOTICES` 和 tsconfig 的排除（三个文件依赖 orca 内部模块，编译不过）；文件头都有来源。下一个提交改写三个文件、去掉排除；`claude-command-process.ts` 还用了 orca `claude-login-process-termination.ts` 的 POSIX 分支，文件头和 `THIRD_PARTY_NOTICES` 都补上。
+- [x] 11.5 实现中转端的授权（决策 12），补单元测试：
   - 链接识别：主机、路径、协议、本机回调的每一种不合格的情况各一个；
   - stdout 一行里有 ANSI 控制序列时照样识别；
   - code 含换行、控制字符、超过 4096 个字符时回 `BAD_REQUEST`，没有写进 stdin；
@@ -441,10 +453,19 @@
   验证：
   - `pnpm test:related agent/src/sign-in/ agent/test/scenarios/claude-sign-in/` 通过；
   - `pnpm test:vm` 通过。
-- [ ] 11.6 实现管理端的授权接口和 `link-check.ts`（决策 12）。`link-check.ts` 独立写，不 import 中转端的识别代码。补单元测试：带用户名密码、非默认端口、主机名大小写、`claude.ai.example.invalid` 这类后缀的链接都不合格。验证：
+  - 结果：单元测试 `agent/test/sign-in-parse.test.ts`（11 个：每种不合格的链接、ANSI、code 格式）、`agent/test/sign-in-manager.test.ts`（13 个：BROWSER 来的链接、拆块的行、拿到链接前退出、不合格和并发的提交不写 stdin、不完整后再提交、提交超时、取消、被新的 start 顶掉、close、日志里没有链接和 code）。`pnpm test:vm` 28 个文件 100 个用例通过。test:related 见 11.6。
+- [x] 11.6 实现管理端的授权接口和 `link-check.ts`（决策 12）。`link-check.ts` 独立写，不 import 中转端的识别代码。补单元测试：带用户名密码、非默认端口、主机名大小写、`claude.ai.example.invalid` 这类后缀的链接都不合格。验证：
   - `pnpm test:related manager/src/agent-ops/sign-in.ts manager/src/agent-ops/link-check.ts manager/test/scenarios/claude-sign-in/ manager/test/scenarios/vm-lifecycle/sign-in-states.int.test.ts` 通过；
   - 本组的场景测试全部通过。
-- [ ] 11.7 提交前自查：对照本组的规格逐条看；按 11.1 的清单逐条过一遍；对管理端的 `link-check`、"不含 `#` 不发给中转端"各做一次变异检查。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+  - 结果：单元测试 `manager/test/link-check.test.ts`（10 个）、`manager/test/sign-in-ops.test.ts`（8 个：映射表、VM 检查不发请求、bad_link 发 cancel、不合格的 code 不发、成功先改状态再调 onSignedIn）、`vm-lifecycle.test.ts` 加创建超时 5 个和 signedIn 1 个。创建超时（决策 8）在本组补上：新建时定 15 分钟的计时器，启动时按 created_at 补算，中转端连上时取消。test:related 结果见提交说明。
+- [x] 11.7 提交前自查：对照本组的规格逐条看；按 11.1 的清单逐条过一遍；对管理端的 `link-check`、"不含 `#` 不发给中转端"各做一次变异检查。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+  - 变异检查（每次只改一处，`grep` 确认改动生效，跑完还原并确认还原）：
+    - 去掉 `start` 里的 `checkSignInLink`：start.int 的 2 个、sign-in-ops 的 1 个失败；
+    - 去掉"不含 `#` 回 incomplete_code"：submit.int 的 1 个、sign-in-ops 的 1 个失败；
+    - 去掉新建时的创建超时计时器：sign-in-states.int 的 1 个、vm-lifecycle 的 1 个失败；
+    - 结束授权进程不发给进程组、只结束子进程（在开发 VM 上跑 `pnpm test:vm`）：sign-in.linux 的 3 个失败。
+  - 对照 11.1 清单：1、2 由 sign-in.int、submit.int 的"不落地"用例和两边的单元测试守着，审计文件那一半留到第 13 组（review.md 第 80 条）；3 由 start.int 和 link-check、sign-in-parse 守着；4 两边都测了不写 stdin、不发请求；5、6 由 sign-in.linux 守着；7 `spawnLoginProcess` 以参数数组启动、code 只写 stdin；8 第 9 组已测。
+  - 对照规格：claude-sign-in 除"重复账号的警告"（第 12 组）外每个场景都有用例；"后台显示这次授权已超时"本组只断言 `expiresAt`，网页在第 16 组（review.md 第 79 条）。
 
 ## 12. 健康、额度和连接器（vm-health 全部；claude-sign-in「重复账号的警告」）
 

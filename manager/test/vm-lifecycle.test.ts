@@ -6,7 +6,7 @@ import type { FakeClock, FakeProvider } from '../../packages/test-kit/src/index.
 import { createLogger } from '../src/log.ts';
 import { openStore } from '../src/store/index.ts';
 import type { Store, VmPatch } from '../src/store/index.ts';
-import { checkSpec, VmLifecycle } from '../src/vm/lifecycle.ts';
+import { CREATE_TIMEOUT_MS, checkSpec, VmLifecycle } from '../src/vm/lifecycle.ts';
 import { UnavailableProvider } from '../src/vm/provider.ts';
 import type { VmProvider } from '../src/vm/provider.ts';
 
@@ -73,6 +73,90 @@ describe('新建', () => {
     expect(token).toMatch(/^moor_at_[A-Za-z0-9_-]{43}$/);
     await vms.idle(id);
     expect(JSON.stringify(store.db.prepare('SELECT * FROM vms').all())).not.toContain(token);
+  });
+});
+
+describe('创建超时', () => {
+  test('15 分钟差 1 毫秒还没标，到点标 timeout 并记日志', async () => {
+    const { store, vms, logs, clock } = setup();
+    const id = newVm(vms, 'vm-a');
+    await vms.idle(id);
+    clock.advance(CREATE_TIMEOUT_MS - 1);
+    expect(store.vms.get(id)?.createFailed).toBeNull();
+    clock.advance(1);
+    expect(store.vms.get(id)?.createFailed).toBe('timeout');
+    expect(logs.some((l) => l.includes('vm_create_timeout'))).toBe(true);
+  });
+
+  test('中转端连上后不再标；连上又断开也不标', async () => {
+    const { store, vms, clock } = setup();
+    const id = newVm(vms, 'vm-a');
+    await vms.idle(id);
+    vms.agentConnected(id);
+    vms.agentDisconnected(id);
+    clock.advance(CREATE_TIMEOUT_MS);
+    expect(store.vms.get(id)?.createFailed).toBeNull();
+  });
+
+  test('已标 provider_error 的不改成 timeout', async () => {
+    const provider = createFakeProvider();
+    const { store, vms, clock } = setup(provider);
+    provider.failNext('create');
+    const id = newVm(vms, 'vm-a');
+    await vms.idle(id);
+    clock.advance(CREATE_TIMEOUT_MS);
+    expect(store.vms.get(id)?.createFailed).toBe('provider_error');
+  });
+
+  test('重启后按 created_at 补算剩下的时间；已过期限的立即标', async () => {
+    const { store, vms, clock } = setup();
+    const a = newVm(vms, 'vm-a');
+    await vms.idle(a);
+    clock.advance(10 * 60_000);
+    const b = newVm(vms, 'vm-b');
+    await vms.idle(b);
+    vms.close();
+    clock.advance(6 * 60_000);
+    // 管理端重启：同一个库重新建 VmLifecycle（关闭前的计时器已取消）
+    const again = new VmLifecycle({ store, clock, logger: createLogger(() => {}), provider: createFakeProvider() });
+    expect(store.vms.get(a)?.createFailed).toBeNull();
+    clock.advance(0);
+    expect(store.vms.get(a)?.createFailed).toBe('timeout');
+    clock.advance(9 * 60_000 - 1);
+    expect(store.vms.get(b)?.createFailed).toBeNull();
+    clock.advance(1);
+    expect(store.vms.get(b)?.createFailed).toBe('timeout');
+    again.close();
+  });
+
+  test('close 之后计时器不再触发', async () => {
+    const { store, vms, clock } = setup();
+    const id = newVm(vms, 'vm-a');
+    await vms.idle(id);
+    vms.close();
+    clock.advance(CREATE_TIMEOUT_MS);
+    expect(store.vms.get(id)?.createFailed).toBeNull();
+  });
+});
+
+describe('Claude 授权成功（signedIn）', () => {
+  test('awaiting_auth 转为 ready、去掉 loginInvalid；ready 和 assigned 的状态不变；已销毁、正在销毁的不动', async () => {
+    const { store, vms } = setup();
+    const id = newVm(vms, 'vm-a');
+    await vms.idle(id);
+    vms.agentConnected(id);
+    store.vms.update(id, { loginInvalid: true });
+    vms.signedIn(id);
+    expect(store.vms.get(id)).toMatchObject({ state: 'ready', loginInvalid: false });
+    store.vms.update(id, { state: 'assigned', loginInvalid: true });
+    vms.signedIn(id);
+    expect(store.vms.get(id)).toMatchObject({ state: 'assigned', loginInvalid: false });
+    store.vms.update(id, { destroying: true, loginInvalid: true });
+    vms.signedIn(id);
+    expect(store.vms.get(id)).toMatchObject({ loginInvalid: true });
+    store.vms.update(id, { state: 'destroyed', destroying: false });
+    vms.signedIn(id);
+    expect(store.vms.get(id)).toMatchObject({ state: 'destroyed', loginInvalid: true });
   });
 });
 

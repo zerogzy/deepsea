@@ -25,6 +25,7 @@ import { subAccountRoutes } from './admin/api-sub-accounts.ts';
 import { vmRoutes } from './admin/api-vms.ts';
 import { settingsRoutes } from './admin/api-settings.ts';
 import { ReclaimPusher } from './agent-ops/reclaim.ts';
+import { SignInOps } from './agent-ops/sign-in.ts';
 import { createAdminServer } from './admin/server.ts';
 import { AdminSessions } from './admin/session.ts';
 import { systemClock } from './clock.ts';
@@ -221,7 +222,17 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         },
       }),
     );
-    adminApi.register(vmRoutes({ vms, get: (id) => store.vms.get(id), list: () => store.vms.list(), logger: log, isOnline: (id) => vms.isOnline(id) }));
+    // Claude 授权（决策 12）：网关起来后接上 requestAgent
+    const signIn = new SignInOps({
+      get: (id) => store.vms.get(id),
+      isOnline: (id) => vms.isOnline(id),
+      signedIn: (id) => vms.signedIn(id),
+      clock,
+      logger: log,
+    });
+    adminApi.register(
+      vmRoutes({ vms, get: (id) => store.vms.get(id), list: () => store.vms.list(), logger: log, isOnline: (id) => vms.isOnline(id), signIn }),
+    );
 
     const adminServer = adminApi.server;
     adminServer.on('upgrade', (_req, socket: Duplex) => rejectUpgrade(socket));
@@ -266,6 +277,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     closers.unshift(() => gw.close());
     vms.attachAgents(gw);
     reclaim.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
+    signIn.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     const [agentEntry, clientEntry] = gateway.addresses as [ListenAddress, ListenAddress];
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
     adminApi.setPort(admin.port);

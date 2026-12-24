@@ -81,6 +81,18 @@ export const ERROR_MESSAGES: Record<string, string> = {
   restart_failed: '重启失败',
   confirm_mismatch: '输入的名字不对，没有执行',
   destroy_failed: '销毁失败，可以重试',
+  agent_offline: '这台 VM 的中转端不在线',
+  agent_timeout: 'VM 没有回应，请稍后再试',
+  bad_agent_result: 'VM 的回应格式不对',
+  bad_link: '中转端交回的授权链接不对，没有显示',
+  no_link: '没有拿到授权链接，请重新开始授权',
+  bad_code: 'code 的格式不对：不能有空格、换行，最长 4096 个字符',
+  incomplete_code: 'code 不完整：要整段复制，包括中间的 #',
+  code_rejected: 'Claude 没有接受这个 code，请重新开始授权',
+  not_started: '没有进行中的授权，请重新开始授权',
+  timeout: '授权已超时，请重新开始授权',
+  cancelled: '授权已取消',
+  sign_in_failed: '授权失败',
   internal: '服务器内部错误',
 };
 

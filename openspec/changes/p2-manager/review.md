@@ -76,6 +76,14 @@
 72. **审计订阅不算订阅者，补发中的也不算**（任务 10.3）：`subscriberCount` 去掉 cid 为 `mgr` 的实时订阅和游标（补发中、落后），它来去不触发无人值守计时的重置。
 73. **中转端换掉回收时长后对每个会话重新安排计时器**（任务 10.3）：新的到期时刻已经过了的，计时器以 0 延迟触发、照常回收（和原来"已经过了截止时间的也走计时器"一致），不在处理请求的途中回收。记一条 `reclaim_updated`（两个时长）。
 74. **测试管理端的原始中转端连接默认替测试回掉连上时的 `agent.setReclaim`**（任务 10.3）：连上即下发之后，第 7–9 组用原始连接模拟中转端的场景测试（"中转端没有收到任何请求"、`autoReply` 记下的请求条数和 cid 等）全部收到这条多出来的请求而失败。没有逐个改测试，而是改 test-kit：`TestManager.connectAgent` 默认 `answerSetReclaim: true`，这帧回 `{}` 后只记进 `answeredSetReclaim`，不进 `frames`、`next`、`expectNoFrame`（下发时机和测试步骤无关，进了 `frames` 会让"一段时间内没收到帧"的断言时好时坏）。测下发本身的 `push.int.test.ts` 传 `false` 自己读、自己回；直接挂 `ws.on('message')` 的 `autoReply` 跳过这帧（这两处由写场景测试的子代理改）。`startTestGateway` 不经过管理端的下发，不受影响。test-kit 补了 3 个单元测试，去掉自动回复的分支后第 1 个失败。
+75. **中转端：还没拿到链接时提交回 `not_started`**（任务 11.5）：start 还在等链接时来的 submit 按"没有进行中的授权"处理。被新的 start 顶掉、取消、中转端关闭时，还在等的 start 和 submit 以 `cancelled` 失败；10 分钟期限先于找链接的期限到时（只有测试配置会这样），start 回 `no_link`。拿到链接后进程自己退出了，之后的提交回 `not_started`。
+76. **结束授权进程用 SIGKILL 发给整个进程组**（任务 11.5）：登录进程没有要保存的状态，不先发 SIGTERM 再等；发给进程组失败（组已不在）才只结束这个子进程。BROWSER 脚本把 `$1` 追加进同目录的 `links` 文件，每 500 毫秒读一次新增的行。
+77. **中转端回了决策 12 的表里没有的结果**（任务 11.6）：结果不合格式（`bad_result`）回 502 `bad_agent_result`（"VM 的回应格式不对"）；`SIGN_IN_FAILED` 以外的错误码（如并发提交的 `BAD_REQUEST`）回 409 `sign_in_failed`（"授权失败"）。`cancel` 只查 VM 存在、未销毁、在线，不查 `createFailed`、`destroying`：结束进程总是安全的。
+78. **submit 的检查顺序**（任务 11.6）：VM 不存在 404 → code 格式（`bad_code`、`incomplete_code`）→ VM 状态和在线。code 不合格时不管 VM 在不在线都回 400，保证不合格的 code 一定不发出去。
+79. **"后台显示已超时"由 `start` 返回的 `expiresAt` 算**（任务 11.6）：管理端不另存每台 VM 的授权状态，`start` 回从现在起 10 分钟的 `expiresAt`，网页（第 16 组）到时显示"已超时"。管理端重启后页面拿不到期限，中转端那边照样按自己的 10 分钟结束进程，提交回 `not_started`。
+80. **授权的审计记录在第 13 组接入**（任务 11.6）：本组只写日志（`admin_sign_in_started` / `_succeeded` / `_failed` / `_cancelled`，只有 vmId、管理员 ID 和结果类别）。"code 和链接不落地"的场景本组查日志和数据目录，审计文件那一半第 13 组补进同一个用例。
+81. **test-kit 的测试中转端总给 BROWSER 临时目录一个 moor-test- 开头的父目录**（任务 11.5）：中转端默认建在系统临时目录下、前缀 `moor-sign-in-`；测试只碰 `moor-test-` 开头的资源，`startTestAgent` 不传时用 `makeTempDir('sign-in')`。
+82. **创建超时在第 11 组补上**（任务 11.6，写测试的子代理发现还没做）：新建时定 15 分钟的计时器，管理端启动时对 `creating`、没标 `createFailed` 的按 `created_at` 补算（已过的立即到期）；中转端连上时取消，连上又断开也不再计时（"没连上过"以 `state` 还是 `creating` 为准）。到期时已标 `provider_error`、正在销毁或在线的不改。日志 `vm_create_timeout` 只记 vmId。
 ## 范围外发现的问题（告诉用户）
 
 - 界面层测试超时后 Electron 没被结束（2026-12-24，第 9 组的单项测试）：宿主机负载高时 `login.ui`、`resume-conversations.ui` 等用例以 60 秒超时失败，测试跑完后还留着两个 Electron 进程（各带 GPU、utility、renderer 子进程），是这次 test:related 启动的，按 PID 结束了。超时的用例没有走到关闭应用那一步；这是 P1c 界面层测试的收尾问题，本组没有改。低负载下这几个文件单独跑全部通过。

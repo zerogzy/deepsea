@@ -1,5 +1,4 @@
 // VM 的生命周期：新建、分配、重启，每台 VM 的操作队列，内存里的分配关系（p2-manager design.md 决策 3、8；规格 vm-lifecycle）。
-// 创建超时和授权在第 11 组。
 //
 // - 每台 VM 的操作（create、restart、assign、destroy、ejectSeed）排进它自己的队列，依次执行。队列空闲时新操作同步开始
 //   （新建时 provider.create 在 201 返回之前就已被调用），排着的等前一个结束（成功或失败都算结束）。
@@ -21,6 +20,9 @@
 // - 中转端连上（网关的 agentEvents）：creating 且没标 createFailed 的转为 awaiting_auth；seed 没弹出的排进队列
 //   （在 create 之后）调 ejectSeed，成功置 seed_ejected，失败记 eject_seed_failed、下次连上再试。标了 createFailed 的
 //   接受连接，状态、标记都不变，也不弹 seed。
+// - 创建超时（决策 8）：新建时用时钟定 CREATE_TIMEOUT_MS 的计时器，启动时对还在 creating、没标 createFailed 的按
+//   created_at 补算剩下的时间；到时还在 creating（中转端没连上过）就标 createFailed = timeout。中转端连上时取消。
+// - Claude 授权成功（signedIn）：awaiting_auth 转为 ready，去掉 loginInvalid（agent-ops/sign-in.ts 调）。
 // - 收回和删除（destroy）：步骤见 #destroy 的注释（决策 8）。网关由 app 用 attachAgents 接上。
 // - 在线状态只在内存里；last_seen_at 在内存里随收到的帧更新，有在线的中转端时每 LAST_SEEN_FLUSH_MS 和断开时写回。
 import { randomBytes } from 'node:crypto';
@@ -38,6 +40,8 @@ export const AGENT_TOKEN_PREFIX = 'moor_at_';
 export const VM_NAME_MAX = 64;
 /** 内存里的 last_seen_at 每隔这么久写回数据库（决策 8）。 */
 export const LAST_SEEN_FLUSH_MS = 60_000;
+/** 新建后多久中转端还没连上，就标 createFailed = timeout（决策 8）。 */
+export const CREATE_TIMEOUT_MS = 15 * 60_000;
 export const MIN_CPU = 1;
 export const MIN_MEMORY_MIB = 1024;
 export const MIN_DISK_GIB = 16;
@@ -120,6 +124,8 @@ export class VmLifecycle {
   readonly #ejecting = new Set<string>();
   #flushTimer: TimerHandle | undefined;
   #agents: AgentLink | undefined;
+  /** 创建超时的计时器（还在 creating 的 VM）。 */
+  readonly #createTimers = new Map<string, TimerHandle>();
 
   constructor(deps: VmLifecycleDeps) {
     this.#d = deps;
@@ -127,7 +133,30 @@ export class VmLifecycle {
       if (vm.state === 'destroyed') continue;
       if (vm.assignedTo !== null) this.#owners.set(vm.id, vm.assignedTo);
       if (vm.agentTokenHash !== null) this.#agentTokens.set(vm.agentTokenHash, vm.id);
+      // 创建超时（决策 8）：启动时对还在 creating（没连上过）、没标 createFailed 的，按 created_at 补算剩下的时间
+      if (vm.state === 'creating' && vm.createFailed === null) {
+        this.#armCreateTimeout(vm.id, Math.max(0, vm.createdAt + CREATE_TIMEOUT_MS - deps.clock.now()));
+      }
     }
+  }
+
+  /** ms 后还在 creating、没标 createFailed、没在销毁、不在线的，标 createFailed = timeout。 */
+  #armCreateTimeout(vmId: string, ms: number): void {
+    const timer = this.#d.clock.setTimeout(() => {
+      this.#createTimers.delete(vmId);
+      const vm = this.#d.store.vms.get(vmId);
+      if (vm === undefined || vm.state !== 'creating' || vm.createFailed !== null || vm.destroying || this.#online.has(vmId)) return;
+      this.#d.store.vms.update(vmId, { createFailed: 'timeout' });
+      this.#d.logger.warn('vm_create_timeout', { vmId });
+    }, ms);
+    this.#createTimers.set(vmId, timer);
+  }
+
+  #clearCreateTimeout(vmId: string): void {
+    const t = this.#createTimers.get(vmId);
+    if (t === undefined) return;
+    this.#d.clock.clearTimeout(t);
+    this.#createTimers.delete(vmId);
   }
 
   /** 排进这台 VM 的队列。队列空闲时 fn 同步开始。 */
@@ -180,6 +209,7 @@ export class VmLifecycle {
     }
     this.#agentTokens.set(vm.agentTokenHash!, vmId);
     logger.info('vm_created', { vmId });
+    this.#armCreateTimeout(vmId, CREATE_TIMEOUT_MS);
     const createSpec: VmCreateSpec = { vmId, cpuCount: vm.cpuCount, memoryMiB: vm.memoryMib, diskGiB: vm.diskGib, agentToken };
     void this.#enqueue(vmId, async () => {
       try {
@@ -358,6 +388,7 @@ export class VmLifecycle {
     this.#online.add(vmId);
     this.#lastSeen.set(vmId, clock.now());
     this.#armFlush();
+    this.#clearCreateTimeout(vmId);
     const vm = store.vms.get(vmId);
     if (vm === undefined || vm.state === 'destroyed' || vm.createFailed !== null) return;
     if (vm.state === 'creating') {
@@ -403,10 +434,21 @@ export class VmLifecycle {
     return [...this.#online];
   }
 
+  /**
+   * Claude 授权成功（决策 12）：awaiting_auth 转为 ready，去掉 loginInvalid；ready、assigned 的状态不变。
+   * 已销毁或正在销毁的不动（授权和销毁同时发生时，以销毁为准）。
+   */
+  signedIn(vmId: string): void {
+    const vm = this.#d.store.vms.get(vmId);
+    if (vm === undefined || vm.state === 'destroyed' || vm.destroying) return;
+    this.#d.store.vms.update(vmId, { ...(vm.state === 'awaiting_auth' ? { state: 'ready' as const } : {}), loginInvalid: false });
+  }
+
   /** 停掉 last_seen_at 的定时写回，并把内存里的值写回（关闭时）。 */
   close(): void {
     if (this.#flushTimer !== undefined) this.#d.clock.clearTimeout(this.#flushTimer);
     this.#flushTimer = undefined;
+    for (const vmId of [...this.#createTimers.keys()]) this.#clearCreateTimeout(vmId);
     for (const vmId of this.#lastSeen.keys()) this.#flushOne(vmId);
   }
 

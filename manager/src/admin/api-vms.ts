@@ -11,7 +11,10 @@
 //   POST vms/:id/destroy {confirmName}
 //                               → 200 VmView（destroyed）；404；400 confirm_mismatch（confirmName 不是这台 VM 的名字，什么都不做）；
 //                                 409 destroyed；502 destroy_failed（保持 destroying，可以重试）。收回和删除都走它（决策 8）
-//   probe、sign-in/* 在后面的组。
+//   POST vms/:id/sign-in/start  → 200 {url, expiresAt, warning?}（Claude 授权，agent-ops/sign-in.ts，决策 12）
+//   POST vms/:id/sign-in/submit {code} → 200 {}；400 bad_code / incomplete_code；409 / 502 / 504 见 sign-in.ts
+//   POST vms/:id/sign-in/cancel → 200 {}
+//   probe 在后面的组。
 // ID 不是 `vm-` 加 12 个小写十六进制字符的，按没有这台 VM 回 404。
 //
 // VmView（时间都是 ISO 字符串或 null）：
@@ -22,6 +25,7 @@
 import type { Logger } from '../log.ts';
 import type { VmRow } from '../store/index.ts';
 import type { VmLifecycle } from '../vm/lifecycle.ts';
+import type { SignInOps, SignInOutcome } from '../agent-ops/sign-in.ts';
 import { apiError } from './http.ts';
 import type { ApiRequest, ApiResponse, Route } from './http.ts';
 
@@ -57,6 +61,8 @@ export interface VmRoutesDeps {
   logger: Logger;
   /** 中转端此刻是否连着（第 8 组接到网关），默认都不在线。 */
   isOnline?: (vmId: string) => boolean;
+  /** Claude 授权；不给时没有 sign-in 的路由。 */
+  signIn?: Pick<SignInOps, 'start' | 'submit' | 'cancel'>;
 }
 
 const iso = (t: number | null): string | null => (t === null ? null : new Date(t).toISOString());
@@ -170,6 +176,33 @@ export function vmRoutes(deps: VmRoutesDeps): Route[] {
         if (r.ok) logger.info('admin_vm_destroyed', { vmId: id, by: req.admin!.adminId });
         return r.ok ? { status: 200, body: view(r.vm) } : failed(r.error);
       }),
+    },
+    ...signInRoutes(deps.signIn, withVm),
+  ];
+}
+
+const outcome = <T>(r: SignInOutcome<T>): ApiResponse => (r.ok ? { status: 200, body: r.body } : apiError(r.status, r.error));
+
+function signInRoutes(
+  signIn: VmRoutesDeps['signIn'],
+  withVm: (fn: (vmId: string, req: ApiRequest) => ApiResponse | Promise<ApiResponse>) => Route['handler'],
+): Route[] {
+  if (signIn === undefined) return [];
+  return [
+    {
+      method: 'POST',
+      pattern: '/admin/api/vms/:id/sign-in/start',
+      handler: withVm(async (id, req) => outcome(await signIn.start(id, req.admin!.adminId))),
+    },
+    {
+      method: 'POST',
+      pattern: '/admin/api/vms/:id/sign-in/submit',
+      handler: withVm(async (id, req) => outcome(await signIn.submit(id, isRecord(req.body) ? req.body.code : undefined, req.admin!.adminId))),
+    },
+    {
+      method: 'POST',
+      pattern: '/admin/api/vms/:id/sign-in/cancel',
+      handler: withVm(async (id, req) => outcome(await signIn.cancel(id, req.admin!.adminId))),
     },
   ];
 }
