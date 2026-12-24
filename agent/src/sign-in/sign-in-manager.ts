@@ -2,7 +2,8 @@
 // 同一时刻最多一次授权（一个 claude auth login 进程）。
 //
 // start：
-//   1. 有进行中的授权就先结束它（它没完成的 start、submit 以 cancelled 失败）；
+//   1. 有进行中的授权就先结束它（它没完成的 start、submit 以 cancelled 失败）；建临时目录期间来了更新的 start 或 cancel，
+//      这一次以 cancelled 失败、删掉目录、不起进程，不影响新的那次；
 //   2. 建 BROWSER 脚本（claude-sign-in-browser.ts），以管道启动 `claude auth login --claudeai`，环境是中转端的子进程环境
 //      加 BROWSER，stdin 保持打开；
 //   3. 逐行扫 stdout、stderr（去掉 ANSI 控制序列）和 BROWSER 记下的行（每 browserPollMs 看一次），第一条合格的链接作为结果；
@@ -103,6 +104,8 @@ export class SignInManager {
   readonly #opts: SignInManagerOptions;
   readonly #t: SignInTimeouts;
   #current: Attempt | undefined;
+  /** start、cancel 各加一：start 建完临时目录回来时代号不是自己的，说明期间有更新的 start 或 cancel。 */
+  #gen = 0;
   #closed = false;
   /** 结束了、临时目录还没删完的授权（close 时等它们）。 */
   readonly #disposing = new Set<Promise<void>>();
@@ -114,11 +117,13 @@ export class SignInManager {
 
   /** agent.signIn.start（见文件头）。 */
   async start(): Promise<{ url: string }> {
+    // 一进来就取代号：建临时目录期间来了更新的 start 或 cancel，代号就变了，这一次作废
+    const gen = ++this.#gen;
     if (this.#current !== undefined) this.#end(this.#current, 'cancelled');
     if (this.#closed) throw signInFailed('cancelled');
     const browser = await prepareSignInBrowser(this.#opts.browserParentDir);
-    if (this.#closed || this.#current !== undefined) {
-      // 建目录期间中转端关了，或者又来了一次 start：这一次作废
+    if (this.#closed || gen !== this.#gen) {
+      // 建目录期间中转端关了，或者又来了 start、cancel：这一次作废（进程还没起），不影响新的那次
       await browser.dispose().catch(() => {});
       throw signInFailed('cancelled');
     }
@@ -174,6 +179,8 @@ export class SignInManager {
 
   /** agent.signIn.cancel：结束进行中的授权（没有也回 {}）。 */
   cancel(): Record<string, never> {
+    // 还在建临时目录的 start 也作废
+    this.#gen++;
     if (this.#current !== undefined) this.#end(this.#current, 'cancelled');
     return {};
   }

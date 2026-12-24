@@ -217,6 +217,41 @@ describe('结束', () => {
     await expect(second).resolves.toEqual({ url: LINK });
   });
 
+  // 第 1 轮审查 C4：start 准备临时目录期间（还没起进程）又来了 start 或 cancel
+  test('连着两次 start（第一次还在准备临时目录）：第一次以 cancelled 失败、不起进程，第二次照常', async () => {
+    const h = harness();
+    const first = h.mgr.start();
+    const second = h.mgr.start();
+    expect(reasonOf(await first.catch((e: unknown) => e))).toBe('cancelled');
+    await until(() => h.procs.length === 1);
+    h.procs[0]!.stdout.write(`${LINK}\n`);
+    await expect(second).resolves.toEqual({ url: LINK });
+    expect(h.procs).toHaveLength(1);
+    // 只剩第二次的临时目录
+    expect(readdirSync(h.parent).filter((n) => n.startsWith('moor-sign-in-'))).toEqual([path.basename(path.dirname(h.envs[0]!.BROWSER!))]);
+  });
+
+  test('start 还在准备临时目录时 cancel：start 以 cancelled 失败，不起进程，临时目录删掉', async () => {
+    const h = harness();
+    const started = h.mgr.start();
+    expect(h.mgr.cancel()).toEqual({});
+    expect(reasonOf(await started.catch((e: unknown) => e))).toBe('cancelled');
+    expect(h.procs).toHaveLength(0);
+    expect(readdirSync(h.parent).filter((n) => n.startsWith('moor-sign-in-'))).toEqual([]);
+  });
+
+  test('start、cancel、start 连着来：前一次 cancelled，最后一次照常', async () => {
+    const h = harness();
+    const first = h.mgr.start();
+    h.mgr.cancel();
+    const second = h.mgr.start();
+    expect(reasonOf(await first.catch((e: unknown) => e))).toBe('cancelled');
+    await until(() => h.procs.length === 1);
+    h.procs[0]!.stdout.write(`${LINK}\n`);
+    await expect(second).resolves.toEqual({ url: LINK });
+    expect(h.procs).toHaveLength(1);
+  });
+
   test('close：结束进程、等临时目录删完；之后 start 回 cancelled', async () => {
     const h = harness();
     const p = await linked(h);
