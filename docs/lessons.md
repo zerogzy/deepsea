@@ -418,3 +418,9 @@
 - 现象：p2-manager 合入 P3a 后第一次跑 `MOOR_E2E=1 pnpm test:e2e`，Hyper-V 的两个文件准备约 400 秒后失败，第三个开始构建 base 镜像（P3a 构建一次约 2 小时），只好停掉重跑。
 - 原因：镜像缓存在 `<仓库根>/.dev/vm-images`，按 worktree 分开；这个 worktree 里没有，构建输入的哈希和主仓库那份一样，却还是要从头建。
 - 做法：新 worktree 要跑 Hyper-V 端到端，先把主仓库 `.dev/vm-images/` 里哈希对得上的 `*.vhdx` 和 `*.manifest.json` 复制过来。停掉跑到一半的端到端以后，残留的 `moor-test-` VM 和锁由下一次运行的 cleanupStaleResources 清理，不用手动删。
+
+## 2026-12-24 宿主机上别的工作区在编译 Rust，Electron 退出慢到分钟级，端到端前提不成立
+
+- 现象：p2-manager 跑 desktop.e2e，「退出后重开接回」的 `app.close()` 用了 148 秒（main）和 243 秒（分支），超过 claude 前台等待的 30 秒，前提"关掉应用时这一轮还没结束"不成立，后面两个用例跟着失败。主代理先怀疑分支改了退出路径，又在 main 上对照了一次，才去看宿主机。
+- 原因：没查明。只知道慢的几次宿主机上都有别的工作区在编译 Rust（4 个左右 rustc），而总 CPU 只有 23% 到 31%。rustc 停了以后，加探针看到主进程和子进程几秒内退完，单独跑 2 次都是 9/9；shared.ui 整个文件从 85 到 95 秒回到 37 秒。
+- 做法：跑端到端之前先单独跑一次 `client/test/ui-kit/shared.ui.test.ts`，明显比平时的 40 秒左右慢，就先看宿主机上别的进程（`Get-Process` 前后各取一次，比 CPU 时间），别急着跑端到端。Electron 慢到分钟级时先查宿主机，不先怀疑退出路径；要查退出路径时，在 `MoorApp.close()` 里先调 close，再同时记进程树（先列树会让 close 晚几秒，可能掩盖竞争）。
