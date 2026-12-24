@@ -3,7 +3,7 @@
 // - 命令是配置的 claudePath，没配就用 PATH 里的 `claude`；以参数数组启动，不经 shell（参数里的字符不会被 shell 解释）。
 // - 环境变量由调用方显式传入（中转端的子进程环境），不改 process.env。
 // - runClaudeCli：等进程退出，收集 stdout、stderr（各最多 CLI_OUTPUT_MAX_BYTES，超出的丢掉）；timeoutMs 内没退出就
-//   结束进程（SIGKILL），报 timedOut。启动失败（如找不到命令）报 code null。
+//   结束进程（SIGKILL；processGroup 为 true 时以独立进程组启动、结束整个组），报 timedOut。启动失败（如找不到命令）报 code null。
 // - 输出里可能有授权链接等，调用方不把它写进日志。
 // - 测试时由 AgentOptions.spawnClaudeCli 注入回放（test-kit 的 createCliReplay）。
 import { spawn } from 'node:child_process';
@@ -63,14 +63,33 @@ export interface RunCliOptions {
   env: Record<string, string | undefined>;
   /** 进程启动后调一次（中转端据此在关闭时结束还在跑的命令）。 */
   onSpawn?: (proc: CliProcess) => void;
+  /**
+   * 为 true 时（Linux 等非 Windows 平台）以独立进程组启动，超时时对整个进程组发 SIGKILL（claude 起的子进程，
+   * 如 `mcp list` 拉起的 MCP 服务器，一起结束）；发给进程组失败时退回只结束这个进程。
+   */
+  processGroup?: boolean;
+}
+
+/** SIGKILL 结束进程；group 为 true 且有 PID 时先对整个进程组（-pid）发，失败才只结束这个进程。只按 PID 和进程组。 */
+function killProc(proc: CliProcess, group: boolean): void {
+  if (group && proc.pid !== undefined) {
+    try {
+      process.kill(-proc.pid, 'SIGKILL');
+      return;
+    } catch {
+      // 进程组已经没了或发不了信号
+    }
+  }
+  proc.kill('SIGKILL');
 }
 
 /** 跑一次 claude 命令行，等它退出（见文件头）。 */
 export function runClaudeCli(spawnCli: SpawnClaudeCli, args: readonly string[], options: RunCliOptions): Promise<CliResult> {
   return new Promise<CliResult>((resolve) => {
     let proc: CliProcess;
+    const group = options.processGroup === true && process.platform !== 'win32';
     try {
-      proc = spawnCli(args, { env: options.env });
+      proc = spawnCli(args, group ? { env: options.env, detached: true } : { env: options.env });
     } catch {
       resolve({ code: null, stdout: '', stderr: '', timedOut: false });
       return;
@@ -88,7 +107,7 @@ export function runClaudeCli(spawnCli: SpawnClaudeCli, args: readonly string[], 
     };
     const timer = setTimeout(() => {
       timedOut = true;
-      proc.kill('SIGKILL');
+      killProc(proc, group);
       // 被结束的进程照常发 exit；万一不发，也不让调用方一直等
       setTimeout(() => finish(null), 1000).unref();
     }, options.timeoutMs);
