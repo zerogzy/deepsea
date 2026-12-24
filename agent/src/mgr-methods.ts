@@ -5,12 +5,15 @@
 //   EXEC_FAILED，message 是固定的文字，不带命令行的输出。
 // - agent.setReclaim：两个时长已由协议层校验（0 到 MAX_RECLAIM_MS 的整数，不合法回 BAD_REQUEST、不到这里），
 //   交给 setReclaim 立即换掉、对所有会话重算到期时刻，回 {}。
-// - 其余方法（授权、健康、用量）在后面的组里加。
+// - agent.signIn.start / submit / cancel：交给 SignInManager（sign-in/sign-in-manager.ts，决策 12）。code 的长度和控制字符
+//   协议层已校验过一遍，SignInManager 再按"不含空白"查一遍。
+// - 其余方法（健康、用量）在后面的组里加。
 import { rpcError } from '@moor/protocol';
 import { runClaudeCli } from './claude-cli.ts';
 import type { CliProcess, SpawnClaudeCli } from './claude-cli.ts';
 import { RpcFailure } from './connection.ts';
 import type { ManagerHandlers } from './connection.ts';
+import type { SignInManager } from './sign-in/sign-in-manager.ts';
 
 /** 中转端等 `claude auth logout` 的期限，和管理端等 agent.logout 的一样长（MANAGER_METHOD_TIMEOUT_MS）。 */
 export const LOGOUT_TIMEOUT_MS = 30_000;
@@ -23,6 +26,8 @@ export interface MgrMethodsDeps {
   track?: (proc: CliProcess) => void;
   /** agent.setReclaim：换掉回收时长（SessionManager.setReclaim）。 */
   setReclaim?: (reclaim: { idleMs: number; unattendedMs: number }) => void;
+  /** Claude 授权。 */
+  signIn?: Pick<SignInManager, 'start' | 'submit' | 'cancel'>;
 }
 
 export function createMgrHandlers(deps: MgrMethodsDeps): Partial<ManagerHandlers> {
@@ -36,6 +41,13 @@ export function createMgrHandlers(deps: MgrMethodsDeps): Partial<ManagerHandlers
       if (r.code === 0 && !r.timedOut) return {};
       throw new RpcFailure(rpcError('EXEC_FAILED', r.timedOut ? 'claude auth logout timed out' : 'claude auth logout failed'));
     },
+    ...(deps.signIn === undefined
+      ? {}
+      : {
+          'agent.signIn.start': () => deps.signIn!.start(),
+          'agent.signIn.submit': (p: { code: string }) => deps.signIn!.submit(p.code),
+          'agent.signIn.cancel': () => deps.signIn!.cancel(),
+        }),
     ...(deps.setReclaim === undefined
       ? {}
       : {

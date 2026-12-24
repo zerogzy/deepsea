@@ -21,6 +21,8 @@ import type { CliReplay, ReplayProcess, ReplayScript, ReplaySpawnSequence } from
 import type { FindConversation, FindMessage, ReclaimOptions } from '../../../agent/src/sessions.ts';
 import { sandboxShell } from './sandbox.ts';
 import { testShell } from './shell.ts';
+import { makeTempDir } from './temp.ts';
+import type { SignInTimeouts } from '../../../agent/src/sign-in/sign-in-manager.ts';
 
 export interface TestAgentOptions {
   /** 以哪台中转端的身份连接，默认 'agent-a'。 */
@@ -57,6 +59,11 @@ export interface TestAgentOptions {
    * 任何 claude 命令行都以 1 退出、记进 TestAgent.cli.errors，测试里绝不启动真的 claude。
    */
   cli?: CliReplay;
+  /**
+   * Claude 授权（p2-manager 决策 12）：期限用短时长测；BROWSER 临时目录的父目录不给时用一个 moor-test- 开头的临时目录
+   * （测试只碰 moor-test- 开头的资源）。
+   */
+  signIn?: { timeouts?: Partial<SignInTimeouts>; browserParentDir?: string };
 }
 
 export interface LogEntry {
@@ -110,6 +117,7 @@ export async function startTestAgent(gw: AgentTarget, options: TestAgentOptions)
   const cli = options.cli ?? createCliReplay([]);
   const agent = startAgent({
     spawnClaudeCli: cli.spawn,
+    signIn: { ...options.signIn, browserParentDir: options.signIn?.browserParentDir ?? makeTempDir('sign-in') },
     managerUrl: `wss://localhost:${port}/agent`,
     ca: gw.ca,
     token: gw.agentToken(agentId),

@@ -69,6 +69,8 @@ import { realSpawnClaudeCli } from './claude-cli.ts';
 import type { CliProcess, SpawnClaudeCli } from './claude-cli.ts';
 import { startAgentConnection } from './connection.ts';
 import { createMgrHandlers } from './mgr-methods.ts';
+import { SignInManager } from './sign-in/sign-in-manager.ts';
+import type { SignInTimeouts } from './sign-in/sign-in-manager.ts';
 import type { AgentConnection, AgentLogger } from './connection.ts';
 import { runExec } from './exec.ts';
 import { runExecStream } from './exec-stream.ts';
@@ -94,6 +96,8 @@ export interface AgentOptions {
   spawnClaudeCodeProcess?: (options: SpawnOptions) => SpawnedProcess;
   /** 测试时注入的 claude 命令行回放（test-kit 的 createCliReplay().spawn，p2-manager design.md 决策 15）。 */
   spawnClaudeCli?: SpawnClaudeCli;
+  /** Claude 授权（p2-manager design.md 决策 12）：期限（测试用短时长）、BROWSER 临时目录的父目录。 */
+  signIn?: { timeouts?: Partial<SignInTimeouts>; browserParentDir?: string };
   eventBufferSize?: number;
   /** 中断的超时，默认 30000。 */
   interruptTimeoutMs?: number;
@@ -156,10 +160,20 @@ export function startAgent(options: AgentOptions): Agent {
   const files: FilesOptions = { homeDir: options.homeDir ?? os.homedir() };
   // 还在跑的 claude 命令行进程：关闭中转端时结束它们
   const cliProcs = new Set<CliProcess>();
+  const spawnCli = options.spawnClaudeCli ?? realSpawnClaudeCli(options.claudePath);
+  // 子进程环境 childEnv 在第 12 组加；在那之前照原样继承
+  const childEnv = (): Record<string, string | undefined> => ({ ...process.env });
+  const signIn = new SignInManager({
+    spawnCli,
+    env: childEnv,
+    ...(options.signIn?.timeouts === undefined ? {} : { timeouts: options.signIn.timeouts }),
+    ...(options.signIn?.browserParentDir === undefined ? {} : { browserParentDir: options.signIn.browserParentDir }),
+    logger,
+  });
   const mgrHandlers = createMgrHandlers({
-    spawnCli: options.spawnClaudeCli ?? realSpawnClaudeCli(options.claudePath),
-    // 子进程环境 childEnv 在第 12 组加；在那之前照原样继承
-    env: () => ({ ...process.env }),
+    spawnCli,
+    env: childEnv,
+    signIn,
     track: (proc) => {
       cliProcs.add(proc);
       proc.once('exit', () => cliProcs.delete(proc));
@@ -221,6 +235,7 @@ export function startAgent(options: AgentOptions): Agent {
     close() {
       closing ??= (async () => {
         for (const proc of cliProcs) proc.kill('SIGKILL');
+        await signIn.close();
         await sessions.closeAll();
         await conn.close();
       })();

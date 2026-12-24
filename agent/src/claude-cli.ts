@@ -11,6 +11,8 @@ import type { Readable, Writable } from 'node:stream';
 
 /** 一个 claude 命令行进程（node 的 ChildProcess 和 test-kit 的回放进程都满足）。 */
 export interface CliProcess {
+  /** 进程 ID；回放的假进程没有。 */
+  readonly pid?: number | undefined;
   readonly stdin: Writable;
   readonly stdout: Readable;
   readonly stderr: Readable;
@@ -19,7 +21,8 @@ export interface CliProcess {
   once(event: 'error', listener: (err: Error) => void): unknown;
 }
 
-export type SpawnClaudeCli = (args: readonly string[], options: { env: Record<string, string | undefined> }) => CliProcess;
+/** detached 为 true 时以独立进程组启动（授权进程，结束时整组结束，sign-in/claude-command-process.ts）。 */
+export type SpawnClaudeCli = (args: readonly string[], options: { env: Record<string, string | undefined>; detached?: boolean }) => CliProcess;
 
 export interface CliResult {
   /** 退出码；被信号结束或没能启动时为 null。 */
@@ -35,7 +38,8 @@ export const CLI_OUTPUT_MAX_BYTES = 256 * 1024;
 /** 真实的 spawnClaudeCli：command 为 claudePath，没给时用 PATH 里的 claude。 */
 export function realSpawnClaudeCli(claudePath: string | undefined): SpawnClaudeCli {
   const command = claudePath ?? 'claude';
-  return (args, options) => spawn(command, [...args], { env: options.env, stdio: 'pipe', shell: false, windowsHide: true });
+  return (args, options) =>
+    spawn(command, [...args], { env: options.env, stdio: 'pipe', shell: false, windowsHide: true, detached: options.detached === true });
 }
 
 function collect(stream: Readable): () => string {

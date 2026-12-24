@@ -13,6 +13,7 @@ orca
   - src/main/claude-accounts/sign-in/claude-pasted-code-login.ts
     → agent/src/sign-in/claude-pasted-code-login.ts
   - src/main/claude-accounts/sign-in/claude-command-process.ts（只用 Linux 分支）
+    src/main/claude-accounts/sign-in/claude-login-process-termination.ts（部分：POSIX 进程组的结束）
     → agent/src/sign-in/claude-command-process.ts
   - src/main/claude-accounts/sign-in/claude-sign-in-browser.ts
     → agent/src/sign-in/claude-sign-in-browser.ts

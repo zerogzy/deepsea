@@ -1,95 +1,50 @@
 // 摘自 orca src/main/claude-accounts/sign-in/claude-sign-in-browser.ts @ cb8c17e9（MIT）
-// 改动：本提交原样导入，下一个提交再改（CLAUDE.md「参考代码」）。
-import { readFile, rm, writeFile } from 'node:fs/promises'
-import { join, posix } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
-import {
-  CLAUDE_SIGN_IN_FAILED_MESSAGE,
-  canCopyClaudeSignInLink
-} from '../../../shared/agent-accounts/claude/claude-sign-in-link'
-import type { ClaudeCommandConfig } from './claude-command-process'
+// 改动：脚本不放进 claude 的配置目录，放在 mkdtemp 新建的 0700 临时目录里，脚本本身 0700，授权结束后整个目录删掉；
+// 脚本把 $1 追加进同目录的 links 文件（一行一条），不用 orca 的覆盖写，claude 调几次都留得下；
+// 读到的链接交给调用方按同样的规则筛（parseSignInLink），本机回调的不合格。去掉 WSL 路径换算和 orca 的提示文字。
+// 0700：只有中转端的用户能读脚本和链接文件（链接里有 PKCE 参数）。
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 
-const HELPER_NAME = '.orca-sign-in-browser'
-const LINK_SUFFIX = '.link'
-const POLL_INTERVAL_MS = 250
-const LINK_WAIT_MS = 60_000
-// Claude discards BROWSER stdout; its printed link uses a different pasted-code flow.
-const HELPER_SCRIPT = `#!/bin/sh\nprintf '%s' "$1" > "$0.tmp" && mv "$0.tmp" "$0${LINK_SUFFIX}"\n`
-const CLAUDE_AUTHORIZE_HOSTS = new Set(['claude.com', 'claude.ai'])
-const LOCAL_CALLBACK_HOSTS = new Set(['localhost', '127.0.0.1'])
+/** 临时目录名的前缀。 */
+export const BROWSER_DIR_PREFIX = 'moor-sign-in-';
+const SCRIPT_NAME = 'browser';
+const LINKS_NAME = 'links';
+/** claude 把要打开的地址作为第一个参数交给 BROWSER；脚本只记下来，不打开浏览器。 */
+const SCRIPT = `#!/bin/sh\nprintf '%s\\n' "$1" >> "$(dirname "$0")/${LINKS_NAME}"\n`;
 
-export type ClaudeSignInBrowser = {
-  /** BROWSER as the Claude process sees it. */
-  path: string
-  /** Null on cancellation, timeout, or an invalid callback link. */
-  nextLink: (signal: AbortSignal, waitMs?: number) => Promise<string | null>
-  dispose: () => Promise<void>
+export interface SignInBrowser {
+  /** 临时目录。 */
+  readonly dir: string;
+  /** 交给 claude 的 BROWSER（脚本的绝对路径）。 */
+  readonly path: string;
+  /** 读脚本到目前为止记下的全部行（没有时为空数组）。 */
+  readLines(): Promise<string[]>;
+  /** 删掉整个临时目录。可以多次调用。 */
+  dispose(): Promise<void>;
 }
 
-export function isClaudeLocalSignInLink(signInLink: string): boolean {
+/** 在 parentDir（默认系统临时目录）下建 0700 的临时目录，写好 BROWSER 脚本。 */
+export async function prepareSignInBrowser(parentDir: string = os.tmpdir()): Promise<SignInBrowser> {
+  const dir = await mkdtemp(path.join(parentDir, BROWSER_DIR_PREFIX));
+  const dispose = (): Promise<void> => rm(dir, { recursive: true, force: true });
   try {
-    const url = new URL(signInLink)
-    const redirect = new URL(url.searchParams.get('redirect_uri') ?? '')
-    return (
-      url.protocol === 'https:' &&
-      CLAUDE_AUTHORIZE_HOSTS.has(url.hostname) &&
-      redirect.protocol === 'http:' &&
-      LOCAL_CALLBACK_HOSTS.has(redirect.hostname)
-    )
-  } catch {
-    return false
+    await chmod(dir, 0o700);
+    const script = path.join(dir, SCRIPT_NAME);
+    await writeFile(script, SCRIPT, { mode: 0o700 });
+    await chmod(script, 0o700);
+    return {
+      dir,
+      path: script,
+      async readLines() {
+        const text = await readFile(path.join(dir, LINKS_NAME), 'utf8').catch(() => '');
+        return text.split('\n').filter((l) => l.length > 0);
+      },
+      dispose,
+    };
+  } catch (err) {
+    await dispose().catch(() => {});
+    throw err;
   }
-}
-
-/** Capture BROWSER links without opening a browser. */
-export async function prepareClaudeSignInBrowser(
-  folder: ClaudeCommandConfig
-): Promise<ClaudeSignInBrowser> {
-  const isWsl = folder.linuxPath !== null && folder.wslDistro !== null
-  if (!canCopyClaudeSignInLink(process.platform === 'win32', isWsl ? 'wsl' : 'host')) {
-    throw new Error(CLAUDE_SIGN_IN_FAILED_MESSAGE)
-  }
-  const helperPath = join(folder.windowsPath, HELPER_NAME)
-  const linkPath = `${helperPath}${LINK_SUFFIX}`
-  const dispose = async (): Promise<void> => {
-    await Promise.all(
-      [helperPath, linkPath, `${helperPath}.tmp`].map((path) => rm(path, { force: true }))
-    )
-  }
-  try {
-    await dispose()
-    await writeFile(helperPath, HELPER_SCRIPT, { mode: 0o700 })
-  } catch (error) {
-    console.warn('[claude-accounts] Could not prepare the Claude sign-in browser:', error)
-    await dispose().catch(() => {})
-    throw new Error(CLAUDE_SIGN_IN_FAILED_MESSAGE)
-  }
-  return {
-    path: isWsl && folder.linuxPath ? posix.join(folder.linuxPath, HELPER_NAME) : helperPath,
-    nextLink: (signal, waitMs = LINK_WAIT_MS) => pollForLink(linkPath, signal, waitMs),
-    dispose
-  }
-}
-
-async function pollForLink(
-  linkPath: string,
-  signal: AbortSignal,
-  waitMs: number
-): Promise<string | null> {
-  const deadline = Date.now() + waitMs
-  while (!signal.aborted && Date.now() < deadline) {
-    const signInLink = await readFile(linkPath, 'utf8').then(
-      (text) => text.trim(),
-      () => null
-    )
-    if (signInLink !== null) {
-      if (isClaudeLocalSignInLink(signInLink)) {
-        return signInLink
-      }
-      console.warn('[claude-accounts] Claude handed BROWSER an unexpected sign-in link.')
-      return null
-    }
-    await delay(POLL_INTERVAL_MS, undefined, { signal }).catch(() => {})
-  }
-  return null
 }
