@@ -103,4 +103,29 @@ describe('gateway-routing / 客户端只能访问绑定的中转端 / 转发前�
     await A.expectNoFrame(isRequest, 300);
     expect(A.frames.some((f) => JSON.stringify(f).includes('after-drop'))).toBe(false);
   });
+
+  // 第 1 轮审查 A6：流帧也要先过分配关系检查，不能因为流是在分配关系还在时打开的就直接转发
+  test('打开上传流后内存里的分配关系去掉，alice 再发流帧：中转端收不到这个流帧，这条连接以 4002 关闭', async () => {
+    tm = await startTestManager();
+    const a = await subWithVm(tm, 'alice', PASSWORD, 'vm-a');
+    const A = await mustConnectAgent(tm, a.agentToken);
+    const alice = await mustConnectClient(tm, await tm.loginTicket('alice', PASSWORD));
+
+    sendRpc(alice, 'up', 'fs.upload', { streamId: 1, path: '/tmp/moor-test-upload' });
+    const open = await A.next((f) => isRequest(f) && (f as { method?: string }).method === 'fs.upload');
+    A.send({ ch: 'rpc', id: open.id, result: {} });
+    expect((await alice.next(isResponse('up'))).error).toBeUndefined();
+    // 对照：分配关系还在时流帧照常转发
+    alice.sendStream({ op: 'data', streamId: 1, data: new TextEncoder().encode('before-drop') });
+    const before = await A.nextStream((f) => f.op === 'data' && f.streamId === 1);
+    expect(Buffer.from((before as { data: Uint8Array }).data).toString('utf8')).toBe('before-drop');
+
+    tm.dropOwnerInMemory(a.vmId);
+    expect(alice.isOpen).toBe(true);
+
+    alice.sendStream({ op: 'data', streamId: 1, data: new TextEncoder().encode('after-drop') });
+    const info = await within(alice.closed, CLOSE_DEADLINE_MS, 'alice closed');
+    expect(info.code).toBe(WS_CLOSE_CODES.vmReclaimed);
+    await A.expectNoStream((f) => f.op === 'data' && Buffer.from((f as { data: Uint8Array }).data).toString('utf8') === 'after-drop', 300);
+  });
 });
