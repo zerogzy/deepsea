@@ -126,3 +126,9 @@
 - `manager/test/scenarios/session-idle-reclaim/push.int.test.ts` 第 143 行那条断言只容 10ms 误差（`IDLE - ARRIVAL_SLACK_MS`），起点是测试这一侧收到上一帧时盖的时间戳；机器忙时这一帧到得晚，量出来的间隔就短于实际，会误判。P2 的测试，这次不改。
 - 第 31 条和统一审查 F15 里的 `preflight.ps1`：写死 Default Switch、跳过 Program 为 Any 的端口规则、不看 Block 规则，要不要改。
 - 统一审查 S2：要不要不再改管理员已有备份目录本身的 ACL（改要动规格）；S6：frps token 要不要定最短长度。
+
+## 合回前的 CI
+
+- 压并发之后在同一个提交（230d528）上连续两次全过：运行 51671999353（push）host 三片 5m12s、4m30s、4m35s；运行 51672886821（workflow_dispatch）host 三片 4m34s、4m38s、4m23s；两次都是 8 个 job 全部成功。
+- 之前失败过的两次：51666557154（storage.int、switch.int）、51670128641（p3b-upgrade.int、push.int），处理见上面「全量测试（CI）」。
+- 端到端测试没有跑（用户 2026-12-25 决定不做），从没在真实环境里跑过的见开头「场景对照」。
