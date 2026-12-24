@@ -43,6 +43,47 @@ describe('createFakeProvider', () => {
     await p.create({ ...SPEC, vmId: 'vm-000000000002' });
   });
 
+  // 第 1 轮审查 E9：真实接口对没有的 VM 做 restart、ejectSeed 会失败，同一个 vmId 不会建两次
+  test('对没建过、建失败了或已销毁的 VM 调 restart、ejectSeed 抛错（不是 FakeProviderError），并记下这次调用', async () => {
+    const p = createFakeProvider();
+    await expect(p.restart(SPEC.vmId, null)).rejects.toThrow(/restart.*not created/);
+    await expect(p.ejectSeed(SPEC.vmId, null)).rejects.toThrow(/ejectSeed.*not created/);
+    await expect(p.restart(SPEC.vmId, null)).rejects.not.toBeInstanceOf(FakeProviderError);
+
+    p.failNext('create');
+    await expect(p.create(SPEC)).rejects.toBeInstanceOf(FakeProviderError);
+    await expect(p.restart(SPEC.vmId, null)).rejects.toThrow(/not created/);
+
+    const ok = { ...SPEC, vmId: 'vm-000000000002' };
+    const { providerData } = await p.create(ok);
+    await p.ejectSeed(ok.vmId, providerData);
+    await p.restart(ok.vmId, providerData);
+    await p.destroy(ok.vmId, providerData);
+    await expect(p.restart(ok.vmId, providerData)).rejects.toThrow(/destroyed/);
+    await expect(p.ejectSeed(ok.vmId, providerData)).rejects.toThrow(/destroyed/);
+    expect(p.count('restart')).toBe(5);
+  });
+
+  test('同一个 vmId 再 create 抛错（第一次还在进行、成功了、失败了都算）；destroy 保持幂等', async () => {
+    const p = createFakeProvider();
+    const h = p.hold('create');
+    const first = p.create(SPEC);
+    await h.reached;
+    await expect(p.create(SPEC)).rejects.toThrow(/create.*already/);
+    h.release();
+    const { providerData } = await first;
+    await expect(p.create(SPEC)).rejects.toThrow(/already/);
+
+    p.failNext('create');
+    const other = { ...SPEC, vmId: 'vm-000000000003' };
+    await expect(p.create(other)).rejects.toBeInstanceOf(FakeProviderError);
+    await expect(p.create(other)).rejects.toThrow(/already/);
+
+    await p.destroy(SPEC.vmId, providerData);
+    await expect(p.destroy(SPEC.vmId, providerData)).resolves.toBeUndefined();
+    await expect(p.destroy('vm-0000000000ff', null)).resolves.toBeUndefined();
+  });
+
   test('hold 加 failNext：放行后失败', async () => {
     const p = createFakeProvider();
     const h = p.hold('destroy');

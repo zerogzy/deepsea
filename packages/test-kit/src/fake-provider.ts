@@ -9,6 +9,8 @@
 //
 // 用 hold 不用延时赛跑（docs/lessons.md）。create 返回的 providerData 是 { fakeVmId }，以后每次调用传回时原样记下。
 // state 默认 running，destroy 成功后为 missing；setState 可以改。
+// 照真实接口检查调用方（管理端）有没有用错：对没建成、已销毁的 VM 调 restart、ejectSeed，或同一个 vmId 再 create，
+// 都抛普通的 Error（不是 FakeProviderError）并记进 calls；destroy 保持幂等。
 import type { VmCreateSpec, VmPowerState, VmProvider } from '../../../manager/src/vm/provider.ts';
 
 export type FakeProviderMethod = 'create' | 'ejectSeed' | 'restart' | 'destroy' | 'state';
@@ -57,6 +59,20 @@ export function createFakeProvider(): FakeProvider {
   const states = new Map<string, VmPowerState>();
   const failures = new Map<FakeProviderMethod, number>();
   const holds = new Map<FakeProviderMethod, Array<{ gate: Promise<void>; reached: (c: FakeProviderCall) => void }>>();
+  /** 调过 create 的 vmId（含还在进行的、失败了的）；建成功且没销毁的；建成功后销毁了的。 */
+  const attempted = new Set<string>();
+  const live = new Set<string>();
+  const destroyed = new Set<string>();
+
+  /** 调用方用错了接口（管理端的 bug）：记下这次调用，抛普通的 Error（不是 FakeProviderError）。 */
+  const misuse = (call: FakeProviderCall, why: string): never => {
+    calls.push(call);
+    throw new Error(`fake provider: ${call.method} on ${call.vmId}: ${why}`);
+  };
+  const requireLive = (call: FakeProviderCall): void => {
+    if (destroyed.has(call.vmId)) misuse(call, 'vm was destroyed');
+    if (!live.has(call.vmId)) misuse(call, 'vm was not created');
+  };
 
   const enter = async (call: FakeProviderCall): Promise<void> => {
     calls.push(call);
@@ -95,20 +111,30 @@ export function createFakeProvider(): FakeProvider {
     count: (method, vmId) => calls.filter((c) => c.method === method && (vmId === undefined || c.vmId === vmId)).length,
 
     async create(spec) {
+      const call: FakeProviderCall = { method: 'create', vmId: spec.vmId, spec: { ...spec } };
+      if (attempted.has(spec.vmId)) misuse(call, 'already created (the same vmId must not be created twice)');
+      attempted.add(spec.vmId);
       tokens.set(spec.vmId, spec.agentToken);
-      await enter({ method: 'create', vmId: spec.vmId, spec: { ...spec } });
+      await enter(call);
       states.set(spec.vmId, 'running');
+      live.add(spec.vmId);
       return { providerData: { fakeVmId: spec.vmId } };
     },
     async ejectSeed(vmId, providerData) {
-      await enter({ method: 'ejectSeed', vmId, providerData });
+      const call: FakeProviderCall = { method: 'ejectSeed', vmId, providerData };
+      requireLive(call);
+      await enter(call);
     },
     async restart(vmId, providerData) {
-      await enter({ method: 'restart', vmId, providerData });
+      const call: FakeProviderCall = { method: 'restart', vmId, providerData };
+      requireLive(call);
+      await enter(call);
     },
     async destroy(vmId, providerData) {
+      // 幂等：没建过、已销毁的也照常成功（真实接口删一台已经没了的 VM 不报错）
       await enter({ method: 'destroy', vmId, providerData });
       states.set(vmId, 'missing');
+      if (live.delete(vmId)) destroyed.add(vmId);
     },
     async state(vmId, providerData) {
       await enter({ method: 'state', vmId, providerData });
