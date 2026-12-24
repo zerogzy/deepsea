@@ -448,3 +448,9 @@
 - 现象：p3b-vm-access 第 19 组的子代理在检查假安装包之后用 `rm -rf "$(dirname "$(dirname "$f")")"` 清理临时目录，Claude Code 的安全检查拦下等人确认（免审批模式下也弹），没人点就一直卡着；协调会话替用户选了"否"。
 - 原因：删除的目标由命令替换算出，`$f` 为空或不是预期路径时，两层 `dirname` 可能落到用户目录甚至更上层，这类命令被当成高风险。
 - 做法：不拿命令替换的输出或没核对过的变量当 `rm -rf` 的目标。清理临时目录让创建它的 node 脚本自己在结尾 `fs.rmSync(dir, { recursive: true, force: true })`，删之前断言它在系统临时目录之下、名字带 `moor-test-` 前缀；或者先打印出来，核对后用写死的字面路径删。派子代理时把这一条写进提示词。
+
+## 2026-12-25 推送前的凭据扫描接了管道，扫出发现还是推了上去
+
+- 现象：p3b-vm-access 第 23 组推送时，主代理用 `pnpm -s scan:secrets 2>&1 | tail -1 && git push`。扫描报了一条（`.gitleaksignore` 自己的说明文字里原样写了 PEM 头，gitleaks 跨行匹配成 private-key），但 `tail` 的退出码是 0，`&&` 照样推送。这条是误报，没有真凭据出去，但违反了"有发现就不推送"。
+- 原因：和"靠前一个命令成败决定是否提交时不接管道"是同一个错，换到了推送上；另外在 `.gitleaksignore` 的说明里照抄被误报的文字，又造出一条新的误报。
+- 做法：扫描的输出重定向到文件，单独取退出码，`rc=0` 才推：`pnpm -s scan:secrets > .dev/tmp/scan.txt 2>&1; rc=$?; tail -1 .dev/tmp/scan.txt; if [ $rc -eq 0 ]; then git push; fi`。`.gitleaksignore` 的说明文字只描述是什么（"PKCS#8 私钥的 PEM 头"），不照抄被误报的原文；登记完先提交再扫一次（gitleaks 只扫提交）。

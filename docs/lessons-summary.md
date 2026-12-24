@@ -31,6 +31,7 @@
 - 脚本主体用 `setImmediate(main)` 推迟执行，出错设 `process.exitCode` 后返回，不调 `process.exit`。
 - `writeFileSync` 的 `mode` 只对新建文件生效，写秘密文件后再 `chmodSync(0o600)`。
 - 靠前一个命令成败决定是否提交时不接管道（`| tail` 吞掉失败），或先 `set -o pipefail`；提交前看 `git diff --stat` 的行数。
+- 推送前的 `scan:secrets` 输出重定向到文件、单独取退出码，`rc=0` 才推，不写 `scan | tail && git push`；`.gitleaksignore` 的说明不照抄被误报的原文。
 - 每个提交前都跑 `npx tsc --noEmit -p .`，只改测试也跑：vitest 不做类型检查。
 - 给登录这类刻意做慢的操作加代价后，查测试工具里每次都走它的准备函数（共用会话，401 时重登）；CI 上每次挂的不一样时先拿 main 比同一用例的耗时。
 - 测试以"文件出现"为信号时，写方先写临时文件再 `renameSync`；`copyFileSync`、`writeFileSync` 直接写目标会被读到半截。
