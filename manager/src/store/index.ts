@@ -78,6 +78,8 @@ export interface VmRow {
   duplicateAccount: boolean;
   /** 最近一次看到的 claude.ai 连接器名字（JSON 数组），没有时为 null。 */
   connectors: string[] | null;
+  /** 查重复账号用的账号键（agent-ops/health.ts 的 accountKey）；取不到 auth 时沿用上次的，没有时为 null。 */
+  accountKey: string | null;
 }
 
 /**
@@ -409,6 +411,7 @@ function vmFrom(r: Row): VmRow {
     loginInvalid: bool(r.login_invalid),
     duplicateAccount: bool(r.duplicate_account),
     connectors: jsonOrNull(r.connectors) as string[] | null,
+    accountKey: strOrNull(r.account_key),
   };
 }
 
@@ -434,6 +437,7 @@ const VM_COLUMNS: { [K in keyof VmPatch]-?: [string, (v: NonNullable<VmPatch>[K]
   loginInvalid: ['login_invalid', (v) => (v ? 1 : 0)],
   duplicateAccount: ['duplicate_account', (v) => (v ? 1 : 0)],
   connectors: ['connectors', (v) => toJson(v)],
+  accountKey: ['account_key', (v) => (v ?? null) as string | null],
 };
 
 /** 在一个事务里补上缺的迁移。数据库比代码新时抛 StoreVersionError。返回迁移后的版本。 */

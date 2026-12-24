@@ -62,9 +62,27 @@ describe('迁移', () => {
     raw.close();
     const s = open(file);
     expect(s.version).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(2);
+    expect(SCHEMA_VERSION).toBe(3);
     expect(s.settings.all()).toEqual({ 'audit.retentionDays': 30 });
     expect(s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'usage_counted'").all()).toHaveLength(1);
+  });
+
+  // 第 1 轮审查 B11 加了第 3 个迁移：版本 2 的库打开时 vms 补上 account_key，原有的 VM 为 null
+  test('版本 2 的库打开时 vms 补上 account_key，原有的 VM 为 null', () => {
+    const file = path.join(makeTempDir('store'), 'moor.db');
+    const raw = new DatabaseSync(file);
+    raw.exec(MIGRATIONS[0]!);
+    raw.exec(MIGRATIONS[1]!);
+    raw.exec('PRAGMA user_version = 2');
+    raw.exec(
+      `INSERT INTO vms (id, name, cpu_count, memory_mib, disk_gib, state, created_at) VALUES ('vm-000000000001', 'moor-test-a', 1, 1024, 16, 'ready', 1)`,
+    );
+    raw.close();
+    const s = open(file);
+    expect(s.version).toBe(SCHEMA_VERSION);
+    expect(s.vms.get('vm-000000000001')).toMatchObject({ name: 'moor-test-a', accountKey: null });
+    s.vms.update('vm-000000000001', { accountKey: 'org\na@b' });
+    expect(s.vms.get('vm-000000000001')!.accountKey).toBe('org\na@b');
   });
 
   test('user_version 比代码新时拒绝打开，库不变', () => {

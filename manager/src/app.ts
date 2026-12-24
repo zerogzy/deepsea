@@ -233,7 +233,18 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate, audit }));
     adminApi.register(auditRoutes({ query: audit.query }));
     adminApi.register(usageRoutes({ store }));
-    const vms = new VmLifecycle({ store, clock, logger: log, provider: options.provider ?? new UnavailableProvider(), audit });
+    // 健康信息（决策 13）：中转端连上后每 60 秒取一次，授权成功后立即取一次；网关起来后接上 requestAgent
+    const health = new HealthPoller({ store, clock, logger: log });
+    closers.push(() => health.close());
+    const vms = new VmLifecycle({
+      store,
+      clock,
+      logger: log,
+      provider: options.provider ?? new UnavailableProvider(),
+      audit,
+      // 销毁成功后重算重复账号，剩下的那台不再标着（第 1 轮审查 B11）
+      onDestroyed: () => health.recomputeDuplicates(),
+    });
     closers.push(() => vms.close());
     adminApi.register(
       subAccountRoutes({
@@ -271,9 +282,6 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         },
       }),
     );
-    // 健康信息（决策 13）：中转端连上后每 60 秒取一次，授权成功后立即取一次；网关起来后接上 requestAgent
-    const health = new HealthPoller({ store, clock, logger: log });
-    closers.push(() => health.close());
     // 中转端上报的用量（决策 14）：连上 5 分钟后取第一次，之后每小时；网关起来后接上 requestAgent
     const usage = new UsagePoller({ store, clock, logger: log });
     closers.push(() => usage.close());

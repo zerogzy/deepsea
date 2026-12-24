@@ -89,6 +89,8 @@ export interface VmLifecycleDeps {
   provider: VmProvider;
   /** 收回每一步的结果记进管理审计（action vm.destroy_step，操作者为 null；决策 8）。 */
   audit?: AuditSink;
+  /** 销毁成功之后调（app 接到 HealthPoller.recomputeDuplicates，重算重复账号；第 1 轮审查 B11）。 */
+  onDestroyed?: (vmId: string) => void;
 }
 
 /** VM 是否可以新建：建 VM 的接口不是 UnavailableProvider。 */
@@ -313,7 +315,7 @@ export class VmLifecycle {
    * 4. 中转端在线时发 agent.logout，最多等 MANAGER_METHOD_TIMEOUT_MS；失败、超时都继续；不在线跳过；
    * 5. 清空接入凭据的哈希并持久化（内存缓存也去掉），再断开中转端（之后它重连握手回 401）；
    * 6. 调 provider.destroy（没有 providerData 也调，接口幂等）；
-   * 7. 成功：destroyed、destroying 清掉、记 destroyedAt，这台 VM 的未处理告警标为已处理（同一个事务）；失败：保持 destroying，回 destroy_failed。
+   * 7. 成功：destroyed、destroying 清掉、记 destroyedAt，这台 VM 的未处理告警标为已处理（同一个事务），再调 onDestroyed（抛错只记日志）；失败：保持 destroying，回 destroy_failed。
    * 重试时凭据哈希已空，第 3 到 5 步跳过，直接到第 6 步。
    */
   async #destroy(vmId: string): Promise<DestroyResult> {
@@ -369,6 +371,11 @@ export class VmLifecycle {
       store.alerts.resolveForVm(vmId, at);
     });
     logger.info('vm_destroyed', { vmId });
+    try {
+      this.#d.onDestroyed?.(vmId);
+    } catch (err) {
+      logger.error('vm_on_destroyed_failed', { vmId, errorName: errorName(err) });
+    }
     return { ok: true, vm: store.vms.get(vmId)! };
   }
 

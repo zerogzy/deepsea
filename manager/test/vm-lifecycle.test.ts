@@ -598,4 +598,37 @@ describe('收回和删除（任务 9.5，决策 8）', () => {
     expect(provider.calls.map((c) => c.method)).toEqual(['create', 'destroy']);
     expect(store.vms.get(id)!.state).toBe('destroyed');
   });
+
+  // 第 1 轮审查 B11：销毁成功后调 onDestroyed（app 接到重算重复账号）；失败时不调；回调抛错不影响结果
+  test('onDestroyed：销毁成功后调一次，此时已是 destroyed；destroy 失败时不调；回调抛错照样回成功', async () => {
+    const provider = createFakeProvider();
+    const store = openStore(path.join(makeTempDir('vm-unit'), 'moor.db'));
+    opened.push(store);
+    const logs: string[] = [];
+    const seen: Array<{ vmId: string; state: string }> = [];
+    let throwIt = false;
+    const vms = new VmLifecycle({
+      store,
+      clock: createFakeClock(),
+      logger: createLogger((l) => logs.push(l)),
+      provider,
+      onDestroyed: (vmId) => {
+        seen.push({ vmId, state: store.vms.get(vmId)!.state });
+        if (throwIt) throw new Error('boom');
+      },
+    });
+    const a = newVm(vms, 'vm-a');
+    await vms.idle(a);
+    provider.failNext('destroy');
+    expect((await vms.destroy(a, 'vm-a')).ok).toBe(false);
+    expect(seen).toEqual([]);
+    expect((await vms.destroy(a, 'vm-a')).ok).toBe(true);
+    expect(seen).toEqual([{ vmId: a, state: 'destroyed' }]);
+    const b = newVm(vms, 'vm-b');
+    await vms.idle(b);
+    throwIt = true;
+    expect((await vms.destroyForDeletion(b)).ok).toBe(true);
+    expect(seen).toHaveLength(2);
+    expect(logs.some((l) => l.includes('"vm_on_destroyed_failed"'))).toBe(true);
+  });
 });

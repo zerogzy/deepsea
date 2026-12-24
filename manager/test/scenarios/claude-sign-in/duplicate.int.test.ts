@@ -14,7 +14,7 @@ import type { AdminClient, ReplayScript, TestConnection, TestManager } from '../
 import { successScript } from '../../../../agent/test/scenarios/claude-sign-in/derived-recordings.ts';
 import { createVmAs, mustConnectAgent } from '../helpers.ts';
 import { authFromRecording, getVm, healthWith, POLL_MS, unresolvedAlerts, waitVm } from '../vm-health/helpers.ts';
-import { harness, signInStart, signInSubmit } from './helpers.ts';
+import { harness, isMethod, signInStart, signInSubmit } from './helpers.ts';
 
 const h = harness();
 afterEach(() => h.teardown());
@@ -99,5 +99,33 @@ describe('claude-sign-in / 重复账号的警告 / 同一个账号授权到第�
     for (const id of ids) await waitVm(s, id, (vm) => vm.healthAt === at2, `${id} health stored again`);
     expect(await dupAlerts(s)).toHaveLength(1);
     expect(conns.every((c) => c.answeredHealth.length === 2)).toBe(true);
+  });
+
+  // 第 1 轮审查 B11（design.md 决策 13）：销毁其中一台后立即重算，剩下的那台不再标着，不用等下一次取健康信息
+  test('补充：两台重复、删掉 vm-b 之后，vm-a 的 duplicateAccount 立即变为 false', async () => {
+    const clock = createFakeClock();
+    const { m, s } = await h.setup({ clock });
+    const X = authFromRecording('auth-status');
+    const conns: TestConnection[] = [];
+    const ids: string[] = [];
+    for (const name of ['vm-a', 'vm-b']) {
+      const { vmId, agentToken } = await createVmAs(m, s, name);
+      m.markReady(vmId);
+      const online = m.waitForLog('agent_online', (e) => e.agentId === vmId);
+      conns.push(await mustConnectAgent(m, agentToken, { answerHealth: healthWith({ auth: X }) }));
+      await online;
+      ids.push(vmId);
+    }
+    await clock.advanceAsync(POLL_MS);
+    const at = new Date(clock.now()).toISOString();
+    for (const id of ids) await waitVm(s, id, (vm) => vm.healthAt === at, `${id} health stored`);
+    for (const id of ids) expect((await getVm(s, id)).duplicateAccount, id).toBe(true);
+
+    const destroyP = s.post(`/admin/api/vms/${ids[1]}/destroy`, { confirmName: 'vm-b' });
+    const logout = await conns[1]!.next(isMethod('agent.logout'));
+    conns[1]!.send({ ch: 'rpc', id: logout.id, result: {} });
+    expect((await destroyP).status).toBe(200);
+    expect((await getVm(s, ids[1]!)).state).toBe('destroyed');
+    expect((await getVm(s, ids[0]!)).duplicateAccount).toBe(false);
   });
 });

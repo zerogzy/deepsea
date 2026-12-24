@@ -10,6 +10,8 @@
 //   - connectors：列表不为空时存下列表（vms.connectors），和上次存的不同时告警一次；列表为空时清掉；为 null（检测失败）时不动。
 //   - duplicateAccount：账号的键是 orgId + '\n' + email 转小写。在未销毁、健康信息里有这两项的 VM 里重算，
 //     同一个键有两台以上的标上，其余去掉；这次由不标变成标的 VM 所在的每一组，告警页记一条（detail 里是这一组的 VM ID）。
+//     键存在 vms.account_key：auth 为 null（命令失败）时沿用上次存下的，不因此去掉标记、恢复后再告警；auth 有但缺 orgId
+//     或 email 时清空。VM 销毁成功后由 VmLifecycle 的 onDestroyed 调 recomputeDuplicates 重算一次（第 1 轮审查 B11）。
 // - 已销毁的 VM 不再更新；正在销毁的只存健康信息，不告警。
 // - 日志只有 vmId 和结果类别，不记 email、组织名、额度。
 import { MANAGER_METHOD_TIMEOUT_MS } from '@moor/protocol';
@@ -166,10 +168,19 @@ export class HealthPoller {
         }
       }
 
+      // auth 为 null（命令失败）时沿用上次存下的键
+      const key = health.auth !== null ? accountKey(health) : vm.accountKey;
+      if (key !== vm.accountKey) patch.accountKey = key;
+
       store.vms.update(vmId, patch);
       this.#recomputeDuplicates(alert);
     });
     logger.info('health_polled', { vmId });
+  }
+
+  /** VM 销毁成功后重算一次 duplicateAccount（VmLifecycle 的 onDestroyed）。键没变，不会有新的重复，不告警。 */
+  recomputeDuplicates(): void {
+    this.#d.store.transaction(() => this.#recomputeDuplicates(() => {}));
   }
 
   /** 在未销毁的 VM 里重算 duplicateAccount（见文件头）。 */
@@ -178,7 +189,7 @@ export class HealthPoller {
     const live = store.vms.list().filter((v) => v.state !== 'destroyed');
     const groups = new Map<string, VmRow[]>();
     for (const v of live) {
-      const key = accountKey(v.health);
+      const key = v.accountKey;
       if (key === null) continue;
       const g = groups.get(key);
       if (g === undefined) groups.set(key, [v]);

@@ -145,6 +145,10 @@ export const MIGRATIONS: readonly string[] = [
     PRIMARY KEY (vm_id, sid)
   );
   `,
+  // 3：查重复账号用的账号键，取不到 auth 时沿用（design.md 决策 13；第 1 轮审查 B11）
+  `
+  ALTER TABLE vms ADD COLUMN account_key TEXT;
+  `,
 ];
 
 /** 代码认得的最新版本。 */

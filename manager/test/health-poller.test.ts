@@ -252,6 +252,48 @@ describe('duplicateAccount', () => {
     expect(store.vms.get(c)!.duplicateAccount).toBe(true);
     expect(alertsOf(store).filter((x) => x.kind === 'duplicate_account')).toHaveLength(2);
   });
+
+  // 第 1 轮审查 B11：取不到 auth 的那次沿用上次的账号，不去掉标记、恢复后也不再告警
+  test('某次 auth 为 null：两台仍然标着，恢复后不再告警；auth 有但缺 email 时去掉', () => {
+    const { poller, vm, store } = setup();
+    const a = vm('assigned');
+    const b = vm('ready');
+    poller.apply(a, { ...EMPTY, auth: auth() });
+    poller.apply(b, { ...EMPTY, auth: auth() });
+    expect(alertsOf(store).filter((x) => x.kind === 'duplicate_account')).toHaveLength(1);
+    poller.apply(b, EMPTY);
+    expect(store.vms.get(b)!.health).toEqual(EMPTY);
+    expect(store.vms.get(a)!.duplicateAccount).toBe(true);
+    expect(store.vms.get(b)!.duplicateAccount).toBe(true);
+    poller.apply(b, { ...EMPTY, auth: auth() });
+    expect(store.vms.get(b)!.duplicateAccount).toBe(true);
+    expect(alertsOf(store).filter((x) => x.kind === 'duplicate_account')).toHaveLength(1);
+    // 连续两次 null 也沿用
+    poller.apply(a, EMPTY);
+    poller.apply(a, EMPTY);
+    expect(store.vms.get(a)!.duplicateAccount).toBe(true);
+    poller.apply(a, { ...EMPTY, auth: auth() });
+    expect(alertsOf(store).filter((x) => x.kind === 'duplicate_account')).toHaveLength(1);
+    // 没登录（auth 有、email 为 null）：键清空，两台都去掉
+    poller.apply(b, { ...EMPTY, auth: auth({ loggedIn: false, email: null, orgId: null }) });
+    expect(store.vms.get(a)!.duplicateAccount).toBe(false);
+    expect(store.vms.get(b)!.duplicateAccount).toBe(false);
+    poller.apply(b, EMPTY);
+    expect(store.vms.get(a)!.duplicateAccount).toBe(false);
+  });
+
+  // 第 1 轮审查 B11：销毁一台后剩下的那台不再标着
+  test('recomputeDuplicates：销毁后重算，剩下的那台去掉；不新告警', () => {
+    const { poller, vm, store } = setup();
+    const a = vm('assigned');
+    const b = vm('ready');
+    poller.apply(a, { ...EMPTY, auth: auth() });
+    poller.apply(b, { ...EMPTY, auth: auth() });
+    store.vms.update(b, { state: 'destroyed' });
+    poller.recomputeDuplicates();
+    expect(store.vms.get(a)!.duplicateAccount).toBe(false);
+    expect(alertsOf(store).filter((x) => x.kind === 'duplicate_account')).toHaveLength(1);
+  });
 });
 
 describe('告警的存取和接口', () => {
