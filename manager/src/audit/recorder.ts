@@ -5,7 +5,8 @@
 // - exec：响应回来时写命令行、工作目录、stdin、stdout、stderr、退出码、truncated；作废或出错时写结局，输出为空。
 // - exec.stream：打开时记下参数；stdin 取使用端发来的 DATA（加上参数里的 stdin），stdout、stderr 取中转端的 DATA、
 //   DATA_STDERR；退出码取 END；在 END、ERROR、CANCEL、打开失败或连接断开时写一条。
-// - 三路文本各自只存前 AUDIT_CAPTURE_BYTES 字节（截在 UTF-8 字符边界），另记总字节数和完整内容的 SHA-256；外泄检测查完整
+// - 三路文本各自只存前 AUDIT_CAPTURE_BYTES 字节（截在 UTF-8 字符边界；截断点上的半截凭据换成打码标记），
+//   另记总字节数和完整内容的 SHA-256；外泄检测查完整
 //   内容（流用 StreamScanner 跨分片查）。命令行含 mcp add-json 时 stdin 按 JSON 打码 env、headers（redact.ts）。
 // - fs.rename、fs.remove、fs.mkdir：响应回来或作废时写路径和结局；路径查外泄（来源 file）。
 // - fs.upload、fs.download：流结束时写路径、字节数、按转发的 DATA 帧算的 SHA-256、结局（completed、cancelled、error）；
@@ -20,7 +21,7 @@ import type { ObservedRequest, ObservedStreamClosed, RouterObserver } from '../r
 import type { Store } from '../store/index.ts';
 import { hasLeak, hasLeakDeep, StreamScanner } from './leak-detect.ts';
 import type { LeakAlerter, LeakSource } from './leak-detect.ts';
-import { isMcpAddJson, redactMcpStdin } from './redact.ts';
+import { isMcpAddJson, redactMcpStdin, redactTruncatedTail } from './redact.ts';
 import { AUDIT_CAPTURE_BYTES } from './types.ts';
 import type { AuditBody, AuditConn, CapturedText, CommandOutcome } from './types.ts';
 import type { AuditWriter } from './writer.ts';
@@ -67,7 +68,10 @@ export class Capture {
       const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1;
       if (lead + need > end) end = lead;
     }
-    return { text: head.subarray(0, end).toString('utf8'), bytes: this.#bytes, sha256: this.#hash.digest('hex') };
+    let text = head.subarray(0, end).toString('utf8');
+    // 截断点上的半截凭据也打码（第 1 轮审查 B10）
+    if (this.#bytes > head.length) text = redactTruncatedTail(text);
+    return { text, bytes: this.#bytes, sha256: this.#hash.digest('hex') };
   }
 }
 

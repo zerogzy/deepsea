@@ -7,7 +7,7 @@ import type { Method, StreamFrame } from '@moor/protocol';
 import { createFakeClock, makeTempDir } from '../../packages/test-kit/src/index.ts';
 import type { LeakHit } from '../src/audit/leak-detect.ts';
 import { AuditRecorder, Capture, captureText } from '../src/audit/recorder.ts';
-import { UNPARSABLE_MASK, VALUE_MASK } from '../src/audit/redact.ts';
+import { CLAUDE_MASK, MOOR_MASK, UNPARSABLE_MASK, VALUE_MASK } from '../src/audit/redact.ts';
 import { AUDIT_CAPTURE_BYTES } from '../src/audit/types.ts';
 import type { AuditBody, AuditEntry } from '../src/audit/types.ts';
 import { createLogger } from '../src/log.ts';
@@ -88,6 +88,28 @@ describe('Capture', () => {
     const whole = (AUDIT_CAPTURE_BYTES - pad) % Buffer.byteLength(ch) === 0;
     expect(Buffer.byteLength(c.text)).toBe(whole ? AUDIT_CAPTURE_BYTES : AUDIT_CAPTURE_BYTES - ((AUDIT_CAPTURE_BYTES - pad) % Buffer.byteLength(ch)));
     expect(head.length).toBe(AUDIT_CAPTURE_BYTES);
+  });
+
+  // 第 1 轮审查 B10
+  test.each([
+    ['moor_ 凭据', `moor_tk_${'Q'.repeat(43)}`, MOOR_MASK, 'moor_'.length],
+    ['sk-ant- 凭据', TOKEN, CLAUDE_MASK, 'sk-ant-'.length],
+  ])('截断点落在%s中间的每个位置：前缀完整以后这一段换成打码标记，不留半截', (_n, token, mask, prefix) => {
+    for (let cut = 1; cut < token.length; cut++) {
+      const s = `${'x'.repeat(AUDIT_CAPTURE_BYTES - cut)}${token} tail`;
+      const c = captureText(s);
+      // 前缀还没写全时留下的只是公开的前缀字符，不算凭据
+      const want = cut < prefix ? s.slice(0, AUDIT_CAPTURE_BYTES) : `${'x'.repeat(AUDIT_CAPTURE_BYTES - cut)}${mask}`;
+      expect(c.text, String(cut)).toBe(want);
+      expect(c.bytes).toBe(Buffer.byteLength(s));
+      expect(c.sha256).toBe(sha(s));
+    }
+  });
+
+  test('没截断时末尾像凭据开头的照原样；截断但末尾不是凭据开头的不动', () => {
+    expect(captureText('see moor_tk_abc').text).toBe('see moor_tk_abc');
+    const s = `${'x'.repeat(AUDIT_CAPTURE_BYTES - 12)}moor_tk_ab y${'z'.repeat(10)}`;
+    expect(captureText(s).text).toBe(s.slice(0, AUDIT_CAPTURE_BYTES));
   });
 
   test('分块喂和一次喂结果一样', () => {

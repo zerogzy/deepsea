@@ -25,6 +25,15 @@ export function redactText(text: string): string {
 }
 
 /**
+ * 截断后的文本末尾是凭据的开头部分（`moor_` 或 `sk-ant-` 起、一直到末尾都是凭据里能出现的字符）时，把这段换成
+ * 打码标记：半截凭据不再匹配上面的格式规则，不换就会原样留下（第 1 轮审查 B10）。只在确实截断过的文本上调。
+ */
+export function redactTruncatedTail(text: string): string {
+  if (!text.includes('moor_') && !text.includes('sk-ant-')) return text;
+  return text.replace(/moor_[A-Za-z0-9_-]*$/, MOOR_MASK).replace(/sk-ant-[A-Za-z0-9_-]*$/, CLAUDE_MASK);
+}
+
+/**
  * 遍历一个 JSON 值，所有字符串值和对象的键都打码，返回新值；不改原值。键打码后和已有的键撞名时，
  * 在后面加 `#2`、`#3`……直到不撞，值都留着（第 1 轮审查 B9）。
  */
