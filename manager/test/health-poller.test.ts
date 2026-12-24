@@ -351,7 +351,10 @@ describe('告警的存取和接口', () => {
 
   test('列表最多 ALERT_LIST_LIMIT 条', async () => {
     const { store, clock } = setup();
-    for (let i = 0; i < ALERT_LIST_LIMIT + 3; i++) store.alerts.insert({ at: i, kind: 'login_invalid', vmId: null, subAccountId: null, source: null, detail: null });
+    // 放进一个事务：逐条自动提交时每条一次落盘，CI 的磁盘上 503 条要将近 5 秒
+    store.transaction(() => {
+      for (let i = 0; i < ALERT_LIST_LIMIT + 3; i++) store.alerts.insert({ at: i, kind: 'login_invalid', vmId: null, subAccountId: null, source: null, detail: null });
+    });
     const res = (await call(alertRoutes({ store, clock, logger: createLogger(() => {}) }), 'GET', '/admin/api/alerts')) as ApiResponse;
     const list = (res.body as { alerts: Array<{ at: string; vmName: unknown }> }).alerts;
     expect(list).toHaveLength(ALERT_LIST_LIMIT);
