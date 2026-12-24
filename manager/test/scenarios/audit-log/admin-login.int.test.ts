@@ -7,6 +7,7 @@ import { afterEach, describe, expect, test } from 'vitest';
 import { login } from '../../../../packages/client-core/src/account-api.ts';
 import { startTestManager, TEST_ADMIN_PASSWORD } from '../../../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
+import { INVALID_USERNAME_MARK } from '../../../src/audit/index.ts';
 import { createSubAccountAs, createVmAs } from '../helpers.ts';
 import { ep } from '../sub-accounts/helpers.ts';
 import { auditRecords, auditText, PASSWORD, waitAudit } from './helpers.ts';
@@ -80,6 +81,29 @@ describe('audit-log / 记录管理操作和登录 / 子账号登录失败', () =
     expect(ok.remote).toMatch(LOOPBACK);
     expect(ok.sub).toEqual({ id: aliceId, name: 'alice' });
     expect(await auditText(m)).not.toContain(PASSWORD);
+  });
+});
+
+// 第 1 轮审查 B8：不合用户名格式的不可能是账号，记原文只会把误填进用户名框的密码记进去
+describe('audit-log / 记录管理操作和登录 / 登录失败时不合格式的用户名（第 1 轮审查 B8）', () => {
+  test('子账号和管理员登录时用户名框里填的是密码（不合用户名格式）：登录失败记录里的用户名是占位文字，审计里找不到这段文字；合格式的照记', async () => {
+    const m = (tm = await startTestManager());
+    const typed = 'moor test pass 7Hq!x';
+    const r1 = await login(ep(m), { username: typed, password: 'x', clientVersion: '1.2.3' });
+    expect(r1.ok).toBe(false);
+    const bad = await m.adminRequest('POST', '/admin/api/login', { body: { username: typed, password: 'x' } });
+    expect(bad.status).toBe(401);
+    const r2 = await login(ep(m), { username: 'nobody', password: 'x' });
+    expect(r2.ok).toBe(false);
+
+    const recs = await waitAudit(m, (r) => loginRecs(r).filter((x) => x.action === 'login_failed').length >= 3, '三条登录失败');
+    const fails = loginRecs(recs).filter((x) => x.action === 'login_failed');
+    expect(fails.map((x) => [x.who, x.username])).toEqual([
+      ['sub', INVALID_USERNAME_MARK],
+      ['admin', INVALID_USERNAME_MARK],
+      ['sub', 'nobody'],
+    ]);
+    expect(await auditText(m)).not.toContain(typed);
   });
 });
 

@@ -8,6 +8,7 @@
 //   中转端上线、下线时调 audit.subscriber.connected / disconnected；
 //   管理操作、登录在各自的处理函数里调 audit.admin(...) / audit.login(...)。
 import path from 'node:path';
+import { isValidUsername } from '../accounts/password.ts';
 import type { Clock } from '../clock.ts';
 import type { Logger } from '../log.ts';
 import type { RouterObserver } from '../router.ts';
@@ -24,6 +25,8 @@ import { AUDIT_DIR, AuditWriter } from './writer.ts';
 export const DEFAULT_AUDIT_RETENTION_DAYS = 180;
 /** 登录记录里用户名留的长度（合规的用户名最长 32）。 */
 export const LOGIN_USERNAME_MAX = 64;
+/** 登录记录里不合用户名格式的用户名换成这个。 */
+export const INVALID_USERNAME_MARK = '[不合格式的用户名，已省略]';
 
 export interface AuditDeps {
   /** 数据目录；审计文件在它下面的 audit/。 */
@@ -133,8 +136,9 @@ export function createAudit(deps: AuditDeps): Audit {
           kind: 'login',
           who: i.who,
           action: i.action,
-          // 登录失败时用户名是对方随便填的：截到 LOGIN_USERNAME_MAX 个字符
-          username: i.username.slice(0, LOGIN_USERNAME_MAX),
+          // 登录失败时用户名是对方随便填的：不合用户名格式的不可能是账号，记原文只会把误填进用户名框的密码记进去，
+          // 换成占位文字（第 1 轮审查 B8）；合格式的照记（再截到 LOGIN_USERNAME_MAX 个字符兜底）
+          username: isValidUsername(i.username) ? i.username.slice(0, LOGIN_USERNAME_MAX) : INVALID_USERNAME_MARK,
           accountId: i.accountId ?? null,
           error: i.error ?? null,
           remote: i.remote ?? null,
