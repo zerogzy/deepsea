@@ -73,6 +73,22 @@ describe('admin-console / 后台的基础设施页 / VM 页显示版本', () => 
     await waitTextMatching(row.locator(tid(IDS.vmUpgradeResult)), /失败：no_connect/, '最近一次升级');
     await row.locator(tid(IDS.vmUpgrade)).waitFor({ state: 'visible' });
   });
+
+  test('最近一次升级因中转端正忙没开始（ok 为 null，审查意见 F3）：VM 页这一行显示"没开始：中转端正忙，稍后再试"', async () => {
+    ui = await openAdminUi({ managerOptions: { settings: { 'upgrade.auto': false } } });
+    const { m } = ui;
+    const s = await m.adminSession();
+    const { vmId } = await createVmAs(m, s, 'vm-b');
+    const now = Date.now();
+    const rec = { target: 'a'.repeat(16), phase: 'done', startedAt: now - 2_000, finishedAt: now - 1_000, ok: null, reason: 'busy', failures: 0 };
+    m.store.vms.update(vmId, { upgrade: rec } as unknown as VmPatch);
+
+    await ui.login();
+    await ui.goto('#/vms');
+    const row = rowById(ui, IDS.vmRow, vmId);
+    await row.waitFor({ state: 'visible' });
+    await waitTextMatching(row.locator(tid(IDS.vmUpgradeResult)), exact('没开始：中转端正忙，稍后再试'), '最近一次升级');
+  });
 });
 
 describe('admin-console / 后台的基础设施页 / 子账号页显示最近登录', () => {

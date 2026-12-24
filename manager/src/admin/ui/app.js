@@ -309,13 +309,15 @@ function vmTable(vms, subs, withActions, ctx) {
   return table('vm-list', headers, rows);
 }
 
-/** 最近一次升级（p3b-vm-access 决策 9）：进行中"升级中"，成功"成功"，失败"失败：<reason 原文>"；没升级过为空。时间放在 title 里。 */
+/** 最近一次升级（p3b-vm-access 决策 9）：进行中"升级中"，成功"成功"，失败"失败：<reason 原文>"，中转端正忙没开始"没开始：中转端正忙，稍后再试"；没升级过为空。时间放在 title 里。 */
 function vmUpgradeCell(u) {
   let text = '';
   if (u !== null && u !== undefined) {
     if (u.phase !== 'done') text = '升级中';
     else if (u.ok === true) text = '成功';
     else if (u.ok === false) text = `失败：${u.reason ?? ''}`;
+    // begin 回 busy 时记为没开始（ok 为 null，审查意见 F3），不算失败
+    else if (u.ok === null) text = '没开始：中转端正忙，稍后再试';
   }
   const when = u ? fmtLocal(u.finishedAt ?? u.startedAt) : '';
   return el('td', { testid: 'vm-upgrade-result', title: when || undefined }, text);
