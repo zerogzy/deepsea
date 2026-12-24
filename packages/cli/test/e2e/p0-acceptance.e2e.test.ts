@@ -239,11 +239,16 @@ describe('P0 端到端验收', () => {
     for (const t of turns) expect(t[t.length - 1]!.msg.type).toBe('result');
     const [t1, t2, t3] = turns as [Ev[], Ev[], Ev[]];
 
-    // 一轮回复的事件：先流式增量，再完整的回复消息，最后 result
+    // 一轮回复的事件：文字先以流式增量到，再到含这段文字的完整回复消息，最后 result。
+    // claude 开着 thinking（sessions.ts 的 thinking: adaptive）时，只含 thinking 块的完整 assistant 消息会先于第一条文字增量，
+    // 它不算"完整的回复消息"：按内容块类型分，比的是第一条含 text 块的 assistant 消息
+    const hasTextBlock = (m: any): boolean => m.type === 'assistant' && Array.isArray(m.message?.content) && m.message.content.some((b: any) => b?.type === 'text');
     const firstDelta = t1.findIndex((e) => isTextDelta(e.msg));
-    const firstAssistant = t1.findIndex((e) => e.msg.type === 'assistant');
+    const firstAssistant = t1.findIndex((e) => hasTextBlock(e.msg));
     expect(firstDelta, typeSummary(t1)).toBeGreaterThanOrEqual(0);
     expect(firstAssistant, typeSummary(t1)).toBeGreaterThan(firstDelta);
+    // 第一条文字增量之前的完整 assistant 消息都不含 text 块（文字没有先以完整消息到）
+    expect(t1.slice(0, firstDelta).filter((e) => hasTextBlock(e.msg)), typeSummary(t1)).toEqual([]);
     expect(t1.findIndex((e) => e.msg.type === 'result')).toBe(t1.length - 1);
 
     // 断线重连后补发：CLI 显示的第 1 轮文字与事件流里的增量完全一致，没有重复也没有缺失
