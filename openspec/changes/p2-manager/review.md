@@ -134,6 +134,15 @@
 112. **网页后台测试辅助的两处做法**（任务 16.2）：
     - 页面上的 `console.error` 和未捕获异常都算测试失败，但浏览器自己打的"Failed to load resource: …"不算：没登录时页面查 `GET me` 得 401 是正常流程，浏览器会把它记成这条日志。CSP 违规另外由 `securitypolicyviolation` 事件收集，有一条就失败。
     - 用系统里的 Edge（`channel: 'msedge'`、无界面），不下载 Playwright 自带的浏览器；用 `launchServer` 起，按 PID 登记浏览器进程，测试结束按 PID 结束。浏览器的临时配置目录由 Playwright 自己建在系统临时目录（名字不带 `moor-test-` 前缀），关闭时由 Playwright 删除；这一点和"只碰 `moor-test-` 前缀的资源"有出入，先记下。
+113. **后台网页的几处做法**（任务 16.4，决策 7 只列了页面）：
+    - 首页是只读的 VM 列表和子账号列表；操作都在 VM 页、子账号页。VM 状态一栏：销毁中、创建失败优先于状态本身显示。
+    - 收回 VM、删除子账号、重置密码都是"点按钮 → 出输入框 → 确认"：收回和删除要再输入一次名字（接口的 `confirmName`），不用浏览器的 `prompt`。
+    - 授权面板的"已超时"按接口给的 `expiresAt` 用浏览器时钟计（后台只听本机，和管理端同一台机器）；超时、成功、取消后输入框和按钮都禁用。code 点提交时立即从输入框清掉。
+    - 审计的对话视图：消息里的文本块原样显示，工具调用、工具结果、思考写成一行说明，认不出的整条按 JSON 显示；指令显示参数的 JSON。全部经 `textContent`。
+    - 用量页默认不带日期范围（接口的默认是全部），日期按 UTC 说明在页面上。
+    - 接口回 401 `unauthorized`（会话过期）时回到登录表单，提示"登录已过期"。
+    - 链接只经 `dom.js` 的 `linkTo` 建：固定的 `/admin/api/ca.crt`，或通过 `isSignInLink` 的授权链接（带 `target="_blank"`、`rel="noopener noreferrer"`）；`el()` 不收 `href`。
+    - 16.1 清单写静态文件的单元测试放 `admin-server.test.ts`，实际放在 `admin-server.int.test.ts`：要起真的 HTTP 服务器发原始请求（编码过的路径、错的 Host），和那个文件里已有的同类用例放一起。
 ## 范围外发现的问题（告诉用户）
 
 - `client/test/scenarios/desktop-client/caps-cli.int.test.ts`「列出插件」有一次断言失败（2026-12-24，第 15 组的 test:related，271 个文件一起跑）：期望 claude 只以 `plugin list --json` 被调用一次，实际是两次；同一次运行里这个文件另有 3 个用例 5 秒超时。单独 `--maxWorkers=1` 跑这个文件全部通过。和前面记过的 caps-cli 超时是同一个文件，推测是前一个用例超时后它的调用还没停、落进了下一个用例的记录；第 15 组只改了 `session.interrupt`，这个文件不调用它。全量测试时再看。

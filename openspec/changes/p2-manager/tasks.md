@@ -646,16 +646,19 @@
   - `fetch` 统一带 `X-Moor-Admin: 1`、同源，不带别的 origin。
 - [x] 16.2 manager 加 devDependency `playwright` 1.66.1，用 `chromium.launch({ channel: 'msedge' })`；写 `manager/test/ui/ids.ts`（每个要断言的元素的 `data-testid`）和启动后台、登录的脚手架（决策 18「界面测试」）。不写场景测试：这一项是脚手架。补一个冒烟测试 `manager/test/ui/smoke.ui.test.ts`：打开后台首页，出现登录表单，没有页面错误。验证：`pnpm install --frozen-lockfile` 通过；`pnpm test:ui` 里冒烟测试通过；没有下载浏览器。
   - 结果：`pnpm install --frozen-lockfile` 通过，`ms-playwright` 下没有新目录；冒烟测试通过。用的是 `chromium.launchServer({ channel: 'msedge' })` 再 `connect`，为了拿到浏览器进程的 PID 按 PID 收尾（review.md 第 112 条）。同时加了后台网页的静态文件服务（固定文件表，`admin-server.int` 补了一个用例）和 `ui/` 下的骨架（`index.html`、`dom.js`、`link-check.js`），`link-check.js` 和 `agent-ops/link-check.ts` 用同一批样例对照（`ui-link-check.test.ts`）；去掉本机地址那条判断的变异检查让它失败，已改回。
-- [ ] 16.3 派子代理写场景测试，放在 `manager/test/scenarios/admin-console/web.ui.test.ts`，按 `ids.ts` 找元素：
+- [x] 16.3 派子代理写场景测试，放在 `manager/test/scenarios/admin-console/web.ui.test.ts`，按 `ids.ts` 找元素：
   - 「后台网页」的"用浏览器登录后台""在网页上建子账号并分配 VM""审计里的 HTML 按原文显示"；
   - claude-sign-in「重新授权时的提醒」的"后台网页在链接旁显示这句提示"；
   - usage-report「用量报表」里那一栏的标题文字。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 16.4 实现后台网页（决策 7「网页」）：各页面、授权表单、审计的对话视图、用量表、告警、设置。所有数据用 `textContent` 放进页面。验证：
+  - 结果：子代理写了 6 个用例（规格的 5 处，外加"ready 的 VM 不显示提示"的反例，免得页面总显示提示也能过），6 个都在等页面元素时超时失败（`vm-list`、`sub-create-form`、`audit-row`、`vm-row`、`usage-table`），准备数据和类型检查都过了。等到这份报告后才开始写页面。
+- [x] 16.4 实现后台网页（决策 7「网页」）：各页面、授权表单、审计的对话视图、用量表、告警、设置。所有数据用 `textContent` 放进页面。验证：
   - `pnpm test:ui` 里 `manager/test/` 下的界面测试全部通过；
   - `grep -n "innerHTML" manager/src/admin/ui/` 的结果只有不含数据的静态模板，每处都有注释说明。
-- [ ] 16.5 提交前自查：对照本组的规格逐条看；按 16.1 的清单逐条过一遍；"审计里的 HTML 按原文显示"做一次变异检查（把一处 `textContent` 换成 `innerHTML`，确认测试失败）。验证：查出的问题已改掉，或写明留到哪一组。
+  - 结果：`pnpm test:ui manager/test/` 2 个文件 7 个用例通过；`grep innerHTML` 只命中 `app.js`、`dom.js` 文件头说"不用 innerHTML"的注释，代码里没有。补了 `manager/test/ui/ids.test.ts`（表里每个值都在 `index.html` 或 `app.js` 里出现、值不重复），把 `audit-more` 改错一个字的变异检查让它失败，已改回。做法记在 review.md 第 113 条。test:related（242 个文件、1758 个用例）只有 `caps-cli.int` 3 个用例 5 秒超时，单独 `--maxWorkers=1` 跑 10 个全过，和前面记过的同一个文件。
+- [x] 16.5 提交前自查：对照本组的规格逐条看；按 16.1 的清单逐条过一遍；"审计里的 HTML 按原文显示"做一次变异检查（把一处 `textContent` 换成 `innerHTML`，确认测试失败）。验证：查出的问题已改掉，或写明留到哪一组。
+  - 结果：规格「后台网页」要的登录、子账号、VM、授权、审计、用量、告警、设置都有页面；16.1 清单逐条核对：数据都经 `dom.js`（`createTextNode`）；授权链接经 `linkTo` 校验后才设 `href`；`index.html` 无内联脚本和样式；静态文件固定表；`app.js` 不读写 `localStorage`、`sessionStorage`、`document.cookie`，没有 `console` 调用，code 提交时立即清空、不进 URL；`fetch` 只有 `api()` 一处，带 `X-Moor-Admin: 1`、同源。变异检查：对话视图的正文改成 `innerHTML` 后"审计里的 HTML 按原文显示"失败（正文里看不到原文，页面报错），已改回。没有查出要改的问题。
 
 ## 17. client-core：取票据和关闭码（desktop-client「每次连接换新的票据」的连接部分）
 
