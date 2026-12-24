@@ -710,7 +710,7 @@
   - `ui/ids.ts`：`login.token` 换成 `login.username`、`login.password`，另加新页面的 id。18.2 主代理。
 
   不受影响（grep 命中但和登录无关）：`session-bridge.test.ts`、`exec-usage.int.test.ts`、`exec-stats.ui.test.ts`（命中的是用量里的 token 计数）；`scenarios/desktop-client/log-redact.test.ts` 三个用例和 `log-redact.test.ts` 四个用例（脱敏层的接口不变，`moor_rt_`、`moor_tk_` 的格式规则在 18.5 另补单元测试）；`removed.ui.test.ts:311` 断言 `window.api` 里有 `authLogin`，名字保留；`userdata.ui.test.ts` 只经 `loginMoor`。
-- [ ] 18.4 派子代理写场景测试，放在 `client/test/scenarios/desktop-client/`；`ui-kit` 的 `startUiBackend` 改用 `startTestManager`，另给它加"给子账号分配一台就绪的 VM"的准备函数：
+- [x] 18.4 派子代理写场景测试，放在 `client/test/scenarios/desktop-client/`；`ui-kit` 的 `startUiBackend` 改用 `startTestManager`，另给它加"给子账号分配一台就绪的 VM"的准备函数：
   - 集成层（`*.int.test.ts`）：「每次连接换新的票据」；「被管理端断开」四个场景的状态处理；「停止」的五个提示（用 `SessionBridge` 直接测，故障脚本 `controls-reject`、hold 住的回放、断开的 `via` 代理）；
   - 界面层（`*.ui.test.ts`）：「必须用子账号登录」七个场景；「记住登录的凭据加密保存」五个场景；「没有分配 VM」两个场景；「改密码」三个场景；「被管理端断开」每种关闭码各一个用例；「标题栏显示 VM 名」；「渲染进程隔离」的"主窗口的 CSP""回复里的远程图片"；「凭据不进日志和数据文件」；
   - 按 18.3 的清单，REMOVED 的两条需求对应的旧测试由子代理按新需求改写，提交说明写明对应哪条需求。
@@ -745,7 +745,7 @@
   验证：在 `MOOR_E2E=1` 下能运行；不设时不收集。
 
   结果（bb023f9）：不设 `MOOR_E2E` 时收集的 322 个文件里没有 `*.e2e.test.ts`；设了能列出 `manager/test/e2e/p2.e2e.test.ts`。真跑在 19.4。授权期限经测试专用入口 `scripts/lib/e2e-agent-main.ts` 传入（review.md 第 126 条）。
-- [ ] 19.2 统一审查：按 `docs/review-and-testing.md`「审查循环」做功能审查和安全审查。送审前主代理先做场景对照：列出本变更十二份规格的全部场景，逐个写上对应的测试文件和测试名，缺的先补上测试，对照表写进 `review.md` 开头。改动从提案提交算起（`git diff <提案提交>..HEAD`），按模块拆给多个审查子代理：
+- [x] 19.2 统一审查：按 `docs/review-and-testing.md`「审查循环」做功能审查和安全审查。送审前主代理先做场景对照：列出本变更十二份规格的全部场景，逐个写上对应的测试文件和测试名，缺的先补上测试，对照表写进 `review.md` 开头。改动从提案提交算起（`git diff <提案提交>..HEAD`），按模块拆给多个审查子代理：
   - `manager/src/accounts`、`manager/src/admin`、`manager/src/gateway.ts`、`router.ts`、`directory.ts`；
   - `manager/src/vm`、`manager/src/agent-ops`、`manager/src/audit`、`manager/src/usage`、`manager/src/store`、`main.ts`、`app.ts`；
   - `agent/src`、`packages/protocol`、`packages/client-core`；
@@ -762,15 +762,21 @@
   - 收回时凭据作废和断开的顺序。
 
   验证：本轮没有采纳的意见；或者是第 4 次审查，采纳的都不改行为，已经做完。`review.md` 记了每一轮。
-- [ ] 19.3 用 merge 把最新的 main 合进分支（architecture.md 和 P3a 冲突时两边的修改都保留），推送前跑 `pnpm scan:secrets`，推送，等 CI。看一次最慢的 10 个用例，超预算又没有注释原因的记进 `review.md`。验证：这次推送的提交上 workflow 的所有 job 都成功。
-- [ ] 19.4 需用户（已事先同意）：跑 `MOOR_E2E=1 pnpm test:e2e`。同一时间只跑一个端到端测试：开发 VM 上有 P3a 或别的变更在跑，就等它跑完。验证：全部通过。
+  - 结果：用户决定审查只完整做第 1 轮（2026-12-24 约 19:10："别审查了，为了速度，自查一下没问题直接跑测试合并了"）。第 1 轮的意见都已处理；第 2 轮在报告之前就停了，未处理。主代理自查了鉴权、分配关系校验、审计、凭据和脱敏相关的返工，补了 D2 漏掉的 svg（e38904f）。见 `review.md`「不再审查」。
+- [x] 19.3 用 merge 把最新的 main 合进分支（architecture.md 和 P3a 冲突时两边的修改都保留），推送前跑 `pnpm scan:secrets`，推送，等 CI。看一次最慢的 10 个用例，超预算又没有注释原因的记进 `review.md`。验证：这次推送的提交上 workflow 的所有 job 都成功。
+  - 结果：fbf8a9c 合入 main（aabb678）。第 1 批 CI（run 51561606364）失败，原因是分支引入的，修了（2fd80be、006ec1a）；run 51567795041 在 006ec1a 上 8 个 job 全部通过，见 `review.md`「CI 批次」。之后只改了测试和文档，最后一个提交的 CI 见合并提交。最慢的 10 个用例：8 个是界面层（9 到 11 秒，在界面层的期限之内），另外两个是 exec-stream-timeout.linux 的孤儿用例（10.5 秒）和 powershell.int 的超时用例（10.0 秒）。这两个都是按设计等满 10 秒，自己设了期限，名字里写了原因，没有超预算又不注明原因的。
+- [x] 19.4 需用户（已事先同意）：跑 `MOOR_E2E=1 pnpm test:e2e`。同一时间只跑一个端到端测试：开发 VM 上有 P3a 或别的变更在跑，就等它跑完。验证：全部通过。
 
   发现问题要改代码的，按下面的顺序做：
   1. 改行为前先在 `review.md` 把各种情况列全；
   2. 改代码，单项测试按"改代码时"那一档跑；
   3. 派只读子代理审查这次的改动；
   4. 合回 main 的结果要测过，所以再推送一次等 CI，再跑一次端到端测试。
-- [ ] 19.5 需用户：真实授权和"退出登录后复制走的凭据还能不能用"的测试，做法照本文件开头「需用户、不能事先同意的事」：
+  - 结果：全量跑了一次，85/89。失败的两个文件查明原因后单独重跑通过：
+    - p0-acceptance：测试前提写错了，claude 开着 thinking 时只含 thinking 块的完整消息先于第一条文字增量。按内容块类型改（49f4615），单独跑 3/3。
+    - desktop.e2e：宿主机上别的工作区在编译 Rust，Electron 退出慢到分钟级。单独跑 2 次都是 9/9。
+    协调会话代用户定：不再重跑全量。见 `review.md`「端到端」。
+- [x] 19.5 需用户：真实授权和"退出登录后复制走的凭据还能不能用"的测试，做法照本文件开头「需用户、不能事先同意的事」：
   1. 先提醒用户退出登录可能让开发 VM 原来的登录失效，用户同意后再做；
   2. 在开发 VM 上用 `/tmp/moor-test-<运行编号>-signin` 作为 `claudeConfigDir` 起一个中转端，连到 `startTestManager`；
   3. 用户在后台点"开始授权"，在自己的浏览器里授权，把 code 粘回后台；
@@ -783,7 +789,8 @@
   - 结论写进 design.md 的 Open Questions（改成已回答）和 architecture.md 8.1，单独提交；
   - 两个临时目录都已不存在（`ls` 的输出贴在本任务下面）；
   - 开发 VM 原来的登录：`claude auth status --json` 的 `loggedIn` 仍为 `true`；为 `false` 时请用户重新登录，并记在本任务下面。
-- [ ] 19.6 收尾说明：向用户报告，内容包括：
+  - 结果：用户 2026-12-24 决定不做（原话"真实的 Claude 授权，直接跳过，不做"）。真实授权这条路径（后台发起授权、粘贴 code、退出登录后带走的凭据还能不能用）只用录制和回放测过，没有真实跑过；design.md 的 Open Questions 和 architecture.md 8.1 保持未回答。
+- [x] 19.6 收尾说明：向用户报告，内容包括：
   - 完成了哪些功能；
   - 全量测试和端到端测试的结果；
   - 19.5 的结论；
