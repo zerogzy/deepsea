@@ -217,16 +217,16 @@
 - [ ] 15.6 变异检查：去掉"token 走环境变量"（改成写进配置文件），确认「配置文件和命令行」失败；去掉地址的字符校验，确认「地址里有引号」失败。各自恢复。验证：两次变异各有测试失败，恢复后 `git diff` 干净。
 - [ ] 15.7 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/public-entry` 通过。
 
-## 16. 真实 IP、按地址限制登录、scrypt 并发分开（sub-accounts「最近登录的时间和来源地址」「按来源地址限制登录尝试」；admin-console「后台登录不被子账号登录挤占」；desktop-client「必须用子账号登录」MODIFIED 里新加的场景「登录尝试太频繁」；design 决策 8）
+## 16. 真实 IP、按地址限制登录、scrypt 并发分开（sub-accounts「最近登录的时间和来源地址」「按来源地址限制登录尝试」；admin-console「后台登录不被子账号登录挤占」；desktop-client「必须用子账号登录」MODIFIED 里新加的场景「登录尝试太频繁」「管理端忙」；design 决策 8）
 
 - [ ] 16.1 先读安全审查必查项。本组涉及：登录、限速、锁定。验证：清单至少包括"被限制的请求不校验密码、不计入锁定""被限制时密码对也不放行""最近登录的地址只在后台""限速表有上限"。
 - [ ] 16.2 派子代理写场景测试：
   - 集成层（`manager/test/scenarios/sub-accounts/`，时钟注入，不同来源用 `127.0.0.x` 的本地地址）：「最近登录的时间和来源地址」3 个、「按来源地址限制登录尝试」8 个；
   - 集成层（`manager/test/scenarios/admin-console/`）：「后台登录不被子账号登录挤占」2 个（scrypt 用可注入的慢实现把名额占住，不靠真的并发压）；
-  - 界面层（`client/test/scenarios/desktop-client/`）：「登录尝试太频繁」1 个。
+  - 界面层（`client/test/scenarios/desktop-client/`）：「登录尝试太频繁」「管理端忙」，共 2 个。
   验证：测试能运行并失败。
 - [ ] 16.3 数据库第 4 个迁移（`sub_accounts.last_login_at`、`last_login_ip`，`vms.agent_version`、`vms.upgrade`）；登录成功时更新；后台子账号接口带上两个字段。验证：「最近登录的时间和来源地址」通过；迁移的单元测试覆盖从版本 3 升上来。
-- [ ] 16.4 按地址的令牌桶（`accounts/ip-throttle.ts`）、设置 `login.ipAttemptsPerMinute`、审计 `rate_limited`；使用端对 429 的提示。验证：「按来源地址限制登录尝试」和界面层那一个通过。
+- [ ] 16.4 按地址的令牌桶（`accounts/ip-throttle.ts`）、设置 `login.ipAttemptsPerMinute`、审计 `rate_limited`；使用端对 429 的提示；使用端对登录 503 的提示（`loginFailureText` 返回 `BUSY_TEXT`）。验证：「按来源地址限制登录尝试」和界面层的「登录尝试太频繁」「管理端忙」通过。
 - [ ] 16.5 scrypt 的限流器拆成两个实例。验证：admin-console 的 2 个场景通过；P2 已有的"排队超过上限回 503"测试通过。
 - [ ] 16.6 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/sub-accounts`、`manager/test/scenarios/admin-console` 通过。
 
@@ -238,18 +238,18 @@
 - [ ] 17.4 `upgrade/upgrader.ts`、健康轮询后的判断、队列、结果写 `vms.upgrade`、审计、告警；`api-vms.ts` 的立即升级；VM 接口带上版本和升级结果。验证：17.2 的测试全部通过。
 - [ ] 17.5 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/agent-upgrade` 通过。
 
-## 18. 使用端安装包：打包脚本和使用端（client-package「连接文件的格式」；desktop-client「必须用子账号登录」MODIFIED、「安装包自带连接信息」「手选的 CA 文件只保存证书」；design 决策 11）
+## 18. 使用端安装包：打包脚本和使用端（client-package「连接文件的格式」；desktop-client「必须用子账号登录」MODIFIED、「安装包自带连接信息」「手选的 CA 文件只保存证书」「重连时证书校验失败要说明原因」；design 决策 11）
 
 - [ ] 18.1 先读安全审查必查项。本组涉及：使用端信任哪个 CA、连哪个地址、CA 私钥不落盘。验证：清单至少包括"连接文件不合规时不连接、不退回手填""`caPem` 里有私钥时拒绝""带连接文件时没有改地址的入口""手选的 CA 文件里的私钥不进数据目录"。
 - [ ] 18.2 派子代理写场景测试：
   - 单元层（`client/test/scenarios/client-package/`）：连接文件的校验函数对「地址不是 wss」「caPem 里混进了私钥」和缺字段、多余的键、不是 JSON；`dist.mts` 的参数解析；
   - 界面层（`client/test/scenarios/desktop-client/`，用 `MOOR_CONNECTION_FILE`）：「只填用户名和密码」「连接文件损坏」；
-  - 集成层（主进程的登录状态机，不起 Electron）：「退出登录之后」「换了新的安装包」「没有连接文件」；「手选的 CA 文件只保存证书」的 2 个场景（选文件的对话框换成注入的文件路径，查数据目录里每个文件的内容）；
+  - 集成层（主进程的登录状态机，不起 Electron）：「退出登录之后」「换了新的安装包」「没有连接文件」；「手选的 CA 文件只保存证书」的 2 个场景（选文件的对话框换成注入的文件路径，查数据目录里每个文件的内容）；「重连时证书校验失败要说明原因」的 4 个场景（`AccountApi` 的替身让 `ticket` 抛 `kind` 为 `tls` 的 `AccountApiError`，再换成成功或 `network`；断言 `ConnectionView` 和状态文字）。界面怎么拼这句话只在一处做，集成层断言到那一处的输出；
   - 端到端层（第 23 组，真的打一次包）：client-package「合规的连接文件」「不带连接文件」。
   desktop-client「必须用子账号登录」原有的 7 个场景的测试不动。
   验证：测试能运行并失败。
 - [ ] 18.3 连接文件的校验（`client/src/main/bundled-connection.ts`，`dist.mts` 也用它）；`dist.mts --connection`。验证：18.2 的单元测试通过；不带参数时 `node client/scripts/dist.mts` 的行为不变（已有的打包测试通过）。
-- [ ] 18.4 使用端：启动时读连接文件；登录页按有没有连接文件显示；`auth-store` 的地址和 CA 被连接文件盖过；损坏时的页面；`auth:pickCa` 只把 `CERTIFICATE` 块交给 `setCa`（取块的逻辑挪进可以单独测的函数，和连接文件的校验共用）。验证：18.2 的界面和集成测试通过；`client/test/scenarios/desktop-client/` 里登录相关的已有测试通过。
+- [ ] 18.4 使用端：启动时读连接文件；登录页按有没有连接文件显示；`auth-store` 的地址和 CA 被连接文件盖过；损坏时的页面；`auth:pickCa` 只把 `CERTIFICATE` 块交给 `setCa`（取块的逻辑挪进可以单独测的函数，和连接文件的校验共用）；换票据遇到证书校验失败时记下原因、交给界面的状态文字，成功或换成别的失败原因时清掉。验证：18.2 的界面和集成测试通过；`client/test/scenarios/desktop-client/` 里登录相关的已有测试通过。
 - [ ] 18.5 自查并提交。验证：`pnpm check` 带上本组的测试文件通过（界面层的交给 CI，本机只跑本组的两个）。
 
 ## 19. 使用端安装包：管理端（client-package「在后台生成安装包」「安装包过期时提示」「下载安装包」「安装包里没有凭据」；design 决策 11）
