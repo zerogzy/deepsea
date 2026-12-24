@@ -311,3 +311,48 @@ describe('agent-upgrade / 升级的结果和失败后的处理 / 补充：begin 
     CASE_MS,
   );
 });
+
+describe('agent-upgrade / 升级的结果和失败后的处理 / 补充：管理端在升级中途重启（审查意见 F10）', () => {
+  test(
+    '在等新版本（waiting）时管理端重启，这台记的仍是旧版本：启动后这次升级收尾为失败，原因 interrupted，连续失败次数不加；审计有一条结果',
+    async () => {
+      const ctx = await start();
+      const a = await addAgent(ctx, 'vm-a');
+      await nextPoll(ctx, [a]);
+      await waitCommit(ctx, a.vmId);
+      await waitVmCond(ctx.s, a.vmId, (v) => v.upgrade?.phase === 'waiting', 'upgrade waiting');
+
+      await ctx.m.restart();
+      const s = await ctx.m.adminSession();
+      const vm = await getVm(s, a.vmId);
+      expect(vm.upgrade).toMatchObject({ target: ctx.pkg!.version, phase: 'done', ok: false, reason: 'interrupted', failures: 0 });
+      expect(vm.upgrade.finishedAt).not.toBeNull();
+      const recs = await waitUpgradeAudits(ctx.m, a.vmId, 2);
+      expect(results(recs)).toHaveLength(1);
+      expect(results(recs)[0]).toMatchObject({ actor: null, outcome: 'interrupted', detail: { target: ctx.pkg!.version, phase: 'result', reason: 'interrupted' } });
+      expect(await alertsOf(s, 'upgrade_failed', a.vmId)).toEqual([]);
+    },
+    CASE_MS,
+  );
+
+  test(
+    '在等新版本时管理端重启，这台记下的版本已经是目标版本（健康信息存下了、还没来得及判结果）：启动后这次升级收尾为成功',
+    async () => {
+      const ctx = await start();
+      const a = await addAgent(ctx, 'vm-a');
+      await nextPoll(ctx, [a]);
+      await waitCommit(ctx, a.vmId);
+      await waitVmCond(ctx.s, a.vmId, (v) => v.upgrade?.phase === 'waiting', 'upgrade waiting');
+      // 模拟健康信息已经存下、管理端在判结果之前退出
+      ctx.m.store.vms.update(a.vmId, { agentVersion: ctx.pkg!.version });
+
+      await ctx.m.restart();
+      const s = await ctx.m.adminSession();
+      const vm = await getVm(s, a.vmId);
+      expect(vm.upgrade).toMatchObject({ target: ctx.pkg!.version, phase: 'done', ok: true, reason: null, failures: 0 });
+      const recs = await waitUpgradeAudits(ctx.m, a.vmId, 2);
+      expect(results(recs)[0]).toMatchObject({ actor: null, outcome: 'ok', detail: { phase: 'result', reason: null } });
+    },
+    CASE_MS,
+  );
+});

@@ -98,6 +98,32 @@ export class Upgrader {
 
   constructor(deps: UpgraderDeps) {
     this.#d = deps;
+    this.#recover();
+  }
+
+  /**
+   * 启动时收尾上次没走完的升级（管理端在传包或等新版本时退出，审查意见 F10）：记下的版本已是目标版本算成功，
+   * 否则失败、原因 interrupted；连续失败次数不加，不告警。结果记一条审计（操作者 system）。
+   */
+  #recover(): void {
+    const { store, clock, logger } = this.#d;
+    for (const vm of store.vms.list()) {
+      if (vm.state === 'destroyed') continue;
+      const rec = upgradeRecordOf(vm.upgrade);
+      if (rec === null || rec.phase === 'done') continue;
+      const ok = vm.agentVersion === rec.target;
+      const reason = ok ? null : 'interrupted';
+      store.vms.update(vm.id, { upgrade: { ...rec, phase: 'done', finishedAt: clock.now(), ok, reason, failures: ok ? 0 : rec.failures } satisfies UpgradeRecord });
+      this.#d.audit.admin({
+        actor: null,
+        action: 'vm.upgrade',
+        target: { type: 'vm', id: vm.id, name: vm.name },
+        vmId: vm.id,
+        detail: { target: rec.target, phase: 'result', reason },
+        outcome: ok ? 'ok' : 'interrupted',
+      });
+      logger.info('upgrade_finished', { vmId: vm.id, target: rec.target, ok, reason, failures: ok ? 0 : rec.failures });
+    }
   }
 
   /** 管理端这份的版本；升级功能关闭时为 null。 */
