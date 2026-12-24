@@ -74,6 +74,11 @@ export type FindMessage = (claudeSessionId: string, messageUuid: string, cwd: st
 export const findMessageWithSdk: FindMessage = async (claudeSessionId, messageUuid, cwd) =>
   (await getSessionMessages(claudeSessionId, { dir: cwd })).some((m) => m.uuid.toLowerCase() === messageUuid);
 
+/** CONTROL_FAILED 的固定文字（不带 claude 返回的原文）。 */
+function controlFailedMessage(reason: 'timeout' | 'rejected'): string {
+  return reason === 'timeout' ? 'claude did not respond in time' : 'claude rejected the request';
+}
+
 /** 回收时长（design.md 决策 9），单位毫秒，0 表示永不按这条规则回收。 */
 export interface ReclaimOptions {
   /** 什么都没在做时，距最后一次活动多久回收。 */
@@ -742,6 +747,8 @@ export class SessionManager {
     const run = s.run;
     // 休眠的、回收中的没有在进行的轮次可以中断，也没有后台任务可以停（p1c design.md 决策 6「停止」）
     if (run === undefined || s.reclaiming !== undefined) return {};
+    // 中断或停任务失败时照样做完其余的步骤，最后以第一个失败报 CONTROL_FAILED，data 带 step（p2-manager design.md 决策 15）
+    let first: { data: ControlFailedData; message: string } | undefined;
     if (run.inTurn) {
       try {
         await runClaudeControl('interrupt', () => run.q.interrupt(), this.opts.interruptTimeoutMs);
@@ -750,10 +757,20 @@ export class SessionManager {
         // 在途时会话被回收：这一轮已经随旧进程结束，按休眠处理（design.md 决策 7）
         if (s.reclaiming !== undefined || s.run !== run) return {};
         if (isClaudeQueryClosed(err)) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
-        throw err;
+        const reason: ControlFailedData['reason'] = err instanceof ClaudeControlRequestTimeoutError ? 'timeout' : 'rejected';
+        this.opts.logger.warn('control_failed', { sid: s.sid, subtype: 'interrupt', reason });
+        first = { data: { reason, step: 'interrupt' }, message: controlFailedMessage(reason) };
       }
     }
-    if (params.stopTasks === true) await this.stopAllTasks(s, run);
+    if (params.stopTasks === true) {
+      try {
+        await this.stopAllTasks(s, run);
+      } catch (err) {
+        if (!(err instanceof RpcFailure) || err.error.code !== 'CONTROL_FAILED') throw err;
+        first ??= { data: { reason: (err.error.data as ControlFailedData).reason, step: 'stop_task' }, message: err.error.message };
+      }
+    }
+    if (first !== undefined) throw new RpcFailure(rpcError('CONTROL_FAILED', first.message, first.data));
     return {};
   }
 
@@ -797,7 +814,7 @@ export class SessionManager {
       if (isClaudeQueryClosed(err)) throw new RpcFailure(rpcError('SESSION_ENDED', 'session has ended'));
       const reason: ControlFailedData['reason'] = err instanceof ClaudeControlRequestTimeoutError ? 'timeout' : 'rejected';
       this.opts.logger.warn('control_failed', { sid: s.sid, subtype, reason });
-      throw new RpcFailure(rpcError('CONTROL_FAILED', reason === 'timeout' ? 'claude did not respond in time' : 'claude rejected the request', { reason }));
+      throw new RpcFailure(rpcError('CONTROL_FAILED', controlFailedMessage(reason), { reason }));
     }
     return true;
   }

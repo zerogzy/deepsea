@@ -456,16 +456,20 @@ export function controlRequestsGiven(proc: ReplayProcess, subtype?: string): any
     .map((m) => m!.request);
 }
 
-/** 发一个控制指令，断言以 CONTROL_FAILED 失败、data 为 {reason}，返回 error。 */
+/**
+ * 发一个控制指令，断言以 CONTROL_FAILED 失败，返回 error。给了 step 时 data 正好是 {reason, step}
+ * （只有 session.interrupt 带 step，p2-manager design.md 决策 15「停止」），没给时正好是 {reason}。
+ */
 export async function controlFails(
   client: TestConnection,
   method: Method,
   params: unknown,
   reason: 'timeout' | 'rejected' | 'no_process',
   timeoutMs = 5000,
+  step?: 'interrupt' | 'stop_task',
 ): Promise<any> {
   const error = await fails(client, method, params, 'CONTROL_FAILED', timeoutMs);
-  expect(error.data).toEqual({ reason });
+  expect(error.data).toEqual(step === undefined ? { reason } : { reason, step });
   return error;
 }
 

@@ -979,3 +979,28 @@ test('session.pendingRequests：会话关闭、请求作废之后返回空数组
   await waitForEvent(client, sid, (e) => e.msg?.type === 'moor_request_settled' && e.msg?.outcome === 'cancelled');
   expect(await ok(client, 'session.pendingRequests', { sid })).toEqual({ requests: [] });
 });
+
+// p2-manager design.md 决策 15「停止」：中断和停任务都失败时，data 取第一个失败（中断那一步）。
+test('停止：中断被拒绝、第一个任务的 stop_task 也被拒绝：两个任务都发了 stop_task，CONTROL_FAILED 的 data 是 {rejected, interrupt}', async () => {
+  // stop-task-rejected 拒绝第一个 stop_task（第 105 行）；再把第 96 行中断的成功回应换成拒绝（同 stop-steps.int.test.ts）
+  const script = withFaults(loadFaultScript('stop-task-rejected'), [
+    { kind: 'replace', line: 96, with: 'control_error', error: 'Interrupt could not be delivered', error_code: 'rejected' },
+  ]);
+  const { agent, client } = await setup(cleanups, { claude: script });
+  const sid = await openSession(client, { permissionMode: 'bypassPermissions' });
+  await subscribe(client, sid, 0);
+  await send(client, sid, 'run sleep 600 and sleep 601 in the background, then wait 30 seconds');
+  await waitForEvent(client, sid, (e) => e.msg?.type === 'system' && e.msg?.subtype === 'background_tasks_changed' && e.msg?.tasks?.length === 2);
+  // 前提：这一轮还没结束
+  expect(events(client, sid).some(isResult)).toBe(false);
+
+  const err = await fails(client, 'session.interrupt', { sid, stopTasks: true }, 'CONTROL_FAILED');
+  expect(err.data).toEqual({ reason: 'rejected', step: 'interrupt' });
+  const proc = agent.claudes[0]!;
+  expect(controlRequestsGiven(proc).map((r) => r.subtype)).toEqual(['initialize', 'interrupt', 'stop_task', 'stop_task']);
+  // 前提：第一个 stop_task 确实也被拒绝了
+  const firstStop = proc.inputMessages.find((m: any) => m?.type === 'control_request' && m?.request?.subtype === 'stop_task') as any;
+  const answer = proc.outputs.map((l) => JSON.parse(l)).find((o) => o.type === 'control_response' && o.response?.request_id === firstStop.request_id);
+  expect(answer?.response?.subtype).toBe('error');
+  expectNoReplayErrors(agent);
+});
