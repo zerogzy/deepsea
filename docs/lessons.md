@@ -292,3 +292,9 @@
 - 现象：`git worktree add` 之后在新 worktree 里按 CLAUDE.md 跑 `node scripts/dev-init.ts`，报 `ERR_MODULE_NOT_FOUND: Cannot find package 'reflect-metadata' imported from manager/src/tls.ts`。
 - 原因：`node_modules/` 不进仓库，新 worktree 里没有依赖；dev-init 要 import manager 的代码，依赖没装就加载失败。
 - 做法：新 worktree 先 `pnpm install --frozen-lockfile`，再 `node scripts/dev-init.ts`。删 worktree 时 `git worktree remove` 删不掉被忽略的 `node_modules`，目录会留下，确认里面的 junction 都指向自己之后再手动删。
+
+## 2026-12-24 加了"中转端一连上管理端就发请求"，用原始连接模拟中转端的测试成片失败
+
+- 现象：p2-manager 第 10 组让管理端在中转端连上时发 `agent.setReclaim`。实现和本组场景测试都过了，test:related 里第 7–9 组十几个场景测试失败：「中转端没有收到任何请求」的 `expectNoFrame(isRequest)` 收到了这条，`autoReply` 记下的请求多一条（101 条而不是 100 条）、第一条的 cid 是 `mgr`；断言 `frames.slice(mark)` 为空的用例在负载下时好时坏。
+- 原因：这些测试的前提是"中转端连上后，管理端不主动发东西"。新增连上即发的消息改了这个前提，写实现时只想到了本组的测试，没先搜依赖这个前提的旧测试。
+- 做法：给某条连接加"连上就发"的消息前，先 grep 用原始连接模拟这一端的测试（`connectAgent`、`ws.on('message')`、`expectNoFrame`、`frames.slice`），列出受影响的。能在测试脚手架里替测试应答的，就在脚手架里默认应答并且不放进 `frames`、`next`（时机和测试步骤无关，放进去会让"一段时间内没收到帧"的断言时好时坏），测这条消息本身的用例显式关掉；不逐个改断言。
