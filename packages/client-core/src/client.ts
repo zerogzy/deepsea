@@ -58,8 +58,13 @@ export interface ClientOptions {
   url: string;
   /** 信任的 CA 证书 PEM。 */
   ca: string;
-  /** 使用端 token（明文，只用于握手头）。 */
-  token: string;
+  /**
+   * 握手用的凭据（明文，只用于握手头）：
+   * - 字符串：每次连接都用它（命令行客户端）；
+   * - 函数：每次连接前调一次，用它返回的连接票据（p2-manager design.md 决策 16）。以 TokenError 失败时：
+   *   network 按连接失败处理、照常退避重连；auth、no_vm 停止重连，发出 token_unavailable。
+   */
+  token: string | (() => Promise<string>);
   /** RPC 默认超时，默认 30000。 */
   rpcTimeoutMs?: number;
   backoff?: Partial<BackoffOptions>;
@@ -73,7 +78,30 @@ export type ClientStatus =
   | { type: 'reconnect_scheduled'; delayMs: number; attempt: number }
   | { type: 'auth_failed'; status: number }
   | { type: 'connect_error'; reason: ConnectErrorReason }
-  | { type: 'agent_status'; online: boolean };
+  | { type: 'agent_status'; online: boolean }
+  /** 取不到票据（取票据的函数以 TokenError auth / no_vm 失败，或握手回 409），已停止重连。 */
+  | { type: 'token_unavailable'; reason: TokenUnavailableReason }
+  /** 管理端以 4001 到 4003 关闭了连接（先于 disconnected 发出）：4001 之后停止重连，4002、4003 立即重连一次。 */
+  | { type: 'closed_by_manager'; code: ManagerCloseCode };
+
+/** 停止重连的取票据失败：auth 是登录凭据失效，no_vm 是这个子账号没有分配 VM。 */
+export type TokenUnavailableReason = 'auth' | 'no_vm';
+
+/** 管理端关闭使用端连接的关闭码（gateway-routing）：4001 子账号停用或删除，4002 VM 被收回，4003 改了密码。 */
+export type ManagerCloseCode = 4001 | 4002 | 4003;
+
+/** 取票据的函数失败的种类：network 照常退避重连，auth、no_vm 停止重连。 */
+export type TokenErrorKind = 'network' | TokenUnavailableReason;
+
+/** 取票据的函数用它报告失败的种类；message 里不带凭据。 */
+export class TokenError extends Error {
+  readonly kind: TokenErrorKind;
+  constructor(kind: TokenErrorKind, message?: string) {
+    super(message ?? kind);
+    this.name = 'TokenError';
+    this.kind = kind;
+  }
+}
 
 /** 连接没建立起来的类别（见文件头）。 */
 export type ConnectErrorReason = 'tls' | 'network';
@@ -87,7 +115,18 @@ export function connectErrorReason(err: unknown): ConnectErrorReason {
   return typeof code === 'string' && TLS_CERT_ERROR.test(code) ? 'tls' : 'network';
 }
 
-export type ClientErrorKind = 'disconnected' | 'timeout' | 'closed' | 'auth_failed' | 'too_large' | 'bad_response' | 'cancelled';
+export type ClientErrorKind =
+  | 'disconnected'
+  | 'timeout'
+  | 'closed'
+  | 'auth_failed'
+  | 'too_large'
+  | 'bad_response'
+  | 'cancelled'
+  /** 取不到票据，已停止重连（见 token_unavailable 状态）。 */
+  | 'token_unavailable'
+  /** 管理端以 4001 关闭，已停止重连。 */
+  | 'closed_by_manager';
 
 /** 客户端自己的失败（没有走到服务端，或服务端的响应不合格）。message 里不带 token。 */
 export class ClientError extends Error {
@@ -134,7 +173,10 @@ export interface MoorClient {
   readonly connected: boolean;
   /** 监听状态变化，返回取消监听的函数。 */
   onStatus(listener: (status: ClientStatus) => void): () => void;
-  /** 等到连上。鉴权失败以 ClientError('auth_failed') 失败，超时以 'timeout' 失败，关闭后以 'closed' 失败。 */
+  /**
+   * 等到连上。鉴权失败以 ClientError('auth_failed') 失败，取不到票据以 'token_unavailable'、被管理端以 4001 关闭以
+   * 'closed_by_manager' 失败，超时以 'timeout' 失败，关闭后以 'closed' 失败。
+   */
   waitConnected(timeoutMs?: number): Promise<void>;
   call<M extends Method>(method: M, params: ParamsOf<M>, options?: { timeoutMs?: number }): Promise<ResultOf<M>>;
   /** 同一个 sid 同时只能有一个未关闭的订阅，再订阅抛错。 */

@@ -132,6 +132,10 @@ export function nextConnectionState(current: ConnectionState, status: ClientStat
       // 断线期间不会收到；连着时按网关报告的中转端上下线切换
       if (current === 'reconnecting' || current === 'connecting') return current;
       return status.online ? 'connected' : 'agent_offline';
+    case 'token_unavailable':
+    case 'closed_by_manager':
+      // 只有用取票据的函数连接时才会出现（p2-manager 决策 16）；桌面应用的处理在第 18 组（决策 17），这里先不改状态
+      return current;
   }
 }
 
