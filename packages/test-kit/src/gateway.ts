@@ -24,7 +24,7 @@
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
 import { RESERVED_CID, decodeStreamFrame, encodeStreamFrame } from '../../protocol/src/index.ts';
-import type { AgentHealth, AgentStreamFrame, StreamFrame } from '../../protocol/src/index.ts';
+import type { AgentHealth, AgentStreamFrame, AgentUsageDay, StreamFrame } from '../../protocol/src/index.ts';
 import { DEFAULT_HEARTBEAT, DEFAULT_LIMITS, parseConfig } from '../../../manager/src/config.ts';
 import type { ClientLimits, Heartbeat, Limits, ManagerConfig, RateLimit } from '../../../manager/src/config.ts';
 import { startGateway } from '../../../manager/src/gateway.ts';
@@ -104,18 +104,24 @@ export class TestConnection {
   readonly answeredHealth: ReceivedFrame[] = [];
   /** answerAudit 开着时自动回掉的审计订阅请求（cid 为 mgr 的 session.list、session.subscribe，不进 frames）。 */
   readonly answeredAudit: ReceivedFrame[] = [];
+  /** answerUsage 给出时自动回掉的 agent.usage 请求（不进 frames）。 */
+  readonly answeredUsage: ReceivedFrame[] = [];
   /** 连接关闭时 resolve，带关闭码和原因。 */
   readonly closed: Promise<CloseInfo>;
   private readonly pending: ReceivedFrame[] = [];
   private readonly waiters = new Set<() => void>();
   private closeInfo: CloseInfo | undefined;
 
-  constructor(ws: WebSocket, options: { streamWithCid?: boolean; answerSetReclaim?: boolean; answerHealth?: AgentHealth; answerAudit?: boolean } = {}) {
+  constructor(
+    ws: WebSocket,
+    options: { streamWithCid?: boolean; answerSetReclaim?: boolean; answerHealth?: AgentHealth; answerAudit?: boolean; answerUsage?: AgentUsageDay[] } = {},
+  ) {
     this.ws = ws;
     this.streamWithCid = options.streamWithCid === true;
     const answerSetReclaim = options.answerSetReclaim === true;
     const answerHealth = options.answerHealth;
     const answerAudit = options.answerAudit === true;
+    const answerUsage = options.answerUsage;
     ws.on('message', (data: RawData, isBinary: boolean) => {
       const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
       let frame: ReceivedFrame;
@@ -141,6 +147,11 @@ export class TestConnection {
       if (answerAudit && (isMgrRequest(frame, 'session.list') || isMgrRequest(frame, 'session.subscribe'))) {
         this.answeredAudit.push(frame);
         this.send({ ch: 'rpc', id: frame.id, result: frame.method === 'session.list' ? { sessions: [] } : {} });
+        return;
+      }
+      if (answerUsage !== undefined && isMgrRequest(frame, 'agent.usage')) {
+        this.answeredUsage.push(frame);
+        this.send({ ch: 'rpc', id: frame.id, result: { days: answerUsage } });
         return;
       }
       this.frames.push(frame);
@@ -291,6 +302,12 @@ export interface ConnectOptions {
    * 测试管理端的 connectAgent 默认开；要自己读、自己回（测审计订阅）的传 false。
    */
   answerAudit?: boolean;
+  /**
+   * 给出时，收到 cid 为 mgr 的 agent.usage 请求就自动回 {days: 这份}，这帧只记进 answeredUsage，不进 frames
+   * （管理端在中转端连上 5 分钟后、之后每小时取一次，推进假时钟的测试会碰到，理由同 answerSetReclaim）。
+   * 测试管理端的 connectAgent 默认给 []；要自己读、自己回的传 false。
+   */
+  answerUsage?: AgentUsageDay[] | false;
 }
 
 export interface TestGateway {
@@ -355,6 +372,7 @@ export function openTestConnection(
       answerSetReclaim: opts.answerSetReclaim === true,
       ...(opts.answerHealth === undefined || opts.answerHealth === false ? {} : { answerHealth: opts.answerHealth }),
       answerAudit: opts.answerAudit === true,
+      ...(opts.answerUsage === undefined || opts.answerUsage === false ? {} : { answerUsage: opts.answerUsage }),
     });
     let settled = false;
     ws.once('open', () => {

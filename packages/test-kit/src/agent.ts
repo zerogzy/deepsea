@@ -96,6 +96,8 @@ export interface TestAgent {
   readonly logs: LogEntry[];
   /** claude 命令行的回放（传入的那份，或默认的空回放）：spawns 记下每次启动的参数和环境变量。 */
   readonly cli: CliReplay;
+  /** 中转端用的 claude 配置目录（会话记录在它下面的 projects；测用量扫描的用例往这里放文件）。 */
+  readonly claudeConfigDir: string;
   /** 等到中转端连上（管理端已登记上线）。 */
   waitConnected(timeoutMs?: number): Promise<void>;
   close(): Promise<void>;
@@ -131,10 +133,11 @@ export async function startTestAgent(gw: AgentTarget, options: TestAgentOptions)
   const sh = options.sandbox !== undefined ? (({ shell, shellArgs }) => ({ path: shell, args: shellArgs }))(sandboxShell(options.sandbox)) : testShell();
   const homeDir = options.homeDir ?? options.sandbox;
   const cli = options.cli ?? createCliReplay([]);
+  const claudeConfigDir = options.claudeConfigDir ?? (options.sandbox !== undefined ? path.join(options.sandbox, '.claude') : makeTempDir('claude-config'));
   const agent = startAgent({
     spawnClaudeCli: cli.spawn,
     signIn: { ...options.signIn, browserParentDir: options.signIn?.browserParentDir ?? makeTempDir('sign-in') },
-    claudeConfigDir: options.claudeConfigDir ?? (options.sandbox !== undefined ? path.join(options.sandbox, '.claude') : makeTempDir('claude-config')),
+    claudeConfigDir,
     health: { background: false, fetchQuota: offlineQuotaFetch, ...options.health },
     managerUrl: `wss://localhost:${port}/agent`,
     ca: gw.ca,
@@ -162,5 +165,5 @@ export async function startTestAgent(gw: AgentTarget, options: TestAgentOptions)
     }
   };
   await waitConnected();
-  return { agent, claudes, logs, cli, waitConnected, close: () => agent.close() };
+  return { agent, claudes, logs, cli, claudeConfigDir, waitConnected, close: () => agent.close() };
 }

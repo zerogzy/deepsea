@@ -108,6 +108,8 @@ export interface TestManager {
    * 要自己回（测健康信息）的，传 answerHealth: false 或一份自己的健康信息。
    * 审计订阅（决策 10）在中转端连上时以 cid mgr 发 session.list，转发的 session.open 成功时发 session.subscribe：
    * 同样默认替测试回掉（列表为空），记进 answeredAudit；测审计订阅的传 answerAudit: false。
+   * 用量（决策 14）在中转端连上 5 分钟后、之后每小时以 cid mgr 发 agent.usage：默认回 {days: []}，记进 answeredUsage；
+   * 测用量的传 answerUsage: false 或一份自己的结果。
    */
   connectAgent(token: string | undefined, options?: ConnectOptions): Promise<ConnectResult>;
   /**
@@ -289,7 +291,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       return openTestConnection(`wss://localhost:${app.clientEntry.port}`, '/client', app.ca, token, o, (c) => conns.add(c));
     },
     connectAgent(token, o) {
-      return openTestConnection(`wss://localhost:${app.agentEntry.port}`, '/agent', app.ca, token, { answerSetReclaim: true, answerHealth: EMPTY_HEALTH, answerAudit: true, ...o }, (c) => conns.add(c));
+      return openTestConnection(`wss://localhost:${app.agentEntry.port}`, '/agent', app.ca, token, { answerSetReclaim: true, answerHealth: EMPTY_HEALTH, answerAudit: true, answerUsage: [], ...o }, (c) => conns.add(c));
     },
     dropOwnerInMemory(vmId) {
       app.vms.dropOwner(vmId);
