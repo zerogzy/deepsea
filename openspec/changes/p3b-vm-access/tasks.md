@@ -145,12 +145,19 @@
 
 ## 8. Hyper-V 适配层（hyperv-provider「Hyper-V 上的 VM 名和保存的数据」「VLAN 号的分配」「交给 Hyper-V 的建 VM 参数」「Hyper-V 建不出来的规格先拒绝」「销毁是幂等的」「Hyper-V 操作到期没有结果时按失败处理」；design 决策 2）
 
-- [ ] 8.1 先读安全审查必查项。本组涉及：接入凭据交给建 VM、日志。验证：清单至少包括"凭据不进日志和错误信息""VM 名只由 vmId 生成，管理员填的名字不到 Hyper-V"。
-- [ ] 8.2 接口：`VmProvider` 加 `validateSpec`、`readiness`（`vm/provider.ts`）；`createHyperVProvider(options)` 的选项类型；runner 的新操作 `list-switch-vlans` 的参数规则。验证：`npx tsc --noEmit -p .` 通过。
-- [ ] 8.3 派子代理写场景测试，放在 `manager/test/scenarios/hyperv-provider/`，都是集成层（`startTestManager` 加假的 Hyper-V）：「Hyper-V 上的 VM 名和保存的数据」2 个、「VLAN 号的分配」6 个、「交给 Hyper-V 的建 VM 参数」2 个、「Hyper-V 建不出来的规格先拒绝」3 个、「销毁是幂等的」2 个、「Hyper-V 操作到期没有结果时按失败处理」3 个（假 runner 按操作名注入 `timeout`）。验证：测试能运行并失败。
-- [ ] 8.4 runner 的 `list-switch-vlans`（`MoorHyperV.psm1`、`validate.ts`、`rules.json`、假 runner）。验证：规则一致性测试通过；假 runner 的单元测试补上这个操作。
-- [ ] 8.5 `vm/hyperv-provider.ts`；`vm/lifecycle.ts` 在新建时调 `validateSpec` 和 `readiness`（`readiness` 的实现在第 9 组，这里先接上调用）。验证：8.3 的测试全部通过；`manager/test/scenarios/vm-lifecycle/` 已有的测试通过。
-- [ ] 8.6 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/hyperv-provider` 通过。
+- [x] 8.1 先读安全审查必查项。本组涉及：接入凭据交给建 VM、日志。验证：清单至少包括"凭据不进日志和错误信息""VM 名只由 vmId 生成，管理员填的名字不到 Hyper-V"。
+  - 凭据只进 seed（P3a 的 createVm 写进 seed.iso），适配层的日志 `hyperv_op_failed` 只有 vmId、操作名、P3a 的错误码（参数错误时加参数名），不记参数的值；测试按 12 字符片段查日志、VM 详情和列表；
+  - VM 名只由 `<前缀><vmId>` 生成，管理员填的名字不到 Hyper-V（测试断言所有调用的参数里都没有它）；
+  - 规格不合规、没就绪时不建记录、不调 Hyper-V；
+  - B12：P3a 的 runner 自带期限，到期以 `timeout` 失败，和别的错误一样往上抛（新建标 `provider_error`，重启 `restart_failed`，销毁 `destroy_failed`，可以再试）。
+- [x] 8.2 接口：`VmProvider` 加 `validateSpec`、`readiness`（`vm/provider.ts`）；`createHyperVProvider(options)` 的选项类型；runner 的新操作 `list-switch-vlans` 的参数规则。验证：`npx tsc --noEmit -p .` 通过。
+- [x] 8.3 派子代理写场景测试，放在 `manager/test/scenarios/hyperv-provider/`，都是集成层（`startTestManager` 加假的 Hyper-V）：「Hyper-V 上的 VM 名和保存的数据」2 个、「VLAN 号的分配」6 个、「交给 Hyper-V 的建 VM 参数」2 个、「Hyper-V 建不出来的规格先拒绝」3 个、「销毁是幂等的」2 个、「Hyper-V 操作到期没有结果时按失败处理」3 个（假 runner 按操作名注入 `timeout`）。验证：测试能运行并失败。
+- [x] 8.4 runner 的 `list-switch-vlans`（`MoorHyperV.psm1`、`validate.ts`、`rules.json`、假 runner）。验证：规则一致性测试通过；假 runner 的单元测试补上这个操作。
+- [x] 8.5 `vm/hyperv-provider.ts`；`vm/lifecycle.ts` 在新建时调 `validateSpec` 和 `readiness`（`readiness` 的实现在第 9 组，这里先接上调用）。验证：8.3 的测试全部通过；`manager/test/scenarios/vm-lifecycle/` 已有的测试通过。
+  - VM 根目录 `<数据目录>\vms` 由管理端启动时建好（P3a 的 createVm 要求它已经存在）；这一组只在给了 `hyperv.runner` 和 `hyperv.infra` 时装上 Hyper-V 的实现，`serve` 的接法在第 9 组；
+  - 变异检查：去掉 lifecycle 里 `validateSpec` 的调用，规格拒绝的 3 个失败；去掉进程内正在建的 VLAN 登记，「同时建两台」失败。`readiness` 的调用这一组没有测试守着，第 9 组的「没准备好时不能新建 VM」测它，到时做变异检查。
+- [x] 8.6 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/hyperv-provider` 通过。
+  - 实际跑的：`pnpm typecheck`；vitest 跑 `manager/test/scenarios/hyperv-provider`（18 个）、`vm-lifecycle`、`vm-provisioning`、`manager/test/hyperv`、`packages/test-kit/test` 全部通过（976 个）。
 
 ## 9. 启动时准备镜像（host-infra「启动时准备镜像」「没准备好时不能新建 VM」「重新构建镜像」「同一个镜像缓存同一时间只构建一次」；design 决策 3）
 

@@ -268,6 +268,13 @@ export function createFakeHyperV(): FakeHyperV {
       if (adaptersOn(sw).some((x) => x.vm !== except)) fail('checkSwitchFree', 'exists', 'switch still has network adapters of other vms connected');
       return null;
     },
+    // Get-MoorSwitchVlans：按对象取交换机（不在是 not_found），只算 access 模式、VLAN 非 0 的网卡
+    listSwitchVlans(p) {
+      const sw = assertSwitchUnique('listSwitchVlans', p.switchName);
+      return adaptersOn(sw)
+        .filter((x) => x.adapter.mode === 'access' && (x.adapter.accessVlan ?? 0) > 0)
+        .map((x) => ({ vmName: x.vm.name, vlan: x.adapter.accessVlan }));
+    },
     typeText(p) {
       getVm('typeText', p.name);
       return null;

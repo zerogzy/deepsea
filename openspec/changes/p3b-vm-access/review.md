@@ -18,3 +18,4 @@
 10. 第 6 组升级脚本的细节（规格没写的）：版本只认小写十六进制（版本来自 SHA-256 的十六进制输出）；版本文件允许一个结尾的 `\n`，`\r\n` 不认；要升到的版本就是当前版本时什么都不做，记成功、以 0 退出；装包失败时删掉装了一半的新目录；连不回退回之后新目录留着（下次升到同一版本时装包脚本先删再装）；换链接失败记原因 `switch_failed`。链接写相对路径 `agent-<版本>`。
 11. 第 6 组：端到端「管理端看到的版本」要以 cid mgr 调 `agent.health`，子代理给 `manager/test/hyperv/vm-gateway.ts` 加了直通的 `requestAgent`（只加不改）。
 12. 第 7 组收包的细节（规格没写的）：收包期间的文件固定叫 `incoming.part`；commit 成功（apply 返回）之后 idleMs（默认 10 分钟）内再 begin 回 busy，之后放开（脚本没把中转端重启的话，管理端可以再试）；commit 时暂存目录里别的 `.tar` 删掉，只留这一个包；apply 失败删掉这个包，可以重新 begin；base64 只认标准字母表、必须带填充。
+13. 第 8 组：VLAN 没有空号时以 `HyperVOpError('createVm', 'hyperv')` 失败（新建标 `provider_error`）；providerData 形状不对时，弹出 seed、重启、查状态以 `not_found` 失败，销毁按 `<前缀><vmId>` 删。规格「之后的操作按保存的名字」里的"查状态"在管理端里还没有调用方（第 11 组的核对会用），测试直接调 provider。

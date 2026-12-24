@@ -153,6 +153,22 @@ describe('createFakeHyperV', () => {
     expect(hv.vm('moor-vm-000000000001')?.state).toBe('Running');
   });
 
+  test('listSwitchVlans：只列这个交换机上 access 模式的 VLAN；路由的 trunk 不算；交换机不在是 not_found（p3b-vm-access 决策 2）', async () => {
+    await createVm(params(), opts());
+    await createVm(params({ name: 'moor-vm-000000000002', vlan: 3 }), opts());
+    hv.addSwitch('other-sw', 'Private');
+    hv.addVm({ name: 'elsewhere', adapters: [{ name: 'n', switchName: 'other-sw', accessVlan: 9, mode: 'access', macAddress: '00155D000099' }] });
+    hv.addVm({ name: 'trunked', adapters: [{ name: 'trunk', switchName: 'MOOR-SW', accessVlan: null, mode: 'trunk', macAddress: '00155D000098' }] });
+    hv.addVm({ name: 'manual', adapters: [{ name: 'n', switchName: 'moor-sw', accessVlan: 2, mode: 'access', macAddress: '00155D000097' }] });
+    const r = (await hv.runner('listSwitchVlans', { switchName: 'moor-sw' })) as Array<{ vmName: string; vlan: number }>;
+    expect([...r].sort((a, b) => a.vlan - b.vlan)).toEqual([
+      { vmName: 'manual', vlan: 2 },
+      { vmName: 'moor-vm-000000000002', vlan: 3 },
+      { vmName: 'moor-vm-000000000001', vlan: 7 },
+    ]);
+    expect((await rejection(hv.runner('listSwitchVlans', { switchName: 'no-such-sw' }))).code).toBe('not_found');
+  });
+
   test('网络：建 Private 交换机和路由 VM；还接着中转端 VM 时不带 keepSwitch 的删除以 exists 失败', async () => {
     hv.addSwitch('Default Switch', 'Internal');
     const routerImage = baseImage;

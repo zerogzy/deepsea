@@ -93,7 +93,7 @@ export interface TestManager {
    * createSubAccount、createVm、assign 共用一个 admin 的后台会话（第一次用时登录，回 401 时重新登录再发一次）。
    */
   createSubAccount(username: string, password: string): Promise<number>;
-  /** 传给管理端的建 VM 接口：默认的假接口，或 opts.provider。 */
+  /** 管理端实际用的建 VM 接口：默认的假接口、opts.provider，或给了 hyperv.runner 时管理端自己装的 Hyper-V 实现。 */
   readonly provider: VmProvider;
   /**
    * 经后台 API 建一台 VM（默认 2 个 CPU、4096 MiB、64 GiB），返回 vmId 和假接口截下的接入凭据。
@@ -220,7 +220,8 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
   // makeTempDir 会在目录里写 pid 文件，数据目录用下面一层
   const dir = path.join(root, 'data');
   const admin = opts.admin ?? { username: TEST_ADMIN_USERNAME, password: TEST_ADMIN_PASSWORD };
-  const provider: VmProvider = opts.provider ?? createFakeProvider();
+  // 给了假的 Hyper-V runner 时管理端自己装 Hyper-V 的实现（p3b-vm-access 决策 2），这里不塞默认的假接口
+  const injected: VmProvider | undefined = opts.provider ?? (opts.hyperv?.runner !== undefined ? undefined : createFakeProvider());
   const settings: Partial<Settings> = {
     'agentEntry.host': '127.0.0.1',
     'agentEntry.port': 0,
@@ -257,7 +258,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
     startManager({
       dataDir: dir,
       logger,
-      provider,
+      ...(injected !== undefined ? { provider: injected } : {}),
       ...(opts.clock !== undefined ? { clock: opts.clock } : {}),
       ...(onForwardRequest !== undefined ? { onForwardRequest } : {}),
       ...(opts.hyperv !== undefined ? { hyperv: opts.hyperv } : {}),
@@ -302,9 +303,11 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       if (res.status !== 201) throw new Error(`create sub account failed: ${res.status} ${String(res.body?.error)}`);
       return res.body.id as number;
     },
-    provider,
+    get provider() {
+      return app.provider;
+    },
     async createVm(name, spec = {}) {
-      const fake = provider as Partial<FakeProvider>;
+      const fake = app.provider as Partial<FakeProvider>;
       if (fake.agentToken === undefined) throw new Error('createVm needs the default fake provider');
       const res = await helperPost('/admin/api/vms', { name, cpuCount: 2, memoryMiB: 4096, diskGiB: 64, ...spec });
       if (res.status !== 201) throw new Error(`create vm failed: ${res.status} ${String(res.body?.error)}`);

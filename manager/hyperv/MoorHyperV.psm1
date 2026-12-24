@@ -329,6 +329,21 @@ function Assert-MoorSwitchFree([object]$P) {
   return $null
 }
 
+# The access VLANs in use on a switch (p3b-vm-access design.md decision 2): every VM network adapter connected to
+# the switch (looked up by object, by Id) in Access mode with a non-zero VLAN. Trunk and untagged adapters (the router)
+# are skipped. A missing switch is not_found.
+function Get-MoorSwitchVlans([object]$P) {
+  $sw = Get-MoorSwitchObject $P.switchName
+  $out = @()
+  foreach ($a in @(Hyper-V\Get-VMNetworkAdapter -All | Where-Object { $_.SwitchId -eq $sw.Id })) {
+    $v = Hyper-V\Get-VMNetworkAdapterVlan -VMNetworkAdapter $a
+    if ($v.OperationMode.ToString() -eq 'Access' -and [int]$v.AccessVlanId -gt 0) {
+      $out += [ordered]@{ vmName = $a.VMName; vlan = [int]$v.AccessVlanId }
+    }
+  }
+  return , $out
+}
+
 # Types text on the VM's virtual keyboard (Msvm_Keyboard), one TypeKey per character.
 # TypeText is not used: on the Ubuntu 24.04.5 installer it returned 0 but no letters arrived
 # (only TypeKey reached the console). The keyboardText rule allows only a-z, CR and LF:
@@ -388,6 +403,7 @@ function Invoke-MoorHyperVOp {
     'createSwitch' { return New-MoorSwitch $Params }
     'removeSwitch' { return Remove-MoorSwitch $Params }
     'checkSwitchFree' { return Assert-MoorSwitchFree $Params }
+    'listSwitchVlans' { return , (Get-MoorSwitchVlans $Params) }
     'createRouterVm' { return New-MoorRouterVm $Params }
     'createBuildVm' { return New-MoorBuildVm $Params }
     'typeText' { return Send-MoorKeys $Params }

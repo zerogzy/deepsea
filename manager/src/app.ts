@@ -10,6 +10,7 @@
 //
 // 启动后写一条 listening 日志：agentEntry、clientEntry、admin 三个入口实际的 {host, port}。
 // close()：不再接新连接，关闭现有连接（网关），写回 last_seen_at，关数据库。
+import { mkdirSync } from 'node:fs';
 import type { Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { NetworkInterfaceInfo } from 'node:os';
@@ -46,6 +47,8 @@ import { startGateway } from './gateway.ts';
 import type { Gateway } from './gateway.ts';
 import type { StageRunner } from './hyperv/image/build.ts';
 import type { OpRunner } from './hyperv/vms.ts';
+import { createHyperVProvider, DEFAULT_HYPERV_NAMES } from './vm/hyperv-provider.ts';
+import type { HyperVNames, InfraView } from './vm/hyperv-provider.ts';
 import type { ForwardedRequest } from './router.ts';
 import { createLogger } from './log.ts';
 import type { Logger } from './log.ts';
@@ -91,6 +94,20 @@ export interface ManagerHyperVOptions {
   stageRunner?: StageRunner;
   /** 宿主机的网卡列表，默认 os.networkInterfaces。 */
   networkInterfaces?: () => NodeJS.Dict<NetworkInterfaceInfo[]>;
+  /** 宿主机的逻辑核数（validateSpec 的 CPU 上限），默认 os.availableParallelism()。 */
+  logicalCpus?: number;
+  /** 读黄金镜像的虚拟大小（字节），默认读 VHDX 头。测试的假镜像文件不是真的 VHDX，换成固定值。 */
+  imageVirtualSizeBytes?: (imagePath: string) => number;
+  /**
+   * Hyper-V 上的名字（决策 2）：VM 名前缀（默认 moor-）、Moor 交换机（moor-sw）、路由 VM（moor-router）、上行交换机
+   * （设置 hyperv.uplinkSwitch，默认 Default Switch）。端到端测试用 moor-test-<运行编号>- 前缀。serve 不暴露这个选项。
+   */
+  names?: Partial<HyperVNames>;
+  /**
+   * 测试注入：跳过启动时的准备（决策 3），直接用给定的就绪状态和 agent 镜像路径。只给建 VM 这一层的测试用；
+   * 测启动准备本身的测试不给它，走真实的准备流程（假的 stageRunner）。
+   */
+  infra?: InfraView;
 }
 
 export interface ListenAddress {
@@ -108,6 +125,8 @@ export interface ManagerApp {
   readonly store: Store;
   /** VM 生命周期（测试的进程内句柄用：dropOwnerInMemory）。 */
   readonly vms: VmLifecycle;
+  /** 实际用的建 VM 接口（注入的、Hyper-V 的或 UnavailableProvider）。 */
+  readonly provider: VmProvider;
   /** 审计（测试的进程内句柄用：writer.flush、dir）。 */
   readonly audit: Audit;
   /** 中转端上报的用量（测试的进程内句柄用：pollNow）。 */
@@ -268,11 +287,20 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     // 健康信息（决策 13）：中转端连上后每 60 秒取一次，授权成功后立即取一次；网关起来后接上 requestAgent
     const health = new HealthPoller({ store, clock, logger: log });
     closers.push(() => health.close());
+    // 建 VM 的接口（p3b-vm-access 决策 2）：注入的优先；给了 hyperv.runner 时用 Hyper-V 的实现
+    // （第 9 组起 serve 在 Windows 且 hyperv.enabled 时也用它）。中转端入口的端口在监听之后才知道，所以传取值函数
+    let agentEntryPort = 0;
+    const provider: VmProvider = options.provider ?? hypervProvider(options.hyperv, {
+      dataDir,
+      caPem: certs.ca,
+      agentEntryPort: () => agentEntryPort,
+      logger: log,
+    });
     const vms = new VmLifecycle({
       store,
       clock,
       logger: log,
-      provider: options.provider ?? new UnavailableProvider(),
+      provider,
       audit,
       // 销毁成功后重算重复账号，剩下的那台不再标着（第 1 轮审查 B11）
       onDestroyed: () => health.recomputeDuplicates(),
@@ -395,6 +423,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       (agentId, paused) => gw.sendMgrFlow(agentId, paused),
     );
     const [agentEntry, clientEntry] = gateway.addresses as [ListenAddress, ListenAddress];
+    agentEntryPort = agentEntry.port;
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
     adminApi.setPort(admin.port);
     log.info('listening', { agentEntry, clientEntry, admin });
@@ -420,6 +449,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       ca: certs.ca,
       store,
       vms,
+      provider,
       audit,
       usage,
       requestAgent: (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
@@ -440,4 +470,26 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     store.close();
     throw err;
   }
+}
+
+/** 按选项决定建 VM 的接口：给了 hyperv.runner 和 infra 时是 Hyper-V 的实现，否则 UnavailableProvider（第 9 组接上启动准备）。 */
+function hypervProvider(
+  hv: ManagerHyperVOptions | undefined,
+  ctx: { dataDir: string; caPem: string; agentEntryPort: () => number; logger: Logger },
+): VmProvider {
+  if (hv?.runner === undefined || hv.infra === undefined) return new UnavailableProvider();
+  // VM 根目录默认 <数据目录>\vms（决策 2），P3a 的 createVm 要求它已经存在
+  const vmRoot = path.join(ctx.dataDir, 'vms');
+  mkdirSync(vmRoot, { recursive: true });
+  return createHyperVProvider({
+    runner: hv.runner,
+    names: { ...DEFAULT_HYPERV_NAMES, ...hv.names },
+    vmRoot,
+    agentEntryPort: ctx.agentEntryPort,
+    caPem: ctx.caPem,
+    infra: hv.infra,
+    ...(hv.logicalCpus === undefined ? {} : { logicalCpus: hv.logicalCpus }),
+    ...(hv.imageVirtualSizeBytes === undefined ? {} : { imageVirtualSizeBytes: hv.imageVirtualSizeBytes }),
+    logger: ctx.logger,
+  });
 }

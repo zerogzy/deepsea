@@ -1,7 +1,7 @@
 // 后台的 VM API（p2-manager design.md 决策 7、8；规格 vm-lifecycle）。都在 /admin/api 下，要登录：
 //   GET  vms                    → 200 {vms: [VmView]}（含已销毁的，按 createdAt 排）
 //   POST vms {name, cpuCount, memoryMiB, diskGiB}
-//                               → 201 VmView；400 bad_spec（带 field）；409 name_taken；503 no_provider
+//                               → 201 VmView；400 bad_spec（带 field）；409 name_taken；503 no_provider，或镜像、网络没就绪时的 image_building、image_failed、network_not_ready、hyperv_unavailable（p3b 决策 3）
 //   GET  vms/:id                → 200 VmView；404 not_found
 //   POST vms/:id/assign {subAccountId}
 //                               → 200 VmView；404 not_found / no_such_sub_account；400 bad_request（subAccountId 不是正整数）；
@@ -109,6 +109,10 @@ const STATUS: Record<string, number> = {
   no_such_sub_account: 404,
   bad_spec: 400,
   no_provider: 503,
+  image_building: 503,
+  image_failed: 503,
+  network_not_ready: 503,
+  hyperv_unavailable: 503,
   restart_failed: 502,
   confirm_mismatch: 400,
   destroy_failed: 502,

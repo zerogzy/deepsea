@@ -118,6 +118,9 @@
       "switchName": "name",
       "exceptVm": "name"
     },
+    "listSwitchVlans": {
+      "switchName": "name"
+    },
     "createRouterVm": {
       "name": "name",
       "switchName": "name",

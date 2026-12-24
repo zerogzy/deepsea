@@ -110,6 +110,8 @@ export const OPS = {
   removeSwitch: { switchName: 'name' },
   /** 交换机上除了 exceptVm 这台 VM 之外还接着网卡就以 exists 失败（removeNetwork 删路由 VM 之前查，审查 R2-F-3）。 */
   checkSwitchFree: { switchName: 'name', exceptVm: 'name' },
+  // p3b-vm-access 决策 2：交换机上在用的 access VLAN，返回 [{vmName, vlan}]
+  listSwitchVlans: { switchName: 'name' },
   createRouterVm: {
     name: 'name',
     switchName: 'name',
