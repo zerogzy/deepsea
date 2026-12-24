@@ -14,9 +14,10 @@ export const TEST_ROOTS = ['agent', 'client', 'manager', 'packages/*', 'scripts'
 const COMMON_EXCLUDE = ['**/node_modules/**', 'reference/**', '.dev/**'];
 const LAYER_SUFFIXES = ['int', 'linux', 'e2e', 'ui'];
 /**
- * 只在 Windows 上跑的集成测试：公网入口要真的 frpc.exe、frps.exe 和系统的 tar.exe（p3b-vm-access 决策 7、任务 15.3）。
+ * 只在 Windows 上跑的集成测试：公网入口要真的 frpc.exe、frps.exe 和系统的 tar.exe（p3b-vm-access 决策 7、任务 15.3）；
+ * 备份的访问权限要真的 icacls（统一审查 S2）。
  */
-export const WINDOWS_ONLY_INTEGRATION = ['manager/test/scenarios/public-entry/**/*.int.test.ts'];
+export const WINDOWS_ONLY_INTEGRATION = ['manager/test/scenarios/public-entry/**/*.int.test.ts', 'manager/test/backup-acl.int.test.ts'];
 /** 界面层单个用例（含启动应用的钩子）的超时。 */
 export const UI_TEST_TIMEOUT_MS = 60_000;
 

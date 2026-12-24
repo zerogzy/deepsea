@@ -1,8 +1,8 @@
 // 一次备份（p3b-vm-access design.md 决策 12；规格 manager-backup「每天备份一次管理端的数据」「备份里的秘密不进日志」）。
 //
 // runBackup 的步骤（step 是 BackupStep，失败时报在哪一步）：
-//   mkdir     建备份目录（recursive）；备份目录不在数据目录下时，Windows 上用 icacls 把权限收到当前用户（参数数组，
-//             不经 shell；skipAcl 跳过），再建 `.tmp-<名字>-<随机>`；
+//   mkdir     建备份目录（recursive），再建 `.tmp-<名字>-<随机>`；备份目录不在数据目录下时，Windows 上用 icacls 把
+//             备份目录和这个 .tmp- 目录（写任何文件之前）的权限都收到当前用户（参数数组，不经 shell；skipAcl 跳过）；
 //   database  moor.db：node:sqlite 的 backup() 从打开着的连接导出一致的副本，读它的 user_version，改成 DELETE 日志
 //             模式（备份里不留 -wal、-shm）；
 //   certs     ca.*、agent-entry.*、client-entry.* 六个文件复制，私钥 chmod 0600；
@@ -223,14 +223,19 @@ export async function runBackup(options: RunBackupOptions): Promise<BackupResult
   try {
     await enter('mkdir');
     mkdirSync(backupDir, { recursive: true });
-    if ((options.platform ?? process.platform) === 'win32' && options.skipAcl !== true && !isInside(dataDir, backupDir)) {
-      const principal = options.aclPrincipal ?? aclPrincipalFromEnv();
-      const r = await (options.runCommand ?? defaultRunCommand)('icacls', [backupDir, '/inheritance:r', '/grant:r', `${principal}:(OI)(CI)F`]);
+    const restrict = (options.platform ?? process.platform) === 'win32' && options.skipAcl !== true && !isInside(dataDir, backupDir);
+    const principal = restrict ? (options.aclPrincipal ?? aclPrincipalFromEnv()) : '';
+    const restrictAcl = async (dir: string): Promise<void> => {
+      const r = await (options.runCommand ?? defaultRunCommand)('icacls', [dir, '/inheritance:r', '/grant:r', `${principal}:(OI)(CI)F`]);
       if (r.code !== 0) throw new AclError('icacls failed');
-    }
+    };
+    if (restrict) await restrictAcl(backupDir);
     const base = backupName(at);
     tmp = path.join(backupDir, `${BACKUP_TEMP_PREFIX}${base}-${randomBytes(4).toString('hex')}`);
     mkdirSync(tmp);
+    // 这次的备份目录在写任何文件之前再收一次（统一审查 S2）：备份目录上原有的、别的主体的显式 ACE，上面那次
+    // /inheritance:r 去不掉，新建的目录会继承它们；这里去掉继承来的全部 ACE，只留运行管理端的用户。改名不改 ACL。
+    if (restrict) await restrictAcl(tmp);
 
     // 数据库：从打开着的连接导出一致的副本，改成 DELETE 日志模式，备份里不留 -wal、-shm
     await enter('database');
