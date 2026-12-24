@@ -1080,7 +1080,8 @@ ipcMain.handle('win:restore', () => {
 // 日志脱敏层，不回传界面、不写日志。
 const { createAuthStore } = require('./main/auth-store.ts');
 const { ConnectionManager } = require('./main/connection.ts');
-const MAX_CA_BYTES = 1024 * 1024;
+// 安装包自带的连接信息（p3b-vm-access 决策 11）：打包后读 resources/moor-connection.json，没打包时只认 MOOR_CONNECTION_FILE
+const { connectionFilePath, loadBundledConnection } = require('./main/bundled-connection.ts');
 /** 密码参数的长度上限：再长的不是正常输入，不送去管理端。 */
 const MAX_PASSWORD_CHARS = 1024;
 let moorConn = null;
@@ -1099,6 +1100,7 @@ function moorConnection() {
     addSecret: (s) => logRedactor.addSecret(s),
     removeSecret: (s) => logRedactor.removeSecret(s),
     clientVersion: app.getVersion(),
+    bundled: loadBundledConnection(connectionFilePath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, env: process.env })),
   });
   moorConn.on('change', (view) => {
     send('auth:changed', view);
@@ -1113,23 +1115,17 @@ function moorConnection() {
 }
 ipcMain.handle('auth:view', () => moorConnection().view());
 ipcMain.handle('auth:pickCa', async () => {
+  // 带连接文件（或它损坏）时没有改 CA 的入口：不开对话框
+  const v = moorConnection().view();
+  if (v.bundled || v.phase === 'broken') return { ok: false, message: '安装包自带 CA 证书，不能更换' };
   const r = await dialog.showOpenDialog(win, {
     title: '选择 CA 证书',
     properties: ['openFile'],
     filters: [{ name: 'CA 证书', extensions: ['pem', 'crt', 'cer'] }, { name: '所有文件', extensions: ['*'] }],
   });
   if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
-  const file = r.filePaths[0];
-  let pem;
-  try {
-    if (fs.statSync(file).size > MAX_CA_BYTES) return { ok: false, message: '证书文件太大' };
-    pem = fs.readFileSync(file, 'utf8');
-  } catch (_) {
-    return { ok: false, message: '读不了这个文件' };
-  }
-  if (!pem.includes('-----BEGIN CERTIFICATE-----')) return { ok: false, message: '这不是 PEM 格式的证书' };
-  moorConnection().setCa(file, pem);
-  return { ok: true };
+  // 只把文件里的 CERTIFICATE 块交给 setCa（规格「手选的 CA 文件只保存证书」）
+  return moorConnection().setCaFile(r.filePaths[0]);
 });
 ipcMain.handle('auth:clearCa', () => { moorConnection().clearCa(); return { ok: true }; });
 ipcMain.handle('auth:login', async (_e, url, username, password) => {

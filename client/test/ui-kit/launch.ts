@@ -99,7 +99,8 @@ function killQuietly(pid: number): void {
 const ELECTRON_PATH = createRequire(path.join(CLIENT_ROOT, 'package.json'))('electron') as string;
 
 /** 不交给应用的环境变量：会改变 Electron 的运行方式，或是 claude-remote 留下的开发开关。 */
-const DROPPED_ENV = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'CR_SELFTEST', 'CR_USERDATA', 'NODE_OPTIONS'];
+// MOOR_CONNECTION_FILE（安装包自带的连接信息，测试用）不从测试进程继承：要用的用例经 options.env 显式给
+const DROPPED_ENV = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'CR_SELFTEST', 'CR_USERDATA', 'NODE_OPTIONS', 'MOOR_CONNECTION_FILE'];
 
 export async function launchMoor(options: LaunchOptions = {}): Promise<MoorApp> {
   const appDir = await buildOnce();

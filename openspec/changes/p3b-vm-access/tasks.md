@@ -317,16 +317,23 @@
   - 手选的 CA 文件里的私钥不进数据目录：`auth:pickCa` 读文件的逻辑挪进 `ConnectionManager.setCaFile`，只把 `CERTIFICATE` 块交给 `setCa`，原文不留在状态里、不进错误信息；
   - 打包进去的连接文件就是校验过的那份：打包脚本把读到的原文写进临时目录再交给 electron-builder，不在校验后再读一次用户给的路径；
   - TLS 校验不关：证书校验失败只加说明、照旧重试，不改 `ca`、不放宽校验；`MOOR_CONNECTION_FILE` 只在没打包时认，打包后只读 `resources/` 下的文件。
-- [ ] 18.2 派子代理写场景测试：
+- [x] 18.2 派子代理写场景测试：
+  - 先写接口：`client/src/main/bundled-connection.ts`（`parseConnectionFile`、`certificateBlocks`、`connectionFilePath`、`loadBundledConnection`）、`client/scripts/dist-args.mts`（`parseDistArgs`、`builderArgs`，`dist.mts` 一加载就打包，单元测试引用不了）、`ConnectionManager` 的 `bundled` 选项、`setCaFile`、`view().bundled`、phase `'broken'`、`connectionStateText`；`ids.bundleBroken`。
+  - 子代理写：`client-package/connection-file.test.ts`（22 个）、`client-package/dist-args.test.ts`（11 个，含两次 `dist.mts --connection <不合规的文件>` 子进程）、`desktop-client/bundled-connection.int.test.ts`（6 个）、`pick-ca.int.test.ts`（2 个）、`ticket-tls.int.test.ts`（8 个，含 `connectionStateText` 本身 2 个）、`bundled-connection.ui.test.ts`（2 个），共用 `bundle-helpers.ts`；写完时单元、集成层 49 个因未实现失败，界面层两个当时因宿主机负载在 60 秒期限处超时（实现后重跑通过）。子代理补的 429、503 两条属于第 16 组，已去掉（review.md 27）。
+  - 「合规的连接文件」「不带连接文件」：用户 2026-12-25 决定不做端到端，不写。实施时手动打过一次包（`dist.mts --connection <合规文件> --out <临时目录>`）：退出码 0，`win-unpacked/resources/moor-connection.json` 和给的文件逐字节相同，临时目录已删。
   - 单元层（`client/test/scenarios/client-package/`）：连接文件的校验函数对「地址不是 wss」「caPem 里混进了私钥」和缺字段、多余的键、不是 JSON；`dist.mts` 的参数解析；
   - 界面层（`client/test/scenarios/desktop-client/`，用 `MOOR_CONNECTION_FILE`）：「只填用户名和密码」「连接文件损坏」；
   - 集成层（主进程的登录状态机，不起 Electron）：「退出登录之后」「换了新的安装包」「没有连接文件」；「手选的 CA 文件只保存证书」的 2 个场景（选文件的对话框换成注入的文件路径，查数据目录里每个文件的内容）；「重连时证书校验失败要说明原因」的 4 个场景（`AccountApi` 的替身让 `ticket` 抛 `kind` 为 `tls` 的 `AccountApiError`，再换成成功或 `network`；断言 `ConnectionView` 和状态文字）。界面怎么拼这句话只在一处做，集成层断言到那一处的输出；
   - 端到端层（第 23 组，真的打一次包）：client-package「合规的连接文件」「不带连接文件」。
   desktop-client「必须用子账号登录」原有的 7 个场景的测试不动。
   验证：测试能运行并失败。
-- [ ] 18.3 连接文件的校验（`client/src/main/bundled-connection.ts`，`dist.mts` 也用它）；`dist.mts --connection`。验证：18.2 的单元测试通过；不带参数时 `node client/scripts/dist.mts` 的行为不变（已有的打包测试通过）。
-- [ ] 18.4 使用端：启动时读连接文件；登录页按有没有连接文件显示；`auth-store` 的地址和 CA 被连接文件盖过；损坏时的页面；`auth:pickCa` 只把 `CERTIFICATE` 块交给 `setCa`（取块的逻辑挪进可以单独测的函数，和连接文件的校验共用）；换票据遇到证书校验失败时记下原因、交给界面的状态文字，成功或换成别的失败原因时清掉。验证：18.2 的界面和集成测试通过；`client/test/scenarios/desktop-client/` 里登录相关的已有测试通过。
-- [ ] 18.5 自查并提交。验证：`pnpm check` 带上本组的测试文件通过（界面层的交给 CI，本机只跑本组的两个）。
+- [x] 18.3 连接文件的校验（`client/src/main/bundled-connection.ts`，`dist.mts` 也用它）；`dist.mts --connection`。验证：18.2 的单元测试通过；不带参数时 `node client/scripts/dist.mts` 的行为不变（已有的打包测试通过）。
+  - client-package 下 33 个单元测试通过。不带 `--connection` 时交给 electron-builder 的参数和原来一样（`builderArgs` 的单元测试断言正好是 `--win zip --x64 --projectDir <dir>` 加可选的产物目录）；已有的打包测试 `package.ui.test.ts` 是界面层，按本组的约定交给 CI。
+- [x] 18.4 使用端：启动时读连接文件；登录页按有没有连接文件显示；`auth-store` 的地址和 CA 被连接文件盖过；损坏时的页面；`auth:pickCa` 只把 `CERTIFICATE` 块交给 `setCa`（取块的逻辑挪进可以单独测的函数，和连接文件的校验共用）；换票据遇到证书校验失败时记下原因、交给界面的状态文字，成功或换成别的失败原因时清掉。验证：18.2 的界面和集成测试通过；`client/test/scenarios/desktop-client/` 里登录相关的已有测试通过。
+  - 本组集成测试 16 个、界面层 2 个通过；已有的 `client/test/connection.int.test.ts`、`ticket-reconnect.int.test.ts`、`closed-by-manager.int.test.ts` 通过。登录相关的已有界面测试（`login.ui` 等）交给 CI。
+  - 补了一条单元测试（`connection.int.test.ts`「换票据先证书校验失败、再回 500」）：四个场景都没覆盖"失败原因换成别的回应"时清掉说明。
+  - 变异检查（每处用 Edit 改掉、`git diff` 确认、跑测试看失败、恢复）：换票据不记 `tls` → ticket-tls 5 个失败；换票据拿到回应时不清 → 新补的单元测试失败；带连接文件时 `start` 用保存的地址 →「换了新的安装包」失败；`login` 不用连接文件的地址 →「退出登录之后」等失败；`setCa`、`clearCa` 不拦 → 2 个失败；`setCaFile` 整个文件交给 `setCa` →「文件里同时有证书和私钥」失败；`broken` 时 `start` 照常读保存的凭据连接 →「连接文件损坏」失败；`main.js` 不传 `bundled` → 界面层 2 个都失败。`login` 里给 `broken` 单独加的判断去掉后测试全过（`phase !== 'login'` 已经拦下），按"不加没测到的分支"删掉了。
+- [x] 18.5 自查并提交。验证：`pnpm check` 带上本组的测试文件通过（界面层的交给 CI，本机只跑本组的两个）。
 
 ## 19. 使用端安装包：管理端（client-package「在后台生成安装包」「安装包过期时提示」「下载安装包」「安装包里没有凭据」；design 决策 11）
 

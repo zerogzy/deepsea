@@ -13,7 +13,7 @@
   <div id="login-page" class="login-page hidden" data-testid="login-page">
     <form id="login-form" class="login-card" autocomplete="off">
       <h1 class="login-title">登录 Moor</h1>
-      <label class="login-field">网关地址
+      <label id="login-url-field" class="login-field">网关地址
         <input id="login-url" data-testid="login-url" placeholder="wss://主机:端口/client" spellcheck="false" />
       </label>
       <label class="login-field">用户名
@@ -22,7 +22,7 @@
       <label class="login-field">密码
         <input id="login-password" data-testid="login-password" type="password" spellcheck="false" autocomplete="off" />
       </label>
-      <div class="login-field">CA 证书（可选）
+      <div id="login-ca-field" class="login-field">CA 证书（可选）
         <div class="login-ca">
           <span id="login-ca-path" data-testid="login-ca-path" class="login-ca-path">未选择：使用系统自带的根证书</span>
           <button type="button" id="login-ca-pick" data-testid="login-ca-pick">选择文件</button>
@@ -33,6 +33,13 @@
       <button type="submit" id="login-submit" data-testid="login-submit" class="login-submit">登录</button>
       <p id="login-record-notice" data-testid="login-record-notice" class="login-notice">会话内容会被记录，管理员可以查看。</p>
     </form>
+  </div>
+  <!-- 安装包里的连接信息损坏（p3b-vm-access 决策 11）：不显示登录表单（login.js 把登录页整个去掉），也不退回手填 -->
+  <div id="bundle-broken-page" class="login-page hidden">
+    <div class="login-card">
+      <h1 class="login-title">还不能使用</h1>
+      <p id="bundle-broken-message" data-testid="bundle-broken-message" class="login-error"></p>
+    </div>
   </div>
   <!-- 没有分配 VM（p2-manager 决策 17）：登录后换票据的结果 vm 为 null 时显示，不显示主界面 -->
   <div id="no-vm-page" data-testid="no-vm-page" class="login-page hidden">
