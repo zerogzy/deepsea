@@ -169,8 +169,10 @@ export interface VmAgentOptions {
 /**
  * 在开发 VM 里启动真实中转端，经反向隧道连到 gw，等到网关记下这台中转端的 agent_online。
  * 先调 syncToVm()。失败时结束已经启动的部分再抛错。
+ * gw 也可以是测试管理端改出的目标：{ port: 中转端入口的端口, ca, agentToken: () => 接入凭据, waitForLog }，
+ * 这时 options.agentId 传 vmId（管理端的 agent_online 日志里 agentId 是 vmId）。
  */
-export async function startVmAgent(gw: TestGateway, options: VmAgentOptions = {}): Promise<VmAgent> {
+export async function startVmAgent(gw: Pick<TestGateway, 'port' | 'ca' | 'agentToken' | 'waitForLog'>, options: VmAgentOptions = {}): Promise<VmAgent> {
   const agentId = options.agentId ?? 'agent-a';
   const timeoutMs = options.timeoutMs ?? 60_000;
   const deadline = Date.now() + timeoutMs;

@@ -20,7 +20,7 @@ import type { AgentTarget } from './agent.ts';
 import { createFakeProvider } from './fake-provider.ts';
 import type { FakeProvider } from './fake-provider.ts';
 import { EMPTY_HEALTH, openTestConnection } from './gateway.ts';
-import type { ConnectOptions, ConnectResult, TestConnection } from './gateway.ts';
+import type { ConnectOptions, ConnectResult, RecordedRpc, TestConnection } from './gateway.ts';
 import { makeTempDir } from './temp.ts';
 import type { Settings } from '../../../manager/src/settings.ts';
 import type { Store } from '../../../manager/src/store/index.ts';
@@ -36,6 +36,11 @@ export interface TestManagerOptions {
   /** 覆盖设置的初始值（三个入口的 host 和 port 默认是 127.0.0.1 和 0）。 */
   settings?: Partial<Settings>;
   admin?: { username: string; password: string };
+  /**
+   * RPC 记录器（同 startTestGateway 的 recordRpcs，p1c design.md 决策 14）：为 true 时 rpcs 按转发顺序记下管理端转发给
+   * 中转端的每个使用端请求（agentId 是 vmId，参数是深拷贝）；管理端自己以 cid mgr 发的请求不记。
+   */
+  recordRpcs?: boolean;
 }
 
 /** 后台的一次 HTTP 响应。body 是解析后的 JSON（不是 JSON 时为 undefined），text 是原文。 */
@@ -140,6 +145,8 @@ export interface TestManager {
   /** 当前的 startManager 句柄（restart 后换成新的）。 */
   readonly app: ManagerApp;
   readonly store: Store;
+  /** recordRpcs 为 true 时转发给中转端的使用端请求，按转发顺序；restart 后接着记。 */
+  readonly rpcs: RecordedRpc[];
   /** 管理端写出的日志行（每行一条 JSON），restart 后接着记。 */
   readonly logLines: string[];
   logs(): Array<Record<string, unknown>>;
@@ -224,12 +231,20 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
         return [];
       }
     });
+  const rpcs: RecordedRpc[] = [];
+  const onForwardRequest =
+    opts.recordRpcs === true
+      ? (r: RecordedRpc): void => {
+          rpcs.push({ agentId: r.agentId, method: r.method, params: structuredClone(r.params) });
+        }
+      : undefined;
   const start = (): Promise<ManagerApp> =>
     startManager({
       dataDir: dir,
       logger,
       provider,
       ...(opts.clock !== undefined ? { clock: opts.clock } : {}),
+      ...(onForwardRequest !== undefined ? { onForwardRequest } : {}),
     });
 
   let app = await start();
@@ -341,6 +356,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
     get store() {
       return app.store;
     },
+    rpcs,
     logLines,
     logs: parseLogs,
     waitForLog(event, predicate = () => true, timeoutMs = LOG_WAIT_MS) {

@@ -43,6 +43,7 @@ import type { ClientLimits } from './config.ts';
 import { DB_FILE, ensureEntryCerts, isInitialized } from './data-dir.ts';
 import { startGateway } from './gateway.ts';
 import type { Gateway } from './gateway.ts';
+import type { ForwardedRequest } from './router.ts';
 import { createLogger } from './log.ts';
 import type { Logger } from './log.ts';
 import { resolveSettings } from './settings.ts';
@@ -60,6 +61,11 @@ export interface StartManagerOptions {
   provider?: VmProvider;
   /** 默认 systemClock。 */
   clock?: Clock;
+  /**
+   * 每个转发给中转端的使用端请求发出后调用（测试管理端的 RPC 记录器用，同 GatewayOptions.onForwardRequest）。
+   * 只交给调用方，不写日志；调用方抛错不影响转发。管理端自己以 cid mgr 发的请求不经过它。
+   */
+  onForwardRequest?: (r: ForwardedRequest) => void;
 }
 
 export interface ListenAddress {
@@ -296,6 +302,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       clock,
       directory: new DbDirectory({ accounts, vms }),
       observer: audit.observer,
+      ...(options.onForwardRequest === undefined ? {} : { onForwardRequest: options.onForwardRequest }),
       entries: [
         {
           name: 'agentEntry',
