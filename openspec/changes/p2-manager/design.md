@@ -534,7 +534,7 @@
   - `ControlFailedData` 加可省略的 `step`。只有 `session.interrupt` 带它，`session.stopTask` 的错误不变。
 - **审计订阅不算订阅者**：`subscriberCount` 不算 cid 为 `mgr` 的订阅者和游标。
 - **`agent.setReclaim`**：校验两个值（0 到 2147483647 的整数），通过后立即替换回收时长，对所有会话重算到期时刻。不合法回 `BAD_REQUEST`，原来的时长不变。
-- **子进程的环境**：中转端启动时算好一份 `childEnv = {...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: 'false', CLAUDE_CONFIG_DIR?}`，显式传给 SDK 的 `env`、exec 和 claude 命令行（lessons「想要的默认值显式传给 SDK，不靠省略」）。不改 `process.env`，进程内的测试中转端就不会污染测试进程。
+- **子进程的环境**：每次启动子进程时由当前的 `process.env` 算出 `childEnv = {...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: 'false', CLAUDE_CONFIG_DIR?}`（生产中 `process.env` 不变，和启动时算一份等价；进程内的测试中转端能看到测试后来设的变量），显式传给 SDK 的 `env`、exec 和 claude 命令行（lessons「想要的默认值显式传给 SDK，不靠省略」）。不改 `process.env`，进程内的测试中转端就不会污染测试进程。
 - **`claudeConfigDir`**：中转端配置加一个可省略的绝对路径。设了就放进 `childEnv` 的 `CLAUDE_CONFIG_DIR`，扫用量、读额度凭据也用它；没设时用继承来的 `CLAUDE_CONFIG_DIR`，再没有就用 `~/.claude`。端到端测试和收尾时的真实授权，都靠它用独立的配置目录。
 - **claude 命令行**（`claude-cli.ts`）：
   - `runClaudeCli(args, {stdin?, timeoutMs, env?})` 返回 `{code, stdout, stderr, timedOut}`；`spawnClaudeCli(args, {env})` 给授权用；
