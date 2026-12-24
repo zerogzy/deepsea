@@ -102,17 +102,20 @@ export class TestConnection {
   readonly answeredSetReclaim: ReceivedFrame[] = [];
   /** answerHealth 给出时自动回掉的 agent.health 请求（不进 frames）。 */
   readonly answeredHealth: ReceivedFrame[] = [];
+  /** answerAudit 开着时自动回掉的审计订阅请求（cid 为 mgr 的 session.list、session.subscribe，不进 frames）。 */
+  readonly answeredAudit: ReceivedFrame[] = [];
   /** 连接关闭时 resolve，带关闭码和原因。 */
   readonly closed: Promise<CloseInfo>;
   private readonly pending: ReceivedFrame[] = [];
   private readonly waiters = new Set<() => void>();
   private closeInfo: CloseInfo | undefined;
 
-  constructor(ws: WebSocket, options: { streamWithCid?: boolean; answerSetReclaim?: boolean; answerHealth?: AgentHealth } = {}) {
+  constructor(ws: WebSocket, options: { streamWithCid?: boolean; answerSetReclaim?: boolean; answerHealth?: AgentHealth; answerAudit?: boolean } = {}) {
     this.ws = ws;
     this.streamWithCid = options.streamWithCid === true;
     const answerSetReclaim = options.answerSetReclaim === true;
     const answerHealth = options.answerHealth;
+    const answerAudit = options.answerAudit === true;
     ws.on('message', (data: RawData, isBinary: boolean) => {
       const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as ArrayBuffer);
       let frame: ReceivedFrame;
@@ -133,6 +136,11 @@ export class TestConnection {
       if (answerHealth !== undefined && isMgrRequest(frame, 'agent.health')) {
         this.answeredHealth.push(frame);
         this.send({ ch: 'rpc', id: frame.id, result: answerHealth });
+        return;
+      }
+      if (answerAudit && (isMgrRequest(frame, 'session.list') || isMgrRequest(frame, 'session.subscribe'))) {
+        this.answeredAudit.push(frame);
+        this.send({ ch: 'rpc', id: frame.id, result: frame.method === 'session.list' ? { sessions: [] } : {} });
         return;
       }
       this.frames.push(frame);
@@ -277,6 +285,12 @@ export interface ConnectOptions {
    * 要自己读、自己回的传 false。
    */
   answerHealth?: AgentHealth | false;
+  /**
+   * 为 true 时，收到 cid 为 mgr 的 session.list（回 {sessions: []}）和 session.subscribe（回 {}）就自动回掉，这帧只记进
+   * answeredAudit，不进 frames（管理端的审计订阅在中转端连上、转发的 session.open 成功时发，理由同 answerSetReclaim）。
+   * 测试管理端的 connectAgent 默认开；要自己读、自己回（测审计订阅）的传 false。
+   */
+  answerAudit?: boolean;
 }
 
 export interface TestGateway {
@@ -340,6 +354,7 @@ export function openTestConnection(
       streamWithCid: path === '/agent',
       answerSetReclaim: opts.answerSetReclaim === true,
       ...(opts.answerHealth === undefined || opts.answerHealth === false ? {} : { answerHealth: opts.answerHealth }),
+      answerAudit: opts.answerAudit === true,
     });
     let settled = false;
     ws.once('open', () => {
