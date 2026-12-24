@@ -367,7 +367,7 @@
   - `seq` 不大于游标的跳过；
   - SDK 的 `stream_event` 不记，但照样推进游标；
   - 其余的写一条消息记录；是 `result` 的，同时交给用量统计（决策 14）；
-  - 游标随记录一起写进数据库。
+  - 游标在内存里立即推进（判重用）；数据库里的游标等这条记录和它前面排队的记录都写完再存，中途停掉时宁可重记几条，不跳过没写下的。
 - 收到 `subscription_lost {sid, oldestSeq}`：`oldestSeq - 1` 大于游标时，写一条缺口记录，范围是游标 + 1 到 `oldestSeq - 1`；把游标设为 `oldestSeq - 1`，再以它为 `afterSeq` 重新订阅。
 - 背压：写入队列里待写的字节超过 8 MiB 时，对 cid `mgr` 发 `client_flow` 暂停，降到 2 MiB 以下再恢复。中转端照常缓冲事件，挤出缓冲就会发来 `subscription_lost`，落成一条缺口记录。
 
