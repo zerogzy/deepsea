@@ -4,7 +4,8 @@
 // - 库里未销毁、有 providerData 的 VM，provider.state 是 missing：告警 vm_missing，每台只告警一次（已有这台的未处理
 //   vm_missing 就不再记），直到它再出现或被销毁；
 // - provider.listVms() 里、库里没有对应未销毁记录的：告警 vm_orphan，detail 带名字，每个名字只告警一次。
-// 都不自动删除任何 VM 或记录。
+// 都不自动删除任何 VM 或记录。核对期间库会变（审查意见 F11）：查完状态再读一次这台的记录，已销毁或在 destroying 的
+// 不告 vm_missing；listVms 前后各读一次库，任一次里有未销毁记录的不算孤儿。
 import type { Clock } from '../clock.ts';
 import type { Logger } from '../log.ts';
 import type { Store } from '../store/index.ts';
@@ -43,8 +44,8 @@ export function createReconciler(deps: ReconcilerDeps): Reconciler {
       const hasMissing = (vmId: string): boolean => unresolved.some((a) => a.kind === 'vm_missing' && a.vmId === vmId);
       const hasOrphan = (name: string): boolean =>
         unresolved.some((a) => a.kind === 'vm_orphan' && (a.detail as { name?: unknown } | null)?.name === name);
+      const liveIdsNow = (): Set<string> => new Set(store.vms.list().filter((v) => v.state !== 'destroyed').map((v) => v.id));
       const live = store.vms.list().filter((v) => v.state !== 'destroyed');
-      const liveIds = new Set(live.map((v) => v.id));
       for (const vm of live) {
         if (closed) return;
         if (vm.providerData === null || vm.destroying) continue;
@@ -55,6 +56,9 @@ export function createReconciler(deps: ReconcilerDeps): Reconciler {
           logger.warn('reconcile_state_failed', { vmId: vm.id, errorName: err instanceof Error ? err.name : typeof err });
           continue;
         }
+        // 查状态期间库可能变了（审查意见 F11）：被销毁或开始销毁的不算对不上
+        const row = store.vms.get(vm.id);
+        if (row === undefined || row.state === 'destroyed' || row.destroying) continue;
         if (power === 'missing') {
           if (!hasMissing(vm.id)) {
             store.alerts.insert({ at: now, kind: 'vm_missing', vmId: vm.id, subAccountId: vm.assignedTo, source: null, detail: null });
@@ -65,6 +69,8 @@ export function createReconciler(deps: ReconcilerDeps): Reconciler {
           for (const a of unresolved) if (a.kind === 'vm_missing' && a.vmId === vm.id) store.alerts.resolve(a.id, now);
         }
       }
+      // 列表前后各读一次库（审查意见 F11）：列表期间新建的（之后的库里有）、销毁完的（之前的库里有）都不算孤儿
+      const liveBefore = liveIdsNow();
       let listed: Array<{ name: string; vmId: string }>;
       try {
         listed = await provider.listVms();
@@ -72,8 +78,9 @@ export function createReconciler(deps: ReconcilerDeps): Reconciler {
         logger.warn('reconcile_list_failed', { errorName: err instanceof Error ? err.name : typeof err });
         return;
       }
+      const liveAfter = liveIdsNow();
       for (const { name, vmId } of listed) {
-        if (liveIds.has(vmId) || hasOrphan(name)) continue;
+        if (liveBefore.has(vmId) || liveAfter.has(vmId) || hasOrphan(name)) continue;
         store.alerts.insert({ at: now, kind: 'vm_orphan', vmId: null, subAccountId: null, source: null, detail: { name } });
         logger.warn('vm_orphan', { name });
       }
