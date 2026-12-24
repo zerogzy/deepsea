@@ -64,7 +64,7 @@
 // 正式运行的中转端不会因为某个环境变量就把对话原文写到磁盘上（review.md 第 2 组第 1 轮的待办）。
 import os from 'node:os';
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
-import type { BackoffOptions } from '@moor/protocol';
+import type { AgentUsageDay, BackoffOptions } from '@moor/protocol';
 import { realSpawnClaudeCli } from './claude-cli.ts';
 import type { CliProcess, SpawnClaudeCli } from './claude-cli.ts';
 import { startAgentConnection } from './connection.ts';
@@ -74,6 +74,7 @@ import { buildChildEnv, resolveClaudeConfigDir } from './child-env.ts';
 import { HealthMonitor } from './health.ts';
 import type { HealthTimeouts } from './health.ts';
 import type { QuotaFetch } from './quota.ts';
+import { UsageScanner } from './usage/scan.ts';
 import type { SignInTimeouts } from './sign-in/sign-in-manager.ts';
 import type { AgentConnection, AgentLogger } from './connection.ts';
 import { runExec } from './exec.ts';
@@ -206,11 +207,18 @@ export function startAgent(options: AgentOptions): Agent {
     ...(options.health?.timeouts === undefined ? {} : { timeouts: options.health.timeouts }),
   });
   health.start();
+  // 上报的用量（决策 14）：管理端每小时来取一次；同时来的几次共用一遍扫描
+  const usageScanner = new UsageScanner({ configDir: resolveClaudeConfigDir(process.env, options.claudeConfigDir) });
+  let usageScan: Promise<AgentUsageDay[]> | null = null;
   const mgrHandlers = createMgrHandlers({
     spawnCli,
     env: childEnv,
     signIn,
     health: () => health.health(),
+    usage: () =>
+      (usageScan ??= usageScanner.scan().finally(() => {
+        usageScan = null;
+      })),
     track,
     setReclaim: (r) => sessions.setReclaim(r),
   });
