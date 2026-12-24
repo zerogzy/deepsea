@@ -117,7 +117,9 @@ export type AdminAction =
   | 'infra.network_reinstall'
   | 'infra.router_rebuilt'
   /** 已分配的 VM 被关机后自动开机（决策 4），actor 为 null 表示系统。 */
-  | 'vm.auto_start';
+  | 'vm.auto_start'
+  /** 保存公网入口的配置（p3b-vm-access 决策 7）：detail 是改了的字段和新值，token 只记 tokenChanged: true。target 是 {type: 'infra', id: 'public-entry'}。 */
+  | 'public_entry.update';
 
 export interface AuditTarget {
   type: 'sub_account' | 'admin' | 'vm' | 'settings' | 'alert' | 'infra';

@@ -48,6 +48,10 @@ import type { Gateway } from './gateway.ts';
 import type { InfraPreparerOptions } from './infra/prepare.ts';
 import { createAgentSourceFilter } from './infra/agent-source.ts';
 import type { FrontMode } from './frp/proxy-protocol.ts';
+import { createPublicEntry } from './frp/public-entry.ts';
+import type { PublicEntry, PublicEntryOptions } from './frp/public-entry.ts';
+import { readPublicEntry } from './frp/config.ts';
+import { publicEntryRoutes } from './admin/api-public-entry.ts';
 import type { AgentSourceFilterOptions } from './infra/agent-source.ts';
 import type { FirewallCheck } from './infra/firewall-check.ts';
 import type { OpRunner } from './hyperv/vms.ts';
@@ -91,6 +95,8 @@ export interface StartManagerOptions {
    * 中转端入口的来源限制（决策 6）用的可注入部分：网卡列表和连接的来源地址。测试注入；默认 os.networkInterfaces、socket.remoteAddress。
    */
   agentEntrySource?: Pick<AgentSourceFilterOptions, 'networkInterfaces' | 'remoteAddress'>;
+  /** 公网入口（决策 7）的可注入部分：frpc.exe 所在目录（测试"不在或被换过"）、读状态的间隔。没有"frpc 路径"的设置。 */
+  publicEntry?: Pick<PublicEntryOptions, 'binaryDir' | 'statusIntervalMs'>;
   /** 中转端升级包（决策 9）。默认从仓库现算；测试给假的包和版本，返回 null 表示升级功能关闭。 */
   upgradePackage?: () => Promise<AgentUpgradePackage | null>;
 }
@@ -163,6 +169,8 @@ export interface ManagerApp {
    * 公网入口启用、停用时调；测试的进程内句柄也用。clientEntry 跟着更新。
    */
   setClientEntryMode(mode: FrontMode): Promise<ListenAddress>;
+  /** 公网入口（决策 7；测试的进程内句柄用：frpcPid）。 */
+  readonly publicEntry: PublicEntry;
   close(): Promise<void>;
 }
 
@@ -255,7 +263,11 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
   };
   try {
     const settings = resolveSettings(store.settings.all());
-    const certs = await ensureEntryCerts(dataDir, settings, () => clock.now());
+    // 公网入口的 frps 地址并进使用端入口证书的 SAN（决策 7）
+    const savedPublicEntry = readPublicEntry(store);
+    const certs = await ensureEntryCerts(dataDir, settings, () => clock.now(), {
+      clientEntry: savedPublicEntry.serverAddr === null ? [] : [savedPublicEntry.serverAddr],
+    });
     if (certs.reissued.length > 0) log.info('entry_certs_reissued', { files: certs.reissued });
 
     // 审计（决策 10、11）：先恢复索引、清理一次，再起入口；保留天数每次清理时从设置现取。网关关掉之后才关审计，
@@ -443,8 +455,8 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
           host: settings['clientEntry.host'],
           port: settings['clientEntry.port'],
           tls: certs.clientEntry,
-          // 前置层：公网入口启用时换成 proxy（决策 7），启动时是 direct
-          front: { mode: 'direct' },
+          // 前置层（决策 7）：公网入口启用着就从 proxy 开始，之后由公网入口切换
+          front: { mode: savedPublicEntry.enabled ? 'proxy' : 'direct' },
           paths: ['/client'],
           onRequest: (req, res) => {
             if ((req.url ?? '').startsWith(CLIENT_API_PREFIX)) clientApi(req, res);
@@ -482,12 +494,34 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
       (agentId, paused) => gw.sendMgrFlow(agentId, paused),
     );
+    // 公网入口（决策 7）：保存立即生效；启动时按存起来的配置运行；关闭时先于网关结束 frpc
+    const publicEntry = createPublicEntry({
+      dataDir,
+      store,
+      clock,
+      logger: log,
+      audit,
+      initialMode: savedPublicEntry.enabled ? 'proxy' : 'direct',
+      setClientEntryMode: (mode) => gw.setEntryMode('clientEntry', mode),
+      clientEntry: () => gw.addresses[1]!,
+      reissueClientCert: async (serverAddr) => {
+        const c = await ensureEntryCerts(dataDir, settings, () => clock.now(), { clientEntry: serverAddr === null ? [] : [serverAddr] });
+        if (c.reissued.length > 0) log.info('entry_certs_reissued', { files: c.reissued });
+        gw.setEntryTls('clientEntry', c.clientEntry);
+      },
+      ...options.publicEntry,
+    });
+    closers.unshift(() => publicEntry.close());
+    adminApi.register(publicEntryRoutes({ publicEntry }));
     const [agentEntry, clientEntry] = gateway.addresses as [ListenAddress, ListenAddress];
     agentEntryPort = agentEntry.port;
     // 启动准备在监听起来之后在后台跑，不挡住启动（决策 3）
     hv.infra?.start();
     autoStarter?.start();
     reconciler?.start();
+    void publicEntry.start().catch((err: unknown) => {
+      log.error('internal_error', { what: 'publicEntry.start', errorName: err instanceof Error ? err.name : typeof err });
+    });
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
     adminApi.setPort(admin.port);
     log.info('listening', { agentEntry, clientEntry, admin });
@@ -521,6 +555,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       usage,
       requestAgent: (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
       setClientEntryMode: (mode) => gw.setEntryMode('clientEntry', mode),
+      publicEntry,
       close() {
         closing ??= (async () => {
           if (pruneTimer !== undefined) clock.clearTimeout(pruneTimer);

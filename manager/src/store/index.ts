@@ -96,7 +96,8 @@ export type AlertKind =
   | 'vm_stopped_repeatedly'
   | 'vm_missing'
   | 'vm_orphan'
-  | 'agent_entry_no_vm_network';
+  | 'agent_entry_no_vm_network'
+  | 'frpc_invalid';
 
 export interface AlertRow {
   id: number;

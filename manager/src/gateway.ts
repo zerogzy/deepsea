@@ -179,6 +179,8 @@ export interface Gateway {
    * addresses 里这一项跟着更新。入口没有前置层时抛错。
    */
   setEntryMode(name: string, mode: FrontMode): Promise<ListenAddress>;
+  /** 换一个入口的证书（p3b-vm-access 决策 7：公网入口的地址并进使用端入口证书的 SAN），之后的握手用新证书，不用重启。 */
+  setEntryTls(name: string, tls: { cert: string; key: string }): void;
   /** 管理端以 cid mgr 向中转端发请求（决策 9），见 Router.requestAgent。 */
   requestAgent<M extends MgrMethod>(agentId: string, method: M, params: MgrParamsOf<M>, opts: { timeoutMs: number }): Promise<AgentRequestResult<M>>;
   /** 以 cid mgr 给中转端发 client_flow（审计订阅的背压，决策 10），见 Router.sendMgrFlow。 */
@@ -778,6 +780,12 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       for (const c of allClients) c.inbound.kick();
     },
     isAgentOnline: (agentId) => router.isAgentOnline(agentId),
+    setEntryTls: (name, tls) => {
+      const i = entries.findIndex((e) => e.name === name);
+      if (i < 0) throw new Error(`no entry ${name}`);
+      servers[i]!.setSecureContext({ cert: tls.cert, key: tls.key, minVersion: 'TLSv1.2' });
+      log.info('entry_cert_replaced', { entry: name });
+    },
     setEntryMode: async (name, mode) => {
       const i = entries.findIndex((e) => e.name === name);
       const front = i < 0 ? undefined : fronts[i];

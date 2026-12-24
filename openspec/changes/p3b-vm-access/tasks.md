@@ -251,9 +251,14 @@
 
 ## 15. 公网入口：配置、token、托管 frpc、状态、立即生效（public-entry「frpc 是固定版本并经过校验」第 13 组没做的场景、「在后台配置公网入口」「frp 的 token 不落到别处」「托管 frpc 进程」「公网入口的状态和原因」「启用、停用和改配置立即生效」；design 决策 7）
 
-- [ ] 15.1 先读安全审查必查项。本组涉及：frp 的 token、把管理员填的值写进配置文件、起子进程。验证：清单至少包括"token 不进数据库、配置文件、命令行、日志、审计、响应""地址和 token 的字符范围挡住引号、反斜杠、换行""只结束自己启动的 frpc（按 PID）""状态接口只听 127.0.0.1、密码每次现生成"。
-- [ ] 15.2 接口：`GET/PUT public-entry` 的请求和响应类型；`frp/process.ts`、`frp/status.ts` 的函数签名。验证：`npx tsc --noEmit -p .` 通过。
-- [ ] 15.3 派子代理写场景测试，放在 `manager/test/scenarios/public-entry/`，文件名 `*.int.test.ts`，在 `vitest.config.ts` 里按平台排除（只在 Windows 上跑）。要真的 `frps.exe` 和 `frpc.exe`（第 13 组装好的），都在回环上，端口先向系统要：
+- [x] 15.1 先读安全审查必查项。本组涉及：frp 的 token、把管理员填的值写进配置文件、起子进程。验证：清单至少包括"token 不进数据库、配置文件、命令行、日志、审计、响应""地址和 token 的字符范围挡住引号、反斜杠、换行""只结束自己启动的 frpc（按 PID）""状态接口只听 127.0.0.1、密码每次现生成"。
+  - token：只在 `<数据目录>\frp\token`（0600），配置文件里只有 `{{ .Envs.FRP_TOKEN }}`，命令行只有 `-c <配置文件>`，日志、审计、响应里都没有（输出行按原文替换），测试按字节搜数据库、配置文件、命令行、日志、审计文件；
+  - 字符范围：地址 `^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`、token `^[A-Za-z0-9_.~+/=-]{1,256}$`，写配置文件前 renderFrpcConfig 再查一遍地址和端口；错误响应只回 field；
+  - 只结束自己起的 frpc：ChildProcess.kill 按自己的子进程，不按名字找；管理端被直接结束时由 libuv 的作业对象带走（见 review.md 第 22 条）；
+  - 状态接口：webServer.addr 写死 127.0.0.1，端口向系统要，密码每次启动 `randomBytes(24)` 现生成、只经环境变量。
+- [x] 15.2 接口：`GET/PUT public-entry` 的请求和响应类型；`frp/process.ts`、`frp/status.ts` 的函数签名。验证：`npx tsc --noEmit -p .` 通过。
+- [x] 15.3 派子代理写场景测试，放在 `manager/test/scenarios/public-entry/`，文件名 `*.int.test.ts`，在 `vitest.config.ts` 里按平台排除（只在 Windows 上跑）。要真的 `frps.exe` 和 `frpc.exe`（第 13 组装好的），都在回环上，端口先向系统要：
+  - 子代理写了 23 个场景（config、process、status、switch 四个文件和 frp-helpers.ts），写完时都因 404 失败；主代理之后另加「管理端退出」里 frpc 已连上的一个用例，改了测试的两处（见 review.md 第 22 条）。
   - 「启用时 frpc 不在或被换过」；
   - 「在后台配置公网入口」5 个；
   - 「frp 的 token 不落到别处」3 个；
@@ -262,10 +267,14 @@
   - 「经 frp 进来」「登录审计里的地址」（出站连接绑在 `127.0.0.5` 上）；
   - 「启用、停用和改配置立即生效」3 个。
   测试结束时按 PID 结束自己起的 frps；不碰别的 frpc、frps 进程。验证：测试能运行并失败。
-- [ ] 15.4 `frp/config.ts`（生成配置，token 和状态密码只走环境变量）、`frp/process.ts`、`frp/status.ts`；`admin/api-public-entry.ts`；token 文件；审计 `public_entry.update`。验证：15.3 里配置、token、进程、状态的场景通过。
-- [ ] 15.5 立即生效：前置层换监听和模式；保存时重签使用端入口的证书并 `setSecureContext`。验证：15.3 的测试全部通过。
-- [ ] 15.6 变异检查：去掉"token 走环境变量"（改成写进配置文件），确认「配置文件和命令行」失败；去掉地址的字符校验，确认「地址里有引号」失败。各自恢复。验证：两次变异各有测试失败，恢复后 `git diff` 干净。
-- [ ] 15.7 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/public-entry` 通过。
+- [x] 15.4 `frp/config.ts`（生成配置，token 和状态密码只走环境变量）、`frp/process.ts`、`frp/status.ts`；`admin/api-public-entry.ts`；token 文件；审计 `public_entry.update`。验证：15.3 里配置、token、进程、状态的场景通过。
+  - `frp/config.ts`、`frp/status.ts`、`frp/process.ts`、`frp/public-entry.ts`、`admin/api-public-entry.ts`；告警 `frpc_invalid`、审计 `public_entry.update`。
+- [x] 15.5 立即生效：前置层换监听和模式；保存时重签使用端入口的证书并 `setSecureContext`。验证：15.3 的测试全部通过。
+  - 网关加 `setEntryTls`（`setSecureContext`）；`ensureEntryCerts` 加使用端入口的额外主机名，启动时带上存着的 frps 地址；使用端入口在公网入口启用着时直接从 proxy 模式起。
+- [x] 15.6 变异检查：去掉"token 走环境变量"（改成写进配置文件），确认「配置文件和命令行」失败；去掉地址的字符校验，确认「地址里有引号」失败。各自恢复。验证：两次变异各有测试失败，恢复后 `git diff` 干净。
+  - token 写进配置文件：「配置文件和命令行」失败；地址不校验：「地址里有引号」失败；恢复后 `cmp` 一致。
+- [x] 15.7 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/public-entry` 通过。
+  - public-entry 全部 49 个通过（单并发；两个并发时 CPU 87%，收尾的 PowerShell 查询超时）；`pnpm check manager/test/scenarios/public-entry` 的类型检查只报第 20 组还没接线的文件（`backup.run`、`backup_failed`），本组的文件没有错误；spec:coverage 第 15 组 22/22。
 
 ## 16. 真实 IP、按地址限制登录、scrypt 并发分开（sub-accounts「最近登录的时间和来源地址」「按来源地址限制登录尝试」；admin-console「后台登录不被子账号登录挤占」；desktop-client「必须用子账号登录」MODIFIED 里新加的场景「登录尝试太频繁」「管理端忙」；design 决策 8）
 
@@ -290,7 +299,14 @@
 
 ## 18. 使用端安装包：打包脚本和使用端（client-package「连接文件的格式」；desktop-client「必须用子账号登录」MODIFIED、「安装包自带连接信息」「手选的 CA 文件只保存证书」「重连时证书校验失败要说明原因」；design 决策 11）
 
-- [ ] 18.1 先读安全审查必查项。本组涉及：使用端信任哪个 CA、连哪个地址、CA 私钥不落盘。验证：清单至少包括"连接文件不合规时不连接、不退回手填""`caPem` 里有私钥时拒绝""带连接文件时没有改地址的入口""手选的 CA 文件里的私钥不进数据目录"。
+- [x] 18.1 先读安全审查必查项。本组涉及：使用端信任哪个 CA、连哪个地址、CA 私钥不落盘。验证：清单至少包括"连接文件不合规时不连接、不退回手填""`caPem` 里有私钥时拒绝""带连接文件时没有改地址的入口""手选的 CA 文件里的私钥不进数据目录"。
+  - 连接文件不合规时不连接、不退回手填：`ConnectionManager` 进 `broken`，`start`、`login` 都不调 account-api、不建客户端；登录页整个不显示，只有损坏的提示；
+  - `caPem` 里有私钥时拒绝：块之外只能有空白，私钥块算"别的内容"；每个块要能解析成 X.509；打包脚本和使用端用同一个校验函数，打包脚本在打包之前就以非 0 退出；
+  - 错误信息不回显字段内容：只写字段名（`url`、`caPem`），多余的键也不回显键名；
+  - 带连接文件时没有改地址的入口：登录页不渲染地址和 CA 两项（连 testid 一起去掉）；`setCa`、`setCaFile`、`clearCa` 不起作用，`auth:pickCa` 不开对话框；`login` 的地址参数不用；`auth-store` 里保存的地址和 CA 不用；
+  - 手选的 CA 文件里的私钥不进数据目录：`auth:pickCa` 读文件的逻辑挪进 `ConnectionManager.setCaFile`，只把 `CERTIFICATE` 块交给 `setCa`，原文不留在状态里、不进错误信息；
+  - 打包进去的连接文件就是校验过的那份：打包脚本把读到的原文写进临时目录再交给 electron-builder，不在校验后再读一次用户给的路径；
+  - TLS 校验不关：证书校验失败只加说明、照旧重试，不改 `ca`、不放宽校验；`MOOR_CONNECTION_FILE` 只在没打包时认，打包后只读 `resources/` 下的文件。
 - [ ] 18.2 派子代理写场景测试：
   - 单元层（`client/test/scenarios/client-package/`）：连接文件的校验函数对「地址不是 wss」「caPem 里混进了私钥」和缺字段、多余的键、不是 JSON；`dist.mts` 的参数解析；
   - 界面层（`client/test/scenarios/desktop-client/`，用 `MOOR_CONNECTION_FILE`）：「只填用户名和密码」「连接文件损坏」；

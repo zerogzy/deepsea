@@ -48,6 +48,8 @@ export interface TestManagerOptions {
   hyperv?: ManagerHyperVOptions;
   /** 中转端入口来源限制的注入（网卡列表、连接的来源地址），原样交给 startManager。 */
   agentEntrySource?: StartManagerOptions['agentEntrySource'];
+  /** 公网入口的注入（frpc.exe 所在目录、读状态的间隔），原样交给 startManager。 */
+  publicEntry?: StartManagerOptions['publicEntry'];
   /** 假的中转端升级包和版本（决策 9），原样交给 startManager。 */
   upgradePackage?: () => Promise<AgentUpgradePackage | null>;
 }
@@ -267,6 +269,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       ...(onForwardRequest !== undefined ? { onForwardRequest } : {}),
       ...(opts.hyperv !== undefined ? { hyperv: opts.hyperv } : {}),
       ...(opts.agentEntrySource !== undefined ? { agentEntrySource: opts.agentEntrySource } : {}),
+      ...(opts.publicEntry !== undefined ? { publicEntry: opts.publicEntry } : {}),
       ...(opts.upgradePackage !== undefined ? { upgradePackage: opts.upgradePackage } : {}),
     });
 

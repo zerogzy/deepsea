@@ -25,6 +25,7 @@ export const ALERT_MESSAGES: Record<AlertKind, string> = {
   vm_missing: '这台 VM 在 Hyper-V 上找不到了',
   vm_orphan: 'Hyper-V 上有一台 Moor 的 VM 在数据库里没有记录',
   agent_entry_no_vm_network: '宿主机上找不到 VM 网络的网卡，中转端入口拒绝了所有连接',
+  frpc_invalid: 'frpc 不在或者被换过（SHA-256 对不上），公网入口没有启动；重新运行 node scripts/fetch-frp.ts',
 };
 
 export interface AlertView {
