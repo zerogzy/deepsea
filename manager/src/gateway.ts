@@ -380,8 +380,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   let clientLimits: ClientLimits = config.limits.client;
   /** 每个身份当前的连接数（决策 5：连接数按身份计）。 */
   const identityConns = new Map<string, number>();
-  /** 每个身份共用的令牌桶，引用计数，最后一条连接断开时删掉（决策 5）。 */
-  const identityLimiters = new Map<string, { limiter: ConnectionLimiter; refs: number }>();
+  /**
+   * 每个身份共用的令牌桶，引用计数（决策 5）。最后一条连接断开后不立即删，记下补满的时刻 fullAt，
+   * 到点前再连上就沿用这个桶，免得断开重连拿到一份新的额度；到点后在下一次有使用端连上时顺手删掉（第 1 轮审查 A4）。
+   */
+  const identityLimiters = new Map<string, { limiter: ConnectionLimiter; refs: number; fullAt: number }>();
 
   const agentEvent = (what: keyof AgentEvents, agentId: string): void => {
     try {
@@ -521,8 +524,10 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
   function serveClient(ws: WebSocket, who: Extract<Identity, { kind: 'client' }>): void {
     const { identity, agentId } = who;
     // 同一身份的连接共用令牌桶（决策 5），各自暂停、各自恢复读取
+    const now = Date.now();
+    for (const [k, s] of identityLimiters) if (s.refs === 0 && now >= s.fullAt) identityLimiters.delete(k);
     let shared = identityLimiters.get(identity);
-    if (shared === undefined) identityLimiters.set(identity, (shared = { limiter: new ConnectionLimiter(clientLimits, Date.now()), refs: 0 }));
+    if (shared === undefined) identityLimiters.set(identity, (shared = { limiter: new ConnectionLimiter(clientLimits, now), refs: 0, fullAt: 0 }));
     shared.refs++;
     identityConns.set(identity, (identityConns.get(identity) ?? 0) + 1);
     const limiter = shared.limiter;
@@ -535,7 +540,11 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       if (n <= 0) identityConns.delete(identity);
       else identityConns.set(identity, n);
       const s = identityLimiters.get(identity);
-      if (s !== undefined && --s.refs <= 0) identityLimiters.delete(identity);
+      if (s !== undefined && --s.refs <= 0) {
+        s.refs = 0;
+        const t = Date.now();
+        s.fullAt = t + s.limiter.msUntilFull(t);
+      }
     };
     let ctl: ClientCtl | undefined;
     let poll: NodeJS.Timeout | undefined;

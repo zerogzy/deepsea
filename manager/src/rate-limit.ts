@@ -71,6 +71,11 @@ export class TokenBucket {
     if (this.tokens >= n) return 0;
     return Math.ceil(((n - this.tokens) * 1000) / this.refillPerSec);
   }
+
+  /** 补满还要多少毫秒。 */
+  msUntilFull(now: number): number {
+    return this.msUntil(this.capacity, now);
+  }
 }
 
 export type LimitKind = 'frames' | 'bytes';
@@ -106,5 +111,10 @@ export class ConnectionLimiter {
   /** 两个桶都够处理这一帧还要多少毫秒。 */
   msUntil(byteLength: number, now: number): number {
     return Math.max(this.frames.msUntil(1, now), this.bytes.msUntil(byteLength, now));
+  }
+
+  /** 两个桶都补满还要多少毫秒。 */
+  msUntilFull(now: number): number {
+    return Math.max(this.frames.msUntilFull(now), this.bytes.msUntilFull(now));
   }
 }

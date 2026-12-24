@@ -58,6 +58,18 @@ describe('TokenBucket', () => {
     expect(b.msUntil(11, 0)).toBe(Number.POSITIVE_INFINITY);
   });
 
+  test('msUntilFull：满的是 0；ConnectionLimiter 取两个桶里晚补满的那个（第 1 轮审查 A4）', () => {
+    const b = new TokenBucket(10, 4, 0);
+    expect(b.msUntilFull(0)).toBe(0);
+    b.tryTake(4, 0);
+    expect(b.msUntilFull(0)).toBe(1000);
+    const l = new ConnectionLimiter({ framesPerSec: 1, framesBurst: 5, bytesPerSec: 1000, bytesBurst: 1000 }, 0);
+    expect(l.msUntilFull(0)).toBe(0);
+    expect(l.tryTake(500, 0)).toBeUndefined();
+    // 帧：差 1 个，按 1/s 要 1000 ms；字节：差 500，按 1000/s 要 500 ms
+    expect(l.msUntilFull(0)).toBe(1000);
+  });
+
   test('时间倒退时不补充也不出错', () => {
     const b = new TokenBucket(2, 1, 1000);
     b.tryTake(2, 1000);

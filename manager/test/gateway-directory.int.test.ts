@@ -126,7 +126,9 @@ describe('按身份共用的令牌桶', () => {
     for (let i = 0; i < n; i++) c.send({ ch: 'rpc', id: `${tag}${i}`, method: 'session.list' });
   };
 
-  test('同一身份两条连接共用；最后一条断开后删掉，再连是满的桶', async () => {
+  // 第 1 轮审查 A4 改了这条：原来断言"最后一条断开后删掉，再连是满的桶"，那样断开重连就能拿到新额度；
+  // 现在桶留到补满为止，补满前再连沿用剩下的额度（补满之后再连是满的，见下一条）
+  test('同一身份两条连接共用；最后一条断开后、补满之前再连，沿用剩下的额度', async () => {
     const dir = new FakeDirectory();
     // 一份额度只有 3 帧，补充极慢：用完以后这个测试的时间内补不回来
     const g = await start(dir, { framesBurst: 3, framesPerSec: 0.01 });
@@ -145,8 +147,28 @@ describe('按身份共用的令牌桶', () => {
     await agent.next((f) => f.type === 'client_gone');
     await agent.next((f) => f.type === 'client_gone');
     const c3 = await must(g.port, '/client', 'c:alice');
-    frames(c3, 3, 'c');
+    frames(c3, 1, 'c');
+    await agent.expectNoFrame((f) => f.method === 'session.list', 200);
+    expect(c3.isOpen).toBe(true);
+  });
+
+  test('最后一条断开后等到补满再连：是满的桶', async () => {
+    const dir = new FakeDirectory();
+    // 3 帧的额度按每秒 20 帧补，150 毫秒补满
+    const g = await start(dir, { framesBurst: 3, framesPerSec: 20 });
+    const agent = await must(g.port, '/agent', 'agent-ok');
+    const c1 = await must(g.port, '/client', 'c:alice');
+    frames(c1, 3, 'a');
+    for (let i = 0; i < 3; i++) await agent.next((f) => f.method === 'session.list');
+    c1.terminate();
+    await c1.closed;
+    await agent.next((f) => f.type === 'client_gone');
+    await new Promise((r) => setTimeout(r, 300));
+    const c2 = await must(g.port, '/client', 'c:alice');
+    frames(c2, 3, 'b');
     for (let i = 0; i < 3; i++) expect(await agent.next((f) => f.method === 'session.list')).toBeDefined();
+    // 没有因为留着的桶被误限速
+    expect(lines.filter((l) => l.includes('"rate_limited"'))).toEqual([]);
   });
 
   test('setClientLimits：已有的积累量截到新上限，连着的连接也按新上限', async () => {

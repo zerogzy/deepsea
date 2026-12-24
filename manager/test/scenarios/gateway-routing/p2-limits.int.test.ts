@@ -137,6 +137,37 @@ describe('gateway-routing / 每条连接的接收速率有上限 / 同一子账�
   }, 15_000);
 });
 
+// 第 1 轮审查 A4：最后一条连接断开后令牌桶要留到补满为止，否则断开重连就拿到一份新的额度
+describe('gateway-routing / 每条连接的接收速率有上限 / 断开重连不重置额度（第 1 轮审查 A4）', () => {
+  test('用完额度后断开、立即重连：新连接沿用没补满的额度，照样被限速', async () => {
+    const framesBurst = 5;
+    // 补满要 5 秒，远长于断开、换票据、重连的时间
+    const framesPerSec = 1;
+    tm = await startTestManager({ settings: { 'limits.client.framesBurst': framesBurst, 'limits.client.framesPerSec': framesPerSec } });
+    const a = await subWithVm(tm, 'alice', PASSWORD, 'vm-a');
+    autoReply(await mustConnectAgent(tm, a.agentToken));
+    const refresh = await tm.login('alice', PASSWORD);
+
+    const c1 = await mustConnectClient(tm, await tm.ticket(refresh));
+    for (let i = 1; i <= framesBurst; i++) sendRpc(c1, `a-${i}`, 'exec', { command: `a-${i}` });
+    for (let i = 1; i <= framesBurst; i++) expect((await c1.next(isResponse(`a-${i}`), 5000)).result).toBeDefined();
+    // 前提：正好一份积累量，没有超限
+    expect(tm.logs().filter((e) => e.event === 'rate_limited')).toHaveLength(0);
+    const drained = performance.now();
+
+    const before = tm.logs().filter((e) => e.event === 'client_disconnected').length;
+    await c1.close();
+    await waitLogCount(tm, 'client_disconnected', before + 1);
+
+    const c2 = await mustConnectClient(tm, await tm.ticket(refresh));
+    // 前提：从用完到重连后开始发，补回的不到 4 个（补满要 5 秒），5 帧一定超限
+    expect(performance.now() - drained).toBeLessThan(((framesBurst - 1) / framesPerSec) * 1000);
+    for (let i = 1; i <= framesBurst; i++) sendRpc(c2, `b-${i}`, 'exec', { command: `b-${i}` });
+    for (let i = 1; i <= framesBurst; i++) expect((await c2.next(isResponse(`b-${i}`), 10_000)).result).toBeDefined();
+    await tm.waitForLog('rate_limited', (e) => e.kind === 'frames', 1000);
+  }, 20_000);
+});
+
 describe('gateway-routing / 每条连接的接收速率有上限 / 超限时的日志', () => {
   test('使用端超过字节上限被暂停读取：日志有一条，写明连接、接入路径和超出的是字节数，不含帧内容和凭据', async () => {
     const bytesBurst = MAX_FRAME_BYTES;
