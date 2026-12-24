@@ -108,6 +108,22 @@ describe('连上时', () => {
     expect(t.subscribes()).toHaveLength(3);
   });
 
+  // 第 1 轮审查 B1：网关替换同一台中转端的连接时只对新连接调 connected，旧的不调 disconnected
+  test('没有 disconnected 又来一次 connected（连接被替换）：当作新连接，以游标为 afterSeq 重新订阅全部会话', async () => {
+    const t = setup({ sessions: ['s1', 's2'] });
+    await t.sub.connected(VM);
+    t.event('s1', 1, { type: 'assistant' });
+    t.event('s1', 2, { type: 'assistant' });
+    t.sub.sessionOpened(VM, 's3');
+    await tick();
+    expect(t.subscribes()).toHaveLength(3);
+    await t.sub.connected(VM);
+    expect(t.subscribes().slice(3)).toEqual([
+      { sid: 's1', afterSeq: 2 },
+      { sid: 's2', afterSeq: 0 },
+    ]);
+  });
+
   test('订阅失败记日志，之后可以再订阅', async () => {
     const t = setup({ subscribeFails: true });
     await t.sub.connected(VM);

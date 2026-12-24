@@ -1,6 +1,6 @@
 // 审计订阅（p2-manager design.md 决策 10「订阅」；规格 audit-log「审计订阅」「记录完整消息」）。
 //
-// - 中转端连上时：以 mgr 调 session.list；对每个会话，afterSeq 取 audit_cursors 里的值（没有取 0），调 session.subscribe。
+// - 中转端连上时（含同一台中转端的连接被替换、没有先断开的情况）：清掉这台 VM 的已订阅条目，以 mgr 调 session.list；对每个会话，afterSeq 取 audit_cursors 里的值（没有取 0），调 session.subscribe。
 //   audit_cursors 里有、列表里没有的会话，删掉它的游标。
 // - 转发的 session.open 成功、拿到 sid 时（recorder 调 sessionOpened），还没订阅就订阅。
 // - 收到事件：seq 不大于游标的跳过；stream_event 不记，照样推进游标；其余写一条消息记录（查外泄，来源 chat），
@@ -58,10 +58,14 @@ export class AuditSubscriber {
     this.#sendFlow = sendFlow;
   }
 
-  /** 中转端连上。 */
+  /**
+   * 中转端连上。网关替换同一台中转端的连接时只对新连接调这里、旧的不调 disconnected，所以先清掉这台 VM 的
+   * 已订阅条目，当作新连接重新订阅（第 1 轮审查 B1）。
+   */
   async connected(vmId: string): Promise<void> {
     const request = this.#request;
     if (request === undefined) return;
+    this.#forgetSubscriptions(vmId);
     this.#online.add(vmId);
     if (this.#paused) this.#sendFlow?.(vmId, true);
     const { store, logger } = this.#d;
@@ -79,6 +83,10 @@ export class AuditSubscriber {
   /** 中转端断开。 */
   disconnected(vmId: string): void {
     this.#online.delete(vmId);
+    this.#forgetSubscriptions(vmId);
+  }
+
+  #forgetSubscriptions(vmId: string): void {
     for (const k of [...this.#subscribed]) if (k.startsWith(`${vmId}\n`)) this.#subscribed.delete(k);
   }
 
