@@ -103,7 +103,8 @@ export function createPublicEntry(options: PublicEntryOptions): PublicEntry {
   let config = readPublicEntry(store);
   let status: PublicEntryStatus = 'disabled';
   let reason: string | undefined;
-  let mode: FrontMode = options.initialMode ?? 'direct';
+  /** 使用端入口现在的模式；undefined 是上次切换失败、不知道前置层的状态。 */
+  let mode: FrontMode | undefined = options.initialMode ?? 'direct';
   let sup: FrpcSupervisor | undefined;
   let admin: { port: number; password: string } | undefined;
   let startedAt = 0;
@@ -181,6 +182,8 @@ export function createPublicEntry(options: PublicEntryOptions): PublicEntry {
 
   const switchMode = async (next: FrontMode): Promise<void> => {
     if (mode === next) return;
+    // 前置层换模式是先关旧监听再开新的：失败时两种模式都没在听，记成未知，下一次不论切到哪种都重试（统一审查 F8）
+    mode = undefined;
     await options.setClientEntryMode(next);
     mode = next;
   };
