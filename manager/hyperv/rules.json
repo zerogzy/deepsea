@@ -1,0 +1,155 @@
+{
+  "rules": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+    },
+    "cpus": {
+      "type": "int",
+      "min": 1,
+      "max": 64
+    },
+    "memoryMiB": {
+      "type": "int",
+      "min": 1024,
+      "max": 16777216,
+      "even": true
+    },
+    "diskGiB": {
+      "type": "int",
+      "min": 1,
+      "max": 65536
+    },
+    "vlan": {
+      "type": "int",
+      "min": 2,
+      "max": 4094
+    },
+    "graceSec": {
+      "type": "int",
+      "min": 1,
+      "max": 3600
+    },
+    "path": {
+      "type": "path"
+    },
+    "optPath": {
+      "type": "optPath"
+    },
+    "pathList": {
+      "type": "pathList",
+      "maxItems": 4
+    },
+    "switchRef": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$"
+    },
+    "mac": {
+      "type": "string",
+      "pattern": "^[0-9A-F]{12}$"
+    },
+    "pipeName": {
+      "type": "string",
+      "pattern": "^moor-[a-z0-9-]{1,80}$"
+    },
+    "keyboardText": {
+      "type": "string",
+      "pattern": "^[a-z\\r\\n]{1,16}$"
+    },
+    "bool": {
+      "type": "bool"
+    }
+  },
+  "ops": {
+    "createVm": {
+      "name": "name",
+      "cpus": "cpus",
+      "memoryMiB": "memoryMiB",
+      "diskGiB": "diskGiB",
+      "vlan": "vlan",
+      "switchName": "name",
+      "baseImage": "path",
+      "vmRoot": "path",
+      "seedPath": "path"
+    },
+    "startVm": {
+      "name": "name"
+    },
+    "stopVm": {
+      "name": "name",
+      "graceSec": "graceSec"
+    },
+    "restartVm": {
+      "name": "name",
+      "graceSec": "graceSec"
+    },
+    "removeVm": {
+      "name": "name"
+    },
+    "ejectSeed": {
+      "name": "name"
+    },
+    "getVmState": {
+      "name": "name"
+    },
+    "inspectVm": {
+      "name": "name"
+    },
+    "listVms": {
+      "prefix": "name"
+    },
+    "getSwitch": {
+      "switchName": "name"
+    },
+    "listSwitches": {
+      "prefix": "name"
+    },
+    "createSwitch": {
+      "switchName": "name"
+    },
+    "removeSwitch": {
+      "switchName": "name"
+    },
+    "checkSwitchFree": {
+      "switchName": "name",
+      "exceptVm": "name"
+    },
+    "createRouterVm": {
+      "name": "name",
+      "switchName": "name",
+      "uplinkSwitch": "switchRef",
+      "baseImage": "path",
+      "vmRoot": "path",
+      "seedPath": "path",
+      "trunkMac": "mac",
+      "uplinkMac": "mac"
+    },
+    "createBuildVm": {
+      "name": "name",
+      "vmRoot": "path",
+      "diskPath": "path",
+      "parentDisk": "optPath",
+      "diskGiB": "diskGiB",
+      "dvdPaths": "pathList",
+      "pipeName": "pipeName",
+      "cpus": "cpus",
+      "memoryMiB": "memoryMiB",
+      "switchName": "switchRef"
+    },
+    "typeText": {
+      "name": "name",
+      "text": "keyboardText"
+    },
+    "convertVhd": {
+      "source": "path",
+      "dest": "path"
+    },
+    "getVhd": {
+      "path": "path"
+    }
+  },
+  "path": {
+    "pattern": "^[A-Za-z]:(\\\\[^\\\\/:*?\"<>|\\[\\]`\\x00-\\x1f]+)+$",
+    "dotSegment": "\\\\\\.{1,2}(\\\\|$)"
+  }
+}

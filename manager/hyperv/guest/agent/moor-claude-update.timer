@@ -1,0 +1,11 @@
+# 每天一次，错过的开机后补跑（p3a-vm-infra design.md 决策 9）。
+[Unit]
+Description=Daily claude update for the moor user
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

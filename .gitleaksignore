@@ -24,3 +24,7 @@ fd6ea913e7214ffb86ba25b3a873f70a7e8f2b29:packages/test-kit/test/redact.test.ts:c
 # 上一条注释本身：放行说明里照抄了那个手写的假值，generic-api-key 在本文件第 21 行又命中一次（提交 b93c955 加这条说明时）。
 # 指纹里的提交号是 p2-manager 改写历史（review.md「改写历史」）之后的号。
 b93c955d58e53ced419d89a1a6cdcee231142566:.gitleaksignore:generic-api-key:21
+
+# 场景测试的输入：第 118 行 token 是手写的假值 moor_at_SECRETPART1 SECRETPART2 SECRETPART3（中间带空白），
+# 用来测"含空白的 token 以参数错误失败、错误信息里不回显 token 的任何部分"（p3a-vm-infra vm-provisioning）。
+6b813470be037af5fc55a80d7d35a4093a3ef560:manager/test/scenarios/vm-provisioning/params.test.ts:generic-api-key:118

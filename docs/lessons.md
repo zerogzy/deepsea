@@ -340,3 +340,63 @@
   - 录新类型的回应（新的接口、新的命令）时，先把回应里所有和账号有关的内容列出来（用量、额度、插件、连接器、组织、计划），按 P0 的决定换成固定假值，写进录制的 README；
   - 测试里加一道自动检查（`packages/test-kit/test/recordings.test.ts`）：管理端录制里的插件只能是 `plugin:moor-test:` 开头，`claude.ai ` 连接器只能是假名单里的名字，名字里带 `percent`、`utilization` 的键只能是规定的假值；新录制不符合就失败；
   - 推送前发现了：先把原来的历史留在本地备份引用上，再改写，最后在分支全部提交里搜一遍真实值，确认搜不到。
+
+## 2026-12-24 Hyper-V 虚拟键盘的 TypeText 返回成功，安装器什么也没收到
+
+- 现象：p3a 首次构建镜像，第一阶段要经虚拟键盘回答 `Continue with autoinstall?`。`Msvm_Keyboard.TypeText("yes")` 返回 0，安装器每 15 秒重问一次，一直卡住。
+- 原因：Ubuntu 24.04.5 安装器的 tty1 收不到 TypeText 送的字符，只有 `TypeKey 13`（回车）到了。代码也没检查 TypeText 的返回值，看日志以为输入成功了。
+- 做法：往 VM 控制台输入用逐键的 `TypeKey`（小写字母发对应大写字母的虚拟键码），每次检查返回值，不为 0 就报错。卡在 VM 里面看不到的地方时，先用 `Msvm_VirtualSystemManagementService.GetVirtualSystemThumbnailImage` 截一张屏幕缩略图（只读），看清 VM 停在哪一步，不要凭日志猜。
+
+## 2026-12-24 设计依赖 cloud-init 弹出 seed 之后的行为，没先实测：重启后网络被改成 DHCP
+
+- 现象：p3a vm-provisioning 端到端里，弹出 seed 后重启、关机再开机的两条失败：VM 到了登录提示，中转端 10 分钟没连回。审查第 1 轮其实提过这种可能（B9），当时定为"待端到端确认"。
+- 原因：镜像的 `datasource_list: [ NoCloud, None ]` 让 ds-identify 不检查就启用 cloud-init；NoCloud 判断缓存实例是否有效只读 `/var/lib/cloud/seed/nocloud{,-net}/meta-data`，不读光驱。seed 弹出后读不到 instance-id，落到 None 数据源，当成新实例，按回退配置把 eth0 改成 DHCP。
+- 做法：设计里"cloud-init 会怎样"的前提，和"claude 会怎样"一样，先读源码或实测再写，尤其是 seed 拿走之后、重启之后这类第二次开机的行为。审查提出"可能有问题、待端到端确认"的，尽早排一次端到端去确认，不要等到最后一轮。
+
+## 2026-12-24 路由 VM 的 dnsmasq 在 4093 个子接口上监听，超过 fd 上限直接退出
+
+- 现象：p3a vm-network-isolation 端到端首跑，VM 访问外网、查 DNS 都失败，网关的 53 端口 Connection refused。
+- 原因：dnsmasq 用 bind-dynamic 在每个 vl* 子接口上各开 UDP 和 TCP 监听，约 8000 个 fd，超过 systemd 默认的软上限 1024，启动时报 "Too many open files" 退出。设计时只在网络命名空间里试过 nftables 规则集和建 4093 个子接口，没有在同样规模下起 dnsmasq。
+- 做法：按 VLAN 数放大的组件（监听、规则、子接口）都要在真实规模下各起一次看资源上限；dnsmasq 的 drop-in 设 `LimitNOFILE=16384`。在开发 VM 上用网络命名空间加 dummy 接口复现，比等端到端快得多。
+
+## 2026-12-24 Hyper-V 操作按名字定位 VM，没想到 Hyper-V 允许重名
+
+- 现象：p3a 第 1 轮审查指出（A2、A6、A10）：模块建 VM 后用 `-VMName` 改网卡和 DVD，建失败后按名字重找再删，删除按名字取第一台，同名检查区分大小写。有同名的别的 VM 时会改到、删到它。
+- 原因：把 VM 名当成唯一键。Hyper-V 不保证名字唯一，名字只差大小写的也可以并存。
+- 做法：建出资源之后一律对返回的对象操作（`-VM $vm`、`-VMNetworkAdapter $nic`），不再按名字找；按名字查时找到不止一个就报错、什么都不动；删除前核对它的路径就是我们的目录。用静态检查（语言解析器）保证模块里没有 `-VMName`。
+
+## 2026-12-24 Hyper-V 串口丢字节；/run 带 noexec，退路把失败掩盖了
+
+- 现象：p3a 重建镜像时，构建 VM 经串口回报的约 90 字节的 manifest 行中间丢了几个字节，一次连行尾的换行也丢了，`MOOR-BUILD done` 并进上一行没认出来；短行都完整，首次构建同样的行也完整。改成"写到 /run 下的 python3 小脚本分块写"之后，manifest 完整了，done 却没了。
+- 原因：Hyper-V 的串口转命名管道在客户机连续写时会丢数据，跟时机有关。第二次是 Ubuntu 的 /run 挂载带 noexec，直接执行 /run 下的脚本失败；provision.sh 的 `serial()` 有 `|| echo` 退路，又把 stderr 丢进 /dev/null，所以那几行照样送到，看不出小脚本没跑；收尾单元没有退路，done 就没了。
+- 做法：串口这类不可靠的通道，客户机分小块写并 `tcdrain`，宿主机按 `\n` 和单独的 `\r` 都切行。写到 /run、/tmp、/dev/shm 的脚本用解释器运行（`python3 <文件>`、`bash <文件>`），不靠可执行位；用 `findmnt -no OPTIONS <目录>` 先看挂载选项。给一条路径加"失败就退回旧做法"时，不吞掉错误输出，并且要有一个检查能看出走的是新路径还是退路，否则新路径坏了也不知道。
+
+## 2026-12-24 端到端断言把工具的正常状态当成了违规
+
+- 现象：p3a vm-image 端到端第一次对真镜像跑，"没有 sshd""没有关闭自动更新"两条失败，镜像其实符合规格。
+- 原因：`dpkg-query -W <包>` 对 dpkg 知道、但没装的包也退出 0（输出包名加空版本），断言"退出码非 0"不成立。claude 官方安装脚本（原生安装）自己就在 `~/.claude.json` 写 `autoUpdates: false` 和 `autoUpdatesProtectedForNative: true`，这时 `claude doctor` 报自动更新是开着的；断言只看了 `autoUpdates`。这两个判据都是凭印象写的，没在真系统上看过输出。
+- 做法：判"装没装"看包状态（`dpkg-query -W -f='${db:Status-Status}'`），不看 `-W` 的退出码。断言第三方工具的配置含义之前，先在开发 VM 上用临时 HOME 装一遍，看它自己写了什么，并用它的诊断命令（如 `claude doctor`）确认含义。开发 VM 的环境里设了 `DISABLE_AUTOUPDATER`，看 claude 的更新行为时先 `env -u DISABLE_AUTOUPDATER`。
+
+## 2026-12-24 VM 里 DNS 时好时坏，查了几轮才找到是 systemd-resolved 降级成 TCP
+
+- 现象：p3a 第 2 轮返工后的三文件端到端，隔离端到端 4 条（外网 curl、getent、连 api.anthropic.com、起 http.server）和 vm-image 的 claude update 因解析失败而失败；前几次同样的路由镜像都通过。单台 VM 的诊断里 DNS 又是通的，一度归给"上游时好时坏"。
+- 原因：开机时上游（宿主机 ICS）慢，VM 里的 systemd-resolved 连着几次 UDP 超时，把网关先降级成不带 EDNS0 的 UDP，再降级成 TCP；而路由 VM 的 dnsmasq 把 TCP 查询照样用 TCP 转给上游，ICS 只听 UDP 53，TCP 查询永远拿不到回答，这台 VM 从此解析不了，直到 resolved 的宽限期过去。只有开机时碰上上游慢的那台才中招，所以时好时坏。
+- 做法：解析失败时在 VM 里分层查，一次看全：直接向网关发 UDP、TCP 查询（python 拼报文），向本机 127.0.0.53 查，`sudo resolvectl show-server-state` 看 feature level，`journalctl -u systemd-resolved` 找 `Using degraded feature set`。DNS 链上有只听 UDP 的一环（Windows ICS）时不用 resolved 的 stub：agent 镜像设 `DNSStubListener=no`，`/etc/resolv.conf` 指向 `/run/systemd/resolve/resolv.conf`，并确认 nsswitch 没有 `resolve`。端到端诊断用例里 console.log 看不到，结果写文件。
+
+## 2026-12-24 自己查名字区分大小写，Hyper-V 解析名字不区分，检查形同虚设
+
+- 现象：p3a 第 3 轮审查指出（R3-H-1、R3-S-1），实测确认：模块建 VM 前用 `-ceq` 确认交换机名唯一，再把名字交给 `New-VM -SwitchName`；宿主机上只有一台只差大小写的交换机时，检查找不到、放行，New-VM 却把网卡接到了那台（可能是 External 交换机），绕开路由 VM 的隔离。第 2 轮加重名检查时还实测过"Hyper-V 允许重名"，却没测它按名字解析时分不分大小写。
+- 原因：检查和使用是两次独立的按名字查找，比较规则不一样（我们区分大小写，Hyper-V 不区分），检查通过不代表使用时拿到的是同一个对象。VM 名那边已经用 `-ieq`，交换机这边照着"名字规则只收小写"想当然。
+- 做法：先检查、再把名字交给外部工具的，检查的比较规则要和工具解析名字的规则一致，拿不准就按更宽的（不分大小写）算冲突，并实测一次工具对只差大小写的名字怎么解析。能按对象或 Id 操作的就不再交名字；只能交名字的，检查要同时确认"正好一个、写法完全相同"，找不到时自己报错，不交给工具去"找个最像的"。
+
+## 2026-12-24 gh run view --log-failed 把 ESC 写成字面的 ^[，按 \u001b 去颜色的解析一条失败都找不到
+
+- 现象：fix/dev-scripts 写 ci:wait 时，单元测试用手写的带 `\u001b[31m` 的样本全部通过；拿 fix/ci 5663caf 那次失败运行的真实日志一试，ui (1)、host (2) 都只解析出 `##[error]` 那一行，没有用例名和位置。
+- 原因：`gh run view --log-failed` 输出里的 ANSI 转义是两个字符 `^[` 加 `[31m`，不是 ESC 字节；`FAIL` 前面的 `^[[41m^[[1m` 没去掉，`^\s*FAIL` 匹配不上。
+- 做法：解析外部工具输出的代码，至少拿一份真实输出跑一遍再写样本；去 ANSI 时 ESC 字节和字面 `^[` 两种都去（`scripts/lib/test-failures.ts` 的 `stripAnsi`），单元测试里两种样本都放。
+
+## 2026-12-24 test:related 的文件里有 package.json，相关测试变成全部测试，连界面层一起跑了 10 分钟
+
+- 现象：fix/dev-scripts 提交 pnpm check 时把 `package.json`（只加了一行命令）和代码一起交给 `pnpm check`，跑了约 10 分钟、2820 个用例，中途起了 Electron。同一条命令还写成了 `node scripts/check.ts … | head -3 && git commit`，`head` 的退出码盖住了 check 的，失败也会照样提交（已有的"不接管道"那条又犯了一次）。
+- 原因：`vitest related` 遇到 `package.json` 这类配置文件就认为全部测试都受影响；`test:related` 只排除端到端层，界面层也在里面。
+- 做法：只改了 `package.json` 的脚本行、`.md` 文档这类不影响被测代码的文件时，`pnpm check` 只带改动的 `.ts` 文件，在提交说明里写明；确实改了依赖或测试配置的，就让它跑全部，放后台等。靠 check 决定是否提交时，先把输出重定向到文件、取 `$?`，不接管道。
