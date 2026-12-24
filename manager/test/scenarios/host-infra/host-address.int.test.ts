@@ -236,4 +236,41 @@ describe('host-infra / 宿主机的公网地址进丢弃名单', () => {
     },
     ADDRESS_TEST_TIMEOUT_MS,
   );
+
+  // 审查意见 F6：因地址变化的重建失败了，也算一次重建，下一次要等满 5 分钟（否则约每 2 分钟拆装一次、告警刷屏）
+  test(
+    'host-infra / 宿主机的公网地址进丢弃名单：因地址重建失败后，下一次也等满 5 分钟（审查意见 F6）',
+    async () => {
+      const a = await startAddressEnv(OLD);
+      const { s, hv } = a.env;
+      await waitNetworkReady(s);
+      await passMinInterval(a, [OLD]);
+
+      // 地址变了，连续两次相同：重建，但建路由 VM 失败
+      hv.failNext('createRouterVm', 'hyperv');
+      a.setAddress(NEW);
+      await a.check([NEW]);
+      await a.check([NEW]);
+      const attemptAt = a.clock.now();
+      const deadline = Date.now() + INFRA_WAIT_MS;
+      while (a.builds() < 2) {
+        if (Date.now() > deadline) throw new Error(`${INFRA_WAIT_MS} ms 内没有因地址变化去重建路由 VM`);
+        await sleep(POLL_MS);
+      }
+      await waitInfra(s, (st) => st.network.state === 'failed', 'network failed（重建失败）');
+
+      // 地址一直是新的：距上次重建（失败的那次）不到 5 分钟不再重建
+      while (a.clock.now() + ADDRESS_CHECK_MS < attemptAt + ROUTER_REBUILD_MIN_INTERVAL_MS) {
+        await a.check([NEW]);
+        await expectNotRebuilt(a, 2, `距上次（失败的）重建 ${(a.clock.now() - attemptAt) / 60_000} 分钟，不该再重建`);
+      }
+
+      // 满 5 分钟的那次检查：再重建，这次成功
+      await a.check([NEW]);
+      expect(a.clock.now() - attemptAt, '前提：距上次重建满 5 分钟').toBe(ROUTER_REBUILD_MIN_INTERVAL_MS);
+      await waitRebuilt(a, 3, [NEW]);
+      expect(readRouterSeed(hv).hostPublic).toEqual([NEW]);
+    },
+    ADDRESS_TEST_TIMEOUT_MS,
+  );
 });

@@ -18,7 +18,7 @@
 //   成功后更新 infra.router。旧记录里没有 uplinkSwitch、vmRoot 时算不一样；删旧路由 VM 按记录里的 vmRoot。失败：failed，告警 network_failed；权限失败时带要以管理员身份运行的命令。
 //   "重新安装网络"强制拆了重装，记管理审计 infra.network_reinstall。
 // - 宿主机公网地址（决策 5）：每 ADDRESS_CHECK_MS 比对一次；和 infra.router 里的不一样、并且连续两次查到的相同，
-//   就重建路由 VM（离上次因地址重建不到 ROUTER_REBUILD_MIN_INTERVAL_MS 就等到满了再建），记审计 infra.router_rebuilt
+//   就重建路由 VM（离上次因地址重建开始不到 ROUTER_REBUILD_MIN_INTERVAL_MS 就等到满了再建，失败的那次也算），记审计 infra.router_rebuilt
 //   （操作者为系统：actor null，带新旧地址）。
 // - 防火墙：网络 ready 之后、每次比对时只读检查一次（firewall-check.ts），不改防火墙。
 // - readiness()：镜像 ready 且网络 ready（没给 network 时不看网络）才是 {ok: true}；Hyper-V 不可用时 hyperv_unavailable；
@@ -373,7 +373,6 @@ export function createInfraPreparer(options: InfraPreparerOptions): InfraPrepare
         n.audit?.admin({ actor, action: 'infra.network_reinstall', target: { type: 'infra', id: 'network', name: null }, outcome: 'ok' });
       }
       if (reason === 'address') {
-        lastRebuildAt = clock.now();
         n.audit?.admin({
           actor: null,
           action: 'infra.router_rebuilt',
@@ -441,6 +440,8 @@ export function createInfraPreparer(options: InfraPreparerOptions): InfraPrepare
     }
     if (clock.now() - lastRebuildAt < ROUTER_REBUILD_MIN_INTERVAL_MS) return;
     candidate = undefined;
+    // 开始重建就记下时刻，不论成败：失败的重建也要隔满间隔再来，免得每两次比对就拆装一次、告警刷屏（审查意见 F6）
+    lastRebuildAt = clock.now();
     const previous = [...installed];
     hostAddrs = now;
     logger.warn('host_addresses_changed', { from: previous, to: now });
