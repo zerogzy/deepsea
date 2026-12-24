@@ -99,6 +99,10 @@
 91. **`startAgent` 默认不跑连接器和额度的后台检查，`main.ts` 显式打开**（任务 12.5，单项测试发现）：原来按决策 13 默认开着，结果直接调 `startAgent`、没注入命令行回放的几个测试（`mgr-methods.int`、`sessions.int`、`client-gone.int`、`agent-open-token.int`）会在宿主机上启动真的 `claude mcp list`，并拿本机 `~/.claude` 里的凭据请求额度接口；`main.int` 起真的 `main.ts` 也一样。改成库的默认值为关、生产入口显式传 `background: true`（"想要的默认值显式传"）；`main.int` 的配置给一个不存在的 `claudePath` 和空的 `claudeConfigDir`，并断言后台检查跑了一轮（连接器 null、额度 `no_credentials`），去掉 `main.ts` 里那一行时这个测试失败。
 92. **childEnv 改为每次启动子进程时现算**（任务 12.5，单项测试发现）：`chat-controls.ui`「查看任务输出」在中转端启动之后才设 `process.env.TMPDIR`，启动时算好的一份看不到它。生产中 `process.env` 不变，两种算法等价；设计改为现算（决策 15 的措辞同步改了），界面层测试不动。
 93. **中转端配置的 `claudeConfigDir` 必须是绝对路径**（任务 12.5）：决策 15 写的是"绝对路径"，相对路径报 `claudeConfigDir must be an absolute path`（不回显路径），不像 `claudePath` 那样按配置文件目录解析。
+94. **第 12 组又有几处没按"只用 Edit/Write 改文件"做**（同第 68 条，告诉用户）：
+    - 用 `sed -i` 改了 `manager/src/store/index.ts` 的一行注释、`packages/test-kit/src/gateway.ts` 的一个 import、`index.ts` 的一个导出和 `manager.ts` 的一行；
+    - 用 heredoc 追加了 `docs/lessons.md` 的一条记录。
+    每处改完都用 grep 或 `git diff` 核对过，内容和打算的一致。之后只用 Edit。
 ## 范围外发现的问题（告诉用户）
 
 - 界面层测试超时后 Electron 没被结束（2026-12-24，第 9 组的单项测试）：宿主机负载高时 `login.ui`、`resume-conversations.ui` 等用例以 60 秒超时失败，测试跑完后还留着两个 Electron 进程（各带 GPU、utility、renderer 子进程），是这次 test:related 启动的，按 PID 结束了。超时的用例没有走到关闭应用那一步；这是 P1c 界面层测试的收尾问题，本组没有改。低负载下这几个文件单独跑全部通过。
