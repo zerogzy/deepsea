@@ -119,7 +119,32 @@ marked.use({
     },
   }],
 });
+// 回复里的图片只显示本地的（data:、本机 file:）。http(s) 图片换成指向它的链接，点击走 shell.openExternal；
+// 其他地址（file://主机 这类 UNC 路径、协议相对地址等）只留文字，不加载也不给链接。
+// Markdown 图片和 HTML <img> 都经 marked 变成 <img>，这里一处统一处理（DOMPurify 解析在惰性文档里，不会先发请求）
+function imageReplacement(node) {
+  const src = node.getAttribute('src') || '';
+  let url = null;
+  try { url = new URL(src, document.baseURI); } catch { url = null; }
+  if (url && (url.protocol === 'data:' || (url.protocol === 'file:' && url.hostname === '' && !src.startsWith('//')))) return null;
+  const label = `[图片] ${node.getAttribute('alt') || ''}`.trimEnd();
+  if (url && (url.protocol === 'http:' || url.protocol === 'https:')) {
+    const a = document.createElement('a');
+    a.setAttribute('href', url.href);
+    a.setAttribute('target', '_blank');
+    a.setAttribute('rel', 'noopener noreferrer');
+    a.setAttribute('data-testid', 'message-link');
+    a.textContent = label;
+    return a;
+  }
+  return document.createTextNode(label);
+}
 DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+  if (node.tagName === 'IMG') {
+    const r = imageReplacement(node);
+    if (r) node.replaceWith(r);
+    return;
+  }
   if (node.tagName === 'A') {
     node.setAttribute('target', '_blank');
     node.setAttribute('rel', 'noopener noreferrer');
