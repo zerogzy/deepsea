@@ -464,6 +464,42 @@ describe('ConnectionManager / 保存的凭据', () => {
     expect(views.at(-1)).toMatchObject({ phase: 'login', error: null, state: 'closed', url: tm.clientUrl, username: 'alice' });
   });
 
+  test('退出登录时删不掉本地的凭据：照样断开、回登录页，提示"本地登录信息没能删掉"（第 1 轮审查 D9）', async () => {
+    const { tm } = await setup();
+    const store = memoryStore();
+    store.clearToken = () => {
+      throw Object.assign(new Error('denied'), { code: 'EPERM' });
+    };
+    const { m, views } = manager(store);
+    m.start();
+    m.setCa('ca.pem', tm.ca);
+    await m.login(tm.clientUrl, 'alice', PASSWORD);
+    await until(() => views.at(-1)?.state === 'connected', 'connected');
+    const client = m.client!;
+    await m.logout();
+    expect(client.connected).toBe(false);
+    expect(m.client).toBeNull();
+    expect(views.at(-1)).toMatchObject({ phase: 'login', state: 'closed', url: tm.clientUrl, username: 'alice' });
+    expect(views.at(-1)?.error).toContain('本地登录信息没能删掉');
+    expect(JSON.stringify(views)).not.toMatch(/moor_rt_/);
+  });
+
+  test('登录失效时删不掉本地的凭据：照样回登录页，提示里两件事都有（第 1 轮审查 D9）', async () => {
+    const { tm } = await setup();
+    const refreshToken = await tm.login('alice', PASSWORD);
+    await accountApi.logout({ base: tm.clientApiBase, ca: tm.ca }, refreshToken);
+    const store = memoryStore({ url: tm.clientUrl, caPem: tm.ca, username: 'alice', refreshToken, expiresAt: '2099-01-01T00:00:00.000Z' });
+    store.clearToken = () => {
+      throw Object.assign(new Error('denied'), { code: 'EPERM' });
+    };
+    const { m, views } = manager(store);
+    m.start();
+    await until(() => views.at(-1)?.phase === 'login', 'back to login');
+    expect(views.at(-1)?.error).toContain('登录已失效，请重新登录');
+    expect(views.at(-1)?.error).toContain('本地登录信息没能删掉');
+    expect(m.client).toBeNull();
+  });
+
   test('退出登录时管理端不在：照样删掉本地的凭据，回登录页', async () => {
     const { tm: t } = await setup();
     const store = memoryStore();

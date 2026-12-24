@@ -312,9 +312,8 @@ export class ConnectionManager extends EventEmitter {
         // 管理端不在、网络不通：照样删掉本地的凭据
       }
     }
-    this.store.clearToken();
     this.phase = 'login';
-    this.error = null;
+    this.error = this.clearSavedToken();
     this.state = 'closed';
     this.vmName = null;
     this.reclaimed = false;
@@ -458,13 +457,26 @@ export class ConnectionManager extends EventEmitter {
     this.refreshToken = null;
     this.clearNoVmTimer();
     void this.detach();
-    if (clear) this.store.clearToken();
+    const clearFailed = clear ? this.clearSavedToken() : null;
     this.phase = 'login';
-    this.error = error;
+    this.error = clearFailed === null ? error : `${error}；${clearFailed}`;
     this.state = 'closed';
     this.vmName = null;
     this.reclaimed = false;
     this.changed();
+  }
+
+  /**
+   * 删掉保存的凭据。删不掉（没有权限、文件被占用）时不抛出，照样回登录页（第 1 轮审查 D9），返回给登录页的提示；
+   * 删掉了返回 null。
+   */
+  private clearSavedToken(): string | null {
+    try {
+      this.store.clearToken();
+      return null;
+    } catch (err) {
+      return `本地登录信息没能删掉${errCode(err)}`;
+    }
   }
 
   private clearNoVmTimer(): void {
