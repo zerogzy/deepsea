@@ -6,7 +6,7 @@
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createFakeClock, makeTempDir } from '../../packages/test-kit/src/index.ts';
-import { createReconciler } from '../src/infra/reconcile.ts';
+import { createReconciler, RECONCILE_READY_POLL_MS } from '../src/infra/reconcile.ts';
 import { createLogger } from '../src/log.ts';
 import { openStore } from '../src/store/index.ts';
 import type { Store } from '../src/store/index.ts';
@@ -188,5 +188,73 @@ describe('hyperv-provider / 和 Hyper-V 对不上时只告警：核对期间库�
     await tick();
     expect(kinds(store, 'vm_missing')).toHaveLength(1);
     expect(kinds(store, 'vm_orphan')).toHaveLength(1);
+  });
+});
+
+/** 让出几轮事件循环：停住的调用之后能跑的都跑完。 */
+async function yieldLoop(n = 10): Promise<void> {
+  for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r));
+}
+
+describe('核对的关闭（审查意见 F12）', () => {
+  test('关闭时等正在跑的核对结束；之后的结果不写库、不再列 VM', async () => {
+    const store = open();
+    const ctl = controlledProvider();
+    let listCalled = false;
+    const listVms = ctl.provider.listVms!;
+    ctl.provider.listVms = () => {
+      listCalled = true;
+      return listVms();
+    };
+    const reconciler = createReconciler({ store, clock: createFakeClock(), logger: createLogger(() => {}), provider: ctl.provider });
+    addVm(store, 'vm-aaaaaaaaaaaa');
+    const sa = ctl.state('vm-aaaaaaaaaaaa');
+    const t = reconciler.tick();
+    await sa.reached;
+
+    let closeDone = false;
+    const closing = Promise.resolve(reconciler.close()).then(() => {
+      closeDone = true;
+    });
+    await yieldLoop();
+    expect(closeDone, '核对还停在查状态：关闭要等它').toBe(false);
+
+    sa.release('missing');
+    await closing;
+    await t;
+    expect(kinds(store, 'vm_missing'), '关闭之后查到的结果不写库').toEqual([]);
+    expect(listCalled, '关闭之后不再列 VM').toBe(false);
+  });
+
+  test('定时触发的核对出错时接住、记日志，不留下未处理的 rejection', async () => {
+    const store = open();
+    const clock = createFakeClock();
+    const events: string[] = [];
+    const logger = { info: (e: string) => events.push(e), warn: (e: string) => events.push(e), error: (e: string) => events.push(e) };
+    const provider: VmProvider = {
+      ...controlledProvider().provider,
+      listVms: async () => {
+        throw new Error('not reached');
+      },
+    };
+    // 库读不了（比如关闭的先后不对时库已经关了）：核对一开始读库就抛错
+    store.close();
+    opened.splice(opened.indexOf(store), 1);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const reconciler = createReconciler({ store, clock, logger, provider });
+      reconciler.start();
+      await clock.advanceAsync(RECONCILE_READY_POLL_MS);
+      await yieldLoop();
+      expect(unhandled, '没有未处理的 rejection').toEqual([]);
+      expect(events, '记了一条核对失败的日志').toContain('reconcile_failed');
+      await reconciler.close();
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
   });
 });
