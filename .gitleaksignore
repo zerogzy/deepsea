@@ -29,7 +29,9 @@ b93c955d58e53ced419d89a1a6cdcee231142566:.gitleaksignore:generic-api-key:21
 # 用来测"含空白的 token 以参数错误失败、错误信息里不回显 token 的任何部分"（p3a-vm-infra vm-provisioning）。
 6b813470be037af5fc55a80d7d35a4093a3ef560:manager/test/scenarios/vm-provisioning/params.test.ts:generic-api-key:118
 
-# 只是 PEM 头的字面文字（"-----BEGIN PRIVATE KEY-----"），在测试的断言里；私钥由 generateCa 在运行时生成，不在仓库里
+# 只是 PKCS#8 私钥 PEM 头的字面文字，在测试的断言里；私钥由 generateCa 在运行时生成，不在仓库里
 5de51abdbc031536f8a5fae07f5c00ae5381dee1:client/test/scenarios/client-package/connection-file.test.ts:private-key:82
-# 只是注释里写的 PEM 头（"-----BEGIN EC PRIVATE KEY-----"），说明 ecKey 的格式；私钥由 generateKeyPairSync 在运行时生成
+# 只是注释里写的 SEC1 EC 私钥 PEM 头，说明 ecKey 的格式；私钥由 generateKeyPairSync 在运行时生成
 5de51abdbc031536f8a5fae07f5c00ae5381dee1:client/test/scenarios/desktop-client/bundle-helpers.ts:private-key:29
+# 9968326 里上面两条的说明文字原样写了 PEM 头，被当成私钥；那只是说明文字，下一个提交已改掉
+99683269ce9957eec96eac95a8a0eb1169c1196c:.gitleaksignore:private-key:32
