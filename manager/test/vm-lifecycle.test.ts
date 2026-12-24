@@ -599,6 +599,31 @@ describe('收回和删除（任务 9.5，决策 8）', () => {
     expect(store.vms.get(id)!.state).toBe('destroyed');
   });
 
+  // 第 1 轮审查 B13：关闭时等所有队列跑完，等的时候又排进来的也等
+  test('drain：等到队列里的操作都结束，包括等的时候又排进来的', async () => {
+    const provider = createFakeProvider();
+    const { vms } = setup(provider);
+    await vms.drain();
+    const h1 = provider.hold('create');
+    const a = newVm(vms, 'vm-a');
+    await h1.reached;
+    let done = false;
+    const d = vms.drain().then(() => {
+      done = true;
+    });
+    const h2 = provider.hold('restart');
+    const r = vms.restart(a);
+    h1.release();
+    await h2.reached;
+    // 让已就绪的微任务都跑完：restart 停在 hold 上，drain 不该结束
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(done).toBe(false);
+    h2.release();
+    expect((await r).ok).toBe(true);
+    await d;
+    expect(done).toBe(true);
+  });
+
   // 第 1 轮审查 B11：销毁成功后调 onDestroyed（app 接到重算重复账号）；失败时不调；回调抛错不影响结果
   test('onDestroyed：销毁成功后调一次，此时已是 destroyed；destroy 失败时不调；回调抛错照样回成功', async () => {
     const provider = createFakeProvider();

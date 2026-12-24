@@ -166,7 +166,9 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     throw err;
   }
   const servers: Server[] = [];
-  /** 关闭时依次执行：网关（断开所有连接）在前，VM 生命周期（写回 last_seen_at）在后，最后才关数据库。 */
+  /**
+   * 关闭时依次执行：网关（断开所有连接）在前；审计等 VM 的操作队列跑完再关；VM 生命周期（写回 last_seen_at）在后，最后才关数据库。
+   */
   const closers: Array<() => void | Promise<void>> = [];
   const runClosers = async (): Promise<void> => {
     for (const c of closers.splice(0)) {
@@ -193,7 +195,12 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       // 管理端自己统计用量（决策 14）：审计订阅收到的 result，按（VM、会话、序号）只算一次
       onResult: (vmId, sid, seq, msg) => recordResult({ store, clock, logger: log }, vmId, sid, seq, msg),
     });
-    closers.push(() => audit.close());
+    // 关审计之前先等 VM 的操作队列跑完（收回到一半时关闭，后面几步的记录不丢；第 1 轮审查 B13）。VM 生命周期在后面才建
+    let drainVms = (): Promise<void> => Promise.resolve();
+    closers.push(async () => {
+      await drainVms();
+      await audit.close();
+    });
     await audit.start();
 
     // scrypt 的并发上限是整个管理端的（决策 4），后台和子账号共用一个队列；锁定各一份
@@ -246,6 +253,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       onDestroyed: () => health.recomputeDuplicates(),
     });
     closers.push(() => vms.close());
+    drainVms = () => vms.drain();
     adminApi.register(
       subAccountRoutes({
         accounts,

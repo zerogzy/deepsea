@@ -5,12 +5,12 @@
 // login|logout|login_failed|locked、username、remote、clientVersion）。
 import { afterEach, describe, expect, test } from 'vitest';
 import { login } from '../../../../packages/client-core/src/account-api.ts';
-import { startTestManager, TEST_ADMIN_PASSWORD } from '../../../../packages/test-kit/src/index.ts';
+import { createFakeProvider, startTestManager, TEST_ADMIN_PASSWORD } from '../../../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { INVALID_USERNAME_MARK } from '../../../src/audit/index.ts';
 import { createSubAccountAs, createVmAs } from '../helpers.ts';
 import { ep } from '../sub-accounts/helpers.ts';
-import { auditRecords, auditText, PASSWORD, waitAudit } from './helpers.ts';
+import { auditFileNames, auditFileText, auditOf, auditRecords, auditText, PASSWORD, waitAudit } from './helpers.ts';
 import type { Rec } from './helpers.ts';
 
 let tm: TestManager | undefined;
@@ -44,6 +44,50 @@ describe('audit-log / 记录管理操作和登录 / 收回 VM', () => {
     expect(r.vm).toEqual({ id: vmId, name: 'vm-a' });
     expect(Date.parse(r.at)).toBeGreaterThanOrEqual(started - 1000);
     expect(Date.parse(r.at)).toBeLessThanOrEqual(Date.now() + 1000);
+  });
+});
+
+// 第 1 轮审查 B13：管理端关闭时收回还在进行，要等 VM 的操作队列跑完再关审计，收回的记录不丢
+describe('audit-log / 记录管理操作和登录 / 关闭时收回还没做完（第 1 轮审查 B13）', () => {
+  test('provider.destroy 停住时关闭管理端：先等收回做完再关审计，provider_destroy 和 vm.destroy 的记录都在文件里', async () => {
+    const provider = createFakeProvider();
+    const m = (tm = await startTestManager({ provider }));
+    const s = await m.adminSession();
+    const { vmId } = await createVmAs(m, s, 'vm-a');
+    const held = provider.hold('destroy');
+    const destroyP = s.post(`/admin/api/vms/${vmId}/destroy`, { confirmName: 'vm-a' }).catch(() => undefined);
+    await held.reached;
+    // 放行的时机：关闭流程等 VM 队列时（修好的顺序），或者审计已经关掉之后（关早了）。两种都不靠延时
+    const audit = auditOf(m);
+    const origClose = audit.close.bind(audit);
+    let auditClosedWhileHeld = false;
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      held.release();
+    };
+    audit.close = async () => {
+      if (!released) auditClosedWhileHeld = true;
+      await origClose();
+      release();
+    };
+    const vms = m.app.vms as unknown as { drain?: () => Promise<void> };
+    const origDrain = vms.drain?.bind(vms);
+    if (origDrain !== undefined) {
+      vms.drain = () => {
+        release();
+        return origDrain();
+      };
+    }
+    await m.app.close();
+    await destroyP;
+    expect(auditClosedWhileHeld).toBe(false);
+    const recs: Rec[] = [];
+    for (const name of auditFileNames(m)) for (const line of auditFileText(m, name).split('\n')) if (line !== '') recs.push(JSON.parse(line) as Rec);
+    const admin = adminRecs(recs);
+    expect(admin.some((r) => r.action === 'vm.destroy_step' && r.detail?.step === 'provider_destroy' && r.outcome === 'ok')).toBe(true);
+    expect(admin.some((r) => r.action === 'vm.destroy' && r.outcome === 'ok')).toBe(true);
   });
 });
 

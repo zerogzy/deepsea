@@ -512,4 +512,9 @@ export class VmLifecycle {
   idle(vmId: string): Promise<void> {
     return this.#queues.get(vmId) ?? Promise.resolve();
   }
+
+  /** 等所有 VM 队列里的操作都结束，等的时候又排进来的也等（关闭时在关审计之前调；第 1 轮审查 B13）。 */
+  async drain(): Promise<void> {
+    while (this.#queues.size > 0) await Promise.all([...this.#queues.values()]);
+  }
 }
