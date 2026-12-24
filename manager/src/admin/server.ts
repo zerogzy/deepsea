@@ -11,9 +11,11 @@
 //   4. 按路由找处理函数：没有匹配的路径 404 not_found，路径对但方法不对 405 method_not_allowed。
 //   5. 解析 JSON 请求体（超过 MAX_BODY_BYTES 回 413 too_large，不是 JSON 回 400 bad_request），调处理函数。
 //      处理函数抛出的异常回 500 internal，日志只记异常类型名。
-// /admin/api 以外的路径（后台网页的静态文件）在第 11 组接上，现在回 404。
+// /admin/api 以外的路径是后台网页的静态文件（决策 7「网页」）：只认 UI_FILES 表里的几个路径，按表找 admin/ui/ 下的文件，
+// 不按请求路径拼文件路径；Content-Type 按表写死；只收 GET、HEAD（别的方法 405）；表里没有的路径 404。也要先过 Host 检查。
 // 不回任何 CORS 头。所有响应带 X-Content-Type-Options: nosniff、X-Frame-Options: DENY、Referrer-Policy: no-referrer、
 // Cache-Control: no-store，以及决策 7 的 CSP。
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { Logger } from '../log.ts';
@@ -40,6 +42,33 @@ export interface AdminServer {
 }
 
 const API_PREFIX = '/admin/api/';
+
+const HTML = 'text/html; charset=utf-8';
+const JS = 'text/javascript; charset=utf-8';
+
+/** 后台网页的静态文件：请求路径 → admin/ui/ 下的文件名和 Content-Type。 */
+export const UI_FILES: Readonly<Record<string, { file: string; contentType: string }>> = {
+  '/': { file: 'index.html', contentType: HTML },
+  '/index.html': { file: 'index.html', contentType: HTML },
+  '/app.js': { file: 'app.js', contentType: JS },
+  '/dom.js': { file: 'dom.js', contentType: JS },
+  '/link-check.js': { file: 'link-check.js', contentType: JS },
+  '/style.css': { file: 'style.css', contentType: 'text/css; charset=utf-8' },
+  '/favicon.svg': { file: 'favicon.svg', contentType: 'image/svg+xml' },
+};
+
+const UI_DIR = new URL('./ui/', import.meta.url);
+const uiCache = new Map<string, string>();
+
+/** 读 admin/ui/ 下的一个文件（第一次读后缓存）。文件名只来自 UI_FILES。 */
+function uiFile(file: string): string {
+  let content = uiCache.get(file);
+  if (content === undefined) {
+    content = readFileSync(new URL(file, UI_DIR), 'utf8');
+    uiCache.set(file, content);
+  }
+  return content;
+}
 const MUTATING = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -157,7 +186,10 @@ export function createAdminServer(options: AdminServerOptions): AdminServer {
     }
     const pathname = url.pathname;
     if (!pathname.startsWith(API_PREFIX)) {
-      send(res, apiError(404, 'not_found'));
+      const entry = Object.hasOwn(UI_FILES, pathname) ? UI_FILES[pathname] : undefined;
+      if (entry === undefined) send(res, apiError(404, 'not_found'));
+      else if (method !== 'GET' && method !== 'HEAD') send(res, apiError(405, 'method_not_allowed'));
+      else send(res, { status: 200, text: { contentType: entry.contentType, content: uiFile(entry.file) } });
       return;
     }
     if (MUTATING.has(method)) {

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<!-- Moor 管理后台（p2-manager design.md 决策 7「网页」）。没有内联脚本、内联样式和 on* 属性：CSP 是 script-src 'self'、style-src 'self'。
+     页面上的数据全部由 app.js 用 textContent / createElement 放进去。 -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Moor 管理后台</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/style.css">
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <main id="login-view" class="login" hidden>
+      <h1>Moor 管理后台</h1>
+      <form data-testid="login-form" id="login-form" autocomplete="on">
+        <label>用户名 <input data-testid="login-username" name="username" autocomplete="username" required></label>
+        <label>密码 <input data-testid="login-password" name="password" type="password" autocomplete="current-password" required></label>
+        <button data-testid="login-submit" type="submit">登录</button>
+        <p data-testid="login-error" class="error" hidden></p>
+      </form>
+    </main>
+    <div id="app-view" data-testid="app" hidden>
+      <header class="top">
+        <strong>Moor 管理后台</strong>
+        <nav>
+          <a data-testid="nav-home" href="#/">首页</a>
+          <a data-testid="nav-vms" href="#/vms">VM</a>
+          <a data-testid="nav-subs" href="#/subs">子账号</a>
+          <a data-testid="nav-audit" href="#/audit">审计</a>
+          <a data-testid="nav-usage" href="#/usage">用量</a>
+          <a data-testid="nav-alerts" href="#/alerts">告警</a>
+          <a data-testid="nav-settings" href="#/settings">设置</a>
+          <a data-testid="nav-admins" href="#/admins">管理员</a>
+        </nav>
+        <span class="me"><span data-testid="current-admin"></span> <button data-testid="logout" type="button" id="logout">退出</button></span>
+      </header>
+      <p data-testid="error-banner" class="error banner" hidden></p>
+      <main id="page"></main>
+    </div>
+  </body>
+</html>

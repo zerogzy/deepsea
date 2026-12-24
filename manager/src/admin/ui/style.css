@@ -1,0 +1,32 @@
+/* Moor 管理后台的样式（p2-manager design.md 决策 7「网页」）。 */
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.5 system-ui, "Microsoft YaHei", sans-serif; color: #1f2328; background: #f6f8fa; }
+[hidden] { display: none !important; }
+h1 { font-size: 20px; }
+h2 { font-size: 17px; margin: 16px 0 8px; }
+h3 { font-size: 15px; margin: 12px 0 6px; }
+.login { max-width: 320px; margin: 80px auto; padding: 24px; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; }
+.login form { display: flex; flex-direction: column; gap: 12px; }
+.login label { display: flex; flex-direction: column; gap: 4px; }
+.top { display: flex; align-items: center; gap: 16px; padding: 8px 16px; background: #24292f; color: #fff; }
+.top nav { display: flex; gap: 12px; flex: 1; }
+.top a { color: #d0d7de; text-decoration: none; }
+.top a:hover { color: #fff; }
+#page { padding: 8px 16px 32px; }
+.error { color: #cf222e; }
+.banner { margin: 8px 16px; padding: 8px 12px; background: #ffebe9; border: 1px solid #ff8182; border-radius: 6px; }
+.warning { color: #9a6700; background: #fff8c5; border: 1px solid #d4a72c; border-radius: 6px; padding: 6px 10px; }
+.muted { color: #656d76; }
+table { border-collapse: collapse; background: #fff; width: 100%; }
+th, td { border: 1px solid #d0d7de; padding: 4px 8px; text-align: left; vertical-align: top; }
+th { background: #f6f8fa; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+form.inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; margin: 8px 0; }
+form.inline label { display: flex; flex-direction: column; gap: 2px; }
+input, select, button, textarea { font: inherit; }
+button { cursor: pointer; }
+.actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.panel { margin: 12px 0; padding: 12px; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; }
+.session-item { margin: 6px 0; padding: 6px 8px; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; }
+.session-item pre, pre.text { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; }
+.link-text { word-break: break-all; }

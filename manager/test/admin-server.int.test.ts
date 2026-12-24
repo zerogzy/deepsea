@@ -1,5 +1,6 @@
 // 集成测试：后台服务器的请求体、路由参数和异常处理（p2-manager 任务 5.4，design.md 决策 7）。
 // 直接起 createAdminServer（127.0.0.1:0），处理函数是测试自己的。
+import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, expect, test } from 'vitest';
 import { MAX_BODY_BYTES } from '../src/admin/http.ts';
@@ -108,6 +109,52 @@ test('不要登录的路由不查会话；其余的没有会话回 401，不管�
   expect((await noCookie('/admin/api/moor-test-nothing')).status).toBe(401);
   // 不要登录的路径换了方法，也要登录
   expect((await noCookie('/admin/api/open', 'DELETE')).status).toBe(401);
-  // /admin/api 以外的路径 404
-  expect((await fetch(`${base}/`)).status).toBe(404);
+  // /admin/api 以外、不是网页静态文件的路径 404（`/` 是网页，见下一个用例）
+  expect((await fetch(`${base}/moor-test-nothing`)).status).toBe(404);
+});
+
+test('网页的静态文件：表里的路径回固定的 Content-Type 和安全头，不要登录；别的路径（含穿越、编码过的）404；别的方法 405', async () => {
+  const { base, port } = await start();
+  for (const [p, type] of [
+    ['/', 'text/html; charset=utf-8'],
+    ['/index.html', 'text/html; charset=utf-8'],
+    ['/app.js', 'text/javascript; charset=utf-8'],
+    ['/dom.js', 'text/javascript; charset=utf-8'],
+    ['/link-check.js', 'text/javascript; charset=utf-8'],
+    ['/style.css', 'text/css; charset=utf-8'],
+    ['/favicon.svg', 'image/svg+xml'],
+  ] as const) {
+    const res = await fetch(`${base}${p}`);
+    expect(res.status, p).toBe(200);
+    expect(res.headers.get('content-type'), p).toBe(type);
+    expect(res.headers.get('x-content-type-options'), p).toBe('nosniff');
+    expect(res.headers.get('content-security-policy'), p).toContain("script-src 'self'");
+    expect((await res.text()).length, p).toBeGreaterThan(0);
+  }
+  const html = await (await fetch(`${base}/`)).text();
+  expect(html).toContain('data-testid="login-form"');
+  // 内联脚本、内联样式、on* 属性都没有（CSP 会拦下）
+  expect(html).not.toMatch(/<script(?![^>]*\bsrc=)[^>]*>/);
+  expect(html).not.toMatch(/\son[a-z]+=/i);
+  expect(html).not.toMatch(/\sstyle=/i);
+
+  for (const p of ['/ui/index.html', '/../server.ts', '/%2e%2e/server.ts', '/app.js/', '/APP.JS', '/server.ts', '/admin/ui/app.js', '/index.html%00', '/toString', '/__proto__']) {
+    const res = await fetch(`${base}${p}`);
+    expect(res.status, p).toBe(404);
+    expect(res.headers.get('content-type'), p).toContain('application/json');
+  }
+  const post = await fetch(`${base}/app.js`, { method: 'POST', headers: { origin: base } });
+  expect(post.status).toBe(405);
+  const head = await fetch(`${base}/app.js`, { method: 'HEAD' });
+  expect(head.status).toBe(200);
+  // 静态文件也要过 Host 检查（防 DNS 重绑定）
+  const rebound = await new Promise<number>((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: '/', headers: { host: `moor-test.example.invalid:${port}` } }, (res) => {
+      res.resume();
+      resolve(res.statusCode ?? 0);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  expect(rebound).toBe(421);
 });
