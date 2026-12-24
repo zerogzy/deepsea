@@ -143,7 +143,18 @@
     - 接口回 401 `unauthorized`（会话过期）时回到登录表单，提示"登录已过期"。
     - 链接只经 `dom.js` 的 `linkTo` 建：固定的 `/admin/api/ca.crt`，或通过 `isSignInLink` 的授权链接（带 `target="_blank"`、`rel="noopener noreferrer"`）；`el()` 不收 `href`。
     - 16.1 清单写静态文件的单元测试放 `admin-server.test.ts`，实际放在 `admin-server.int.test.ts`：要起真的 HTTP 服务器发原始请求（编码过的路径、错的 Host），和那个文件里已有的同类用例放一起。
+114. **client-core 取票据和关闭码的几处细节**（第 17 组，决策 16 没写到的）：
+    - 17.1 验证写"`client` 不改照样能编译"，做不到：`client/src/main/agent-remote.ts` 的 `nextConnectionState` 是穷举的 `switch`，加了状态种类就要加分支。加了两个分支，保持当前状态（这两种状态只在用取票据的函数时出现，现在的桌面应用用不到），第 18 组按决策 17 改。
+    - 取票据的函数以不是 `TokenError` 的错误失败（或同步抛错）时，按 `network` 处理、照常退避：停止重连只留给明确的 `auth`、`no_vm`。
+    - 停止时 `waitConnected` 的失败：取不到票据和握手 409 是 `ClientError('token_unavailable')`，4001 是 `ClientError('closed_by_manager')`；之后的 `call` 照旧以 `closed` 失败。
+    - 握手回 409 不分 token 是字符串还是函数，都停止（命令行客户端连到没有 VM 的子账号也不再无限重连）。
+    - 4002、4003 后的"立即重连一次"对字符串 token 同样适用（用同一个 token）；不发 `reconnect_scheduled`，这一次失败后按退避走。只有连上之后、不是自己 `close()` 的连接看关闭码。
+    - `close()` 时取票据的函数还没返回的，返回后不再连接。
+    - **命令行客户端跟着改了一处**（tasks.md 没排）：以前 4001 断开后重连会得到 401，chat 靠 `auth_failed` 退出；现在 client-core 收到 4001 就停止、不再有 `auth_failed`，握手 409 也停止，chat 会一直停在"断线，重连中"。改成 chat 收到 `token_unavailable` 或 `closed_by_manager 4001` 时以 1 退出，并提示 `no VM assigned`、`account disabled`；连接阶段的 409 只提示一次。测试 `packages/cli/test/manager-close.int.test.ts`（3 个），假的使用端入口放进 test-kit（`startFakeClientEntry`）。
+115. **又一次在后台测试运行时改了被测代码**（第 17 组，违反"后台跑测试时不改被测代码"，告诉用户）：17.3 的 test:related 在跑时，改了 `packages/cli/src/main.ts`、`packages/test-kit/src/index.ts`。那一次的结果作废，改完后整组重跑一次 test:related，以重跑的结果为准。
 ## 范围外发现的问题（告诉用户）
+
+- `agent/test/scenarios/agent-exec/timeout.test.ts`「命令超时（宿主机，不检查子进程）」有一次报 `expected '' to be 'before\n'`（超时前的输出为空，2026-12-24，第 17 组的 test:related，246 个文件一起跑）；单独串行跑通过。进范围只是因为 test-kit 的 index 改了；本组没有改中转端。全量测试时再看。
 
 - `client/test/scenarios/desktop-client/caps-cli.int.test.ts`「列出插件」有一次断言失败（2026-12-24，第 15 组的 test:related，271 个文件一起跑）：期望 claude 只以 `plugin list --json` 被调用一次，实际是两次；同一次运行里这个文件另有 3 个用例 5 秒超时。单独 `--maxWorkers=1` 跑这个文件全部通过。和前面记过的 caps-cli 超时是同一个文件，推测是前一个用例超时后它的调用还没停、落进了下一个用例的记录；第 15 组只改了 `session.interrupt`，这个文件不调用它。全量测试时再看。
 

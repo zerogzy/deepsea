@@ -662,17 +662,20 @@
 
 ## 17. client-core：取票据和关闭码（desktop-client「每次连接换新的票据」的连接部分）
 
-- [ ] 17.1 主代理写接口定义：`ClientOptions.token` 的函数形式、`TokenError`、新的状态 `token_unavailable`、`closed_by_manager`（决策 16）。验证：`pnpm typecheck` 通过；`packages/cli` 和 `client` 不改照样能编译。
-- [ ] 17.2 写 client-core 的测试，放在 `packages/client-core/test/token-fn.int.test.ts`（不写场景测试：这是 client-core 的内部接口，对外的场景在第 18 组）：
+- [x] 17.1 主代理写接口定义：`ClientOptions.token` 的函数形式、`TokenError`、新的状态 `token_unavailable`、`closed_by_manager`（决策 16）。验证：`pnpm typecheck` 通过；`packages/cli` 和 `client` 不改照样能编译。
+  - 结果：`tsc` 通过；`packages/cli` 没改。`client` 改了一处才编译得过：`agent-remote.ts` 的 `nextConnectionState` 对状态种类是穷举的 `switch`，新加的两种状态要有分支，先保持当前状态，第 18 组再按决策 17 处理（review.md 第 114 条）。`ClientErrorKind` 另加了 `token_unavailable`、`closed_by_manager`，给 `waitConnected` 失败时用。
+- [x] 17.2 写 client-core 的测试，放在 `packages/client-core/test/token-fn.int.test.ts`（不写场景测试：这是 client-core 的内部接口，对外的场景在第 18 组）：
   - 每次连接前调一次取票据的函数；
   - `network` 照常退避重连，`auth`、`no_vm` 停止；
   - 握手 409 时停止，发出 `no_vm`；
   - 4001 停止；4002、4003 立即重连一次。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 17.3 实现决策 16。验证：
+  - 结果：18 个用例，实现前 17 个失败（剩下的"别的关闭码按退避重连"是已有行为）。
+- [x] 17.3 实现决策 16。验证：
   - `pnpm test:related packages/client-core/src/ packages/client-core/test/ packages/cli/test/` 通过；
   - 字符串 token 的已有测试一行没改。
+  - 结果：`packages/client-core/test/` 9 个文件 180 个用例通过；`client.int.test.ts` 等已有测试没改。变异检查各让对应用例失败、已改回：4002/4003 改走退避（5 个失败）、4001 不停止（1 个）、去掉 409 分支（2 个）、`network` 也停止（1 个）。命令行客户端跟着改了一处（review.md 第 114 条），chat 不再退出的变异让 `manager-close.int` 2 个失败。第一次 test:related 跑的时候改了代码，作废（第 115 条）；改完后重跑（范围另加 `packages/cli/src/`、test-kit 的新文件）246 个文件 1910 个用例，3 个失败：`agent-exec/timeout.test.ts` 一个（超时前的输出为空）和 `exec-cli.int` 两个（一个 5 秒超时，一个调用记录多了一次），都是起子进程、对负载敏感的用例，两个文件单独 `--maxWorkers=1` 跑 12 个全过。
 
 ## 18. 桌面使用端（desktop-client 全部）
 
