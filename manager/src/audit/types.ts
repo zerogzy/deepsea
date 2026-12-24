@@ -91,6 +91,11 @@ export type AuditBody =
 
 /** 管理操作的动作（规格 audit-log「记录管理操作和登录」）。 */
 export type AdminAction =
+  /**
+   * 备份（p3b-vm-access 决策 12）：actor 为 null 表示到点自动跑的；outcome 是 ok、busy（正在备份时手动点）或失败的类别；
+   * detail 是 {name, sizeBytes, removed}（成功）或 {step}（失败），没有文件内容。
+   */
+  | 'backup.run'
   | 'sub_account.create'
   | 'sub_account.delete'
   | 'sub_account.disable'

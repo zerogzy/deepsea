@@ -56,6 +56,9 @@ import type { AgentSourceFilterOptions } from './infra/agent-source.ts';
 import type { FirewallCheck } from './infra/firewall-check.ts';
 import type { OpRunner } from './hyperv/vms.ts';
 import { infraRoutes } from './admin/api-infra.ts';
+import { backupRoutes } from './admin/api-backup.ts';
+import { createBackupScheduler, resolveBackupDir } from './backup/schedule.ts';
+import type { BackupScheduler, BackupSchedulerDeps } from './backup/schedule.ts';
 import { runnerOf } from './hyperv/vms.ts';
 import { createAutoStarter } from './infra/auto-start.ts';
 import { createInfraPreparer } from './infra/prepare.ts';
@@ -99,6 +102,8 @@ export interface StartManagerOptions {
   publicEntry?: Pick<PublicEntryOptions, 'binaryDir' | 'statusIntervalMs'>;
   /** 中转端升级包（决策 9）。默认从仓库现算；测试给假的包和版本，返回 null 表示升级功能关闭。 */
   upgradePackage?: () => Promise<AgentUpgradePackage | null>;
+  /** 备份（p3b-vm-access 决策 12）的可注入部分：建硬链接、跳过 icacls、平台、跑 icacls、授权给谁、每一步开始前的钩子。 */
+  backup?: Pick<BackupSchedulerDeps, 'link' | 'skipAcl' | 'platform' | 'runCommand' | 'aclPrincipal' | 'onStep'>;
 }
 
 /** 管理端这份代码对应的中转端包：版本是 tar 的 SHA-256 前 16 个十六进制字符（决策 9）。 */
@@ -171,6 +176,8 @@ export interface ManagerApp {
   setClientEntryMode(mode: FrontMode): Promise<ListenAddress>;
   /** 公网入口（决策 7；测试的进程内句柄用：frpcPid）。 */
   readonly publicEntry: PublicEntry;
+  /** 备份（决策 12；测试的进程内句柄用：status、runNow）。 */
+  readonly backup: BackupScheduler;
   close(): Promise<void>;
 }
 
@@ -398,6 +405,22 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       online: () => vms.onlineIds(),
       logger: log,
     });
+    // 备份（决策 12）：设置每次现取；监听起来之后 start（清临时目录、排下一次）。关闭时等正在跑的一次结束：
+    // 放在审计之前关（跑完要记审计），unshift 之后只排在网关后面
+    const backup = createBackupScheduler({
+      dataDir,
+      store,
+      clock,
+      logger: log,
+      audit,
+      config: () => {
+        const s = resolveSettings(store.settings.all());
+        return { hour: s['backup.hour'], keepDays: s['backup.keepDays'], dir: resolveBackupDir(dataDir, s['backup.dir']) };
+      },
+      ...options.backup,
+    });
+    closers.unshift(() => backup.close());
+    adminApi.register(backupRoutes({ backup, logger: log, audit }));
     adminApi.register(
       settingsRoutes({
         store,
@@ -407,6 +430,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         // 使用端的限速改了立即生效：已有的令牌桶截到新上限（决策 5）；回收时长改了下发给在线的中转端
         onChange: (changed, after) => {
           if (changed.includes('agentEntry.allowFrom')) agentSource.setAllowFrom(after['agentEntry.allowFrom']);
+          if (changed.includes('backup.hour')) backup.reschedule();
           if (changed.some((k) => k.startsWith('limits.client.'))) gateway?.setClientLimits(clientLimitsOf(after));
           if (changed.some((k) => k.startsWith('reclaim.'))) void reclaim.pushAll();
         },
@@ -519,6 +543,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     hv.infra?.start();
     autoStarter?.start();
     reconciler?.start();
+    backup.start();
     void publicEntry.start().catch((err: unknown) => {
       log.error('internal_error', { what: 'publicEntry.start', errorName: err instanceof Error ? err.name : typeof err });
     });
@@ -552,6 +577,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       vms,
       provider,
       audit,
+      backup,
       usage,
       requestAgent: (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
       setClientEntryMode: (mode) => gw.setEntryMode('clientEntry', mode),

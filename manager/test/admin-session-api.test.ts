@@ -327,6 +327,9 @@ describe('设置 API', () => {
     'limits.client.framesBurst': 0.5,
     'limits.client.maxConnections': 0,
     'hyperv.enabled': 'yes',
+    'backup.hour': 24,
+    'backup.keepDays': 0,
+    'backup.dir': 'backups',
   };
 
   test('每个键的不合规值都回 400 bad_setting，field 是这个键，什么都不改', async () => {

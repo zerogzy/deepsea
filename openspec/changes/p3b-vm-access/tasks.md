@@ -326,10 +326,16 @@
 
 ## 20. 备份（manager-backup「每天备份一次管理端的数据」「备份的保留」「备份失败时告警」「在后台看备份和手动备份」「备份里的秘密不进日志」；design 决策 12）
 
-- [ ] 20.1 先读安全审查必查项。本组涉及：备份里有 CA 私钥和 frp 的 token。验证：清单至少包括"日志、审计、清单里没有秘密的内容""备份目录的权限""半份备份不留正式名字"。
-- [ ] 20.2 派子代理写场景测试，放在 `manager/test/scenarios/manager-backup/`，集成层（临时数据目录，时钟注入，`link` 函数可注入）：五条需求的 15 个场景。「用备份能恢复」起第二个测试管理端来验。验证：测试能运行并失败。
-- [ ] 20.3 `backup/run.ts`（`node:sqlite` 的 `backup()`、复制、硬链接或复制、清单、改名）、`backup/schedule.ts`（到点、保留、启动时清临时目录）、设置的三个键、`admin/api-backup.ts`、告警和审计。验证：20.2 的测试全部通过。
-- [ ] 20.4 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/manager-backup` 通过。
+- [x] 20.1 先读安全审查必查项。本组涉及：备份里有 CA 私钥和 frp 的 token。验证：清单至少包括"日志、审计、清单里没有秘密的内容""备份目录的权限""半份备份不留正式名字"。
+  - 日志只记名字、大小、文件名列表、删了几份、错误类别和步骤，审计 detail 是 {name, sizeBytes, removed} 或 {step}，告警 detail 是 {error, step}，清单只有 name、size、sha256，都不带 err.message；「日志和审计」「清单里没有内容」两个用例守着；
+  - 备份目录在数据目录外时 Windows 上跑 icacls（参数数组）收权限，私钥和 frp token 复制后 chmod 0600；
+  - 先写 `.tmp-<名字>-<随机>`，清单写完才改名，失败删掉，启动时清残留。
+- [x] 20.2 派子代理写场景测试，放在 `manager/test/scenarios/manager-backup/`，集成层（临时数据目录，时钟注入，`link` 函数可注入）：五条需求的 15 个场景。「用备份能恢复」起第二个测试管理端来验。验证：测试能运行并失败。
+  - 按协调会话 2026-12-25 的提速安排，第 20 组由一个并行的子代理做模块，它再派一个只看规格和接口的子代理写了 15 个场景（另两条对照）；主代理接线后补了"改钟点立即生效"的用例。
+- [x] 20.3 `backup/run.ts`（`node:sqlite` 的 `backup()`、复制、硬链接或复制、清单、改名）、`backup/schedule.ts`（到点、保留、启动时清临时目录）、设置的三个键、`admin/api-backup.ts`、告警和审计。验证：20.2 的测试全部通过。
+  - 变异检查（子代理做）：不用 `.tmp-`、保留天数差一天、失败时也删旧备份、失败时不删临时目录、启动时不清 `.tmp-`、建不了硬链接时不复制、把 token 写进日志，各有用例失败；主代理接线后：去掉 `backup.start()`「立即备份」等两个失败，去掉 reschedule 新补的用例失败。
+- [x] 20.4 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/manager-backup` 通过。
+  - manager-backup 18 个、admin-session-api 通过；spec:coverage 第 20 组 15/15；`pnpm typecheck` 通过。
 
 ## 21. 后台页面和设置项（admin-console「后台的基础设施页」「P3b 新增的设置项」；design 决策 13）
 

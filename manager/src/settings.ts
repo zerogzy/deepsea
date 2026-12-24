@@ -4,6 +4,7 @@
 // 监听和证书相关的项（RESTART_KEYS）改了要重启管理端才生效，其余立即生效。
 // admin.host 固定为 127.0.0.1，不能改（规格「后台只监听本机」）。
 import net from 'node:net';
+import path from 'node:path';
 import { MAX_FRAME_BYTES } from '@moor/protocol';
 import { DEFAULT_LIMITS } from './config.ts';
 
@@ -32,6 +33,12 @@ export interface Settings {
   'limits.client.maxConnections': number;
   /** serve 在 Windows 上用不用 Hyper-V 的实现（p3b-vm-access 决策 2），改了要重启。 */
   'hyperv.enabled': boolean;
+  /** 每天几点备份（p3b-vm-access 决策 12），0 到 23，本地时间。立即生效（重排下一次）。 */
+  'backup.hour': number;
+  /** 备份保留天数，1 到 365。 */
+  'backup.keepDays': number;
+  /** 备份目录：空字符串是 <数据目录>\backups，否则是绝对路径。 */
+  'backup.dir': string;
 }
 
 export type SettingKey = keyof Settings;
@@ -55,6 +62,9 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   'limits.client.framesBurst': DEFAULT_LIMITS.client.framesBurst,
   'limits.client.maxConnections': DEFAULT_LIMITS.client.maxConnections,
   'hyperv.enabled': true,
+  'backup.hour': 3,
+  'backup.keepDays': 14,
+  'backup.dir': '',
 };
 
 export const SETTING_KEYS = Object.keys(DEFAULT_SETTINGS) as SettingKey[];
@@ -90,6 +100,13 @@ const isPositive = (v: unknown): boolean => typeof v === 'number' && Number.isFi
 const isPort = (v: unknown): boolean => isInt(v, 0, 65535);
 /** 监听地址：IP 地址。 */
 const isListenHost = (v: unknown): boolean => typeof v === 'string' && net.isIP(v) !== 0;
+/** 备份目录：空字符串（默认目录），或绝对路径（Windows 上是 X:\ 或 \\server\ 开头的），最长 1024 个字符，不含 NUL。 */
+const isBackupDir = (v: unknown): boolean =>
+  v === '' ||
+  (typeof v === 'string' &&
+    v.length <= 1024 &&
+    !v.includes('\0') &&
+    (process.platform === 'win32' ? /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/.test(v) : path.isAbsolute(v)));
 const isHostnameList = (v: unknown): boolean => Array.isArray(v) && v.length <= MAX_HOSTNAMES && v.every(isHostname);
 
 const VALIDATORS: { readonly [K in SettingKey]: (v: unknown) => boolean } = {
@@ -112,6 +129,9 @@ const VALIDATORS: { readonly [K in SettingKey]: (v: unknown) => boolean } = {
   'limits.client.framesBurst': (v) => isPositive(v) && (v as number) >= 1,
   'limits.client.maxConnections': (v) => isInt(v, 1, 1_000_000),
   'hyperv.enabled': (v) => typeof v === 'boolean',
+  'backup.hour': (v) => isInt(v, 0, 23),
+  'backup.keepDays': (v) => isInt(v, 1, 365),
+  'backup.dir': isBackupDir,
 };
 
 export function isSettingKey(key: string): key is SettingKey {

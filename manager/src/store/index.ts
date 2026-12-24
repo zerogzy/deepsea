@@ -87,6 +87,8 @@ export interface VmRow {
  * P3b 的镜像构建失败、网络安装失败（p3b-vm-access 决策 3）。
  */
 export type AlertKind =
+  /** 备份失败（p3b-vm-access 决策 12）：detail 是 {error（类别）, step}。 */
+  | 'backup_failed'
   | 'login_invalid'
   | 'connectors'
   | 'duplicate_account'

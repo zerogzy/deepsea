@@ -684,6 +684,9 @@ const SETTING_LABELS = {
   'limits.client.framesPerSec': '使用端限速：每秒帧数',
   'limits.client.framesBurst': '使用端限速：帧突发',
   'limits.client.maxConnections': '使用端：每个子账号的连接数上限',
+  'backup.hour': '备份：每天几点（0 到 23，本地时间）',
+  'backup.keepDays': '备份：保留天数（1 到 365）',
+  'backup.dir': '备份：目录（留空为数据目录下的 backups）',
 };
 
 async function settingsPage() {
