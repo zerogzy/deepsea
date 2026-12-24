@@ -734,7 +734,7 @@
 
 ## 19. 收尾
 
-- [ ] 19.1 派子代理写端到端测试，放在 `manager/test/e2e/p2.e2e.test.ts`，做法照决策 18「端到端」：
+- [x] 19.1 派子代理写端到端测试，放在 `manager/test/e2e/p2.e2e.test.ts`，做法照决策 18「端到端」：
   - test-kit 加 `createDevVmProvider()`；
   - **授权失败路径**（独立配置目录的中转端，真 claude）：拿到真链接，`url` 合格；提交不含 `#` 的 code 回 400 `incomplete_code`；提交 `moor-test-AbCd#EfGh` 回 409 `code_rejected`；重新开始后取消，再提交回 `not_started`；授权期限配置成 30 秒，等满后提交回 `not_started`；
   - **收回**：收回这台 VM，中转端收到 `agent.logout` 并以 0 结束，之后用它的接入凭据握手回 401，provider 的 destroy 结束了这个中转端；
@@ -743,6 +743,8 @@
   - 测完按 PID 结束自己启动的中转端，删掉 `/tmp/moor-test-<运行编号>-*`。
 
   验证：在 `MOOR_E2E=1` 下能运行；不设时不收集。
+
+  结果（23e900b）：不设 `MOOR_E2E` 时收集的 322 个文件里没有 `*.e2e.test.ts`；设了能列出 `manager/test/e2e/p2.e2e.test.ts`。真跑在 19.4。授权期限经测试专用入口 `scripts/lib/e2e-agent-main.ts` 传入（review.md 第 126 条）。
 - [ ] 19.2 统一审查：按 `docs/review-and-testing.md`「审查循环」做功能审查和安全审查。送审前主代理先做场景对照：列出本变更十二份规格的全部场景，逐个写上对应的测试文件和测试名，缺的先补上测试，对照表写进 `review.md` 开头。改动从提案提交算起（`git diff <提案提交>..HEAD`），按模块拆给多个审查子代理：
   - `manager/src/accounts`、`manager/src/admin`、`manager/src/gateway.ts`、`router.ts`、`directory.ts`；
   - `manager/src/vm`、`manager/src/agent-ops`、`manager/src/audit`、`manager/src/usage`、`manager/src/store`、`main.ts`、`app.ts`；

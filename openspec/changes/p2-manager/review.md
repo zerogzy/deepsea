@@ -188,6 +188,7 @@
 123. **变异检查测不出主进程把 `addSecret` 交给 ConnectionManager 这一处**（任务 18.5）：去掉 `main.js` 里 `addSecret: (s) => logRedactor.addSecret(s)`，「凭据不进日志和数据文件」4 个用例照样通过：记住登录的凭据和票据由第二层格式规则（`moor_rt_`、`moor_tk_`）换掉，密码在 IPC 处理函数里另外登记。按 lessons「脱敏先按已知的真实秘密精确替换，格式规则只作第二层」保留这一处；ConnectionManager 把哪些秘密交给 `addSecret` 由 `connection.int.test.ts` 守着。标题和远程图片两处的变异检查放在同一次运行里做（两处互不相关，失败的用例各自对应）。
 124. **自己写错了一处、靠界面测试发现**（任务 18.5）：登录页的 `render` 起初每次都清密码框，选 CA 触发的 `change` 把已填的密码清掉，登录变成空密码、回"用户名或密码不对"，同时这个空密码没登记脱敏、错的密码原文也就没被换掉。改成只在换页时清。
 125. **场景对照表单独放在 `scenario-map.md`**（任务 19.2）：任务写的是"对照表写进 `review.md` 开头"。表有 240 多行，整张放在开头会把审查记录推得很远，所以 `review.md` 开头只写结论、偏弱的场景和处理办法，整张表放同目录的文件里。补的两条测试是：`mgr-methods.int` 的"管理端发来的方法"，`p2-logs.int` 的"鉴权失败的日志"（数据库模式）。
+126. **端到端测试用测试专用的中转端入口传授权期限**（任务 19.1，提交 23e900b）：19.1 要把授权期限配成 30 秒，但中转端配置文件没有这一项，只能经 `startAgent` 的 `signIn.timeouts` 传。为了不为测试改被测代码和设计，加了 `scripts/lib/e2e-agent-main.ts`：传给 `startAgent` 的选项和 `agent/src/main.ts` 逐项相同，只多传 `signIn.timeouts.loginMs`。只有授权那台中转端用它；对话那台仍走真正的 `main.ts`。代价是 `main.ts` 改了这里要跟着改，文件头写明了。
 ## 范围外发现的问题（告诉用户）
 
 - `agent/test/scenarios/agent-exec/timeout.test.ts`「命令超时（宿主机，不检查子进程）」有一次报 `expected '' to be 'before\n'`（超时前的输出为空，2026-12-24，第 17 组的 test:related，246 个文件一起跑）；单独串行跑通过。进范围只是因为 test-kit 的 index 改了；本组没有改中转端。全量测试时再看。
