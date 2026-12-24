@@ -644,7 +644,8 @@
   - 静态文件只有固定的几个：`/`、`/index.html`、`/app.js`、`/link-check.js`（或同类）、`/style.css`，按名字查表提供，不按请求路径拼文件路径（不读 `ui/` 以外的文件，`/../`、编码过的 `%2e%2e` 都 404）；`Content-Type` 写死，带 `nosniff`；也要过 Host 检查（防 DNS 重绑定）。单元测试在 `admin-server.test.ts`。
   - 凭据不落地：网页不把后台会话 cookie 以外的凭据存进 `localStorage`/`sessionStorage`，cookie 是 HttpOnly（第 4 组已做，这里只核对没有在 JS 里读它）；授权时管理员粘贴的 code 提交后立即清空输入框，不写进 URL（hash 路由里不带 code），不进 `console`。
   - `fetch` 统一带 `X-Moor-Admin: 1`、同源，不带别的 origin。
-- [ ] 16.2 manager 加 devDependency `playwright` 1.66.1，用 `chromium.launch({ channel: 'msedge' })`；写 `manager/test/ui/ids.ts`（每个要断言的元素的 `data-testid`）和启动后台、登录的脚手架（决策 18「界面测试」）。不写场景测试：这一项是脚手架。补一个冒烟测试 `manager/test/ui/smoke.ui.test.ts`：打开后台首页，出现登录表单，没有页面错误。验证：`pnpm install --frozen-lockfile` 通过；`pnpm test:ui` 里冒烟测试通过；没有下载浏览器。
+- [x] 16.2 manager 加 devDependency `playwright` 1.66.1，用 `chromium.launch({ channel: 'msedge' })`；写 `manager/test/ui/ids.ts`（每个要断言的元素的 `data-testid`）和启动后台、登录的脚手架（决策 18「界面测试」）。不写场景测试：这一项是脚手架。补一个冒烟测试 `manager/test/ui/smoke.ui.test.ts`：打开后台首页，出现登录表单，没有页面错误。验证：`pnpm install --frozen-lockfile` 通过；`pnpm test:ui` 里冒烟测试通过；没有下载浏览器。
+  - 结果：`pnpm install --frozen-lockfile` 通过，`ms-playwright` 下没有新目录；冒烟测试通过。用的是 `chromium.launchServer({ channel: 'msedge' })` 再 `connect`，为了拿到浏览器进程的 PID 按 PID 收尾（review.md 第 112 条）。同时加了后台网页的静态文件服务（固定文件表，`admin-server.int` 补了一个用例）和 `ui/` 下的骨架（`index.html`、`dom.js`、`link-check.js`），`link-check.js` 和 `agent-ops/link-check.ts` 用同一批样例对照（`ui-link-check.test.ts`）；去掉本机地址那条判断的变异检查让它失败，已改回。
 - [ ] 16.3 派子代理写场景测试，放在 `manager/test/scenarios/admin-console/web.ui.test.ts`，按 `ids.ts` 找元素：
   - 「后台网页」的"用浏览器登录后台""在网页上建子账号并分配 VM""审计里的 HTML 按原文显示"；
   - claude-sign-in「重新授权时的提醒」的"后台网页在链接旁显示这句提示"；

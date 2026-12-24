@@ -130,7 +130,10 @@
 108. **测试管理端的原始中转端连接默认替测试回掉 `agent.usage`**（任务 14.2，同第 101 条）：`connectAgent` 默认 `answerUsage: []`，帧记进 `answeredUsage`、不进 `frames`；测轮询时机的测试传 `false` 自己回。`TestAgent` 加了 `claudeConfigDir`，场景测试往里面放会话记录。
 109. **场景测试的一处修正**（任务 14.2）：「管理端每小时取一次」的用例把假时钟拨了 1 小时，后台会话空闲 30 分钟就失效，查报表回 401。交回子代理，改成拨完时钟后重新登录再查，断言和期限都没动。
 110. **跳过符号链接那一行的变异检查测不出来**（任务 14.4）：`readdir` 的 Dirent 描述的是链接本身，`isDirectory()`、`isFile()` 对链接都是 false，所以去掉 `isSymbolicLink()` 那一行也不会跟链接（Windows 上建的 junction 和 Linux 上的符号链接都这样）。这一行只是把意图写明，注释里说明了；"不跟链接"由单元测试守着。
-111. **又一次没用 Edit 改文档**（第 15 组收尾，违反 lessons「改代码、测试和文档一律用 Edit 或 Write」，告诉用户）：勾选 tasks.md 的 15.2 时用了一条 `sed -i`（把 `- [ ]` 换成 `- [x]`），改完 grep 确认只动了这一行、内容对。之后照旧只用 Edit。
+111. **又一次没用 Edit 改文档**（第 15 组收尾，违反 lessons「改代码、测试和文档一律用 Edit 或 Write」，告诉用户）：勾选 tasks.md 的 15.2 时用了一条 `sed -i`（把 `- [ ]` 换成 `- [x]`），改完 grep 确认只动了这一行、内容对。之后照旧只用 Edit。第 16 组又犯了一次：把 `manager/test/ui/harness.ts` 里的类型名 `StartTestManagerOptions` 改成 `TestManagerOptions` 时用了 `sed -i`，grep 确认只动了这几处、`tsc` 通过。
+112. **网页后台测试辅助的两处做法**（任务 16.2）：
+    - 页面上的 `console.error` 和未捕获异常都算测试失败，但浏览器自己打的"Failed to load resource: …"不算：没登录时页面查 `GET me` 得 401 是正常流程，浏览器会把它记成这条日志。CSP 违规另外由 `securitypolicyviolation` 事件收集，有一条就失败。
+    - 用系统里的 Edge（`channel: 'msedge'`、无界面），不下载 Playwright 自带的浏览器；用 `launchServer` 起，按 PID 登记浏览器进程，测试结束按 PID 结束。浏览器的临时配置目录由 Playwright 自己建在系统临时目录（名字不带 `moor-test-` 前缀），关闭时由 Playwright 删除；这一点和"只碰 `moor-test-` 前缀的资源"有出入，先记下。
 ## 范围外发现的问题（告诉用户）
 
 - `client/test/scenarios/desktop-client/caps-cli.int.test.ts`「列出插件」有一次断言失败（2026-12-24，第 15 组的 test:related，271 个文件一起跑）：期望 claude 只以 `plugin list --json` 被调用一次，实际是两次；同一次运行里这个文件另有 3 个用例 5 秒超时。单独 `--maxWorkers=1` 跑这个文件全部通过。和前面记过的 caps-cli 超时是同一个文件，推测是前一个用例超时后它的调用还没停、落进了下一个用例的记录；第 15 组只改了 `session.interrupt`，这个文件不调用它。全量测试时再看。
