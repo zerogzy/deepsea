@@ -321,7 +321,7 @@ transport.proxyProtocolVersion = "v2"
 - 队列一次只升级一台。一台的过程：
   1. `begin` → 逐块 `chunk`（每块 256 KiB）→ `commit`；
   2. 等最多 180 秒：这台中转端重新连上、下一次 `agent.health` 报的 `agentVersion` 是目标版本 → 成功；到时仍是旧版本 → 失败，原因取 `lastUpgrade.reason`，没有就是 `timeout`；
-  3. 结果写进 `vms.upgrade`（JSON：`{target, phase, startedAt, finishedAt, ok, reason, failures}`），记管理审计 `vm.upgrade`（自动的操作者是 `system`）；
+  3. 结果写进 `vms.upgrade`（JSON：`{target, phase, startedAt, finishedAt, ok, reason, failures}`），开始和结果各记一条管理审计 `vm.upgrade`（自动的操作者是 `system`）；管理端这一侧的失败原因还有 `agent_offline`（传包时断开）、`timeout`（某一步没按时回应）、`bad_result`；
   4. 连续第 3 次失败：告警 `upgrade_failed`（每个目标版本只告警一次），不再自动重试，直到管理端的版本又变了或管理员点"立即升级"。
 - "立即升级"（`POST /admin/api/vms/:id/upgrade`）：不看有没有对话在跑，直接排到队首，页面上先确认"会打断这台 VM 上正在进行的对话"。回 409 的情况：`agent_offline`、`up_to_date`、`upgrade_in_progress`、`unsupported`（`agentVersion` 为 `null`）；升级功能关闭时回 503 `upgrade_unavailable`。
 - 后台 VM 列表和详情显示：中转端版本、是否最新、最近一次升级的时间和结果。
@@ -339,7 +339,7 @@ transport.proxyProtocolVersion = "v2"
 - **中转端的目录布局和升级脚本**：见决策 9。provision 脚本改成调 `install-agent.sh`，再建符号链接；`moor-agent.service` 加 `RuntimeDirectory=moor-agent`；建 `/var/lib/moor/upgrade`（属 moor）。
 - **`options edns0`**（P3a 的 R3-I-4 和第 51 条）：
   - agent 镜像的 `/etc/resolv.conf` 是指向 `/run/systemd/resolve/resolv.conf` 的符号链接，没法直接加选项；
-  - 改由 seed 的 `runcmd` 写：`printf 'nameserver %s\noptions edns0\n' <本 VLAN 的网关> > /etc/resolv.conf.moor && mv -T /etc/resolv.conf.moor /etc/resolv.conf`，把符号链接换成普通文件。和 P3a 往 `/etc/hosts` 里写 `moor-manager` 是同一种做法（`runcmd` 只在第一次开机跑，写下的文件留在盘上，seed 弹出、重启之后还在）；
+  - 改由 seed 的 `runcmd` 写：`printf 'nameserver %s\noptions edns0\n' <本 VLAN 的网关> > /etc/resolv.conf.moor && mv -T /etc/resolv.conf.moor /etc/resolv.conf`，把符号链接换成普通文件。`runcmd` 只在第一次开机跑，写下的文件留在盘上，seed 弹出、重启之后还在（P3a 往 `/etc/hosts` 里写 `moor-manager` 用的是每次开机都跑的 `bootcmd`）；
   - 这改的是 `manager/src/hyperv/seed.ts`，不是镜像；
   - 效果：glibc 的查询带 EDNS0，回答不超过约 1200 字节（glibc 自己声明的上限）时不用改走 TCP。更大的回答仍会被路由 VM 的 dnsmasq 截断、改走 TCP 而失败（宿主机 ICS 只听 UDP 53），这是已知的剩余限制，见 Risks。
 
@@ -372,7 +372,7 @@ transport.proxyProtocolVersion = "v2"
   1. 在备份目录下建 `.tmp-<时间>`；
   2. `moor.db`：用 `node:sqlite` 的 `backup()` 导出一份一致的副本；
   3. 证书和私钥（`ca.*`、`agent-entry.*`、`client-entry.*`）、`frp\token`（有的话）：复制；
-  4. `audit\*.jsonl`：今天的文件复制；以前的文件不会再变，和备份目录在同一个卷上时用硬链接，不在同一个卷或建不了硬链接时复制；
+  4. `audit\*.jsonl`：UTC 的今天和昨天的文件复制（昨天的可能还有迟到的写入）；以前的文件不会再变，和备份目录在同一个卷上时用硬链接，不在同一个卷或建不了硬链接时复制；
   5. 写 `manifest.json`（时间、数据库的 `user_version`、每个文件的名字、大小和 SHA-256）；
   6. 把目录改名成 `<YYYY-MM-DD_HHmm>`；
   7. 删掉早于保留天数的备份目录；最新的一份成功的备份不删。
@@ -419,7 +419,7 @@ transport.proxyProtocolVersion = "v2"
 
 ### 14. P3a 带过来的四项
 
-- **A14，token 的字符范围**：`TOKEN_PATTERN` 从 `^\S+$` 改成 `^[A-Za-z0-9_-]{1,512}$`（`rules.json` 重新生成）。P2 的 `moor_at_` 加 base64url 在范围内。原来只禁空白，U+0085 这类字符经 YAML 会变样。
+- **A14，token 的字符范围**：`TOKEN_PATTERN` 从 `^\S+$` 改成 `^[A-Za-z0-9_-]{1,512}$`（token 不交给 PowerShell，只在 TS 里查，`rules.json` 不用改）。P2 的 `moor_at_` 加 base64url 在范围内。原来只禁空白，U+0085 这类字符经 YAML 会变样。
 - **B7 和第 41 条，丢弃集合**：`router-config.ts` 的 `PRIVATE_RANGES` 补上 `0.0.0.0/8`、`127.0.0.0/8`、`192.0.0.0/24`、`192.0.2.0/24`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`224.0.0.0/4`、`240.0.0.0/4`（含 `255.255.255.255`）。宿主机的公网地址见决策 5。
 - **R3-I-4 和第 51 条，EDNS0**：见决策 10。
 - **R4-S-1，按对象接交换机**：
