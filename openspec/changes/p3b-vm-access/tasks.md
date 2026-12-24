@@ -212,11 +212,20 @@
 
 ## 13. frp 的下载和校验脚本（public-entry「frpc 是固定版本并经过校验」的前三个场景；design 决策 7）
 
-- [ ] 13.1 先读安全审查必查项。本组涉及：下载并执行第三方的可执行文件。验证：清单至少包括"压缩包和解出的文件各校验一次""校验不过的文件不留在安装位置""解压用参数数组、不经 shell"。
-- [ ] 13.2 派子代理写场景测试，放在 `manager/test/scenarios/public-entry/`，集成层（下载函数注入，用测试自己做的小压缩包和它的哈希）：「下载的压缩包哈希不对」「已经装好」「装依赖时下载失败不挡住安装」；另加"解出的 frpc.exe 哈希不对时安装位置里没有它"。按 lessons 用几种错误输入实际跑一遍脚本，看退出码。验证：测试能运行并失败。
-- [ ] 13.3 `scripts/fetch-frp.ts`（写死版本、压缩包和两个可执行文件的 SHA-256，值见 design.md Context）、`manager/src/frp/binary.ts`（位置和校验）；`manager/vendor/` 进 `.gitignore`；根 `package.json` 加 `postinstall`；`THIRD_PARTY_NOTICES` 登记 frp。验证：13.2 的测试通过；在本机真跑一次 `node scripts/fetch-frp.ts`，退出码 0，`manager/vendor/frp/frpc.exe` 的 SHA-256 是 `2963409d1b4cdc60b00b36993fae695b2de2c5bebeafec6fdafc7b2c57094583`。
-- [ ] 13.4 CI：要跑 frp 集成测试的 job（Windows 上的 host）照常下载；Linux 的 job 设 `MOOR_SKIP_FRP=1`。`docs/ci.md` 写明。验证：workflow 文件里两处都有；改 workflow 单独一个提交。
-- [ ] 13.5 自查并提交。验证：`pnpm check` 带上本组的测试通过；`pnpm scan:secrets` 没有发现。
+- [x] 13.1 先读安全审查必查项。本组涉及：下载并执行第三方的可执行文件。验证：清单至少包括"压缩包和解出的文件各校验一次""校验不过的文件不留在安装位置""解压用参数数组、不经 shell"。
+  - 压缩包和解出的每个文件各校验一次（frpc.exe、frps.exe、LICENSE 都有写死的 SHA-256；LICENSE 的值实施时下载核对后补进 design.md，c0b3b50）；
+  - 校验不过的文件不留在安装位置：都在临时目录里解压和校验，全部对上才复制到安装位置（临时名再改名），临时目录在 finally 里删；
+  - 解压用 `%SystemRoot%\System32\tar.exe`、参数数组、不经 shell，只取三个成员；
+  - 判"已经装好"用 lstat，只认普通文件，链接和目录都算不在。
+- [x] 13.2 派子代理写场景测试，放在 `manager/test/scenarios/public-entry/`，集成层（下载函数注入，用测试自己做的小压缩包和它的哈希）：「下载的压缩包哈希不对」「已经装好」「装依赖时下载失败不挡住安装」；另加"解出的 frpc.exe 哈希不对时安装位置里没有它"。按 lessons 用几种错误输入实际跑一遍脚本，看退出码。验证：测试能运行并失败。
+- [x] 13.3 `scripts/fetch-frp.ts`（写死版本、压缩包和两个可执行文件的 SHA-256，值见 design.md Context）、`manager/src/frp/binary.ts`（位置和校验）；`manager/vendor/` 进 `.gitignore`；根 `package.json` 加 `postinstall`；`THIRD_PARTY_NOTICES` 登记 frp。验证：13.2 的测试通过；在本机真跑一次 `node scripts/fetch-frp.ts`，退出码 0，`manager/vendor/frp/frpc.exe` 的 SHA-256 是 `2963409d1b4cdc60b00b36993fae695b2de2c5bebeafec6fdafc7b2c57094583`。
+  - 实际跑的：本机 `node scripts/fetch-frp.ts` 退出 0，`manager/vendor/frp/frpc.exe` 的 SHA-256 是 2963409d…4583；再跑一次"已经装好"不下载；`--x` 退出 2；`--best-effort` 和 `MOOR_SKIP_FRP=1` 都退出 0；
+  - 变异检查：去掉解出文件的校验、去掉"已经装好"的判断、去掉压缩包的校验，各自守着的用例失败；
+  - THIRD_PARTY_NOTICES 登记 frp（Apache-2.0，许可证全文随可执行文件放在 manager/vendor/frp/LICENSE）。
+- [x] 13.4 CI：要跑 frp 集成测试的 job（Windows 上的 host）照常下载；Linux 的 job 设 `MOOR_SKIP_FRP=1`。`docs/ci.md` 写明。验证：workflow 文件里两处都有；改 workflow 单独一个提交。
+  - typecheck、linux 两个 Ubuntu job 和用不到 frp 的 ui job 设 `MOOR_SKIP_FRP=1`；host 在装依赖之后再跑一次不带 `--best-effort` 的 `node scripts/fetch-frp.ts`，下载失败在这一步报出来。
+- [x] 13.5 自查并提交。验证：`pnpm check` 带上本组的测试通过；`pnpm scan:secrets` 没有发现。
+  - `pnpm check` 带上本组 4 个 .ts（不带 package.json，免得 related 跑全部）通过，11 个用例；`pnpm scan:secrets` 没有发现。
 
 ## 14. PROXY v2 和使用端入口的前置层（public-entry「启用后使用端入口只接受经 frp 进来的连接」「来源地址取自 PROXY 头」；design 决策 7）
 

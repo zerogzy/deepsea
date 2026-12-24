@@ -21,3 +21,6 @@ client/dist/
 .env.*
 *.key
 *.pem
+
+# 第三方可执行文件，由 scripts/fetch-frp.ts 下载校验（p3b-vm-access 决策 7），不进仓库
+manager/vendor/
