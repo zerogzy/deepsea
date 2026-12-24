@@ -622,12 +622,15 @@
   - `agent/test/scenarios/agent-session/stop-and-list.int.test.ts:191`：「停止指令被拒绝」用 `controlFails(..., 'session.interrupt', ..., 'rejected')`，要改成带 `step: 'stop_task'`（这一处由 15.2 的子代理在 `stop-steps.int.test.ts` 里补 `step` 的断言，这里改成传 `step`，不然会因多出的字段失败）。
   - 不受影响、已核对：`agent/test/sessions.int.test.ts:535`（setModel 的 `{reason}`，不带 `step`）、`:732`、`:759`（`toMatchObject`，部分比较）；`session-control/controls.int.test.ts:58/80/106`、`session-control/dormant.int.test.ts:114`（不是 `session.interrupt`）；`packages/cli/test/scenarios/cli-client/control-lines.int.test.ts:115`（只看错误码）；`client/test/session-bridge.test.ts:536`、`client/test/scenarios/desktop-client/chat-turn.*`（只看错误码，不看 `data`）；`packages/client-core/test/` 里的 `reason` 都是 `FS_FAILED` 的。
   - 断言"中断失败时不发停止任务指令"的旧测试：没有（`agent/test/`、`packages/`、`client/test/`、`*.linux.test.ts` 里都没找到）。
-- [ ] 15.2 派子代理写场景测试，放在 `agent/test/scenarios/agent-session/stop-steps.int.test.ts`：新加的"中断被拒绝""中断超时""不带 stopTasks 时中断失败"，以及"停止指令被拒绝"新加的 `step` 断言。用录制 `stop-tasks`、`controls-reject` 和故障脚本 `control-rejected`、`stop-task-rejected`，中断超时用 hold 住中断回应的回放。验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 15.3 实现决策 15「停止」，按 15.1 的清单改旧测试。`pnpm test:vm` 当组就跑。验证：
+- [x] 15.2 派子代理写场景测试，放在 `agent/test/scenarios/agent-session/stop-steps.int.test.ts`：新加的"中断被拒绝""中断超时""不带 stopTasks 时中断失败"，以及"停止指令被拒绝"新加的 `step` 断言。用录制 `stop-tasks`、`controls-reject` 和故障脚本 `control-rejected`、`stop-task-rejected`，中断超时用 hold 住中断回应的回放。验证：测试能运行，并且因为还没有实现而失败。
+  - 结果：4 个用例。写好时连同 stop-and-list 改了 `step` 的那个共 5 个失败：中断被拒绝、超时的 3 个回 `INTERNAL`（原来中断失败时直接抛出原始错误），2 个缺 `step`。"中断被拒绝"的回放是在测试里以 `stop-tasks` 为底换掉第 96 行（现有的 `control-rejected` 只拒绝 `set_model`）；中断超时用 hold 住第 96 行、第一条 `stop_task` 到达时放行；录制在回复进行中有两个任务，规格写"另有一个"，测试断言每个在跑的任务都收到 `stop_task`。
+- [x] 15.3 实现决策 15「停止」，按 15.1 的清单改旧测试。`pnpm test:vm` 当组就跑。验证：
   - `pnpm test:related agent/src/sessions.ts packages/protocol/src/ agent/test/scenarios/agent-session/` 通过；
   - `pnpm test:vm` 通过；
   - 本组的场景测试全部通过。
-- [ ] 15.4 提交前自查：对照本组的规格逐条看；`git diff` 里测试文件的删除行只有 15.1 清单里的。验证：查出的问题已改掉，或写明留到哪一组。
+  - 结果：2668819。另补 1 个单元测试（中断和停任务都失败时取中断那一步；"停任务的失败覆盖中断的失败"这个变异原先没有用例抓到）。test:related（271 个测试文件、3045 个用例）5 个失败：`desktop-client/caps-cli.int` 4 个、`exec-cli.int` 1 个，其中 4 个是 5 秒超时，1 个是 caps-cli「列出插件」的断言（`plugin list` 被调用了两次），这两个文件 `--maxWorkers=1` 重跑 17 个全部通过，记进 review.md 范围外。`pnpm test:vm` 29 个文件 101 个用例全部通过。本组场景测试和 stop-and-list 全部通过。
+- [x] 15.4 提交前自查：对照本组的规格逐条看；`git diff` 里测试文件的删除行只有 15.1 清单里的。验证：查出的问题已改掉，或写明留到哪一组。
+  - 结果：规格的 8 个场景都有用例（回复进行中停止、空闲时停掉、停止指令被拒绝、休眠时停止、stopTasks 不是布尔值在 stop-and-list；中断被拒绝、中断超时、不带 stopTasks 时中断失败在 stop-steps）。删除行只有清单里的两处：`stop-and-list.int.test.ts` 那一行调用、`session-helpers.ts` 的 `controlFails` 注释和 `toEqual({ reason })`。
 
 ## 16. 后台网页（admin-console「后台网页」；claude-sign-in「重新授权时的提醒」的网页部分；审计和用量的显示）
 
