@@ -22,7 +22,7 @@ import { RpcFailure } from './connection.ts';
 import type { ExecOptions } from './exec.ts';
 import type { StreamHandle } from './streams.ts';
 
-export type ExecStreamOptions = Pick<ExecOptions, 'shell' | 'shellArgs'>;
+export type ExecStreamOptions = Pick<ExecOptions, 'shell' | 'shellArgs' | 'env'>;
 
 /**
  * Windows 上只能结束 shell 本身，留下的子进程（或 Linux 上自己 setsid 逃出进程组的）可能还拿着管道；超时后管道
@@ -53,6 +53,7 @@ export async function runExecStream(
   // 命令作为单个参数交给 shell，不经过任何拼接；Linux 上自成进程组，结束时整组结束
   const child = spawn(options.shell, [...(options.shellArgs ?? ['-lc']), params.command], {
     cwd,
+    ...(options.env === undefined ? {} : { env: options.env }),
     stdio: ['pipe', 'pipe', 'pipe'],
     detached: useGroup,
     windowsHide: true,

@@ -17,6 +17,10 @@ orca
     → agent/src/sign-in/claude-command-process.ts
   - src/main/claude-accounts/sign-in/claude-sign-in-browser.ts
     → agent/src/sign-in/claude-sign-in-browser.ts
+  - src/main/rate-limits/providers/claude/claude-oauth-credentials.ts（部分：读 .credentials.json 的 accessToken）
+    src/main/rate-limits/providers/claude/claude-oauth-usage-request.ts（部分：地址和请求头）
+    src/main/rate-limits/providers/claude/claude-usage-window.ts（部分：窗口的映射、重置时间的解析）
+    → agent/src/quota.ts
 许可证：MIT
 
 MIT License

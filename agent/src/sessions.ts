@@ -90,6 +90,8 @@ export const DEFAULT_CONTROL_TIMEOUT_MS = 30_000;
 export interface SessionManagerOptions {
   claudePath?: string;
   spawnClaudeCodeProcess?: (options: SpawnOptions) => SpawnedProcess;
+  /** 每次启动 claude 时取一份交给 SDK 的 env（p2-manager 决策 15 的 childEnv）；不给时 SDK 用 process.env。 */
+  env?: () => Record<string, string | undefined>;
   eventBufferSize: number;
   interruptTimeoutMs: number;
   closeTimeoutMs: number;
@@ -393,6 +395,7 @@ export class SessionManager {
         ...(settings.effort === undefined ? {} : { effort: settings.effort }),
         ...(this.opts.claudePath === undefined ? {} : { pathToClaudeCodeExecutable: this.opts.claudePath }),
         ...(this.opts.spawnClaudeCodeProcess === undefined ? {} : { spawnClaudeCodeProcess: this.opts.spawnClaudeCodeProcess }),
+        ...(this.opts.env === undefined ? {} : { env: this.opts.env() }),
         ...this.conversationOptions(s),
         // 默认系统提示、三处设置、思考摘要（p1c design.md 决策 6「startRun 每次都传」）：想要的默认值显式传，不靠省略
         systemPrompt: {

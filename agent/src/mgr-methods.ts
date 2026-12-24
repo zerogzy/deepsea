@@ -7,8 +7,10 @@
 //   交给 setReclaim 立即换掉、对所有会话重算到期时刻，回 {}。
 // - agent.signIn.start / submit / cancel：交给 SignInManager（sign-in/sign-in-manager.ts，决策 12）。code 的长度和控制字符
 //   协议层已校验过一遍，SignInManager 再按"不含空白"查一遍。
-// - 其余方法（健康、用量）在后面的组里加。
+// - agent.health：交给 HealthMonitor（health.ts，决策 13），各项各自有期限，拿不到的填 null，整体不报错。
+// - agent.usage 在后面的组里加。
 import { rpcError } from '@moor/protocol';
+import type { AgentHealth } from '@moor/protocol';
 import { runClaudeCli } from './claude-cli.ts';
 import type { CliProcess, SpawnClaudeCli } from './claude-cli.ts';
 import { RpcFailure } from './connection.ts';
@@ -28,6 +30,8 @@ export interface MgrMethodsDeps {
   setReclaim?: (reclaim: { idleMs: number; unattendedMs: number }) => void;
   /** Claude 授权。 */
   signIn?: Pick<SignInManager, 'start' | 'submit' | 'cancel'>;
+  /** agent.health：HealthMonitor.health()（health.ts，决策 13）。 */
+  health?: () => Promise<AgentHealth>;
 }
 
 export function createMgrHandlers(deps: MgrMethodsDeps): Partial<ManagerHandlers> {
@@ -48,6 +52,7 @@ export function createMgrHandlers(deps: MgrMethodsDeps): Partial<ManagerHandlers
           'agent.signIn.submit': (p: { code: string }) => deps.signIn!.submit(p.code),
           'agent.signIn.cancel': () => deps.signIn!.cancel(),
         }),
+    ...(deps.health === undefined ? {} : { 'agent.health': () => deps.health!() }),
     ...(deps.setReclaim === undefined
       ? {}
       : {

@@ -23,6 +23,9 @@ import { sandboxShell } from './sandbox.ts';
 import { testShell } from './shell.ts';
 import { makeTempDir } from './temp.ts';
 import type { SignInTimeouts } from '../../../agent/src/sign-in/sign-in-manager.ts';
+import type { HealthTimeouts } from '../../../agent/src/health.ts';
+import type { QuotaFetch } from '../../../agent/src/quota.ts';
+import path from 'node:path';
 
 export interface TestAgentOptions {
   /** 以哪台中转端的身份连接，默认 'agent-a'。 */
@@ -64,7 +67,20 @@ export interface TestAgentOptions {
    * （测试只碰 moor-test- 开头的资源）。
    */
   signIn?: { timeouts?: Partial<SignInTimeouts>; browserParentDir?: string };
+  /**
+   * claude 的配置目录（p2-manager 决策 15）。不给时用 <沙箱>/.claude（给了 sandbox 时），否则一个 moor-test- 开头的空临时目录：
+   * 测试里的中转端绝不读本机真实的 ~/.claude。
+   */
+  claudeConfigDir?: string;
+  /**
+   * 健康信息（p2-manager 决策 13）。background 默认 false：后台检查会启动 claude 命令行，打乱按 cli.spawns 个数断言的测试；
+   * 测后台检查的用例显式打开。fetchQuota 默认是一个总是失败的假实现（额度记为 network 失败），测试绝不访问真实网络。
+   */
+  health?: { fetchQuota?: QuotaFetch; background?: boolean; backgroundIntervalMs?: number; timeouts?: Partial<HealthTimeouts> };
 }
+
+/** 默认的额度请求：不访问网络，直接失败。 */
+const offlineQuotaFetch: QuotaFetch = () => Promise.reject(new Error('moor-test: network disabled'));
 
 export interface LogEntry {
   level: 'info' | 'warn' | 'error';
@@ -118,6 +134,8 @@ export async function startTestAgent(gw: AgentTarget, options: TestAgentOptions)
   const agent = startAgent({
     spawnClaudeCli: cli.spawn,
     signIn: { ...options.signIn, browserParentDir: options.signIn?.browserParentDir ?? makeTempDir('sign-in') },
+    claudeConfigDir: options.claudeConfigDir ?? (options.sandbox !== undefined ? path.join(options.sandbox, '.claude') : makeTempDir('claude-config')),
+    health: { background: false, fetchQuota: offlineQuotaFetch, ...options.health },
     managerUrl: `wss://localhost:${port}/agent`,
     ca: gw.ca,
     token: gw.agentToken(agentId),

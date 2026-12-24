@@ -1,0 +1,42 @@
+// 检测 claude.ai 连接器（p2-manager design.md 决策 13，规格 vm-health「检测 claude.ai 连接器」）：在去掉
+// ENABLE_CLAUDEAI_MCP_SERVERS 的环境里跑 `claude mcp list`，最多 CONNECTORS_TIMEOUT_MS；以 `claude.ai ` 开头的行，
+// 取到第一个 `:` 之前作为名字。超时（进程被结束）、退出码非 0 或没能启动时返回 null。
+import { runClaudeCli } from './claude-cli.ts';
+import type { CliProcess, SpawnClaudeCli } from './claude-cli.ts';
+import { withoutConnectorSwitch } from './child-env.ts';
+import type { ChildEnv } from './child-env.ts';
+
+export const CONNECTORS_TIMEOUT_MS = 60_000;
+const PREFIX = 'claude.ai ';
+
+/** 从 `claude mcp list` 的输出里取 claude.ai 连接器的名字（按出现顺序，去重）。 */
+export function parseConnectors(stdout: string): string[] {
+  const names: string[] = [];
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    if (!line.startsWith(PREFIX)) continue;
+    const colon = line.indexOf(':');
+    const name = (colon < 0 ? line : line.slice(0, colon)).trim();
+    if (name.length > PREFIX.length - 1 && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+export interface CheckConnectorsOptions {
+  spawnCli: SpawnClaudeCli;
+  /** 中转端的子进程环境；这里去掉 ENABLE_CLAUDEAI_MCP_SERVERS 再用。 */
+  env: ChildEnv;
+  timeoutMs?: number;
+  onSpawn?: (proc: CliProcess) => void;
+}
+
+/** 跑一次检测（见文件头）。 */
+export async function checkConnectors(opts: CheckConnectorsOptions): Promise<string[] | null> {
+  const r = await runClaudeCli(opts.spawnCli, ['mcp', 'list'], {
+    timeoutMs: opts.timeoutMs ?? CONNECTORS_TIMEOUT_MS,
+    env: withoutConnectorSwitch(opts.env),
+    ...(opts.onSpawn === undefined ? {} : { onSpawn: opts.onSpawn }),
+  });
+  if (r.timedOut || r.code !== 0) return null;
+  return parseConnectors(r.stdout);
+}

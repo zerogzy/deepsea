@@ -67,6 +67,17 @@ describe('parseAgentConfig', () => {
     expect(parseAgentConfig(base(), dirWithFiles()).claudePath).toBeUndefined();
   });
 
+  test('claudeConfigDir：可省略；给了必须是绝对路径，错误信息不回显路径（p2-manager 决策 15）', () => {
+    const dir = dirWithFiles();
+    expect(parseAgentConfig(base(), dir).claudeConfigDir).toBeUndefined();
+    const abs = path.join(dir, 'claude-config');
+    expect(parseAgentConfig({ ...base(), claudeConfigDir: abs }, dir).claudeConfigDir).toBe(path.normalize(abs));
+    const e = err(() => parseAgentConfig({ ...base(), claudeConfigDir: 'rel-moor-dir' }, dir));
+    expect(e.message).toContain('claudeConfigDir');
+    expect(e.message).not.toContain('rel-moor-dir');
+    expect(err(() => parseAgentConfig({ ...base(), claudeConfigDir: '' }, dir)).message).toContain('claudeConfigDir');
+  });
+
   test.each([
     ['ws:// 地址', { managerUrl: 'ws://host:8443/agent' }],
     ['https 地址', { managerUrl: 'https://host:8443/agent' }],
