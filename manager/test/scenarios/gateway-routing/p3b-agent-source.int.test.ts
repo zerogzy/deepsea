@@ -26,7 +26,6 @@ import {
   secretPieces,
 } from '../agent-source-fixture.ts';
 
-const NAME = 'gateway-routing / 中转端入口只接受 VM 网络来的连接';
 
 /** 握手成功之后等 agent_online 日志最多多久。 */
 const ONLINE_WAIT_MS = 5_000;
@@ -71,7 +70,7 @@ function rejectedLogs(m: TestManager): Array<Record<string, unknown>> {
 }
 
 test(
-  `${NAME} / 来自 VM 网络`,
+  'gateway-routing / 中转端入口只接受 VM 网络来的连接 / 来自 VM 网络',
   async () => {
     const src = createAgentSourceInjection(hostNics('172.28.96.1/20'));
     tm = await startTestManager({ settings: { 'agentEntry.allowFrom': 'vm-network' }, agentEntrySource: src.inject });
@@ -86,7 +85,7 @@ test(
 );
 
 test(
-  `${NAME} / 来自别的网段`,
+  'gateway-routing / 中转端入口只接受 VM 网络来的连接 / 来自别的网段',
   async () => {
     const src = createAgentSourceInjection(hostNics('172.28.96.1/20'));
     tm = await startTestManager({ settings: { 'agentEntry.allowFrom': 'vm-network' }, agentEntrySource: src.inject });
@@ -112,7 +111,7 @@ test(
 );
 
 test(
-  `${NAME} / 来自本机回环`,
+  'gateway-routing / 中转端入口只接受 VM 网络来的连接 / 来自本机回环',
   async () => {
     const src = createAgentSourceInjection(hostNics('172.28.96.1/20'));
     tm = await startTestManager({ settings: { 'agentEntry.allowFrom': 'vm-network' }, agentEntrySource: src.inject });
@@ -131,7 +130,7 @@ test(
 );
 
 test(
-  `${NAME} / 网段变了`,
+  'gateway-routing / 中转端入口只接受 VM 网络来的连接 / 网段变了',
   async () => {
     const clock = createFakeClock();
     const src = createAgentSourceInjection(hostNics('172.28.96.1/20'));
@@ -158,7 +157,7 @@ test(
 );
 
 test(
-  `${NAME} / 找不到网卡`,
+  'gateway-routing / 中转端入口只接受 VM 网络来的连接 / 找不到网卡',
   async () => {
     const clock = createFakeClock();
     const src = createAgentSourceInjection(hostNics(undefined));
@@ -186,7 +185,7 @@ test(
 );
 
 test(
-  `${NAME} / 不限制`,
+  'gateway-routing / 中转端入口只接受 VM 网络来的连接 / 不限制',
   async () => {
     // 宿主机上连那张网卡都没有：any 时完全不查，也不告警
     const src = createAgentSourceInjection(hostNics(undefined));
@@ -207,7 +206,7 @@ test(
 );
 
 test(
-  `${NAME} / 新建的数据目录默认限制`,
+  'gateway-routing / 中转端入口只接受 VM 网络来的连接 / 新建的数据目录默认限制',
   async () => {
     // 和 `node manager/src/main.ts init` 一样调 initDataDir：不给 settings
     const root = makeTempDir('agentsrc-init');

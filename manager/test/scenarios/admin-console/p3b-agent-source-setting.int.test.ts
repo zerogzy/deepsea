@@ -9,7 +9,6 @@ import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { createAgentSourceInjection, expectDroppedAtConnection, hostNics, onlineCount, rawTlsHandshake } from '../agent-source-fixture.ts';
 
-const NAME = 'admin-console / P3b 新增的设置项';
 
 /** 握手成功之后等 agent_online 日志最多多久。 */
 const ONLINE_WAIT_MS = 5_000;
@@ -23,7 +22,7 @@ afterEach(async () => {
 });
 
 test(
-  `${NAME} / 来源限制的值不对`,
+  'admin-console / P3b 新增的设置项 / 来源限制的值不对',
   async () => {
     tm = await startTestManager();
     const s = await tm.adminSession();
@@ -43,7 +42,7 @@ test(
 );
 
 test(
-  `${NAME} / 来源限制立即生效`,
+  'admin-console / P3b 新增的设置项 / 来源限制立即生效',
   async () => {
     const src = createAgentSourceInjection(hostNics('172.28.96.1/20'));
     tm = await startTestManager({ settings: { 'agentEntry.allowFrom': 'any' }, agentEntrySource: src.inject });
