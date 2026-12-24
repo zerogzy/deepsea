@@ -1,5 +1,16 @@
 # p2-manager 审查记录
 
+## 场景对照（任务 19.2 送审前）
+
+十二份规格共 229 个场景（另有 desktop-client 两条 REMOVED 需求，不用测试），逐个对照的表放在同目录的 `scenario-map.md`。表有 240 多行，整张放在这里会把后面的审查记录推得太远，所以单独放一个文件，这里只记结论（这样放是我自己定的，见下面第 125 条）。
+
+- 缺测试的：0 个。
+- 对得上但偏弱的 4 个，处理如下：
+  - wire-protocol「管理端发来的方法」：原来只在 vm-health 的测试里顺带以 cid `mgr` 调了 `agent.health`，没有点名。已派子代理在 `agent/test/scenarios/agent-connection/mgr-methods.int.test.ts` 补一条点名的测试。
+  - gateway-routing「鉴权失败的日志」：数据库模式下的断言原来在 `manager/test/gateway-directory.int.test.ts`，也没有点名。已派子代理在场景目录补一条：数据库模式鉴权失败后，日志里没有 `moor_` 开头的字符串。
+  - desktop-client「停止 / 有任务没停掉」「停止 / 停止没有回应」：只有 int 测试，没有 UI 测试。按 design.md 决策 18，停止的提示由主进程的 session-bridge 决定，界面只负责把文字显示出来；显示这一步 chat-turn.ui 已经测了，所以不算缺口。
+- 标「待 e2e（19.1）」的 13 个场景，int 层已有测试；真实 VM 上的覆盖由 19.1 的端到端测试补上。
+
 ## 实施中自己定下的事项（记入收尾报告）
 
 1. **心跳超时的关闭码改为 4004**（第 3 组前，提交 ef166ce）：网关原来的心跳超时用 4001，和 P2 的"账号已停用"4001 冲突。心跳超时的关闭码不在任何规格里，按补充细节改，写进 design.md 决策 5。
@@ -176,6 +187,7 @@
     - 18.7 要的图片单元测试：渲染层没有 DOM 的单元测试环境，写成界面层 `client/test/ui/markdown-images.ui.test.ts`，在页面里直接调 `renderMarkdown`。本机 `file:` 图片：DOMPurify 本来就去掉 `file:` 的 `src`（P1c 起就这样），所以"保留"的意思是不换成链接或文字，测试按这个断言；UNC 地址同样被 DOMPurify 去掉 `src`。
 123. **变异检查测不出主进程把 `addSecret` 交给 ConnectionManager 这一处**（任务 18.5）：去掉 `main.js` 里 `addSecret: (s) => logRedactor.addSecret(s)`，「凭据不进日志和数据文件」4 个用例照样通过：记住登录的凭据和票据由第二层格式规则（`moor_rt_`、`moor_tk_`）换掉，密码在 IPC 处理函数里另外登记。按 lessons「脱敏先按已知的真实秘密精确替换，格式规则只作第二层」保留这一处；ConnectionManager 把哪些秘密交给 `addSecret` 由 `connection.int.test.ts` 守着。标题和远程图片两处的变异检查放在同一次运行里做（两处互不相关，失败的用例各自对应）。
 124. **自己写错了一处、靠界面测试发现**（任务 18.5）：登录页的 `render` 起初每次都清密码框，选 CA 触发的 `change` 把已填的密码清掉，登录变成空密码、回"用户名或密码不对"，同时这个空密码没登记脱敏、错的密码原文也就没被换掉。改成只在换页时清。
+125. **场景对照表单独放在 `scenario-map.md`**（任务 19.2）：任务写的是"对照表写进 `review.md` 开头"。表有 240 多行，整张放在开头会把审查记录推得很远，所以 `review.md` 开头只写结论、偏弱的场景和处理办法，整张表放同目录的文件里。补的两条测试是：`mgr-methods.int` 的"管理端发来的方法"，`p2-logs.int` 的"鉴权失败的日志"（数据库模式）。
 ## 范围外发现的问题（告诉用户）
 
 - `agent/test/scenarios/agent-exec/timeout.test.ts`「命令超时（宿主机，不检查子进程）」有一次报 `expected '' to be 'before\n'`（超时前的输出为空，2026-12-24，第 17 组的 test:related，246 个文件一起跑）；单独串行跑通过。进范围只是因为 test-kit 的 index 改了；本组没有改中转端。全量测试时再看。
