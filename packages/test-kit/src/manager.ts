@@ -115,6 +115,7 @@ export interface TestManager {
    * 同样默认替测试回掉（列表为空），记进 answeredAudit；测审计订阅的传 answerAudit: false。
    * 用量（决策 14）在中转端连上 5 分钟后、之后每小时以 cid mgr 发 agent.usage：默认回 {days: []}，记进 answeredUsage；
    * 测用量的传 answerUsage: false 或一份自己的结果。
+   * 自动回复前照中转端的解码校验整帧（参数等），不合格的回 BAD_REQUEST、记进 rejectedAutoRequests，stop() 时报错。
    */
   connectAgent(token: string | undefined, options?: ConnectOptions): Promise<ConnectResult>;
   /**
@@ -153,7 +154,7 @@ export interface TestManager {
   waitForLog(event: string, predicate?: (entry: Record<string, unknown>) => boolean, timeoutMs?: number): Promise<Record<string, unknown>>;
   /** 关掉再用同一个数据目录起来（端口重新分配，除非设置里写了固定端口）。 */
   restart(): Promise<void>;
-  /** 关掉管理端，删掉数据目录。 */
+  /** 关掉管理端，删掉数据目录。connectAgent 开的连接自动回复时拒过不合格的请求，收尾后报错。 */
   stop(): Promise<void>;
 }
 
@@ -387,9 +388,12 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
     async stop() {
       if (stopped) return;
       stopped = true;
+      // 自动回复时按中转端的解码不合格的请求：管理端发了中转端不收的东西，收尾时报出来（第 1 轮审查 E4）
+      const rejected = [...conns].flatMap((c) => c.rejectedAutoRequests.map((f) => String((f as { method?: unknown }).method)));
       await app.close();
       await dropConns();
       rmSync(root, { recursive: true, force: true });
+      if (rejected.length > 0) throw new Error(`test connections auto-rejected invalid manager requests: ${rejected.join(', ')}`);
     },
   };
   return tm;

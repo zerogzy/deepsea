@@ -23,7 +23,7 @@
 // 端口由系统分配（监听 0）。
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
-import { RESERVED_CID, decodeStreamFrame, encodeStreamFrame } from '../../protocol/src/index.ts';
+import { FORWARDED_FRAME_MAX_BYTES, RESERVED_CID, decodeAtAgent, decodeStreamFrame, encodeStreamFrame } from '../../protocol/src/index.ts';
 import type { AgentHealth, AgentStreamFrame, AgentUsageDay, StreamFrame } from '../../protocol/src/index.ts';
 import { DEFAULT_HEARTBEAT, DEFAULT_LIMITS, parseConfig } from '../../../manager/src/config.ts';
 import type { ClientLimits, Heartbeat, Limits, ManagerConfig, RateLimit } from '../../../manager/src/config.ts';
@@ -106,6 +106,11 @@ export class TestConnection {
   readonly answeredAudit: ReceivedFrame[] = [];
   /** answerUsage 给出时自动回掉的 agent.usage 请求（不进 frames）。 */
   readonly answeredUsage: ReceivedFrame[] = [];
+  /**
+   * 该自动回、但按中转端的解码不合格（参数不对等）的请求：回了 BAD_REQUEST，不进 frames 和 answered*。
+   * TestManager.stop() 时它开的连接里有这样的请求就报错。
+   */
+  readonly rejectedAutoRequests: ReceivedFrame[] = [];
   /** 连接关闭时 resolve，带关闭码和原因。 */
   readonly closed: Promise<CloseInfo>;
   private readonly pending: ReceivedFrame[] = [];
@@ -134,24 +139,34 @@ export class TestConnection {
           frame = text;
         }
       }
+      /**
+       * 替测试回一个请求：先照中转端的解码（decodeAtAgent）校验整帧，参数等不合格时回 BAD_REQUEST、记进
+       * rejectedAutoRequests（不进 answered*），说明管理端发了中转端不收的请求。
+       */
+      const autoReply = (answered: ReceivedFrame[], result: unknown): void => {
+        const decoded = decodeAtAgent({ data: buf.toString('utf8'), binary: false }, { maxBytes: FORWARDED_FRAME_MAX_BYTES });
+        if (decoded.kind !== 'ok') {
+          this.rejectedAutoRequests.push(frame);
+          this.send({ ch: 'rpc', id: frame.id, error: { code: 'BAD_REQUEST', message: 'invalid request (test connection auto-reply)' } });
+          return;
+        }
+        answered.push(frame);
+        this.send({ ch: 'rpc', id: frame.id, result });
+      };
       if (answerSetReclaim && isMgrRequest(frame, 'agent.setReclaim')) {
-        this.answeredSetReclaim.push(frame);
-        this.send({ ch: 'rpc', id: frame.id, result: {} });
+        autoReply(this.answeredSetReclaim, {});
         return;
       }
       if (answerHealth !== undefined && isMgrRequest(frame, 'agent.health')) {
-        this.answeredHealth.push(frame);
-        this.send({ ch: 'rpc', id: frame.id, result: answerHealth });
+        autoReply(this.answeredHealth, answerHealth);
         return;
       }
       if (answerAudit && (isMgrRequest(frame, 'session.list') || isMgrRequest(frame, 'session.subscribe'))) {
-        this.answeredAudit.push(frame);
-        this.send({ ch: 'rpc', id: frame.id, result: frame.method === 'session.list' ? { sessions: [] } : {} });
+        autoReply(this.answeredAudit, frame.method === 'session.list' ? { sessions: [] } : {});
         return;
       }
       if (answerUsage !== undefined && isMgrRequest(frame, 'agent.usage')) {
-        this.answeredUsage.push(frame);
-        this.send({ ch: 'rpc', id: frame.id, result: { days: answerUsage } });
+        autoReply(this.answeredUsage, { days: answerUsage });
         return;
       }
       this.frames.push(frame);
