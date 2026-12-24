@@ -126,12 +126,20 @@ p2-manager design.md 决策 18「录制」，任务 2.1–2.3：2026-12-23 在�
 | `auth-status-logged-out.jsonl` | `auth status --json` | | temp | `loggedIn` 为 `false`，退出码 1 |
 | `auth-logout.jsonl` | `auth logout` | | temp | 没登录时也打印 "Successfully logged out…"，退出码 0 |
 | `auth-status.jsonl` | `auth status --json` | | vm-login | `loggedIn` 为 `true`，退出码 0 |
-| `mcp-list-vm.jsonl` | `mcp list`（环境里去掉 `ENABLE_CLAUDEAI_MCP_SERVERS`） | | vm-login | 列出 `claude.ai Moor Test Docs` 和账号的 `plugin:` 条目，退出码 0 |
+| `mcp-list-vm.jsonl` | `mcp list`（环境里去掉 `ENABLE_CLAUDEAI_MCP_SERVERS`） | | vm-login | 列出 `claude.ai Moor Test Docs` 和 `plugin:` 条目（名字和地址换成假的，见下面），退出码 0 |
 | `quota.json` | 额度接口 `GET https://api.anthropic.com/api/oauth/usage`（请求头照 orca） | | vm-login | 状态 200，存成一行 JSON：`{kind:'quota', status, body, ...}` |
 
 授权链接在 stdout 里，形式是 `https://claude.ai/oauth/authorize?<不透明 ID>`；claude 打印链接后还会打 `Paste code here if prompted > `（不带换行，录到退出时才成一行）。`auth status --json` 是缩进 2 格的多行 JSON。
 
-脱敏（`scripts/redact-recording.ts`，额度用 `--json`）：除了原有的两层规则，`auth status` 的 `email`、`orgId`、`orgName` 换成固定假值 `moor-test@example.invalid`、全零的 UUID、`Moor Test Org`；授权链接的查询部分换成 `moor-test-query`，原有的 `redirect_uri` 保留。原有规则把 `consoleProfileSignInOffered`、`storedClaudeAiLogin` 两个键名当成了 token（换成 `REDACTED_<n>`），这两个键回放时用不到，没有改规则。额度回应里的 `utilization` 按原有规则换成 0：录制里 `utilization` 为 0 是脱敏造成的，不是 claude 的真实回应。
+脱敏（`scripts/redact-recording.ts`，额度用 `--json`）：除了原有的两层规则，`auth status` 的 `email`、`orgId`、`orgName` 换成固定假值 `moor-test@example.invalid`、全零的 UUID、`Moor Test Org`；授权链接的查询部分换成 `moor-test-query`，原有的 `redirect_uri` 保留。原有规则把 `consoleProfileSignInOffered`、`storedClaudeAiLogin` 两个键名当成了 token（换成 `REDACTED_<n>`），这两个键回放时用不到，没有改规则。
+
+账号数据换成假的（依据 P0 的用户决定：archive/2026-12-21-p0-relay-poc/design.md「账号的配置也不进仓库（用户决定，2026-12-21）」，用量百分比换成 0，账号的插件、连接器名单不进仓库；p2-manager 第 1 轮审查 E1、E3 查出最初的录制带着真实值，推送前改写了历史）：
+
+- 用量百分比：`quota.json` 里键名含 `utilization` 或 `percent`（不分大小写，如 `utilization_precise`、`percent_precise`、`percent_of_limit`、`used_percent_of_weekly`）的数值都是 0，脱敏规则也按这个键名规则换（`src/redact.ts`）。录制里这些值为 0 是脱敏造成的，不是 claude 的真实回应；测试要两个字段不同的回应时在录制上派生（`agent/test/scenarios/vm-health/quota.int.test.ts`）。
+- 插件：`mcp list` 的录制里只有编的 `plugin:moor-test:alpha`、`beta`、`hex`，有地址的是 `example.invalid`。
+- 连接器：只有编的 `claude.ai Moor Test Docs`（地址 `example.invalid`）和故障录制里手加的 `claude.ai Gmail`。
+
+`test/recordings.test.ts` 自动检查：管理端录制里 `plugin:` 条目只能以 `plugin:moor-test:` 开头，`claude.ai ` 开头的连接器名只能是上面两个；`quota.json` 和所有录制（含 `line` 里嵌着的 JSON）里键名含 `utilization`、`percent` 的数值都是 0。新录制要先换成假值再提交，否则这些用例失败。
 
 在真实录制上改出的故障录制（meta 的 `basis` 写明依据）：
 

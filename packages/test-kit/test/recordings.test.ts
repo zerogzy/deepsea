@@ -147,6 +147,102 @@ test('在真实录制上改出的故障录制，meta 里写明依据', () => {
   }
 });
 
+// ---------- 账号的插件、连接器名单和用量百分比不进仓库（P0 用户决定；p2-manager 第 1 轮审查 E1、E3） ----------
+// 依据：archive/2026-12-21-p0-relay-poc/design.md「账号的配置也不进仓库（用户决定，2026-12-21）」。
+// 这里的判定和 src/redact.ts 分开写：脱敏规则漏了，检查不会因为规则相同而一起漏。
+
+/** 录制里允许出现的 claude.ai 连接器名：都是编的假名（README「p2-manager 的命令行录制」）。 */
+const FAKE_CONNECTORS = ['claude.ai Moor Test Docs', 'claude.ai Gmail'];
+const managerCliFiles = cliFiles.filter((f) => f.startsWith('manager/'));
+
+/**
+ * 收集 JSON 值里键名含 utilization 或 percent（不分大小写）、值不是 0 的数字，返回 "路径=值"。
+ * 字符串能解析成 JSON 的（录制每条的 line、工具结果里的 JSON）也递归查；数组元素沿用父键。
+ * found 记下查到的这类数值（含 0）的个数，测试据此断言确实查到了东西。
+ */
+function nonZeroUsagePercents(v: unknown, where: string, found: { n: number }, key?: string): string[] {
+  const isUsageKey = key !== undefined && /utilization|percent/i.test(key);
+  if (typeof v === 'number') {
+    if (!isUsageKey) return [];
+    found.n++;
+    return v === 0 ? [] : [`${where}=${v}`];
+  }
+  if (typeof v === 'string') {
+    const s = v.trim();
+    if (!s.startsWith('{') && !s.startsWith('[')) return [];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(s);
+    } catch {
+      return [];
+    }
+    return nonZeroUsagePercents(parsed, `${where}<json>`, found, key);
+  }
+  if (Array.isArray(v)) return v.flatMap((e, i) => nonZeroUsagePercents(e, `${where}[${i}]`, found, key));
+  if (v !== null && typeof v === 'object') {
+    return Object.entries(v).flatMap(([k, e]) => nonZeroUsagePercents(e, `${where}.${k}`, found, k));
+  }
+  return [];
+}
+
+/** 一份录制（一行一条 JSON，或 quota.json 这样的一行 JSON）里所有不为 0 的用量百分比。 */
+function nonZeroUsagePercentsInFile(file: string, found: { n: number }): string[] {
+  return readFileSync(file, 'utf8')
+    .split('\n')
+    .filter((l) => l.trim() !== '')
+    .flatMap((l, i) => nonZeroUsagePercents(JSON.parse(l), `${path.basename(file)}:${i + 1}`, found));
+}
+
+test('依据 P0 用户决定（账号的插件、连接器不进仓库）：管理端命令行录制里的 plugin: 条目只能是 plugin:moor-test: 开头', () => {
+  let plugins = 0;
+  for (const name of managerCliFiles) {
+    const text = readFileSync(path.join(FIXTURES, 'claude-cli', name), 'utf8');
+    for (const m of text.matchAll(/plugin:[^\s"\\]*/g)) {
+      plugins++;
+      expect(m[0], `${name} 里的 ${m[0]}`).toMatch(/^plugin:moor-test:/);
+    }
+  }
+  // 前提：确实查到了 plugin: 条目（mcp-list-vm、mcp-list-connectors 里有）
+  expect(plugins).toBeGreaterThan(0);
+});
+
+test('依据 P0 用户决定（账号的插件、连接器不进仓库）：管理端命令行录制里 claude.ai 开头的连接器名只能是假名单里的', () => {
+  const seen = new Set<string>();
+  for (const name of managerCliFiles) {
+    const recs = readFileSync(path.join(FIXTURES, 'claude-cli', name), 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as { line?: unknown });
+    for (const r of recs) {
+      if (typeof r.line !== 'string' || !r.line.startsWith('claude.ai ')) continue;
+      const connector = r.line.split(':')[0]!;
+      seen.add(connector);
+      expect(FAKE_CONNECTORS, `${name} 里的连接器 ${connector}`).toContain(connector);
+    }
+  }
+  // 前提：确实查到了连接器行
+  expect([...seen].sort()).toEqual([...FAKE_CONNECTORS].sort());
+});
+
+test('依据 P0 用户决定（用量百分比换成 0）：quota.json 里键名含 utilization、percent 的数值都是 0', () => {
+  const found = { n: 0 };
+  expect(nonZeroUsagePercentsInFile(path.join(FIXTURES, 'claude-cli', 'manager', 'quota.json'), found)).toEqual([]);
+  // 前提：确实查到了这类数值（five_hour、seven_day、limits、seven_day_breakdown 等）
+  expect(found.n).toBeGreaterThanOrEqual(10);
+});
+
+test('依据 P0 用户决定（用量百分比换成 0）：所有录制、会话记录、命令行录制里键名含 utilization、percent 的数值都是 0', () => {
+  const all = [
+    ...files.map((f) => path.join(DIR, f)),
+    ...transcripts.map((f) => path.join(FIXTURES, 'transcripts', f)),
+    ...cliFiles.map((f) => path.join(FIXTURES, 'claude-cli', f)),
+  ];
+  const found = { n: 0 };
+  expect(all.flatMap((f) => nonZeroUsagePercentsInFile(f, found))).toEqual([]);
+  // 前提：确实解析到了录制里嵌在 line 字符串中的 utilization
+  expect(found.n).toBeGreaterThan(0);
+});
+
 test('使用端假 claude 读的 claude-cli/ 一层里，没有两份参数相同的录制（它按参数取排序后第一个匹配的）', () => {
   const top = cliFiles.filter((f) => !f.includes('/'));
   expect(top).toContain('mcp-list.jsonl');
