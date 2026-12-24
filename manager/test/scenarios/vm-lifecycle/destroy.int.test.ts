@@ -15,7 +15,7 @@
 // "收回"另有一个用真实中转端（startTestAgent）加回放的 claude 命令行（录制 auth-logout）的用例，
 // "退出登录超时"有一个用录制 auth-logout-hang（命令行一直不退出）的用例和一个原始连接一直不回的用例，管理端都用假时钟走 30 秒。
 //
-// 每个用例只登录一次后台（tm.createVm、createSubAccount、assign 每次都重新登录，每次一个 scrypt），用 helpers 里的 *As 版本。
+// 每个用例只登录一次后台（每次登录一个 scrypt），用 helpers 里的 *As 版本，和用例里要用的会话是同一个。
 import { RESERVED_CID, WS_CLOSE_CODES } from '@moor/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { login, ticket } from '../../../../packages/client-core/src/account-api.ts';

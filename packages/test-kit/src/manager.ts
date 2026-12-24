@@ -81,7 +81,10 @@ export interface TestManager {
   adminRequest(method: string, path: string, opts?: AdminRequestOptions): Promise<AdminHttpResponse>;
   /** 登录后台（默认用 admin 的用户名和密码），登录失败时抛错。 */
   adminSession(creds?: { username: string; password: string }): Promise<AdminClient>;
-  /** 经后台 API 建一个子账号，返回它的 ID；不是 201 时抛错。 */
+  /**
+   * 经后台 API 建一个子账号，返回它的 ID；不是 201 时抛错。
+   * createSubAccount、createVm、assign 共用一个 admin 的后台会话（第一次用时登录，回 401 时重新登录再发一次）。
+   */
   createSubAccount(username: string, password: string): Promise<number>;
   /** 传给管理端的建 VM 接口：默认的假接口，或 opts.provider。 */
   readonly provider: VmProvider;
@@ -263,11 +266,30 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
   };
   const adminRequest = (method: string, urlPath: string, o: AdminRequestOptions = {}): Promise<AdminHttpResponse> =>
     adminHttp(app.admin.port, method, urlPath, o);
+  // createSubAccount、createVm、assign 共用一个后台会话：每次登录一个 scrypt（N=2^15，负载下几百毫秒），
+  // 每次重新登录时 startUiBackend 这类准备函数在 CI 上超过 5 秒的用例期限（p2-manager 19.3）。
+  // 回 401 说明会话已经不在了（测试改了密码、退出、换了时钟让会话过期、重启了管理端），
+  // 这时请求没有执行，重新登录后再发这一次
+  let helperSession: Promise<AdminClient> | undefined;
+  const helperPost = async (p: string, body: unknown): Promise<AdminHttpResponse> => {
+    const cached = helperSession;
+    const s = cached ?? (helperSession = tm.adminSession());
+    const res = await s.then(
+      (c) => c.post(p, body),
+      (err: unknown) => {
+        if (helperSession === s) helperSession = undefined;
+        throw err;
+      },
+    );
+    if (res.status !== 401 || cached === undefined) return res;
+    if (helperSession === cached) helperSession = undefined;
+    const fresh = helperSession ?? (helperSession = tm.adminSession());
+    return (await fresh).post(p, body);
+  };
   const tm: TestManager = {
     adminRequest,
     async createSubAccount(username, password) {
-      const s = await tm.adminSession();
-      const res = await s.post('/admin/api/sub-accounts', { username, password });
+      const res = await helperPost('/admin/api/sub-accounts', { username, password });
       if (res.status !== 201) throw new Error(`create sub account failed: ${res.status} ${String(res.body?.error)}`);
       return res.body.id as number;
     },
@@ -275,8 +297,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
     async createVm(name, spec = {}) {
       const fake = provider as Partial<FakeProvider>;
       if (fake.agentToken === undefined) throw new Error('createVm needs the default fake provider');
-      const s = await tm.adminSession();
-      const res = await s.post('/admin/api/vms', { name, cpuCount: 2, memoryMiB: 4096, diskGiB: 64, ...spec });
+      const res = await helperPost('/admin/api/vms', { name, cpuCount: 2, memoryMiB: 4096, diskGiB: 64, ...spec });
       if (res.status !== 201) throw new Error(`create vm failed: ${res.status} ${String(res.body?.error)}`);
       const vmId = res.body.id as string;
       // 队列空闲时 create 同步开始，201 回来时假接口已经截下了凭据
@@ -293,8 +314,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       app.store.vms.update(vmId, { state: 'ready', loginInvalid: false });
     },
     async assign(vmId, subAccountId) {
-      const s = await tm.adminSession();
-      return s.post(`/admin/api/vms/${vmId}/assign`, { subAccountId });
+      return helperPost(`/admin/api/vms/${vmId}/assign`, { subAccountId });
     },
     async login(username, password) {
       const r = await accountLogin({ base: tm.clientApiBase, ca: app.ca }, { username, password });
