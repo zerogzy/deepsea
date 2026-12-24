@@ -89,6 +89,10 @@ export function autoReply(agent: TestConnection): ReceivedFrame[] {
     // 以及授权成功后（pollNow）才发，真时钟的测试一般碰不到；但碰到时这里再回一次 {} 就是对同一 id 的重复回复，
     // 还会多记一条 seen，所以一并跳过。对 answerHealth: false 的连接同样不要用 autoReply。
     if (f.method === 'agent.health' && f.cid === RESERVED_CID) return;
+    // agent.usage（决策 14）同样以 cid mgr 发（中转端连上 5 分钟后、之后每小时），测试工具默认代回 {days: []}
+    // （answerUsage，记进 answeredUsage）。推进假时钟的测试会碰到；这里再回一次就是对同一 id 的重复回复，也多记一条 seen，
+    // 所以跳过。对 answerUsage: false 的连接同样不要用 autoReply。
+    if (f.method === 'agent.usage' && f.cid === RESERVED_CID) return;
     seen.push(f);
     agent.send({ ch: 'rpc', id: f.id, result: resultFor(f.method) });
   });

@@ -23,6 +23,9 @@ import { TicketTable } from './accounts/tickets.ts';
 import { adminAccountRoutes } from './admin/api-admins.ts';
 import { auditRoutes } from './admin/api-audit.ts';
 import { createAudit } from './audit/index.ts';
+import { usageRoutes } from './admin/api-usage.ts';
+import { recordResult } from './usage/manager-usage.ts';
+import { UsagePoller } from './usage/poller.ts';
 import type { Audit } from './audit/index.ts';
 import { subAccountRoutes } from './admin/api-sub-accounts.ts';
 import { vmRoutes } from './admin/api-vms.ts';
@@ -76,6 +79,8 @@ export interface ManagerApp {
   readonly vms: VmLifecycle;
   /** 审计（测试的进程内句柄用：writer.flush、dir）。 */
   readonly audit: Audit;
+  /** 中转端上报的用量（测试的进程内句柄用：pollNow）。 */
+  readonly usage: UsagePoller;
   /** 管理端以 mgr 向中转端发请求（决策 9；测试的进程内句柄用）。 */
   readonly requestAgent: Gateway['requestAgent'];
   close(): Promise<void>;
@@ -179,6 +184,8 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       clock,
       logger: log,
       retentionDays: () => resolveSettings(store.settings.all())['audit.retentionDays'],
+      // 管理端自己统计用量（决策 14）：审计订阅收到的 result（已按游标判重）
+      onResult: (vmId, _sid, msg) => recordResult({ store, clock, logger: log }, vmId, msg),
     });
     closers.push(() => audit.close());
     await audit.start();
@@ -219,6 +226,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     const adminApi = createAdminServer({ logger: log, authenticate: (cookie) => sessions.authenticate(cookie) });
     adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate, audit }));
     adminApi.register(auditRoutes({ query: audit.query }));
+    adminApi.register(usageRoutes({ store }));
     const vms = new VmLifecycle({ store, clock, logger: log, provider: options.provider ?? new UnavailableProvider(), audit });
     closers.push(() => vms.close());
     adminApi.register(
@@ -260,6 +268,9 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     // 健康信息（决策 13）：中转端连上后每 60 秒取一次，授权成功后立即取一次；网关起来后接上 requestAgent
     const health = new HealthPoller({ store, clock, logger: log });
     closers.push(() => health.close());
+    // 中转端上报的用量（决策 14）：连上 5 分钟后取第一次，之后每小时；网关起来后接上 requestAgent
+    const usage = new UsagePoller({ store, clock, logger: log });
+    closers.push(() => usage.close());
     adminApi.register(alertRoutes({ store, clock, logger: log, audit }));
     // Claude 授权（决策 12）：网关起来后接上 requestAgent
     const signIn = new SignInOps({
@@ -310,6 +321,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
           vms.agentConnected(id);
           void reclaim.pushTo(id);
           health.connected(id);
+          usage.connected(id);
           audit.subscriber.connected(id).catch((err: unknown) => {
             log.error('internal_error', { what: 'audit.connected', errorName: err instanceof Error ? err.name : typeof err });
           });
@@ -317,6 +329,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         disconnected: (id) => {
           audit.subscriber.disconnected(id);
           health.disconnected(id);
+          usage.disconnected(id);
           vms.agentDisconnected(id);
         },
         seen: (id) => vms.agentSeen(id),
@@ -328,6 +341,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     reclaim.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     signIn.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     health.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
+    usage.attach((agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts));
     audit.subscriber.attach(
       (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
       (agentId, paused) => gw.sendMgrFlow(agentId, paused),
@@ -359,6 +373,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       store,
       vms,
       audit,
+      usage,
       requestAgent: (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
       close() {
         closing ??= (async () => {
