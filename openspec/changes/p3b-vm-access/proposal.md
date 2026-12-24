@@ -46,7 +46,7 @@ P2 做完了管理端的账号、VM 生命周期和后台，但建 VM 只有一�
 - `gateway-routing`：新增中转端入口只接受 VM 网络来的连接。
 - `sub-accounts`：新增最近登录的时间和来源地址、按来源地址限制登录尝试。
 - `admin-console`：新增后台登录不被子账号登录挤占、基础设施页、新的设置项。
-- `desktop-client`：登录页在安装包自带连接信息时只要用户名和密码（MODIFIED）；新增安装包自带连接信息的行为。
+- `desktop-client`：登录页在安装包自带连接信息时只要用户名和密码（MODIFIED）；新增安装包自带连接信息的行为；手选的 CA 文件只保存证书，私钥不落盘（P2 审查留下的 D8）。
 - `wire-protocol`：管理端专用的方法加上升级的四个（MODIFIED）；新增错误码 `UPGRADE_FAILED` 和升级方法的参数。
 
 ## Impact

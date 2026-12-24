@@ -360,6 +360,7 @@ transport.proxyProtocolVersion = "v2"
   - `GET /admin/api/client-package/download`：把 zip 作为附件返回（要后台会话）；没有包回 404；
   - 生成记管理审计 `client_package.build`，带地址，不带 CA 内容。
 - 安装包里没有任何凭据：地址和 CA 证书都不是秘密。
+- **手选的 CA 文件只保存证书**（P2 审查意见 D8，P1c 就有的问题）：现在 `auth:pickCa` 把整个文件原样交给 `setCa`，用户选了同时含私钥的 PEM，私钥就明文进了数据目录的 auth.json。改成：读文件后用和连接文件同一个函数取出 `CERTIFICATE` 块，只把这些块交给 `setCa`；一个块也没有时照旧提示"这不是 PEM 格式的证书"。提示的文字不变，子账号看不出区别。已经存进 auth.json 的旧内容不去改：下次选文件或换成带连接文件的安装包时自然被替换。
 
 ### 12. 备份
 

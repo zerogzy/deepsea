@@ -211,18 +211,18 @@
 - [ ] 17.4 `upgrade/upgrader.ts`、健康轮询后的判断、队列、结果写 `vms.upgrade`、审计、告警；`api-vms.ts` 的立即升级；VM 接口带上版本和升级结果。验证：17.2 的测试全部通过。
 - [ ] 17.5 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/agent-upgrade` 通过。
 
-## 18. 使用端安装包：打包脚本和使用端（client-package「连接文件的格式」；desktop-client「必须用子账号登录」MODIFIED、「安装包自带连接信息」；design 决策 11）
+## 18. 使用端安装包：打包脚本和使用端（client-package「连接文件的格式」；desktop-client「必须用子账号登录」MODIFIED、「安装包自带连接信息」「手选的 CA 文件只保存证书」；design 决策 11）
 
-- [ ] 18.1 先读安全审查必查项。本组涉及：使用端信任哪个 CA、连哪个地址。验证：清单至少包括"连接文件不合规时不连接、不退回手填""`caPem` 里有私钥时拒绝""带连接文件时没有改地址的入口"。
+- [ ] 18.1 先读安全审查必查项。本组涉及：使用端信任哪个 CA、连哪个地址、CA 私钥不落盘。验证：清单至少包括"连接文件不合规时不连接、不退回手填""`caPem` 里有私钥时拒绝""带连接文件时没有改地址的入口""手选的 CA 文件里的私钥不进数据目录"。
 - [ ] 18.2 派子代理写场景测试：
   - 单元层（`client/test/scenarios/client-package/`）：连接文件的校验函数对「地址不是 wss」「caPem 里混进了私钥」和缺字段、多余的键、不是 JSON；`dist.mts` 的参数解析；
   - 界面层（`client/test/scenarios/desktop-client/`，用 `MOOR_CONNECTION_FILE`）：「只填用户名和密码」「连接文件损坏」；
-  - 集成层（主进程的登录状态机，不起 Electron）：「退出登录之后」「换了新的安装包」「没有连接文件」；
+  - 集成层（主进程的登录状态机，不起 Electron）：「退出登录之后」「换了新的安装包」「没有连接文件」；「手选的 CA 文件只保存证书」的 2 个场景（选文件的对话框换成注入的文件路径，查数据目录里每个文件的内容）；
   - 端到端层（第 23 组，真的打一次包）：client-package「合规的连接文件」「不带连接文件」。
   desktop-client「必须用子账号登录」原有的 7 个场景的测试不动。
   验证：测试能运行并失败。
 - [ ] 18.3 连接文件的校验（`client/src/main/bundled-connection.ts`，`dist.mts` 也用它）；`dist.mts --connection`。验证：18.2 的单元测试通过；不带参数时 `node client/scripts/dist.mts` 的行为不变（已有的打包测试通过）。
-- [ ] 18.4 使用端：启动时读连接文件；登录页按有没有连接文件显示；`auth-store` 的地址和 CA 被连接文件盖过；损坏时的页面。验证：18.2 的界面和集成测试通过；`client/test/scenarios/desktop-client/` 里登录相关的已有测试通过。
+- [ ] 18.4 使用端：启动时读连接文件；登录页按有没有连接文件显示；`auth-store` 的地址和 CA 被连接文件盖过；损坏时的页面；`auth:pickCa` 只把 `CERTIFICATE` 块交给 `setCa`（取块的逻辑挪进可以单独测的函数，和连接文件的校验共用）。验证：18.2 的界面和集成测试通过；`client/test/scenarios/desktop-client/` 里登录相关的已有测试通过。
 - [ ] 18.5 自查并提交。验证：`pnpm check` 带上本组的测试文件通过（界面层的交给 CI，本机只跑本组的两个）。
 
 ## 19. 使用端安装包：管理端（client-package「在后台生成安装包」「安装包过期时提示」「下载安装包」「安装包里没有凭据」；design 决策 11）
