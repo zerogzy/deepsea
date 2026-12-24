@@ -179,6 +179,7 @@
 - 两种实现：
   - `ConfigDirectory(config)`：现在的行为，`identity` 是 `cfg:<客户端名>`，`ownsNow` 对配置里的那一对总为真。`startGateway({config})` 用它，接口和已有测试不变。
   - `DbDirectory`：查决策 3 的内存缓存，`identity` 是 `sub:<子账号 ID>`。
+  - 数据库模式下中转端凭据和票据都是先算出整串的 SHA-256，再按哈希查表（Map 或数据库索引），不拿原文和存着的值逐字节比较。攻击者能控制的是原文，查表的耗时只和哈希有关，从耗时推不出存着的凭据的前缀，所以这等同于规格要求的固定时间比较；配置文件模式下的 token 仍是先哈希、再对两个等长摘要用 `timingSafeEqual` 比（`tokens.ts` 的 `tokenMatches`）。
 - 握手的检查顺序：路径 → 有没有 Bearer → `authenticate*`（401 或 409）→ 这个身份的连接数（429）→ 升级。
 - 网关对外多几个函数，由 `app.ts` 在相应的时刻调：
   - `disconnectIdentity(identity, code)`：断开一个子账号的所有连接；
