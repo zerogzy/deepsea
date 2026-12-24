@@ -404,7 +404,8 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     if (hv.infra !== undefined) {
       const infra = hv.infra;
       adminApi.register(infraRoutes({ infra, logger: log, audit, agentPackageVersion: upgradePkg?.version ?? null }));
-      closers.push(() => infra.close());
+      // 先于审计关闭（unshift 排到审计前面），关闭期间记的审计不丢（统一审查 F21）
+      closers.unshift(() => infra.close());
     }
     const vms = new VmLifecycle({
       store,
@@ -420,8 +421,9 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     // 自动开机和核对（p3b-vm-access 决策 4）：只在建 VM 的接口能开机、能列出 VM 时（Hyper-V 的实现）
     const autoStarter = provider.start !== undefined ? createAutoStarter({ store, clock, logger: log, provider, isOnline: (id) => vms.isOnline(id), audit }) : undefined;
     const reconciler = provider.listVms !== undefined ? createReconciler({ store, clock, logger: log, provider }) : undefined;
-    if (autoStarter !== undefined) closers.push(() => autoStarter.close());
-    if (reconciler !== undefined) closers.push(() => reconciler.close());
+    // 这两个同样先于审计关闭（统一审查 F21）
+    if (autoStarter !== undefined) closers.unshift(() => autoStarter.close());
+    if (reconciler !== undefined) closers.unshift(() => reconciler.close());
     adminApi.register(
       subAccountRoutes({
         accounts,
