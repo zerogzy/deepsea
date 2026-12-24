@@ -687,7 +687,14 @@ function hypervSetup(
   const vmRoot = ctx.settings['hyperv.vmRoot'] || path.join(ctx.dataDir, 'vms');
   // 上行交换机：测试的 names 优先，其次设置 hyperv.uplinkSwitch
   const names = { ...DEFAULT_HYPERV_NAMES, uplinkSwitch: ctx.settings['hyperv.uplinkSwitch'], ...hv.names };
-  mkdirSync(vmRoot, { recursive: true });
+  // 建不出来（指到不存在的盘、拔掉的盘等）时不让管理端起不来（统一审查 F9）：记日志，Hyper-V 部分不可用
+  // （新建 VM 回 503 no_provider），其余照常，后台能把设置改回来（改了要重启）
+  try {
+    mkdirSync(vmRoot, { recursive: true });
+  } catch (err) {
+    ctx.logger.error('hyperv_vm_root_unavailable', { vmRoot, errorCode: (err as NodeJS.ErrnoException | null)?.code ?? 'unknown' });
+    return { provider: new UnavailableProvider(), infra: undefined };
+  }
   const preparer =
     hv.infra === undefined
       ? createInfraPreparer({
