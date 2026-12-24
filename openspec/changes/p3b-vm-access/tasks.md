@@ -188,9 +188,12 @@
 
 ## 11. 自动开机和核对（hyperv-provider「已分配的 VM 被关机后自动开机」「和 Hyper-V 对不上时只告警」；design 决策 4）
 
-- [ ] 11.1 派子代理写场景测试，放在 `manager/test/scenarios/hyperv-provider/`，集成层（假的 Hyper-V、注入的时钟）：这两条需求的 7 个场景。验证：测试能运行并失败。
-- [ ] 11.2 `infra/auto-start.ts`、`infra/reconcile.ts`，新的告警种类。验证：11.1 的测试全部通过。
-- [ ] 11.3 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/hyperv-provider` 通过。
+- [x] 11.1 派子代理写场景测试，放在 `manager/test/scenarios/hyperv-provider/`，集成层（假的 Hyper-V、注入的时钟）：这两条需求的 7 个场景。验证：测试能运行并失败。
+- [x] 11.2 `infra/auto-start.ts`、`infra/reconcile.ts`，新的告警种类。验证：11.1 的测试全部通过。
+  - VmProvider 加 `start?`、`listVms?`（Hyper-V 的实现：startVm；listVms 按 `<前缀>vm-` 列，只认名字正好是 `<前缀>vm-<12 位十六进制>` 的）；新的告警种类 vm_stopped_repeatedly、vm_missing、vm_orphan，审计动作 vm.auto_start（actor null）；
+  - 变异检查：去掉"只看已分配的"「没分配的 VM」失败；去掉"1 小时 3 次"「一小时内第 4 次」失败；去掉名字过滤「别的 VM 不管」失败。
+- [x] 11.3 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/hyperv-provider` 通过。
+  - 实际跑的：`pnpm typecheck`；hyperv-provider 25 个通过。
 
 ## 12. 中转端入口的来源限制（gateway-routing「中转端入口只接受 VM 网络来的连接」；admin-console「P3b 新增的设置项」里来源限制的两个场景；design 决策 6）
 

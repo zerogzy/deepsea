@@ -26,6 +26,13 @@ export interface VmProvider {
   validateSpec?(spec: Omit<VmCreateSpec, 'vmId' | 'agentToken'>): { field: 'cpuCount' | 'memoryMiB' | 'diskGiB' } | null;
   /** 现在能不能建 VM（决策 3）。新建 VM 在插入记录之前调，ok 为 false 时回 503 和 error，不建记录。 */
   readiness?(): Readiness;
+  /** 开机（已分配的 VM 被关机后自动开机，决策 4）。 */
+  start?(vmId: string, providerData: unknown): Promise<void>;
+  /**
+   * 宿主机上属于 Moor 中转端 VM 的名字（`<前缀>vm-` 开头的，决策 4 的核对）和每个名字对应的 vmId。
+   * 名字是 `<前缀><vmId>` 的才算，别的 VM（路由 VM、别人的 VM）不在里面。
+   */
+  listVms?(): Promise<Array<{ name: string; vmId: string }>>;
 }
 
 /** 基础设施没准备好的原因（host-infra「没准备好时不能新建 VM」）。 */

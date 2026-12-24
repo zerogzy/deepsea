@@ -21,6 +21,9 @@ export const ALERT_MESSAGES: Record<AlertKind, string> = {
   credential_leak: '在子账号的操作里发现了 Claude 订阅凭据',
   image_build_failed: '镜像构建失败，看基础设施页里的错误信息，处理后点"重新构建"',
   network_failed: '隔离网络安装失败，看基础设施页里的错误信息',
+  vm_stopped_repeatedly: '这台 VM 一小时内被关机多次，已不再自动开机，请查看原因',
+  vm_missing: '这台 VM 在 Hyper-V 上找不到了',
+  vm_orphan: 'Hyper-V 上有一台 Moor 的 VM 在数据库里没有记录',
 };
 
 export interface AlertView {

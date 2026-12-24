@@ -50,7 +50,9 @@ import type { FirewallCheck } from './infra/firewall-check.ts';
 import type { OpRunner } from './hyperv/vms.ts';
 import { infraRoutes } from './admin/api-infra.ts';
 import { runnerOf } from './hyperv/vms.ts';
+import { createAutoStarter } from './infra/auto-start.ts';
 import { createInfraPreparer } from './infra/prepare.ts';
+import { createReconciler } from './infra/reconcile.ts';
 import type { InfraPreparer } from './infra/prepare.ts';
 import { createHyperVProvider, DEFAULT_HYPERV_NAMES } from './vm/hyperv-provider.ts';
 import type { HyperVNames, InfraView } from './vm/hyperv-provider.ts';
@@ -335,6 +337,11 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     });
     closers.push(() => vms.close());
     drainVms = () => vms.drain();
+    // 自动开机和核对（p3b-vm-access 决策 4）：只在建 VM 的接口能开机、能列出 VM 时（Hyper-V 的实现）
+    const autoStarter = provider.start !== undefined ? createAutoStarter({ store, clock, logger: log, provider, isOnline: (id) => vms.isOnline(id), audit }) : undefined;
+    const reconciler = provider.listVms !== undefined ? createReconciler({ store, clock, logger: log, provider }) : undefined;
+    if (autoStarter !== undefined) closers.push(() => autoStarter.close());
+    if (reconciler !== undefined) closers.push(() => reconciler.close());
     adminApi.register(
       subAccountRoutes({
         accounts,
@@ -454,6 +461,8 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     agentEntryPort = agentEntry.port;
     // 启动准备在监听起来之后在后台跑，不挡住启动（决策 3）
     hv.infra?.start();
+    autoStarter?.start();
+    reconciler?.start();
     const admin = await listen(adminServer, ADMIN_HOST, settings['admin.port']);
     adminApi.setPort(admin.port);
     log.info('listening', { agentEntry, clientEntry, admin });

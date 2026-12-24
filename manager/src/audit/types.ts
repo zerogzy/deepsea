@@ -115,7 +115,9 @@ export type AdminAction =
   | 'infra.image_rebuild'
   /** 重新安装网络（决策 3）、因宿主机公网地址变化重建路由 VM（决策 5，actor 为 null 表示系统，detail 是 {from, to}）。 */
   | 'infra.network_reinstall'
-  | 'infra.router_rebuilt';
+  | 'infra.router_rebuilt'
+  /** 已分配的 VM 被关机后自动开机（决策 4），actor 为 null 表示系统。 */
+  | 'vm.auto_start';
 
 export interface AuditTarget {
   type: 'sub_account' | 'admin' | 'vm' | 'settings' | 'alert' | 'infra';

@@ -92,7 +92,10 @@ export type AlertKind =
   | 'duplicate_account'
   | 'credential_leak'
   | 'image_build_failed'
-  | 'network_failed';
+  | 'network_failed'
+  | 'vm_stopped_repeatedly'
+  | 'vm_missing'
+  | 'vm_orphan';
 
 export interface AlertRow {
   id: number;

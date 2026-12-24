@@ -11,6 +11,7 @@ import path from 'node:path';
 import { expect } from 'vitest';
 import { createFakeHyperV, makeTempDir, startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { AdminClient, AdminHttpResponse, FakeHyperV, FakeHyperVCall, TestManager } from '../../../../packages/test-kit/src/index.ts';
+import type { Clock } from '../../../src/clock.ts';
 import { readIso } from '../vm-provisioning/iso-reader.ts';
 
 /** VM 名前缀、Moor 交换机（决策 2 的默认名字）。 */
@@ -44,6 +45,8 @@ export interface HvEnv {
 
 export interface HvEnvOptions {
   logicalCpus?: number;
+  /** 注入的时钟（假时钟，第 11 组的自动开机、核对用），原样交给 startTestManager。 */
+  clock?: Clock;
 }
 
 /** 起测试管理端（管理端自己装 Hyper-V 的实现，runner 是假的），建好 moor-sw，登录一次后台。 */
@@ -61,6 +64,7 @@ export async function startHvEnv(opts: HvEnvOptions = {}): Promise<HvEnv> {
         imageVirtualSizeBytes: () => IMAGE_VIRTUAL_BYTES,
         ...(opts.logicalCpus !== undefined ? { logicalCpus: opts.logicalCpus } : {}),
       },
+      ...(opts.clock !== undefined ? { clock: opts.clock } : {}),
     });
     let s: AdminClient;
     try {

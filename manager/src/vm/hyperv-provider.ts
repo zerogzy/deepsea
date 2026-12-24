@@ -10,7 +10,7 @@
 import { availableParallelism } from 'node:os';
 import { HyperVOpError, HyperVParamError } from '../hyperv/errors.ts';
 import type { Logger } from '../log.ts';
-import { createVm, ejectSeed, getVmState, removeVm, restartVm } from '../hyperv/vms.ts';
+import { createVm, ejectSeed, getVmState, removeVm, restartVm, startVm } from '../hyperv/vms.ts';
 import type { HyperVOptions, OpRunner } from '../hyperv/vms.ts';
 import type { ValidateOptions } from '../hyperv/validate.ts';
 import { VLAN_MAX, VLAN_MIN } from '../hyperv/validate.ts';
@@ -178,6 +178,23 @@ export function createHyperVProvider(options: HyperVProviderOptions): VmProvider
       // 没有保存数据（建失败）时按 <前缀><vmId> 删；P3a 的删除是幂等的，不在也算成功
       const name = parseProviderData(data)?.name ?? vmName(vmId);
       await logged('removeVm', vmId, () => removeVm(name, vmRoot, hv));
+    },
+    async start(vmId, data) {
+      await logged('startVm', vmId, () => startVm(nameOf('startVm', vmId, data), hv));
+    },
+    async listVms() {
+      // 中转端 VM 的名字是 <前缀><vmId>，vmId 是 vm- 加 12 个十六进制字符；别的 VM（路由 VM、别人的）不算
+      const prefix = `${names.vmPrefix}vm-`;
+      const rows = (await options.runner('listVms', { prefix })) as Array<{ name?: unknown }> | null;
+      const out: Array<{ name: string; vmId: string }> = [];
+      for (const r of rows ?? []) {
+        if (typeof r.name !== 'string' || r.name.length !== names.vmPrefix.length + 15) continue;
+        const vmId = r.name.slice(names.vmPrefix.length);
+        if (r.name.slice(0, names.vmPrefix.length).toLowerCase() === names.vmPrefix.toLowerCase() && /^vm-[0-9a-f]{12}$/i.test(vmId)) {
+          out.push({ name: r.name, vmId: vmId.toLowerCase() });
+        }
+      }
+      return out;
     },
     async state(vmId, data): Promise<VmPowerState> {
       return logged('getVmState', vmId, () => getVmState(nameOf('getVmState', vmId, data), hv));
