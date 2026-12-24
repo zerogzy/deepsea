@@ -332,6 +332,8 @@
 
 - 选 CA 文件（`client/src/main.js` 的 `auth:pickCa`）时整个文件内容原样写进 auth.json；用户选了同时含 CA 私钥的 PEM，私钥就以明文进了数据目录（第 1 轮审查 D8，P1c 就有）。建议只保存 `CERTIFICATE` 块。
 
+- 宿主机上有别的重负载时（这次是别的工作区在编译 Rust），Electron 的启动和退出会慢到分钟级：desktop.e2e 里 `app.close()` 用了 148 到 243 秒，「退出后重开接回」的前提（关掉应用时这一轮还没结束）不成立，后面两个用例跟着失败。main 和分支一样，负载没了就恢复到几秒。原因没查明，当时总 CPU 只有 23% 到 31%。
+
 
 - `agent/test/scenarios/agent-exec/timeout.test.ts`「命令超时（宿主机，不检查子进程）」有一次报 `expected '' to be 'before\n'`（超时前的输出为空，2026-12-24，第 17 组的 test:related，246 个文件一起跑）；单独串行跑通过。进范围只是因为 test-kit 的 index 改了；本组没有改中转端。全量测试时再看。
 
