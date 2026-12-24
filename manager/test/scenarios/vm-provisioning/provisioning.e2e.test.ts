@@ -7,7 +7,9 @@
 //       「删除 VM」（删除后什么都不剩、删除不存在的 VM）；
 //       tasks.md 10.1；design.md 决策 3（目录、状态归类、关机）、决策 5（seed）、决策 10。
 //       openspec/changes/p3b-vm-access/specs/vm-provisioning/spec.md「接交换机之前确认它是 Private」（交换机不是 Private）；
-//       p3b-vm-access design.md 决策 14 的 R4-S-1。
+//       p3b-vm-access design.md 决策 14 的 R4-S-1；
+//       p3b-vm-access specs/vm-provisioning/spec.md「VM 里的 DNS 查询带 EDNS0」（第一次开机之后、弹出 seed 并重启之后），
+//       design.md 决策 10（`options edns0`），tasks.md 4.1。
 //
 // 一台 VM：CPU 2、内存 2048 MiB、磁盘 40 GiB、VLAN 100（规格"VM 的设置""磁盘扩到要的大小"给的值）。
 // 用例按顺序跑、共用这台 VM：先读设置和 VM 里的文件，再试同名重建，然后弹出 seed、重启、关机再开机，最后删除。
@@ -161,6 +163,34 @@ describe('vm-provisioning：seed', () => {
   }, 2 * EXEC_MS + 10_000);
 });
 
+/** 「第一次开机之后」读到的 /etc/resolv.conf，「弹出 seed 并重启之后」拿来比较；没读到时是 undefined。 */
+let resolvConfAtFirstBoot: string | undefined;
+/** 「弹出后重启照常连回」做完了重启并连回时设为 true，「弹出 seed 并重启之后」以它为前提。 */
+let restartedAfterEject = false;
+
+/** 读 /etc/resolv.conf：先断言它不是符号链接（`test -L` 失败），再返回 cat 的输出。 */
+async function readResolvConf(): Promise<string> {
+  const l = await vmExec(env, VM, 'test -L /etc/resolv.conf');
+  expect(l.exitCode, `test -L /etc/resolv.conf should fail (not a symlink); stdout: ${l.stdout}\nstderr: ${l.stderr}`).toBe(1);
+  const f = await vmExec(env, VM, 'test -f /etc/resolv.conf');
+  expectExit0(f, 'test -f /etc/resolv.conf');
+  const c = await vmExec(env, VM, 'cat /etc/resolv.conf');
+  expectExit0(c, 'cat /etc/resolv.conf');
+  return c.stdout;
+}
+
+// 规格的场景用 VLAN 5（网关 10.64.0.21）；这个文件的 VM 用 VLAN 100（规格"VM 的设置"给的值），
+// 所以断言的是这台 VM 自己的网关（vlanAddresses(100).gateway = 10.64.1.145）。VLAN 5 的网关在 resolv-conf.test.ts 里查。
+describe('vm-provisioning / VM 里的 DNS 查询带 EDNS0', () => {
+  test('第一次开机之后', async () => {
+    await expectRunningAndOnline('第一次开机之后');
+    expect(existsSync(vm.seedPath), '前提（第一次开机之后）：seed 应还没弹出').toBe(true);
+    const content = await readResolvConf();
+    expect(content).toBe(`nameserver ${vlanAddresses(VLAN).gateway}\noptions edns0\n`);
+    resolvConfAtFirstBoot = content;
+  }, 3 * EXEC_MS + 10_000);
+});
+
 describe('vm-provisioning：同名的 VM', () => {
   test('同名的 VM 已存在', async () => {
     const before = await inspectVm(env, VM);
@@ -270,7 +300,26 @@ describe('vm-provisioning：弹出 seed', () => {
     const offlineAt = await env.gateway.waitOffline(VM, GOING_OFFLINE_MS, since);
     await env.gateway.waitOnline(VM, VM_ONLINE_MS, offlineAt);
     expect(env.gateway.isOnline(VM)).toBe(true);
+    restartedAfterEject = true;
   }, 2 * OP_MS + STOP_MS + GOING_OFFLINE_MS + VM_ONLINE_MS + 10_000);
+});
+
+// 接在「弹出后重启照常连回」之后：那个用例弹出了 seed、重启并等中转端重新连上，这里再看 /etc/resolv.conf。
+describe('vm-provisioning / VM 里的 DNS 查询带 EDNS0', () => {
+  test('弹出 seed 并重启之后', async () => {
+    await expectRunningAndOnline('弹出 seed 并重启之后');
+    expect(existsSync(vm.seedPath), '前提（弹出 seed 并重启之后）：seed 应已经弹出').toBe(false);
+    expect(restartedAfterEject, '前提（弹出 seed 并重启之后）：弹出后应已重启并连回').toBe(true);
+    expect(resolvConfAtFirstBoot, '前提（弹出 seed 并重启之后）：「第一次开机之后」应已读到 resolv.conf').toBeDefined();
+    const content = await readResolvConf();
+    expect(content).toBe(resolvConfAtFirstBoot);
+    expect(content).toBe(`nameserver ${vlanAddresses(VLAN).gateway}\noptions edns0\n`);
+    // 解析一个公网域名（和 vm-network-isolation 的端到端测试用同一个名字）
+    const h = await vmExec(env, VM, 'getent hosts api.anthropic.com');
+    expectExit0(h, 'getent hosts api.anthropic.com');
+    const addrs = h.stdout.split('\n').map((l) => l.trim().split(/\s+/)[0]).filter((a) => a !== undefined && a !== '');
+    expect(addrs.length, `getent hosts printed ${h.stdout}`).toBeGreaterThanOrEqual(1);
+  }, 4 * EXEC_MS + 10_000);
 });
 
 describe('vm-provisioning：开机、关机、重启和查状态', () => {

@@ -84,12 +84,13 @@
 
 ## 4. seed 写 resolv.conf（vm-provisioning「VM 里的 DNS 查询带 EDNS0」；design 决策 10）
 
-- [ ] 4.1 派子代理写场景测试：
+- [x] 4.1 派子代理写场景测试：
   - 单元层（`manager/test/scenarios/vm-provisioning/`）：seed 的 user-data 里有把 `/etc/resolv.conf` 换成普通文件的命令，内容是本 VLAN 的网关和 `options edns0`（VLAN 5 时是 `10.64.0.21`）；
   - 端到端层（并进 `provisioning.e2e.test.ts`）：「第一次开机之后」「弹出 seed 并重启之后」。
   验证：单元测试能运行并失败。
-- [ ] 4.2 `seed.ts`：`runcmd` 加写 resolv.conf 的命令（先写临时文件再 `mv -T`）。验证：4.1 的单元测试通过；seed 已有的单元测试通过。
-- [ ] 4.3 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/vm-provisioning` 通过。
+- [x] 4.2 `seed.ts`：`runcmd` 加写 resolv.conf 的命令（先写临时文件再 `mv -T`）。验证：4.1 的单元测试通过；seed 已有的单元测试通过。
+- [x] 4.3 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/vm-provisioning` 通过。
+  - 实际跑的：`pnpm typecheck`；vitest（unit、integration）带 `manager/test/scenarios/vm-provisioning`、`manager/test/hyperv-unit` 全部通过（除 review.md 第 2 条）；`pnpm test:vm` 里 `resolv-conf.linux.test.ts` 通过。
 
 ## 5. 镜像：stable 通道、安全补丁、构建的进度和重建序号（vm-image「claude 走 stable 通道」「自动装安全补丁，不自动重启」；design 决策 3、10）
 
