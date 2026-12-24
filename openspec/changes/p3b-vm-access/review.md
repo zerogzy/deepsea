@@ -10,3 +10,5 @@
 2. 第 2 组：`powershell-files.int.test.ts` 的「交换机名不合格：退出码 2」单独跑也超时（7.9 秒）。宿主机上 `powershell.exe -Command "exit 0"` 冷启动要 6.2 秒，用例没有单独给期限，用的是集成层默认的期限；这个文件和 `install-network-admin.ps1` 本组都没改，留给 CI 判定，不放宽期限。
 3. 第 2 组：「接交换机之前确认它是 Private」在单元层由假 runner（照 psm1 的规则）测，psm1 本身的检查只在真实 Hyper-V 的端到端里测（`provisioning.e2e.test.ts`）。没有在 TS 一侧再加一次 `getSwitch` 查类型：会改变 `createVm` 交给 runner 的调用序列，P3a 的测试按这个序列断言。
 4. 第 2 组：端到端的「交换机不是 Private」由测试自己用 `New-VMSwitch -SwitchType Internal` 建交换机。宿主机上普通用户建不了交换机时这一步会失败（P3a 因此给 Private 交换机准备了共用的 `moor-test-shared-sw`），第 23 组跑时再看。
+5. 第 3 组：宿主机的公网地址放进单独的 nft 集合 `host_public`（`type ipv4_addr`，不带 interval，空时不写 elements），forward 里在 `@host_target drop` 之后、放行规则之前加 `ip daddr @host_public drop`。不并进 `private`：`private` 是 interval 集合，地址落在已有网段里时 nft 报元素重叠。`dropAddresses` 去重后写入；`validate.ts` 加 `ipv4` 规则（每段 0–255、不带前导零），只在 TS 一侧用（psm1 不收这个参数）。
+6. 第 3 组：`manager/test/hyperv-unit/router-config.test.ts` 原来断言 `PRIVATE_RANGES` 正好是 P3a 的 5 个网段，按 MODIFIED 的需求改成规格列出的 14 个（需求变了，不是迁就实现）。

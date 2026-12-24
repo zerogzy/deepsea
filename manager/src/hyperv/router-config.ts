@@ -51,6 +51,11 @@ export interface RouterConfigParams {
   trunkMac: string;
   /** 上行网卡（接 Default Switch）的 MAC。 */
   uplinkMac: string;
+  /**
+   * 另外要丢弃的地址（宿主机的公网 IPv4，p3b-vm-access design.md 决策 5）：每项是点分十进制的 IPv4 地址，最多 64 个。
+   * 不合规时以 HyperVParamError（参数名 dropAddresses）失败。
+   */
+  dropAddresses?: readonly string[];
 }
 
 export interface RouterConfig {
@@ -67,7 +72,38 @@ export interface RouterConfig {
 }
 
 /** forward 规则里丢弃的私有和保留地址段（VM 不能访问内网）。防伪造源地址用的是 vm_addr 集合，不用它。 */
-export const PRIVATE_RANGES = ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10'] as const;
+export const PRIVATE_RANGES = [
+  '0.0.0.0/8',
+  '10.0.0.0/8',
+  '100.64.0.0/10',
+  '127.0.0.0/8',
+  '169.254.0.0/16',
+  '172.16.0.0/12',
+  '192.0.0.0/24',
+  '192.0.2.0/24',
+  '192.168.0.0/16',
+  '198.18.0.0/15',
+  '198.51.100.0/24',
+  '203.0.113.0/24',
+  '224.0.0.0/4',
+  '240.0.0.0/4',
+] as const;
+
+/** dropAddresses 最多几个（p3b-vm-access design.md 决策 5）。 */
+export const MAX_DROP_ADDRESSES = 64;
+
+/** 校验 dropAddresses：每项是点分十进制的 IPv4（不带前导零），最多 64 个。错误信息里不带地址。 */
+export function validateDropAddresses(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new HyperVParamError('dropAddresses', 'must be an array of IPv4 addresses');
+  if (value.length > MAX_DROP_ADDRESSES) throw new HyperVParamError('dropAddresses', `at most ${MAX_DROP_ADDRESSES} addresses`);
+  const out: string[] = [];
+  for (const a of value as unknown[]) {
+    if (typeof a !== 'string' || !checkRule(RULES.ipv4, a)) throw new HyperVParamError('dropAddresses', 'each item must be a dotted-quad IPv4 address');
+    if (!out.includes(a)) out.push(a);
+  }
+  return out;
+}
 
 /** 所有 VLAN 号，2–4094。 */
 function allVlans(): number[] {
@@ -91,8 +127,9 @@ export function vlanBatch(): string {
 }
 
 /** 完整的 nftables 规则集，结构见文件头注释。 */
-export function nftRuleset(relayPort: number): string {
+export function nftRuleset(relayPort: number, dropAddresses?: readonly string[]): string {
   if (!Number.isInteger(relayPort) || relayPort < 1 || relayPort > 65535) throw new HyperVParamError('relayPort', 'must be an integer 1-65535');
+  const drops = validateDropAddresses(dropAddresses);
   const vms = allVlans().map((v) => `"vl${v}" . ${vlanAddresses(v).vm}`);
   const gws = allVlans().map((v) => `"vl${v}" . ${vlanAddresses(v).gateway}`);
   const elements = (items: string[]): string => items.join(',\n      ');
@@ -119,6 +156,12 @@ table inet moor {
     type ipv4_addr
     flags interval
     elements = { ${PRIVATE_RANGES.join(', ')} }
+  }
+
+  # 宿主机的公网地址（p3b-vm-access design.md 决策 5），VM 去这些地址的包丢掉；空时不写 elements
+  set host_public {
+    type ipv4_addr${drops.length === 0 ? '' : `
+    elements = { ${drops.join(', ')} }`}
   }
 
   # 上行的默认网关（宿主机），只放一个元素，由 moor-router-gateway 维护
@@ -159,6 +202,7 @@ table inet moor {
     iifname "vl*" oifname "uplink0" ct status dnat ip daddr @host_target tcp dport ${relayPort} accept
     iifname "vl*" oifname "uplink0" ip daddr @private drop
     iifname "vl*" oifname "uplink0" ip daddr @host_target drop
+    iifname "vl*" oifname "uplink0" ip daddr @host_public drop
     iifname "vl*" oifname "uplink0" meta nfproto ipv4 accept
   }
 
@@ -203,7 +247,7 @@ export function routerConfig(params: RouterConfigParams): RouterConfig {
   };
   return {
     vlanBatch: vlanBatch(),
-    nftRuleset: nftRuleset(params.relayPort),
+    nftRuleset: nftRuleset(params.relayPort, params.dropAddresses),
     dnsmasqConf: dnsmasqConf(),
     networkConfig: `${JSON.stringify(networkConfig, null, 2)}\n`,
     relayEnv: `RELAY_PORT=${params.relayPort}\n`,

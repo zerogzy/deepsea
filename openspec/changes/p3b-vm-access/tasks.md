@@ -67,14 +67,20 @@
 
 ## 3. 丢弃集合补全和宿主机公网地址（vm-network-isolation「VM 访问不到内网和宿主机的其他端口」MODIFIED；design 决策 5、14 的 B7）
 
-- [ ] 3.1 先读安全审查必查项。本组涉及：网络隔离、把地址拼进 nft 规则。验证：清单至少包括"丢弃地址只接受合法的 IPv4""VM 里实际去连必须连不通（端到端）"。
-- [ ] 3.2 派子代理写场景测试，放在 `manager/test/scenarios/vm-network-isolation/`：
+- [x] 3.1 先读安全审查必查项。本组涉及：网络隔离、把地址拼进 nft 规则。验证：清单至少包括"丢弃地址只接受合法的 IPv4""VM 里实际去连必须连不通（端到端）"。
+  - 丢弃地址只接受合法的 IPv4（每段 0–255、无前导零、无空白和换行、无 `/`、`,`、`}`），最多 64 个；不合规在调用 Hyper-V 之前以 `HyperVParamError(dropAddresses)` 失败，错误信息不带收到的值；
+  - 拼进规则集的只有校验过的地址，`nftRuleset` 自己也校验一次（不依赖调用方）；
+  - 丢弃规则排在 forward 的放行规则之前；补全的 14 个网段都在 `private` 里；
+  - VM 里实际去连必须连不通（端到端：保留地址段、写进丢弃名单的公网地址），测完把网络恢复成不带名单的；
+  - `hostPublicAddresses` 只取非内部的 IPv4，排除丢弃网段里的地址（它们已被 `private` 丢掉）。
+- [x] 3.2 派子代理写场景测试，放在 `manager/test/scenarios/vm-network-isolation/`：
   - 单元层：「规则里有补全的网段」「丢弃地址的参数不合规」；另加"合法的丢弃地址出现在生成的规则里"；
   - 端到端层（并进 `isolation.e2e.test.ts`）：「连保留地址段」「写进丢弃名单的公网地址连不通」；已有的两个场景不动。
   验证：单元测试能运行并失败。
-- [ ] 3.3 `router-config.ts`：`PRIVATE_RANGES` 补全；`RouterConfigParams` 和 `InstallNetworkParams` 加 `dropAddresses`，校验（IPv4、最多 64 个），进 nft 的丢弃集合；`validate.ts` 的规则和 `rules.json` 同步；命令行 `install-network` 加 `--drop <地址>`（可重复）。验证：3.2 的单元测试通过；`router-config` 已有的单元测试通过。
-- [ ] 3.4 `infra/host-address.ts` 的 `hostPublicAddresses(interfaces)`：纯函数，输入网卡列表。验证：单元测试覆盖公网、私有、回环、链路本地、CGNAT、IPv6、重复地址。
-- [ ] 3.5 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/vm-network-isolation` 通过。
+- [x] 3.3 `router-config.ts`：`PRIVATE_RANGES` 补全；`RouterConfigParams` 和 `InstallNetworkParams` 加 `dropAddresses`，校验（IPv4、最多 64 个），进 nft 的丢弃集合；`validate.ts` 的规则和 `rules.json` 同步；命令行 `install-network` 加 `--drop <地址>`（可重复）。验证：3.2 的单元测试通过；`router-config` 已有的单元测试通过。
+- [x] 3.4 `infra/host-address.ts` 的 `hostPublicAddresses(interfaces)`：纯函数，输入网卡列表。验证：单元测试覆盖公网、私有、回环、链路本地、CGNAT、IPv6、重复地址。
+- [x] 3.5 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/vm-network-isolation` 通过。
+  - 实际跑的：`pnpm typecheck`；`vitest run`（unit、integration）带 `manager/test/scenarios/vm-network-isolation`、`manager/test/hyperv-unit`、`manager/test/infra-host-address.test.ts`。`pnpm check` 带源码文件时 `related` 会找出几乎全部测试，宿主机忙时到处超时（同 review.md 第 1 条），改成直接跑这几个目录。唯一的失败是 `powershell-files.int` 的冷启动超时（review.md 第 2 条）。
 
 ## 4. seed 写 resolv.conf（vm-provisioning「VM 里的 DNS 查询带 EDNS0」；design 决策 10）
 

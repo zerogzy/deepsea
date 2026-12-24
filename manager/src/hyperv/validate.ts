@@ -37,6 +37,8 @@ export const ABS_PATH_PATTERN = '^[A-Za-z]:(\\\\[^\\\\/:*?"<>|\\[\\]`\\x00-\\x1f
 export const ABS_PATH_DOT_SEGMENT = '\\\\\\.{1,2}(\\\\|$)';
 /** MAC 地址：12 位大写十六进制，不带分隔符（Hyper-V 的写法）。 */
 export const MAC_PATTERN = '^[0-9A-F]{12}$';
+/** 点分十进制的 IPv4，每段 0-255、不带前导零（路由 VM 的 dropAddresses，p3b-vm-access design.md 决策 5）。 */
+export const IPV4_PATTERN = '^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])$';
 /** 已有交换机的名字（上行交换机，如 `Default Switch`）：字母数字开头，只含字母、数字、空格、`.`、`_`、`(`、`)`、`-`。 */
 export const SWITCH_REF_PATTERN = '^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$';
 /** 构建 VM 的串口命名管道名（不含 `\\.\pipe\` 前缀）。 */
@@ -70,6 +72,7 @@ export const RULES = {
   /** 已有交换机的名字，比如上行用的 `Default Switch`。 */
   switchRef: { type: 'string', pattern: SWITCH_REF_PATTERN },
   mac: { type: 'string', pattern: MAC_PATTERN },
+  ipv4: { type: 'string', pattern: IPV4_PATTERN },
   pipeName: { type: 'string', pattern: PIPE_NAME_PATTERN },
   keyboardText: { type: 'string', pattern: KEYBOARD_TEXT_PATTERN },
   bool: { type: 'bool' },
