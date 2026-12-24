@@ -437,12 +437,11 @@ async function stopClaude(sessionId) {
   const st = starting.get(sessionId);
   if (st) st.cancelled = true;
   try {
-    await bridge.stop(sessionId);
-    return { ok: true };
+    // 没成时桥接按错误种类给出提示（p2-manager 决策 17）：{ok:false, message, stopped}
+    return await bridge.stop(sessionId);
   } catch (e) {
     logError('stop', e);
-    // 没连上时 client-core 的错误只是 disconnected 之类的类型名：换成说得明白的话（审查第 3 轮 G2）
-    return { ok: false, message: connected() ? e.message : '没连上 VM' };
+    return { ok: false, message: '停止没有完成', stopped: false };
   }
 }
 

@@ -2821,12 +2821,14 @@ async function stopRun(sid) {
   if (!sid) return false;
   const run = live[sid];
   const r = await api.stop(sid);
+  // 没成时主进程按原因给出提示（p2-manager 决策 17）；stopped 为 true 是中断已成、只有后台任务没停掉：照已停止收尾
+  const partial = r && r.ok === false && r.stopped === true;
   if (r && r.ok === false) {
-    if (run && live[sid] === run) toast(`停止没有完成：${r.message || '未知原因'}。可以再点一次停止`, 6000);
-    return false;
+    if (run && live[sid] === run) toast(partial ? r.message : `${r.message || '停止没有完成'}，可以再点一次停止`, 6000);
+    if (!partial) return false;
   }
   setTimeout(() => { if (run && live[sid] === run) forceEndRun(sid, { stopped: true }); }, 12000);
-  return true;
+  return !partial;
 }
 
 // 核对「思考中」的对话是不是真的还在跑：主进程那边已经没有它（连接断了、电脑睡眠醒来、程序卡过）就强制结束，

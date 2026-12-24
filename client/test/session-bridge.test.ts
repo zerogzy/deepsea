@@ -1,5 +1,6 @@
 // session-bridge 的单元测试（tasks 10.3）：回答的写法、一轮结束的合成、事件翻译、指令映射。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ClientError, RpcCallError } from '../../packages/client-core/src/index.ts';
 import type { MoorClient, SubscriptionHandlers } from '../../packages/client-core/src/index.ts';
 import {
   alwaysRule,
@@ -9,6 +10,7 @@ import {
   permissionModeOf,
   planAnswer,
   SessionBridge,
+  stopFailure,
   stopTimeoutMs,
   TURN_QUIET_MS,
   TurnTracker,
@@ -63,6 +65,26 @@ describe('权限模式和回答', () => {
     });
     expect(permAnswer('Bash', input, true, false)).toEqual({ behavior: 'allow', updatedInput: input });
     expect(permAnswer('Bash', input, false, false).behavior).toBe('deny');
+  });
+});
+
+describe('stopFailure（p2-manager 决策 17 的表）', () => {
+  it('按错误种类给提示；只有 stop_task 没停掉时算已停止', () => {
+    expect(stopFailure(new ClientError('disconnected'))).toEqual({ message: '连接断了，停止没有完成', stopped: false });
+    expect(stopFailure(new ClientError('timeout'))).toEqual({ message: 'VM 没有回应，停止没有完成', stopped: false });
+    expect(stopFailure(new RpcCallError('CONTROL_FAILED', 'x', { reason: 'rejected', step: 'interrupt' }))).toEqual({ message: '这一轮没能中断', stopped: false });
+    expect(stopFailure(new RpcCallError('CONTROL_FAILED', 'x', { reason: 'timeout', step: 'stop_task' }))).toEqual({ message: '有后台任务没能停掉', stopped: true });
+  });
+
+  it('其他错误、缺 step、不是错误对象：停止没有完成', () => {
+    const other = { message: '停止没有完成', stopped: false };
+    expect(stopFailure(new RpcCallError('CONTROL_FAILED', 'x'))).toEqual(other);
+    expect(stopFailure(new RpcCallError('CONTROL_FAILED', 'x', { step: 'other' }))).toEqual(other);
+    expect(stopFailure(new RpcCallError('AGENT_OFFLINE', 'x', { step: 'stop_task' }))).toEqual(other);
+    expect(stopFailure(new ClientError('closed'))).toEqual(other);
+    expect(stopFailure(new Error('disconnected'))).toEqual(other);
+    expect(stopFailure(null)).toEqual(other);
+    expect(stopFailure('timeout')).toEqual(other);
   });
 });
 
@@ -529,12 +551,12 @@ describe('SessionBridge', () => {
     expect(types()).toEqual(['bound', 'init', 'text', 'stopped', 'end']);
   });
 
-  it('停止失败：抛出错误、不发 stopped；这一轮之后的出错结果照常显示', async () => {
+  it('停止失败：返回提示（不抛错）、不发 stopped；这一轮之后的出错结果照常显示', async () => {
     const { fake, b, out, types } = bridge();
     await b.run(RUN);
     fake.push(INIT, TEXT);
-    fake.failOnce['session.interrupt'] = Object.assign(new Error('停不下来'), { code: 'CONTROL_FAILED' });
-    await expect(b.stop('local1')).rejects.toThrow('停不下来');
+    fake.failOnce['session.interrupt'] = Object.assign(new Error('停不下来'), { code: 'CONTROL_FAILED', data: { reason: 'rejected', step: 'interrupt' } });
+    expect(await b.stop('local1')).toEqual({ ok: false, message: '这一轮没能中断', stopped: false });
     expect(types()).not.toContain('stopped');
     fake.push({ type: 'result', subtype: 'error_during_execution', is_error: true, result: 'boom' });
     vi.advanceTimersByTime(TURN_QUIET_MS);
