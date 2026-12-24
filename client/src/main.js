@@ -1094,7 +1094,12 @@ function passwordArg(s) {
 function moorConnection() {
   if (moorConn) return moorConn;
   const store = createAuthStore({ dir: app.getPath('userData'), safeStorage });
-  moorConn = new ConnectionManager({ store, addSecret: (s) => logRedactor.addSecret(s), clientVersion: app.getVersion() });
+  moorConn = new ConnectionManager({
+    store,
+    addSecret: (s) => logRedactor.addSecret(s),
+    removeSecret: (s) => logRedactor.removeSecret(s),
+    clientVersion: app.getVersion(),
+  });
   moorConn.on('change', (view) => {
     send('auth:changed', view);
     if (win && !win.isDestroyed()) win.setTitle(windowTitle());

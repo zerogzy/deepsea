@@ -1,6 +1,6 @@
 // 日志脱敏层（p1c design.md 决策 3；p2-manager design.md 决策 17）：主进程写的日志都先过这里。
 // - 第一层：按已知的真实秘密精确替换（lessons「脱敏先按已知的真实秘密精确替换」）：这次登录的密码、记住登录的凭据、
-//   每张票据，由 addSecret 登记；
+//   每张票据，由 addSecret 登记；票据过期后由 removeSecret 移出（集合不随重连一直涨）；
 // - 第二层：格式规则，`moor_rt_`、`moor_tk_` 开头的串（记住登录的凭据、连接票据）整段换掉，兜住没登记到的。
 // 日志是一段一段写出去的，秘密可能被切在两次写入之间：writer 把末尾「可能是某个秘密开头」的一段留下（已知秘密的开头，
 // 或格式规则能接上的 moor_ 前缀），和下一次写入拼起来再判断；flush 时写出留下的部分（照样过两层）。
@@ -21,6 +21,8 @@ export interface LogWriter {
 
 export interface Redactor {
   addSecret(value: string): void;
+  /** 不再按它精确替换（过期的票据，第 1 轮审查 D5）；格式规则照样兜底。 */
+  removeSecret(value: string): void;
   redact(text: string): string;
   writer(sink: (text: string) => void): LogWriter;
 }
@@ -58,6 +60,9 @@ export function createRedactor(): Redactor {
   return {
     addSecret(value: string) {
       if (typeof value === 'string' && value !== '') secrets.add(value);
+    },
+    removeSecret(value: string) {
+      secrets.delete(value);
     },
     redact: (text: string) => redactFormat(redactExact(text)),
     writer(sink) {

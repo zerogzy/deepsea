@@ -13,7 +13,8 @@
 //   用新凭据换到票据。管理端先发 4003 再回响应：等响应期间（或请求期间凭据换了）换票据回 401 当作网络错误重试；
 //   响应到时已经回了登录页或凭据换了，不保存；
 // - 退出登录：先调 logout（失败也继续），再删掉保存的凭据，回登录页，地址、CA 和用户名预先填好；
-// - 密码、凭据、票据只在主进程内存和加密后的 auth.json 里，交给 addSecret 登记进日志脱敏层，不进界面数据和错误信息。
+// - 密码、凭据、票据只在主进程内存和加密后的 auth.json 里，交给 addSecret 登记进日志脱敏层，不进界面数据和错误信息；
+//   票据过了有效期再过 60 秒由 removeSecret 移出。
 import { EventEmitter } from 'node:events';
 import { AccountApiError, accountApi, accountApiBase, createClient, TokenError } from '../../../packages/client-core/src/index.ts';
 import type { AccountEndpoint, ClientOptions, ClientStatus, MoorClient } from '../../../packages/client-core/src/index.ts';
@@ -63,9 +64,16 @@ export interface ConnectionManagerOptions {
   noVmRetryMs?: number;
   /** 把密码、凭据、票据登记给日志脱敏层。 */
   addSecret?: (secret: string) => void;
+  /** 票据过期（有效期加 ticketSecretGraceMs）后把它移出日志脱敏层的精确替换集合。 */
+  removeSecret?: (secret: string) => void;
+  /** 票据过期后再等多久才移出，默认 TICKET_SECRET_GRACE_MS（测试里调短）。 */
+  ticketSecretGraceMs?: number;
   /** 登录时报给管理端的版本号（审计里的 clientVersion）。 */
   clientVersion?: string;
 }
+
+/** 票据过了有效期再过这么久，才从脱敏层的精确替换集合里移除（第 1 轮审查 D5）。 */
+export const TICKET_SECRET_GRACE_MS = 60_000;
 
 export type ActionResult = { ok: true } | { ok: false; error: string };
 
@@ -86,6 +94,8 @@ export class ConnectionManager extends EventEmitter {
   private readonly clientOptions: Partial<Omit<ClientOptions, 'url' | 'token' | 'ca'>>;
   private readonly noVmRetryMs: number;
   private readonly addSecret: (secret: string) => void;
+  private readonly removeSecret: (secret: string) => void;
+  private readonly ticketSecretGraceMs: number;
   private readonly clientVersion: string | undefined;
   private phase: ConnectionPhase = 'login';
   private url = '';
@@ -118,6 +128,8 @@ export class ConnectionManager extends EventEmitter {
     this.clientOptions = options.clientOptions ?? {};
     this.noVmRetryMs = options.noVmRetryMs ?? NO_VM_RETRY_MS;
     this.addSecret = options.addSecret ?? (() => {});
+    this.removeSecret = options.removeSecret ?? (() => {});
+    this.ticketSecretGraceMs = options.ticketSecretGraceMs ?? TICKET_SECRET_GRACE_MS;
     this.clientVersion = options.clientVersion;
   }
 
@@ -341,12 +353,23 @@ export class ConnectionManager extends EventEmitter {
       throw new TokenError('network');
     }
     this.addSecret(r.ticket);
+    this.forgetTicketLater(r.ticket, r.expiresInMs);
     if (r.vm === null) throw new TokenError('no_vm');
     if (this.vmName !== r.vm.name) {
       this.vmName = r.vm.name;
       this.changed();
     }
     return r.ticket;
+  }
+
+  /**
+   * 票据过了有效期再过宽限时间，移出脱敏层的精确替换集合（第 1 轮审查 D5）；`moor_tk_` 仍有格式规则兜底。
+   * 有效期不是有限的非负数时按 0 算（只等宽限时间）；计时器 unref，不拖住应用退出。
+   */
+  private forgetTicketLater(ticket: string, expiresInMs: number): void {
+    const ms = (Number.isFinite(expiresInMs) && expiresInMs > 0 ? expiresInMs : 0) + this.ticketSecretGraceMs;
+    // setTimeout 超过 2^31-1 毫秒会立即触发：封顶
+    setTimeout(() => this.removeSecret(ticket), Math.min(ms, 2 ** 31 - 1)).unref();
   }
 
   /** 用保存的凭据建客户端（client-core 立即开始连接）。地址或 CA 不合格时返回 false。 */

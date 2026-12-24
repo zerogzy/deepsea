@@ -194,6 +194,48 @@ describe('ConnectionManager / 登录', () => {
     expect(secrets.some((s) => s.startsWith('moor_tk_'))).toBe(true);
   });
 
+  test('票据过了有效期再过宽限时间，从脱敏层的精确替换集合里移除；没过期的不移除（第 1 轮审查 D5）', async () => {
+    const { tm } = await setup();
+    const GRACE_MS = 200;
+    for (const expiresInMs of [60_000, 30]) {
+      const api = countingApi();
+      const tickets: string[] = [];
+      let issuedAt = 0;
+      api.ticket = async (ep, refresh) => {
+        api.calls.ticket!++;
+        const r = await accountApi.ticket(ep, refresh);
+        if (!r.ok) return r;
+        tickets.push(r.ticket);
+        issuedAt = Date.now();
+        return { ...r, expiresInMs };
+      };
+      const removed: string[] = [];
+      let removedAt = 0;
+      const remove = (s: string): void => {
+        removed.push(s);
+        removedAt = Date.now();
+      };
+      const { m, views, secrets } = manager(memoryStore(), { accountApi: api, removeSecret: remove, ticketSecretGraceMs: GRACE_MS });
+      m.start();
+      m.setCa('ca.pem', tm.ca);
+      await m.login(tm.clientUrl, 'alice', PASSWORD);
+      await until(() => views.at(-1)?.state === 'connected', 'connected');
+      expect(tickets).toHaveLength(1);
+      expect(secrets).toContain(tickets[0]);
+      if (expiresInMs === 30) {
+        await until(() => removed.length > 0, 'expired ticket removed', 3000);
+        expect(removed).toEqual([tickets[0]]);
+        // 有效期 30 毫秒加宽限 GRACE_MS：不早于宽限时间（比有效期加宽限少 30 毫秒，容得下 Date.now 取整）
+        expect(removedAt - issuedAt).toBeGreaterThanOrEqual(GRACE_MS);
+      } else {
+        // 有效期 60 秒：多等一会儿仍不移除
+        await new Promise((r) => setTimeout(r, 300));
+        expect(removed).toEqual([]);
+      }
+      await m.logout();
+    }
+  });
+
   test('地址的路径为空或 / 时补成 /client', async () => {
     const { tm } = await setup();
     for (const suffix of ['', '/']) {

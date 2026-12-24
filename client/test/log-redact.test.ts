@@ -9,6 +9,21 @@ test('一个秘密包含另一个时，整段换掉，不留下外面那段的�
   expect(r.redact('x moor-abc-long-secret y moor-abc z')).toBe(`x ${REDACTED} y ${REDACTED} z`);
 });
 
+test('removeSecret 之后不再按它精确替换，别的秘密照旧（第 1 轮审查 D5：过期的票据移出集合）', () => {
+  const r = createRedactor();
+  r.addSecret('moor-test-expired-ticket');
+  r.addSecret('moor-test-password');
+  r.removeSecret('moor-test-expired-ticket');
+  expect(r.redact('a moor-test-expired-ticket b moor-test-password c')).toBe(`a moor-test-expired-ticket b ${REDACTED} c`);
+  const out: string[] = [];
+  const w = r.writer((t) => out.push(t));
+  // 末尾不再当成已移除秘密的开头留着等下一次写入
+  w.write('x moor-test-exp');
+  expect(out.join('')).toBe('x moor-test-exp');
+  r.removeSecret('moor-test-not-added');
+  expect(r.redact('moor-test-password')).toBe(REDACTED);
+});
+
 test('空串不算秘密，不会把每个字符之间都换掉', () => {
   const r = createRedactor();
   r.addSecret('');
