@@ -233,6 +233,9 @@ function createWindow() {
     },
   });
   if (process.platform !== 'darwin') win.removeMenu();
+  // 标题由主进程按连上的 VM 定（p2-manager 决策 17），页面的 <title> 不覆盖它
+  win.on('page-title-updated', (e) => { e.preventDefault(); });
+  win.setTitle(windowTitle());
   const indexFile = path.join(SRC_DIR, 'renderer', 'index.html');
   const indexUrl = pathToFileURL(indexFile).href;
   win.loadFile(indexFile);
@@ -1072,20 +1075,31 @@ ipcMain.handle('win:restore', () => {
   preExpandBounds = null;
 });
 
-// ---------- 登录和到网关的连接（p1c design.md 决策 3）----------
-// 主进程里只有一份 ConnectionManager，界面第一次读登录状态时建好并开始（有保存的 token 就自动连接）。
-// token 只在 auth:login 的参数里经过，不回传界面、不写日志。
+// ---------- 登录和到管理端的连接（p1c design.md 决策 3；p2-manager 决策 17）----------
+// 主进程里只有一份 ConnectionManager，界面第一次读登录状态时建好并开始（有保存的凭据就自动连接）。
+// 密码只在 auth:login、auth:changePassword 的参数里经过；密码、记住登录的凭据、票据都由 ConnectionManager 登记给
+// 日志脱敏层，不回传界面、不写日志。
 const { createAuthStore } = require('./main/auth-store.ts');
 const { ConnectionManager } = require('./main/connection.ts');
 const MAX_CA_BYTES = 1024 * 1024;
+/** 密码参数的长度上限：再长的不是正常输入，不送去管理端。 */
+const MAX_PASSWORD_CHARS = 1024;
 let moorConn = null;
+function windowTitle() {
+  const v = moorConn ? moorConn.view() : null;
+  return v && v.phase === 'main' && v.vmName ? `Moor - ${v.vmName}` : 'Moor';
+}
+function passwordArg(s) {
+  return typeof s === 'string' ? s.slice(0, MAX_PASSWORD_CHARS) : '';
+}
 function moorConnection() {
   if (moorConn) return moorConn;
-  const authStore = createAuthStore({ dir: app.getPath('userData'), safeStorage });
-  // 自动连接读出的 token 先登记给日志脱敏层
-  const store = { ...authStore, load: () => { const saved = authStore.load(); if (saved && saved.token) logRedactor.addSecret(saved.token); return saved; } };
-  moorConn = new ConnectionManager({ store });
-  moorConn.on('change', (view) => send('auth:changed', view));
+  const store = createAuthStore({ dir: app.getPath('userData'), safeStorage });
+  moorConn = new ConnectionManager({ store, addSecret: (s) => logRedactor.addSecret(s), clientVersion: app.getVersion() });
+  moorConn.on('change', (view) => {
+    send('auth:changed', view);
+    if (win && !win.isDestroyed()) win.setTitle(windowTitle());
+  });
   moorConn.on('client', (client) => {
     remote.setClient(client);
     bridge.setClient(client);
@@ -1114,11 +1128,17 @@ ipcMain.handle('auth:pickCa', async () => {
   return { ok: true };
 });
 ipcMain.handle('auth:clearCa', () => { moorConnection().clearCa(); return { ok: true }; });
-ipcMain.handle('auth:login', async (_e, url, token) => {
-  const t = String(token || '').trim();
-  logRedactor.addSecret(t); // 登录失败的 token 也算凭据，同样不进日志
-  return moorConnection().login(String(url || '').trim(), t);
+ipcMain.handle('auth:login', async (_e, url, username, password) => {
+  const p = passwordArg(password);
+  if (p) logRedactor.addSecret(p); // 登录失败的密码同样不进日志
+  return moorConnection().login(String(url || '').trim(), String(username || '').trim(), p);
 });
+ipcMain.handle('auth:changePassword', async (_e, oldPassword, newPassword, confirm) => {
+  const [o, n, c] = [passwordArg(oldPassword), passwordArg(newPassword), passwordArg(confirm)];
+  for (const s of [o, n, c]) if (s) logRedactor.addSecret(s);
+  return moorConnection().changePassword(o, n, c);
+});
+ipcMain.handle('auth:retry', async () => { await moorConnection().retry(); return { ok: true }; });
 ipcMain.handle('auth:logout', async () => { await moorConnection().logout(); return { ok: true }; });
 app.on('will-quit', () => { if (moorConn) void moorConn.close(); });
 

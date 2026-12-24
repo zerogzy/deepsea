@@ -27,9 +27,9 @@ function remote(): AgentRemote {
 }
 
 function rpcsFrom(): (method: string) => Rpc[] {
-  const from = env.be.gateway.rpcs.length;
+  const from = env.be.manager.rpcs.length;
   return (method) =>
-    env.be.gateway.rpcs
+    env.be.manager.rpcs
       .slice(from)
       .filter((r) => r.method === method)
       .map((r): Rpc => ({ method: r.method, params: (r.params ?? {}) as Json }));

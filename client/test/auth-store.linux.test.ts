@@ -8,7 +8,7 @@ import { AUTH_FILE, createAuthStore } from '../src/main/auth-store.ts';
 const safeStorage = {
   isEncryptionAvailable: () => true,
   encryptString: (s: string) => Buffer.from(`enc:${s.length}`),
-  decryptString: () => 'moor-test-token',
+  decryptString: () => 'moor-test-refresh',
 };
 
 test('已有的 auth.json 权限放宽过，保存后是 0o600', () => {
@@ -16,6 +16,6 @@ test('已有的 auth.json 权限放宽过，保存后是 0o600', () => {
   const file = path.join(dir, AUTH_FILE);
   writeFileSync(file, '{}');
   chmodSync(file, 0o644);
-  createAuthStore({ dir, safeStorage }).save({ url: 'wss://localhost:1/client', caPem: null, token: 'moor-test-token' });
+  createAuthStore({ dir, safeStorage }).save({ url: 'wss://localhost:1/client', caPem: null, username: 'alice', refreshToken: 'moor-test-refresh', expiresAt: '2027-01-23T00:00:00.000Z' });
   expect(statSync(file).mode & 0o777).toBe(0o600);
 });

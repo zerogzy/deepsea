@@ -1544,6 +1544,9 @@ body.moor-booting #app, body.moor-booting #login-page { visibility: hidden; }
 .login-error { color: #c0392b; font-size: 13px; }
 .login-error.hidden { display: none; }
 .login-submit { padding: 9px; border-radius: 6px; font: inherit; cursor: pointer; }
+.login-notice { margin: 0; font-size: 12px; opacity: 0.75; }
+.login-link { padding: 4px; border: none; background: none; font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; opacity: 0.8; }
+body.moor-booting #no-vm-page { visibility: hidden; }
 .conn-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; font-size: 12px; }
 .conn-status { opacity: 0.8; }
 .conn-status[data-state="reconnecting"], .conn-status[data-state="agent_offline"] { color: #c0392b; opacity: 1; }

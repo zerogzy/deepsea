@@ -37,11 +37,14 @@ export const ids = {
   /** 主窗口根元素（冒烟测试、渲染进程隔离）。 */
   app: 'moor-app',
 
-  /** 必须先登录、登录信息加密保存。 */
+  /** 必须用子账号登录、记住登录的凭据加密保存（p2-manager）。 */
   login: {
     page: 'login-page',
     url: 'login-url',
-    token: 'login-token',
+    username: 'login-username',
+    password: 'login-password',
+    /** 页面上"会话内容会被记录"的说明。 */
+    recordNotice: 'login-record-notice',
     /** 选 CA 证书文件的按钮（文件选择框，stubs.openDialog）。 */
     caPick: 'login-ca-pick',
     /** 选中的 CA 文件路径。 */
@@ -49,8 +52,34 @@ export const ids = {
     /** 清掉选中的 CA。 */
     caClear: 'login-ca-clear',
     submit: 'login-submit',
-    /** 错误提示："token 不对""证书校验失败"、地址必须以 wss:// 开头。 */
+    /** 错误提示："用户名或密码不对""尝试次数过多……""账号已停用""证书校验失败""登录已失效，请重新登录"、地址必须以 wss:// 开头。 */
     error: 'login-error',
+  },
+
+  /** 没有分配 VM（p2-manager）：登录后换票据的结果 vm 为 null 时显示，不显示主界面。 */
+  noVm: {
+    page: 'no-vm-page',
+    /** "管理员还没有给你分配 VM"。 */
+    message: 'no-vm-message',
+    /** "VM 已被收回"（上一次连接以 4002 关闭时才有）。 */
+    reclaimed: 'no-vm-reclaimed',
+    retry: 'no-vm-retry',
+    /** 这一页上的退出登录。 */
+    logout: 'no-vm-logout',
+  },
+
+  /** 改密码（p2-manager）：设置里的入口和对话框。 */
+  password: {
+    /** 设置里"改密码"的入口。 */
+    open: 'password-open',
+    dialog: 'password-dialog',
+    old: 'password-old',
+    new: 'password-new',
+    confirm: 'password-confirm',
+    submit: 'password-submit',
+    cancel: 'password-cancel',
+    /** 失败的提示："原密码不对""两次输入的新密码不一样""新密码至少 8 位"。成功的"密码已修改"走 main.toast。 */
+    error: 'password-error',
   },
 
   /** 主界面：断线重连和补发、退出登录、通知。 */

@@ -1,12 +1,22 @@
-// 场景测试：desktop-client「渲染进程隔离」（p1c design.md 决策 12、14）。
+// 场景测试：desktop-client「渲染进程隔离」（p1c design.md 决策 12、14；p2-manager design.md 决策 17「CSP」加了"主窗口的 CSP"
+// "回复里的远程图片"两个场景）。
 //
 // - 每个用例各自启动一次应用，结束时 close()（有页面错误或 console.error 时在 close 里报错）；
 // - 只按 ids.ts 找元素；
-// - 「打开新窗口」用 example.invalid（RFC 6761 保留域名，解析不到），shell.openExternal 已被 stubs.cjs 替换，不访问外网。
+// - 「打开新窗口」用 example.invalid（RFC 6761 保留域名，解析不到），shell.openExternal 已被 stubs.cjs 替换，不访问外网；
+// - 「主窗口的 CSP」读主窗口页面里的 CSP meta，按指令拆开；某条指令没写时按 default-src 算（浏览器的回退规则）；
+// - 「回复里的远程图片」：回复是手写的回放数据（录制 single 里的 "pong" 换成带图片的 Markdown，同 links.ui.test.ts）；
+//   "主进程记下的网络请求"：登录后在主进程里给主窗口的 session 装 webRequest.onBeforeRequest，记下每个请求的地址。
+//   对照：最后在主进程里用这个 session 发一个到 moor-test-probe.invalid 的请求（在 onBeforeRequest 里取消，不出网），
+//   等它出现在记录里，说明记录器一直在工作。
 import { expect, test } from 'vitest';
 import type { WebPreferences } from 'electron';
+import type { ReplayScript } from '../../../../packages/test-kit/src/index.ts';
 import { launchMoor } from '../../ui-kit/index.ts';
+import type { MoorApp } from '../../ui-kit/index.ts';
 import { ids } from '../../ui/ids.ts';
+import { byAttr, chatScenario, newChat, recording, send, UI_WAIT_MS, userInputText, visible, waitTurnEnd } from './chat-helpers.ts';
+import type { Json } from './chat-helpers.ts';
 
 /** window.open 之后等多久再数窗口：新窗口若会出现，这段时间足够它建出来。 */
 const NEW_WINDOW_WAIT_MS = 1_500;
@@ -89,4 +99,152 @@ test('渲染进程隔离 / 不跳出应用页面（补充，决策 12 的 will-n
   } finally {
     await moor.close();
   }
+});
+
+// ---------- 主窗口的 CSP ----------
+
+/** 把 CSP 拆成 指令名 → 来源列表。 */
+function parseCsp(csp: string): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const part of csp.split(';')) {
+    const tokens = part.trim().split(/\s+/).filter((t) => t !== '');
+    if (tokens.length === 0) continue;
+    const name = tokens[0]!.toLowerCase();
+    if (!out.has(name)) out.set(name, tokens.slice(1));
+  }
+  return out;
+}
+
+/** 某条指令实际生效的来源：没写时按 default-src。 */
+function effective(csp: Map<string, string[]>, directive: string): string[] {
+  const v = csp.get(directive) ?? csp.get('default-src');
+  if (v === undefined) throw new Error(`CSP 里既没有 ${directive} 也没有 default-src`);
+  return v;
+}
+
+test('渲染进程隔离 / 主窗口的 CSP', async () => {
+  const moor = await launchMoor();
+  try {
+    await moor.window.getByTestId(ids.app).waitFor({ state: 'attached' });
+    type Doc = { querySelectorAll(s: string): ArrayLike<{ getAttribute(n: string): string | null }> };
+    const metas = await moor.window.evaluate(() => {
+      const list = (globalThis as unknown as { document: Doc }).document.querySelectorAll('meta[http-equiv="Content-Security-Policy" i]');
+      return Array.from(list, (m) => m.getAttribute('content') ?? '');
+    });
+    expect(metas.length, `主窗口页面应有一条 CSP：${JSON.stringify(metas)}`).toBe(1);
+    const csp = parseCsp(metas[0]!);
+    expect(effective(csp, 'connect-src')).toEqual(["'self'"]);
+    const img = effective(csp, 'img-src').map((t) => t.toLowerCase());
+    expect(img, 'img-src 不应允许 http:').not.toContain('http:');
+    expect(img, 'img-src 不应允许 https:').not.toContain('https:');
+  } finally {
+    await moor.close();
+  }
+});
+
+// ---------- 回复里的远程图片 ----------
+
+const IMG_A = 'https://example.invalid/a.png';
+const IMG_B = 'https://example.invalid/b.png';
+const PROBE = 'https://moor-test-probe.invalid/moor-probe';
+
+/** 把对象里所有等于 from 的字符串换成 to，返回换了几处（同 links.ui.test.ts）。 */
+function replaceStrings(v: unknown, from: string, to: string): { value: unknown; count: number } {
+  if (v === from) return { value: to, count: 1 };
+  if (Array.isArray(v)) {
+    let count = 0;
+    const value = v.map((x) => {
+      const r = replaceStrings(x, from, to);
+      count += r.count;
+      return r.value;
+    });
+    return { value, count };
+  }
+  if (v !== null && typeof v === 'object') {
+    let count = 0;
+    const value: Json = {};
+    for (const [k, x] of Object.entries(v)) {
+      const r = replaceStrings(x, from, to);
+      count += r.count;
+      value[k] = r.value;
+    }
+    return { value, count };
+  }
+  return { value: v, count: 0 };
+}
+
+/** single 的回复文字 "pong" 换成 markdown（流式的 text_delta 和 assistant 消息里的 text 都换；少于两处时报错）。 */
+function replyWith(markdown: string): ReplayScript {
+  const single = recording('single');
+  let total = 0;
+  const lines = single.lines.map((l) => {
+    if (l.dir !== 'out') return l;
+    let obj: unknown;
+    try {
+      obj = JSON.parse(l.line);
+    } catch {
+      return l;
+    }
+    if (obj === null || typeof obj !== 'object') return l;
+    const type = (obj as Json).type;
+    if (type !== 'stream_event' && type !== 'assistant') return l;
+    const r = replaceStrings(obj, 'pong', markdown);
+    total += r.count;
+    return r.count === 0 ? l : { ...l, line: JSON.stringify(r.value) };
+  });
+  if (total < 2) throw new Error(`single: expected at least 2 occurrences of "pong", found ${total}`);
+  return { ...single, name: 'moor-test-remote-image-reply', lines };
+}
+
+/** 在主进程里给主窗口的 session 装请求记录器（地址记在 globalThis.__moorTestRequests）；PROBE 的请求取消掉。 */
+async function recordRequests(moor: MoorApp): Promise<void> {
+  await moor.app.evaluate(({ BrowserWindow }, probe) => {
+    const wins = BrowserWindow.getAllWindows();
+    if (wins.length !== 1) throw new Error(`expected exactly 1 window, got ${wins.length}`);
+    const g = globalThis as { __moorTestRequests?: string[] };
+    g.__moorTestRequests = [];
+    wins[0]!.webContents.session.webRequest.onBeforeRequest((details, callback) => {
+      g.__moorTestRequests!.push(details.url);
+      callback(details.url === probe ? { cancel: true } : {});
+    });
+  }, PROBE);
+}
+
+function recordedRequests(moor: MoorApp): Promise<string[]> {
+  return moor.app.evaluate(() => (globalThis as { __moorTestRequests?: string[] }).__moorTestRequests ?? []);
+}
+
+test('渲染进程隔离 / 回复里的远程图片', async () => {
+  const script = replyWith(`moor-image: ![图](${IMG_A}) and <img src="${IMG_B}">`);
+  await chatScenario([script], async ({ moor, w }) => {
+    await recordRequests(moor);
+    await newChat(w);
+    await send(w, userInputText(script));
+    await waitTurnEnd(w);
+
+    // 回复区（这一轮的 assistant 回复）有一个指向 a.png 的链接
+    const reply = w.getByTestId(ids.messages.assistant).filter({ hasText: 'moor-image' });
+    await visible(reply);
+    expect(await reply.count(), '应正好有一条带 moor-image 的回复').toBe(1);
+    const link = byAttr(reply, ids.messages.link, 'href', IMG_A);
+    await visible(link);
+    expect(await link.count()).toBe(1);
+
+    // 对照：记录器还在工作
+    await moor.app.evaluate(({ BrowserWindow }, probe) => {
+      void BrowserWindow.getAllWindows()[0]!.webContents.session.fetch(probe).catch(() => {});
+    }, PROBE);
+    await expect.poll(async () => ((await recordedRequests(moor)).includes(PROBE) ? 'ok' : '记录里还没有对照请求'), { timeout: UI_WAIT_MS }).toBe('ok');
+
+    // 主进程记下的网络请求里没有发往 example.invalid 的
+    const toExample = (await recordedRequests(moor)).filter((u) => {
+      try {
+        const host = new URL(u).hostname;
+        return host === 'example.invalid' || host.endsWith('.example.invalid');
+      } catch {
+        return u.includes('example.invalid');
+      }
+    });
+    expect(toExample).toEqual([]);
+  });
 });

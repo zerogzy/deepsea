@@ -10,11 +10,11 @@
 //     expectReplayClean(c.replay);
 //   });
 //
-// - 后端：startUiBackend（网关、进程内中转端、claude 回放），每个用例用 useClaude 换自己的回放；
+// - 后端：startUiBackend（测试管理端、进程内中转端、claude 回放），每个用例用 useClaude 换自己的回放；
 // - 桥接直接构造：new SessionBridge({ emit })，emit 收进数组（记下收到的时间）；不启动 Electron；
-// - 桥接用的 MoorClient 经 be.url（appLink 代理）连网关，断线的用例用 be.appLink 断开、恢复；
-//   "另一个使用端"用 be.connectOtherClient()，直连网关；
-// - 中转端收到的参数看 be.gateway.rpcs（从本用例开始算）；
+// - 桥接用的 MoorClient 经 be.url（appLink 代理）连管理端，token 是 be.ticketFn()（每次连接换新票据，票据直连管理端取），
+//   断线的用例用 be.appLink 断开、恢复；"另一个使用端"用 be.connectOtherClient()，直连管理端；
+// - 中转端收到的参数看 be.manager.rpcs（从本用例开始算）；
 // - 用例结束时（afterEach）：桥接 setClient(null)，结束本用例的假 claude（会话随之结束）。
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 import { createClient } from '../../../../packages/client-core/src/index.ts';
@@ -88,7 +88,7 @@ export function bridgeEnv(options: BridgeEnvOptions = {}): BridgeEnv {
   beforeAll(async () => {
     // 起后端时的回放不会被用到：每个用例 begin 时换成自己的
     be = await startUiBackend({ ...options.backend, claude: recording('single') });
-    client = createClient({ url: be.url, ca: be.ca, token: be.token, backoff: { initialMs: 50, maxMs: 200, jitter: 0 } });
+    client = createClient({ url: be.url, ca: be.ca, token: be.ticketFn(), backoff: { initialMs: 50, maxMs: 200, jitter: 0 } });
     client.onStatus((s) => statuses.push(s));
     await client.waitConnected(5_000);
   });
@@ -121,13 +121,13 @@ export function bridgeEnv(options: BridgeEnvOptions = {}): BridgeEnv {
       const backend = be!;
       const replay = trackedReplay(scripts);
       backend.useClaude(replay.seq);
-      const from = backend.gateway.rpcs.length;
+      const from = backend.manager.rpcs.length;
       const out: BridgeOut[] = [];
       const bridge = new SessionBridge({ emit: (o) => out.push({ ...o, at: Date.now() }), ...(options.quietMs !== undefined ? { quietMs: options.quietMs } : {}) });
       bridge.setClient(client!);
       const conv = `moor-test-conv-${++n}`;
       const rpcs: RpcSource = (method) =>
-        backend.gateway.rpcs
+        backend.manager.rpcs
           .slice(from)
           .filter((r) => method === undefined || r.method === method)
           .map((r): Rpc => ({ method: r.method, params: (r.params ?? {}) as Json }));

@@ -3145,6 +3145,49 @@ function confirmModal(title, text, okText, okTestId) {
   }).then((v) => !!v);
 }
 
+// 改密码（p2-manager 决策 17）：两次新密码不一致由主进程在本地挡下、不发请求；密码只在点确定时交给主进程，不留在页面里
+function changePasswordModal() {
+  const body = el('div');
+  body.dataset.testid = 'password-dialog';
+  body.innerHTML = `
+    <div class="field"><label>原密码</label><input type="password" data-testid="password-old" autocomplete="off" /></div>
+    <div class="field"><label>新密码</label><input type="password" data-testid="password-new" autocomplete="off" /><div class="help">至少 8 位</div></div>
+    <div class="field"><label>确认新密码</label><input type="password" data-testid="password-confirm" autocomplete="off" /></div>
+    <div class="login-error hidden" data-testid="password-error" role="alert"></div>`;
+  const input = (id) => body.querySelector(`[data-testid="${id}"]`);
+  const err = input('password-error');
+  let busy = false;
+  return modal({
+    title: '改密码',
+    body,
+    buttons: [
+      { text: '取消', value: null, testid: 'password-cancel' },
+      {
+        text: '确定',
+        cls: 'primary',
+        testid: 'password-submit',
+        onClick: async () => {
+          if (busy) return undefined;
+          busy = true;
+          try {
+            const r = await api.authChangePassword(input('password-old').value, input('password-new').value, input('password-confirm').value);
+            if (!r.ok) {
+              err.textContent = r.error;
+              err.classList.remove('hidden');
+              return undefined;
+            }
+            for (const id of ['password-old', 'password-new', 'password-confirm']) input(id).value = '';
+            toast('密码已修改');
+            return true;
+          } finally {
+            busy = false;
+          }
+        },
+      },
+    ],
+  });
+}
+
 // ---------- 设置 ----------
 const PERM_DEFAULTS = [['auto', '自动', '自动：Claude 自己判断，拿不准才问你'], ['manual', '默认', '默认：改文件、运行命令前都先问你'], ['bypass', '危险', '危险：全部放行，什么都不问']];
 const SETTINGS_NAV = [
@@ -3165,6 +3208,8 @@ async function openSettings(tab) {
   const body = el('div');
   body.innerHTML = `
     <div class="st-about"><div><b>Moor</b><span id="st-ver"></span></div></div>
+    <div class="st-row"><div class="st-rt"><b>登录密码</b><span>改密码后，别的电脑上的登录会失效，要用新密码重新登录</span></div>
+      <button class="btn" id="st-password" data-testid="password-open">改密码</button></div>
     <div class="st-row"><div class="st-rt"><b>关闭窗口后在后台继续运行</b><span>点窗口的关闭按钮只是收起来，回复和后台任务照常进行；${api.platform === 'darwin' ? '点程序坞图标打开，⌘Q 退出' : '点屏幕右下角托盘里的图标打开，右键托盘图标退出'}。关掉后，点关闭就直接退出软件</span></div><label class="st-sw"><input type="checkbox" id="st-closebg" ${s.closeToBg === false ? '' : 'checked'} /></label></div>
     <div class="st-row"><div class="st-rt"><b>新对话默认权限模式</b><span id="st-perm-desc"></span></div>
       <select id="st-perm">${PERM_DEFAULTS.map(([k, t]) => `<option value="${k}"${(['auto', 'manual', 'bypass'].includes(s.defaultPermMode) ? s.defaultPermMode : 'auto') === k ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
@@ -3186,6 +3231,7 @@ async function openSettings(tab) {
     appendPrompt: body.querySelector('#st-prompt').value,
   });
   api.appVersion().then((v) => { body.querySelector('#st-ver').textContent = '当前版本 ' + v; });
+  body.querySelector('#st-password').onclick = () => changePasswordModal();
   body.querySelectorAll('.reveal').forEach((b) => (b.onclick = () => b.previousElementSibling.classList.toggle('secret')));
   const hl = body.querySelector('#st-haptic');
   if (hl) {

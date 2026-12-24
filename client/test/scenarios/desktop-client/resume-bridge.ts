@@ -81,7 +81,7 @@ export interface RestartedBridge {
 /** 新建一个连接（经 appLink，和应用一样）和一个桥接，等连上；用例结束时取消订阅、关连接。 */
 export async function restartBridge(env: BridgeEnv, quietMs: number): Promise<RestartedBridge> {
   const be = env.be;
-  const client = createClient({ url: be.url, ca: be.ca, token: be.token, backoff: { initialMs: 50, maxMs: 200, jitter: 0 } });
+  const client = createClient({ url: be.url, ca: be.ca, token: be.ticketFn(), backoff: { initialMs: 50, maxMs: 200, jitter: 0 } });
   const out: BridgeOut[] = [];
   const bridge = new SessionBridge({ emit: (o) => out.push({ ...o, at: Date.now() }), quietMs });
   onTestFinished(async () => {

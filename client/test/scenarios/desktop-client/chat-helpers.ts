@@ -78,7 +78,7 @@ export async function chatScenario(
       moor: app,
       w: app.window,
       userData: app.userData,
-      rpcs: (method) => be.gateway.rpcs.filter((r) => method === undefined || r.method === method).map((r): Rpc => ({ method: r.method, params: (r.params ?? {}) as Json })),
+      rpcs: (method) => be.manager.rpcs.filter((r) => method === undefined || r.method === method).map((r): Rpc => ({ method: r.method, params: (r.params ?? {}) as Json })),
       async closeApp() {
         moor = undefined;
         await app.close();

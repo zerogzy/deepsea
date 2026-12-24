@@ -1,10 +1,7 @@
-// 经 Moor 网关访问 VM（p1c design.md 决策 3、4）：登录连接，以及取代 ssh.js 的 AgentRemote。
+// 经 Moor 网关访问 VM（p1c design.md 决策 3、4）：地址和 CA 的检查、连接状态，以及取代 ssh.js 的 AgentRemote。
 //
-// 登录（openGateway）：
-// - 地址必须以 wss:// 开头，不合格的不发起连接；
-// - 用 client-core 的 createClient，CA 作为 ca 传入；没选 CA 文件时用 Node 自带的根证书（tls.rootCertificates），
-//   TLS 证书校验不关闭；
-// - 握手被拒绝 → auth_failed（"token 不对"）；TLS 校验失败 → tls（"证书校验失败"）。
+// 地址和 CA：地址必须以 wss:// 开头；没选 CA 文件时用 Node 自带的根证书（tls.rootCertificates），TLS 证书校验不关闭。
+// 登录和取票据在 connection.ts（p2-manager 决策 17）。
 //
 // AgentRemote：和 ssh.js 的 Remote 同名同参的方法，底层走 RPC：
 // - ensure → 等连接；exec → exec；execStream → exec.stream；
@@ -21,27 +18,10 @@ import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import tls from 'node:tls';
-import { createClient, isUsableLocalName, RpcCallError } from '../../../packages/client-core/src/index.ts';
-import type { ClientOptions, ClientStatus, MoorClient } from '../../../packages/client-core/src/index.ts';
+import { isUsableLocalName, RpcCallError } from '../../../packages/client-core/src/index.ts';
+import type { ClientStatus, MoorClient } from '../../../packages/client-core/src/index.ts';
 
-// ---------- 登录 ----------
-
-export type LoginFailure = 'bad_url' | 'auth_failed' | 'tls' | 'unreachable';
-
-/** 登录页的提示文字（规格 desktop-client「必须先登录」）。 */
-export const LOGIN_FAILURE_TEXT: Record<LoginFailure, string> = {
-  bad_url: '地址必须以 wss:// 开头',
-  auth_failed: 'token 不对',
-  tls: '证书校验失败',
-  unreachable: '连不上网关，请检查地址和网络',
-};
-
-export interface GatewayLogin {
-  url: string;
-  token: string;
-  /** CA 证书 PEM；null 表示用 Node 自带的根证书。 */
-  caPem: string | null;
-}
+// ---------- 地址和 CA（登录本身在 connection.ts，p2-manager 决策 17） ----------
 
 /** 地址是否以 wss:// 开头且能解析。 */
 export function isGatewayUrl(url: string): boolean {
@@ -59,49 +39,6 @@ export function trustedCa(caPem: string | null): string {
   return caPem ?? tls.rootCertificates.join('\n');
 }
 
-export interface OpenGatewayOptions {
-  /** 等握手的期限，默认 15000。 */
-  timeoutMs?: number;
-  /** 传给 createClient 的其余选项（测试里调快重连）。 */
-  client?: Partial<Omit<ClientOptions, 'url' | 'token' | 'ca'>>;
-}
-
-export type OpenGatewayResult = { ok: true; client: MoorClient } | { ok: false; failure: LoginFailure };
-
-/** 连一次网关：握手成功返回已连上的客户端；失败时关掉客户端，返回原因。 */
-export async function openGateway(login: GatewayLogin, options: OpenGatewayOptions = {}): Promise<OpenGatewayResult> {
-  if (!isGatewayUrl(login.url)) return { ok: false, failure: 'bad_url' };
-  let client: MoorClient;
-  try {
-    client = createClient({ ...options.client, url: login.url, token: login.token, ca: trustedCa(login.caPem) });
-  } catch {
-    // CA 不是 PEM 证书等：当作证书问题
-    return { ok: false, failure: 'tls' };
-  }
-  const timeoutMs = options.timeoutMs ?? 15_000;
-  const failure = await new Promise<LoginFailure | null>((resolve) => {
-    let lastError: LoginFailure = 'unreachable';
-    const done = (r: LoginFailure | null): void => {
-      clearTimeout(timer);
-      off();
-      resolve(r);
-    };
-    const timer = setTimeout(() => done(lastError), timeoutMs);
-    const off = client.onStatus((st) => {
-      if (st.type === 'connected') done(null);
-      else if (st.type === 'auth_failed') done('auth_failed');
-      // 证书校验失败重试也不会好：第一次就结束
-      else if (st.type === 'connect_error' && st.reason === 'tls') done('tls');
-      else if (st.type === 'connect_error') lastError = 'unreachable';
-    });
-    // onStatus 注册之前已经连上（极快的本机连接）
-    if (client.connected) done(null);
-  });
-  if (failure === null) return { ok: true, client };
-  await client.close();
-  return { ok: false, failure };
-}
-
 // ---------- 连接状态 ----------
 
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting' | 'agent_offline' | 'auth_failed' | 'closed';
@@ -112,7 +49,7 @@ export const CONNECTION_STATE_TEXT: Record<ConnectionState, string> = {
   connected: '已连接',
   reconnecting: '连接断开，正在重连',
   agent_offline: 'VM 离线',
-  auth_failed: 'token 不对',
+  auth_failed: '登录已失效',
   closed: '未连接',
 };
 
@@ -134,7 +71,7 @@ export function nextConnectionState(current: ConnectionState, status: ClientStat
       return status.online ? 'connected' : 'agent_offline';
     case 'token_unavailable':
     case 'closed_by_manager':
-      // 只有用取票据的函数连接时才会出现（p2-manager 决策 16）；桌面应用的处理在第 18 组（决策 17），这里先不改状态
+      // 换页（登录页、没有 VM 的页面）由 ConnectionManager 处理（p2-manager 决策 17），这里不改状态
       return current;
   }
 }

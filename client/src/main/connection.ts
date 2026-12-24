@@ -1,59 +1,118 @@
-// 登录状态和到网关的连接（p1c design.md 决策 3）：主进程里只有一份，界面经 IPC 读它、听它的变化。
+// 登录状态和到管理端的连接（p1c design.md 决策 3；p2-manager design.md 决策 16、17）：主进程里只有一份，界面经 IPC
+// 读它、听它的变化。
 //
-// - 启动时有保存的 token 就自动连接，先进主界面、状态"正在连接"；被拒绝（auth_failed）时删掉保存的 token，
-//   回到登录页并提示"token 不对"；网络不通、证书不对时留在主界面，状态"连接断开，正在重连"，client-core 照常重连；
-// - 登录页：地址必须以 wss:// 开头；CA 可选（选文件后在内存里记下 PEM）；登录成功才保存，失败时什么也不写；
-// - 退出登录：关掉连接，删掉保存的 token，回到登录页；
-// - token 只在内存里和加密后的 auth.json 里，不进界面数据、日志和错误信息。
+// 接口（p2-manager tasks.md 18.2）；实现见 18.5。要点：
+// - 登录：地址必须以 wss:// 开头，路径为空或 / 时补成 /client；调 account-api 的 login，成功后保存地址、CA、用户名、
+//   expiresAt 和加密的记住登录的凭据（密码不保存），再用取票据的函数连接（client-core 每次连接前调一次）；
+// - 取票据：401 → TokenError('auth')；vm 为 null → TokenError('no_vm')；网络错误 → TokenError('network')；拿到票据时
+//   记下 vm.name（主窗口标题 "Moor - <名字>"）；
+// - token_unavailable no_vm：显示没有分配 VM 的页面（上一次关闭码是 4002 时 reclaimed 为 true），每 noVmRetryMs 自动重试；
+//   token_unavailable auth：删掉保存的凭据，回登录页提示"登录已失效，请重新登录"；closed_by_manager 4001：删掉保存的凭据，
+//   回登录页提示"账号已停用"；
+// - 改密码：两次新密码不一致只在本地提示；成功后先保存新凭据，再提示"密码已修改"；随后的 4003 由 client-core 立即重连，
+//   用新凭据换到票据；
+// - 退出登录：先调 logout（失败也继续），再删掉保存的凭据，回登录页，地址、CA 和用户名预先填好；
+// - 密码、凭据、票据只在主进程内存和加密后的 auth.json 里，交给 addSecret 登记进日志脱敏层，不进界面数据和错误信息。
 import { EventEmitter } from 'node:events';
-import { createClient } from '../../../packages/client-core/src/index.ts';
-import type { ClientOptions, MoorClient } from '../../../packages/client-core/src/index.ts';
+import { AccountApiError, accountApi, accountApiBase, createClient, TokenError } from '../../../packages/client-core/src/index.ts';
+import type { AccountEndpoint, ClientOptions, ClientStatus, MoorClient } from '../../../packages/client-core/src/index.ts';
 import type { AuthStore } from './auth-store.ts';
-import { CONNECTION_STATE_TEXT, LOGIN_FAILURE_TEXT, nextConnectionState, openGateway, trustedCa } from './agent-remote.ts';
-import type { ConnectionState, GatewayLogin, OpenGatewayResult } from './agent-remote.ts';
+import { CONNECTION_STATE_TEXT, isGatewayUrl, nextConnectionState, trustedCa } from './agent-remote.ts';
+import type { ConnectionState } from './agent-remote.ts';
 
-/** 交给界面的登录状态（不含 token）。 */
+/** 界面上显示哪一页：登录页、主界面、没有分配 VM 的页面。 */
+export type ConnectionPhase = 'login' | 'main' | 'no_vm';
+
+/** 交给界面的登录状态（不含密码、凭据、票据）。 */
 export interface ConnectionView {
-  phase: 'login' | 'main';
+  phase: ConnectionPhase;
   /** 登录页预先填好的地址。 */
   url: string;
+  /** 登录页预先填好的用户名。 */
+  username: string;
   /** 登录页显示的 CA：选中的文件路径，或"已保存的 CA 证书"；没有 CA 时为 null。 */
   caLabel: string | null;
   /** 登录页的错误提示。 */
   error: string | null;
+  /** 没有分配 VM 的页面：这次是因为 VM 被收回（4002）。 */
+  reclaimed: boolean;
   state: ConnectionState;
   stateText: string;
+  /** 连上的 VM 的显示名（最近一次换票据拿到的）；没有时为 null。 */
+  vmName: string | null;
 }
 
 export const SAVED_CA_LABEL = '已保存的 CA 证书';
 
+/** 没有分配 VM 时自动重试的间隔。 */
+export const NO_VM_RETRY_MS = 60_000;
+
+/** 子账号 API（client-core 的 account-api），测试可以注入。 */
+export type AccountApiLike = Pick<typeof accountApi, 'login' | 'ticket' | 'logout' | 'changePassword'>;
+
 export interface ConnectionManagerOptions {
   store: AuthStore;
-  /** 测试注入。 */
-  openGateway?: (login: GatewayLogin) => Promise<OpenGatewayResult>;
+  /** 测试注入，默认 client-core 的 account-api。 */
+  accountApi?: AccountApiLike;
+  /** 测试注入，默认 client-core 的 createClient。 */
   createClient?: (options: ClientOptions) => MoorClient;
+  /** 传给 createClient 的其余选项（测试里调快重连）。 */
+  clientOptions?: Partial<Omit<ClientOptions, 'url' | 'token' | 'ca'>>;
+  /** 没有分配 VM 时自动重试的间隔，默认 NO_VM_RETRY_MS。 */
+  noVmRetryMs?: number;
+  /** 把密码、凭据、票据登记给日志脱敏层。 */
+  addSecret?: (secret: string) => void;
+  /** 登录时报给管理端的版本号（审计里的 clientVersion）。 */
+  clientVersion?: string;
 }
 
-/** 'change' 事件：参数是新的 ConnectionView。'client' 事件：参数是当前的客户端（退出登录后为 null）。 */
+export type ActionResult = { ok: true } | { ok: false; error: string };
+
+/** 退出登录时请管理端作废凭据的期限：管理端不在时不让界面等满 account-api 默认的 30 秒。 */
+const LOGOUT_TIMEOUT_MS = 5_000;
+
+const RELOGIN_TEXT = '登录已失效，请重新登录';
+const DISABLED_TEXT = '账号已停用';
+
+/** 'change' 事件：参数是新的 ConnectionView。'client' 事件：参数是当前的客户端（退出登录、断开后为 null）。 */
 export class ConnectionManager extends EventEmitter {
   private readonly store: AuthStore;
-  private readonly open: (login: GatewayLogin) => Promise<OpenGatewayResult>;
+  private readonly api: AccountApiLike;
   private readonly create: (options: ClientOptions) => MoorClient;
-  private phase: 'login' | 'main' = 'login';
+  private readonly clientOptions: Partial<Omit<ClientOptions, 'url' | 'token' | 'ca'>>;
+  private readonly noVmRetryMs: number;
+  private readonly addSecret: (secret: string) => void;
+  private readonly clientVersion: string | undefined;
+  private phase: ConnectionPhase = 'login';
   private url = '';
+  private username = '';
   private caPem: string | null = null;
   private caLabel: string | null = null;
   private error: string | null = null;
   private state: ConnectionState = 'closed';
+  private vmName: string | null = null;
+  /** 记住登录的凭据（只在内存里，保存时由 auth-store 加密）。 */
+  private refreshToken: string | null = null;
+  /** 上一次被管理端以 4002 断开，还没再连上：没有 VM 的页面标明"VM 已被收回"。 */
+  private reclaimed = false;
+  /** 最近一次换票据回的是 403 disabled：token_unavailable auth 时提示"账号已停用"。 */
+  private ticketDisabled = false;
+  /** 连续几次握手回 401（连上一次就清零）。 */
+  private authFailures = 0;
   private current: MoorClient | null = null;
   private offStatus: (() => void) | null = null;
-  private loggingIn = false;
+  private noVmTimer: NodeJS.Timeout | null = null;
+  private busy = false;
 
   constructor(options: ConnectionManagerOptions) {
     super();
     this.store = options.store;
-    this.open = options.openGateway ?? ((login) => openGateway(login));
+    this.api = options.accountApi ?? accountApi;
     this.create = options.createClient ?? createClient;
+    this.clientOptions = options.clientOptions ?? {};
+    this.noVmRetryMs = options.noVmRetryMs ?? NO_VM_RETRY_MS;
+    this.addSecret = options.addSecret ?? (() => {});
+    this.clientVersion = options.clientVersion;
   }
 
   get client(): MoorClient | null {
@@ -61,10 +120,20 @@ export class ConnectionManager extends EventEmitter {
   }
 
   view(): ConnectionView {
-    return { phase: this.phase, url: this.url, caLabel: this.caLabel, error: this.error, state: this.state, stateText: CONNECTION_STATE_TEXT[this.state] };
+    return {
+      phase: this.phase,
+      url: this.url,
+      username: this.username,
+      caLabel: this.caLabel,
+      error: this.error,
+      reclaimed: this.phase === 'no_vm' && this.reclaimed,
+      state: this.state,
+      stateText: CONNECTION_STATE_TEXT[this.state],
+      vmName: this.vmName,
+    };
   }
 
-  /** 读保存的登录信息；有 token 就自动连接。 */
+  /** 读保存的登录信息；有凭据就自动连接。 */
   start(): void {
     const saved = this.store.load();
     if (saved === null) {
@@ -72,23 +141,23 @@ export class ConnectionManager extends EventEmitter {
       return;
     }
     this.url = saved.url;
+    this.username = saved.username;
     this.caPem = saved.caPem;
     this.caLabel = saved.caPem === null ? null : SAVED_CA_LABEL;
-    if (saved.token === null) {
+    if (saved.refreshToken === null) {
       this.changed();
       return;
     }
-    let client: MoorClient;
-    try {
-      client = this.create({ url: saved.url, token: saved.token, ca: trustedCa(saved.caPem) });
-    } catch {
+    this.addSecret(saved.refreshToken);
+    this.refreshToken = saved.refreshToken;
+    if (!this.connect()) {
       // 保存的地址或 CA 不合格：回登录页重新填
+      this.refreshToken = null;
       this.changed();
       return;
     }
     this.phase = 'main';
     this.state = 'connecting';
-    this.attach(client);
     this.changed();
   }
 
@@ -105,74 +174,247 @@ export class ConnectionManager extends EventEmitter {
     this.changed();
   }
 
-  async login(url: string, token: string): Promise<{ ok: true } | { ok: false; error: string }> {
-    if (this.phase !== 'login' || this.loggingIn) return { ok: false, error: '正在登录' };
-    this.loggingIn = true;
+  /** 用子账号的用户名和密码登录。失败时 error 是给登录页的中文提示。 */
+  async login(url: string, username: string, password: string): Promise<ActionResult> {
+    if (this.phase !== 'login' || this.busy) return { ok: false, error: '正在登录' };
+    this.busy = true;
     try {
       this.url = url;
-      const r = await this.open({ url, token, caPem: this.caPem });
-      if (!r.ok) {
-        this.error = LOGIN_FAILURE_TEXT[r.failure];
-        this.changed();
-        return { ok: false, error: this.error };
-      }
+      this.username = username;
+      this.addSecret(password);
+      const gateway = normalizeGatewayUrl(url);
+      if (gateway === null) return this.loginFailed(loginFailureText({ kind: 'bad_url' }));
+      this.url = gateway;
+      let r: Awaited<ReturnType<AccountApiLike['login']>>;
       try {
-        this.store.save({ url, caPem: this.caPem, token });
+        r = await this.api.login(this.endpoint(gateway), {
+          username,
+          password,
+          ...(this.clientVersion === undefined ? {} : { clientVersion: this.clientVersion }),
+        });
       } catch (err) {
-        // 存不下（磁盘满、没有权限）：已经连上的客户端要关掉，不然它带着 token 一直连着、重连，界面却还在登录页
-        await r.client.close().catch(() => {});
-        const code = (err as { code?: unknown }).code;
-        this.error = `登录信息保存失败${typeof code === 'string' ? `（${code}）` : ''}，请检查数据目录`;
-        this.changed();
-        return { ok: false, error: this.error };
+        return this.loginFailed(loginFailureText({ kind: apiErrorKind(err) }));
+      }
+      if (!r.ok) return this.loginFailed(loginFailureText(r));
+      this.addSecret(r.refreshToken);
+      try {
+        this.store.save({ url: gateway, caPem: this.caPem, username, refreshToken: r.refreshToken, expiresAt: r.expiresAt });
+      } catch (err) {
+        // 存不下（磁盘满、没有权限）：不连接，留在登录页（凭据只在这次调用的内存里，随后丢掉）
+        return this.loginFailed(`登录信息保存失败${errCode(err)}，请检查数据目录`);
+      }
+      this.refreshToken = r.refreshToken;
+      this.ticketDisabled = false;
+      this.reclaimed = false;
+      this.authFailures = 0;
+      if (!this.connect()) {
+        this.refreshToken = null;
+        return this.loginFailed(loginFailureText({ kind: 'tls' }));
       }
       this.phase = 'main';
       this.error = null;
-      this.state = 'connected';
-      this.attach(r.client);
+      this.state = 'connecting';
       this.changed();
       return { ok: true };
     } finally {
-      this.loggingIn = false;
+      this.busy = false;
     }
   }
 
-  async logout(): Promise<void> {
-    this.store.clearToken();
+  /** 改密码。confirm 和 newPassword 不一致时只在本地提示，不发请求。 */
+  async changePassword(oldPassword: string, newPassword: string, confirm: string): Promise<ActionResult> {
+    if (newPassword !== confirm) return { ok: false, error: '两次输入的新密码不一样' };
+    const refresh = this.refreshToken;
+    if (refresh === null || this.phase === 'login') return { ok: false, error: RELOGIN_TEXT };
+    this.addSecret(oldPassword);
+    this.addSecret(newPassword);
+    let r: Awaited<ReturnType<AccountApiLike['changePassword']>>;
+    try {
+      r = await this.api.changePassword(this.endpoint(this.url), refresh, { oldPassword, newPassword });
+    } catch (err) {
+      return { ok: false, error: apiErrorKind(err) === 'tls' ? '证书校验失败' : '连不上管理端' };
+    }
+    if (!r.ok) {
+      if (r.status === 403) return { ok: false, error: '原密码不对' };
+      if (r.status === 400 && r.error === 'weak_password') return { ok: false, error: '新密码至少 8 位' };
+      if (r.status === 401) return { ok: false, error: RELOGIN_TEXT };
+      return { ok: false, error: '密码修改失败' };
+    }
+    this.addSecret(r.refreshToken);
+    // 先保存新凭据，随后的 4003 由 client-core 立即重连，取票据的函数用的就是它
+    this.refreshToken = r.refreshToken;
+    try {
+      this.store.save({ url: this.url, caPem: this.caPem, username: this.username, refreshToken: r.refreshToken, expiresAt: r.expiresAt });
+    } catch (err) {
+      return { ok: false, error: `密码已修改，但登录信息保存失败${errCode(err)}，下次启动需要重新登录` };
+    }
+    return { ok: true };
+  }
+
+  /** 没有分配 VM 的页面上点"重试"：立即再换一次票据。 */
+  async retry(): Promise<void> {
+    if (this.phase !== 'no_vm' || this.refreshToken === null) return;
+    this.clearNoVmTimer();
     await this.detach();
+    if (!this.connect()) this.toLogin(RELOGIN_TEXT, true);
+  }
+
+  /** 退出登录：请管理端作废凭据（失败也继续），删掉保存的凭据，回登录页。 */
+  async logout(): Promise<void> {
+    const refresh = this.refreshToken;
+    this.refreshToken = null;
+    this.clearNoVmTimer();
+    await this.detach();
+    if (refresh !== null) {
+      try {
+        await this.api.logout(this.endpoint(this.url, LOGOUT_TIMEOUT_MS), refresh);
+      } catch {
+        // 管理端不在、网络不通：照样删掉本地的凭据
+      }
+    }
+    this.store.clearToken();
     this.phase = 'login';
     this.error = null;
     this.state = 'closed';
+    this.vmName = null;
+    this.reclaimed = false;
     this.changed();
   }
 
   /** 应用退出时关掉连接，不动保存的登录信息。 */
   async close(): Promise<void> {
+    this.clearNoVmTimer();
     await this.detach();
   }
 
-  private attach(client: MoorClient): void {
+  private endpoint(gatewayUrl: string, timeoutMs?: number): AccountEndpoint {
+    return { base: accountApiBase(gatewayUrl), ca: trustedCa(this.caPem), ...(timeoutMs === undefined ? {} : { timeoutMs }) };
+  }
+
+  private loginFailed(error: string): ActionResult {
+    this.error = error;
+    this.changed();
+    return { ok: false, error };
+  }
+
+  /** 每次连接前换一张票据（决策 16、17）；凭据只在请求里，错误信息里不带。 */
+  private async fetchTicket(): Promise<string> {
+    const refresh = this.refreshToken;
+    if (refresh === null) throw new TokenError('auth');
+    let r: Awaited<ReturnType<AccountApiLike['ticket']>>;
+    try {
+      r = await this.api.ticket(this.endpoint(this.url), refresh);
+    } catch {
+      throw new TokenError('network');
+    }
+    if (!r.ok) {
+      if (r.status === 401) throw new TokenError('auth');
+      if (r.status === 403) {
+        this.ticketDisabled = r.error === 'disabled';
+        throw new TokenError('auth');
+      }
+      // 管理端内部错误等：当作暂时连不上，照常退避
+      throw new TokenError('network');
+    }
+    this.addSecret(r.ticket);
+    if (r.vm === null) throw new TokenError('no_vm');
+    if (this.vmName !== r.vm.name) {
+      this.vmName = r.vm.name;
+      this.changed();
+    }
+    return r.ticket;
+  }
+
+  /** 用保存的凭据建客户端（client-core 立即开始连接）。地址或 CA 不合格时返回 false。 */
+  private connect(): boolean {
+    let client: MoorClient;
+    try {
+      client = this.create({ ...this.clientOptions, url: this.url, token: () => this.fetchTicket(), ca: trustedCa(this.caPem) });
+    } catch {
+      return false;
+    }
     this.current = client;
     this.offStatus = client.onStatus((st) => {
-      if (this.current !== client) return;
-      if (st.type === 'auth_failed') {
-        // 保存的 token 被拒绝：删掉，回登录页
-        this.store.clearToken();
-        void this.detach();
-        this.phase = 'login';
-        this.error = LOGIN_FAILURE_TEXT.auth_failed;
-        this.state = 'closed';
-        this.changed();
-        return;
-      }
-      const next = nextConnectionState(this.state, st);
-      if (next !== this.state) {
-        this.state = next;
-        this.changed();
-      }
+      if (this.current === client) this.onStatus(st);
     });
-    if (client.connected && this.state === 'connecting') this.state = 'connected';
     this.emit('client', client);
+    return true;
+  }
+
+  private onStatus(st: ClientStatus): void {
+    switch (st.type) {
+      case 'connected':
+        this.phase = 'main';
+        this.error = null;
+        this.reclaimed = false;
+        this.authFailures = 0;
+        this.clearNoVmTimer();
+        break;
+      case 'closed_by_manager':
+        if (st.code === 4001) {
+          this.toLogin(DISABLED_TEXT, true);
+          return;
+        }
+        if (st.code === 4002) this.reclaimed = true;
+        break;
+      case 'token_unavailable':
+        if (st.reason === 'auth') {
+          this.toLogin(this.ticketDisabled ? DISABLED_TEXT : RELOGIN_TEXT, true);
+          return;
+        }
+        this.toNoVm();
+        return;
+      case 'auth_failed':
+        // 握手回 401（票据刚换到就过期、账号刚好被停用……）：换一张新票据再试一次；连着两次才当登录失效
+        this.authFailures++;
+        if (this.authFailures > 1) {
+          this.toLogin(RELOGIN_TEXT, true);
+          return;
+        }
+        void this.detach().then(() => {
+          if (this.refreshToken !== null && this.current === null && !this.connect()) this.toLogin(RELOGIN_TEXT, true);
+        });
+        return;
+      default:
+        break;
+    }
+    const next = nextConnectionState(this.state === 'closed' ? 'connecting' : this.state, st);
+    if (next !== this.state || st.type === 'connected') {
+      this.state = next;
+      this.changed();
+    }
+  }
+
+  private toNoVm(): void {
+    void this.detach();
+    this.phase = 'no_vm';
+    this.state = 'closed';
+    this.vmName = null;
+    this.clearNoVmTimer();
+    this.noVmTimer = setTimeout(() => {
+      this.noVmTimer = null;
+      void this.retry();
+    }, this.noVmRetryMs);
+    this.changed();
+  }
+
+  /** 回登录页；clear 时删掉保存的凭据（地址、CA、用户名留着）。 */
+  private toLogin(error: string, clear: boolean): void {
+    this.refreshToken = null;
+    this.clearNoVmTimer();
+    void this.detach();
+    if (clear) this.store.clearToken();
+    this.phase = 'login';
+    this.error = error;
+    this.state = 'closed';
+    this.vmName = null;
+    this.reclaimed = false;
+    this.changed();
+  }
+
+  private clearNoVmTimer(): void {
+    if (this.noVmTimer !== null) clearTimeout(this.noVmTimer);
+    this.noVmTimer = null;
   }
 
   private async detach(): Promise<void> {
@@ -189,4 +431,42 @@ export class ConnectionManager extends EventEmitter {
   private changed(): void {
     this.emit('change', this.view());
   }
+}
+
+/** 地址必须以 wss:// 开头；路径为空或 / 时补成 /client。不合格时返回 null。 */
+function normalizeGatewayUrl(url: string): string | null {
+  if (!isGatewayUrl(url)) return null;
+  const u = new URL(url);
+  if (u.pathname === '' || u.pathname === '/') u.pathname = '/client';
+  if (u.pathname !== '/client' || u.search !== '' || u.hash !== '') return null;
+  return u.href;
+}
+
+/** account-api 抛的错误 → 种类；CA 不是 PEM 证书这类本地错误当作证书问题。 */
+function apiErrorKind(err: unknown): 'tls' | 'network' | 'bad_response' {
+  if (err instanceof AccountApiError) return err.kind;
+  return 'tls';
+}
+
+function errCode(err: unknown): string {
+  const code = (err as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && /^[A-Z0-9_]{1,32}$/.test(code) ? `（${code}）` : '';
+}
+
+/** 登录失败 → 登录页的提示（决策 17）。retryAfterSec 向上取整到分钟。 */
+export function loginFailureText(failure: { status: number; error: string; retryAfterSec?: number } | { kind: 'tls' | 'network' | 'bad_response' | 'bad_url' }): string {
+  if ('kind' in failure) {
+    if (failure.kind === 'tls') return '证书校验失败';
+    if (failure.kind === 'network') return '连不上管理端';
+    if (failure.kind === 'bad_url') return '地址必须以 wss:// 开头';
+    return '登录失败';
+  }
+  if (failure.status === 401) return '用户名或密码不对';
+  if (failure.status === 423) {
+    const sec = failure.retryAfterSec;
+    if (typeof sec !== 'number' || !Number.isFinite(sec) || sec <= 0) return '尝试次数过多，请稍后再试';
+    return `尝试次数过多，请 ${Math.ceil(sec / 60)} 分钟后再试`;
+  }
+  if (failure.status === 403 && failure.error === 'disabled') return DISABLED_TEXT;
+  return '登录失败';
 }

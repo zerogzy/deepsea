@@ -22,7 +22,7 @@ test('启动后已登录、已连接', async () => {
 
 test('beginCase 之后 rpcs 只含这个用例的，新开的会话用新的回放', async () => {
   // 前提：登录后应用已经发过 RPC，否则"从这里算起"测不出来
-  expect(ui!.be.gateway.rpcs.length).toBeGreaterThan(0);
+  expect(ui!.be.manager.rpcs.length).toBeGreaterThan(0);
   const seq = createReplaySpawnSequence([loadRecording('single')]);
   ui!.beginCase(seq);
   expect(ui!.rpcs()).toEqual([]);

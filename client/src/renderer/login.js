@@ -1,14 +1,19 @@
 /* global api */
-// 登录页和连接状态（p1c design.md 决策 3）。主进程的 ConnectionManager 决定显示登录页还是主界面：
-// - 登录页时主界面整个隐藏，并去掉主界面的 data-testid（登录前不显示对话界面）；主界面时登录页同样去掉 data-testid；
-// - token 只在点登录时交给主进程，不留在页面里。
+// 登录页、没有分配 VM 的页面和连接状态（p1c design.md 决策 3；p2-manager 决策 17）。主进程的 ConnectionManager 决定
+// 显示哪一页：
+// - 登录页、没有 VM 的页面时主界面整个隐藏，并去掉主界面的 data-testid（登录前不显示对话界面）；主界面时登录页同样
+//   去掉 data-testid；
+// - 密码只在点登录时交给主进程，不留在页面里。
 (() => {
   const $ = (id) => document.getElementById(id);
   const page = $('login-page');
+  const noVmPage = $('no-vm-page');
+  const noVmReclaimed = $('no-vm-reclaimed');
   const appRoot = $('app');
   const form = $('login-form');
   const urlInput = $('login-url');
-  const tokenInput = $('login-token');
+  const usernameInput = $('login-username');
+  const passwordInput = $('login-password');
   const caPath = $('login-ca-path');
   const caClear = $('login-ca-clear');
   const error = $('login-error');
@@ -22,30 +27,48 @@
     error.classList.toggle('hidden', !text);
   };
 
+  function showMain(on) {
+    appRoot.classList.toggle('hidden', !on);
+    if (on) appRoot.setAttribute('data-testid', 'main-shell');
+    else appRoot.removeAttribute('data-testid');
+  }
+
+  function showLogin(on) {
+    page.classList.toggle('hidden', !on);
+    if (on) page.setAttribute('data-testid', 'login-page');
+    else page.removeAttribute('data-testid');
+  }
+
   function render(view) {
     document.body.classList.remove('moor-booting');
     connStatus.textContent = view.stateText;
     connStatus.dataset.state = view.state;
     caPath.textContent = view.caLabel || NO_CA;
     caClear.classList.toggle('hidden', !view.caLabel);
+    // 换页时清掉密码框（选 CA 等登录页上的变化不清，免得填好的密码被冲掉）
+    if (view.phase !== phase) passwordInput.value = '';
     if (view.phase === 'login') {
       if (phase !== 'login') {
         urlInput.value = view.url || urlInput.value;
-        tokenInput.value = '';
+        usernameInput.value = view.username || usernameInput.value;
       }
       showError(view.error);
-      page.classList.remove('hidden');
-      page.setAttribute('data-testid', 'login-page');
-      appRoot.classList.add('hidden');
-      appRoot.removeAttribute('data-testid');
+      showLogin(true);
+      noVmPage.classList.add('hidden');
+      showMain(false);
+      document.body.classList.add('moor-login');
+    } else if (view.phase === 'no_vm') {
+      showError('');
+      showLogin(false);
+      noVmReclaimed.classList.toggle('hidden', !view.reclaimed);
+      noVmPage.classList.remove('hidden');
+      showMain(false);
       document.body.classList.add('moor-login');
     } else {
       showError('');
-      tokenInput.value = '';
-      page.classList.add('hidden');
-      page.removeAttribute('data-testid');
-      appRoot.classList.remove('hidden');
-      appRoot.setAttribute('data-testid', 'main-shell');
+      showLogin(false);
+      noVmPage.classList.add('hidden');
+      showMain(true);
       document.body.classList.remove('moor-login');
     }
     phase = view.phase;
@@ -61,8 +84,9 @@
     submit.disabled = true;
     showError('');
     try {
-      const r = await api.authLogin(url, tokenInput.value);
+      const r = await api.authLogin(url, usernameInput.value.trim(), passwordInput.value);
       if (!r.ok) showError(r.error);
+      else passwordInput.value = '';
     } finally {
       submit.disabled = false;
     }
@@ -73,6 +97,16 @@
   });
   caClear.addEventListener('click', () => api.authClearCa());
   $('btn-logout').addEventListener('click', () => api.authLogout());
+  $('no-vm-logout').addEventListener('click', () => api.authLogout());
+  const retry = $('no-vm-retry');
+  retry.addEventListener('click', async () => {
+    retry.disabled = true;
+    try {
+      await api.authRetry();
+    } finally {
+      retry.disabled = false;
+    }
+  });
 
   api.onAuthChanged(render);
   api.authView().then(render);

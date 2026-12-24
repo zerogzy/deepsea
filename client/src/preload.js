@@ -2,11 +2,13 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   platform: process.platform,
-  // 登录和连接状态（p1c design.md 决策 3）
+  // 登录和连接状态（p1c design.md 决策 3；p2-manager 决策 17：子账号登录、改密码、没有 VM 时重试）
   authView: () => ipcRenderer.invoke('auth:view'),
   authPickCa: () => ipcRenderer.invoke('auth:pickCa'),
   authClearCa: () => ipcRenderer.invoke('auth:clearCa'),
-  authLogin: (url, token) => ipcRenderer.invoke('auth:login', url, token),
+  authLogin: (url, username, password) => ipcRenderer.invoke('auth:login', url, username, password),
+  authChangePassword: (oldPassword, newPassword, confirm) => ipcRenderer.invoke('auth:changePassword', oldPassword, newPassword, confirm),
+  authRetry: () => ipcRenderer.invoke('auth:retry'),
   authLogout: () => ipcRenderer.invoke('auth:logout'),
   onAuthChanged: (cb) => ipcRenderer.on('auth:changed', (_e, view) => cb(view)),
   haptic: (kind) => ipcRenderer.send('haptic', kind),
