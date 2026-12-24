@@ -679,22 +679,58 @@
 
 ## 18. 桌面使用端（desktop-client 全部）
 
-- [ ] 18.1 先读「审查循环」的安全审查必查项。这一组涉及：密码和记住登录的凭据的保存、日志、CSP、远程图片。把要测的项写在本任务下面。验证：清单至少包括"数据目录和日志里没有密码、`moor_rt_`、`moor_tk_`""主窗口不向网关以外的地址发起连接""远程图片不加载"。
-- [ ] 18.2 主代理写接口定义：`auth-store.ts` 的新形状（地址、CA、用户名、`expiresAt`、加密的凭据），主进程的登录、改密码、退出、取票据函数，停止错误到中文提示的映射函数（决策 17）。更新 `client/test/ui/ids.ts`。验证：`pnpm typecheck` 通过。
-- [ ] 18.3 列出会受影响的旧测试：grep `token`、`auth.json`、"token 不对"、`connect-src`、`img-src`，范围是 `client/test/`。把清单写进本任务下面：哪些要按 REMOVED 的需求删掉或改写（「必须先登录」「登录信息加密保存」），哪些只是形状变了。验证：清单里每一项都写了文件、用例名和处理方式。
+- [x] 18.1 先读「审查循环」的安全审查必查项。这一组涉及：密码和记住登录的凭据的保存、日志、CSP、远程图片。把要测的项写在本任务下面。验证：清单至少包括"数据目录和日志里没有密码、`moor_rt_`、`moor_tk_`""主窗口不向网关以外的地址发起连接""远程图片不加载"。
+
+  清单（必查项里和本组相关的是"凭据有没有落地""TLS 有没有关校验"；分配关系、文件路径、拼命令本组不涉及：使用端只调已有接口，校验在管理端）：
+  - 数据目录和日志里没有密码、`moor_rt_`、`moor_tk_`：登录、改密码、添加带 env 的 MCP、退出后扫数据目录下所有文件和应用日志（场景测试「凭据不进日志和数据文件」「保存的文件里没有凭据和密码原文」）；`log-redact` 对这次的密码、新密码、记住登录的凭据、每张票据精确替换，再加 `moor_rt_`、`moor_tk_` 的格式规则（单元测试，含切在两次写入之间的情况）。
+  - 密码不保存：`auth.json` 里只有地址、CA、用户名、`expiresAt` 和 `safeStorage` 加密后的凭据；系统加密存储不可用时不存凭据（场景测试「系统加密存储不可用」）；旧格式（P1c 的 `tokenEnc`）读到时当作没登录并删掉（单元测试）。
+  - 凭据不回传界面：IPC 的登录状态（`auth:view`、`auth:changed`）里没有凭据、票据、密码；密码只在 `auth:login`、`auth:changePassword` 的参数里经过一次（单元测试查 view 的字段）。
+  - 错误信息不带凭据：登录、换票据、改密码失败时给界面的提示是固定的中文，不拼接管理端回的正文和异常的 message。
+  - 主窗口不向网关以外的地址发起连接：CSP `connect-src 'self'`（场景测试「主窗口的 CSP」）；子账号 API 和 WebSocket 都在主进程，只连登录时填的网关地址；登录前不发起任何连接（「必须用子账号登录」"首次启动"之外，"地址不对"断言不发起连接）。
+  - 远程图片不加载：`img-src` 去掉 `https:`；回复里 Markdown 图片和 HTML `<img>` 的 `http(s):` 地址换成链接，主进程记下的请求里没有发往 `example.invalid` 的（场景测试「回复里的远程图片」）；`data:`、`file:` 图片保留（单元测试）。
+  - TLS 不关校验：`account-api` 只信任登录时给的 CA（没给时用 Node 自带的根证书），和 WebSocket 用同一份；证书校验失败提示"证书校验失败"、不保存（场景测试）。
+  - 退出登录先请管理端作废凭据（失败也继续删本地的），删掉后不再自动连接（场景测试「退出登录」）。
+- [x] 18.2 主代理写接口定义：`auth-store.ts` 的新形状（地址、CA、用户名、`expiresAt`、加密的凭据），主进程的登录、改密码、退出、取票据函数，停止错误到中文提示的映射函数（决策 17）。更新 `client/test/ui/ids.ts`。验证：`pnpm typecheck` 通过。
+  - 结果：`connection.ts`（ConnectionManager 的接口、`loginFailureText`）、`auth-store.ts` 的新形状、`session-bridge.ts` 的 `StopOutcome` 和 `stopFailure`、`preload.js` 的 `authLogin(url, username, password)`、`authChangePassword`、`authRetry`，`ids.ts` 加了 `login.username/password/recordNotice`、`noVm`、`password`。接口定义完时 `tsc` 只剩旧测试里用 `ids.login.token` 的几处（交给场景子代理按 18.3 改写），改写后 `tsc` 通过。
+- [x] 18.3 列出会受影响的旧测试：grep `token`、`auth.json`、"token 不对"、`connect-src`、`img-src`，范围是 `client/test/`。把清单写进本任务下面：哪些要按 REMOVED 的需求删掉或改写（「必须先登录」「登录信息加密保存」），哪些只是形状变了。验证：清单里每一项都写了文件、用例名和处理方式。
+
+  清单（grep 范围 `client/test/`；`connect-src`、`img-src`、CSP 没有已有测试命中）：
+
+  按 REMOVED 的需求改写（18.4 子代理，提交说明写明对应哪条需求）：
+  - `scenarios/desktop-client/login.ui.test.ts`：「必须先登录」的"首次启动""登录成功""地址不对""证书校验失败"改写成「必须用子账号登录」的同名场景（填用户名、密码）；"token 不对"删掉，换成新需求的"密码不对""被锁定""账号已停用"。「登录信息加密保存」五个用例（"保存的文件里没有 token 原文""重启后自动连接""退出登录""保存的 token 被拒绝""系统加密存储不可用"）改写成「记住登录的凭据加密保存」的五个场景（token 换成记住登录的凭据和密码，"退出登录"另断言管理端收到 `POST /client/api/logout`）。
+  - `connection.int.test.ts`（「必须先登录」的内部测试，18.5 主代理改）：`openGateway` 的六个用例（"地址、token、CA 都对""地址不是 wss://""token 不对""没给 CA……tls""CA 不是 PEM 证书""网关不在"）随 `openGateway` 一起删掉：登录改走 `account-api` 再用取票据的函数连接，这些情况由新的 ConnectionManager 用例覆盖（地址不对、证书校验失败、连不上）；"token 不对"不再适用。`ConnectionManager` 的七个用例改写成新形状（用户名密码登录、保存记住登录的凭据、被拒绝提示"登录已失效，请重新登录"）。`isGatewayUrl、trustedCa` 两个、`nextConnectionState` 两个照旧，后者补新状态的用例。
+
+  只是形状变了（照旧断言同样的事，改调用方式）：
+  - `auth-store.test.ts` 八个用例、`auth-store.linux.test.ts`「已有的 auth.json 权限放宽过」：`token` 换成 `refreshToken`，另带 `username`、`expiresAt`；`clearToken` 照旧。18.5 主代理改，另补"旧格式的 auth.json 当作没登录，删掉 token 字段"。
+  - `scenarios/desktop-client/secrets.ui.test.ts` 四个用例（"登录失败的 token 写进主进程输出时被替换""登录后 token 写进主进程输出和 error.log 时被替换""登录并添加 MCP 后""重启后自动连接，保存的 token 写进主进程输出时被替换"）：需求「凭据不进日志和数据文件」是 MODIFIED，token 换成密码、记住登录的凭据和票据；"登录并添加 MCP 后"按新场景加改密码一步。18.4 子代理。
+  - `ui-kit/backend.ts`、`ui-kit/shared.ts`、`ui-kit/backend.int.test.ts` 四个用例：`startUiBackend` 改用 `startTestManager`，`be.token` 换成子账号的用户名密码和取票据的函数；`loginMoor` 填用户名密码。18.4 子代理。
+  - `scenarios/desktop-client/chat-bridge.ts`、`resume-bridge.ts`：`createClient` 的 `token: be.token` 换成取票据的函数。用到它们的集成层用例不改。18.4 子代理。
+  - `ui/crash-dialog.ui.test.ts`「错误框里的堆栈没有 token 原文」：`api.authLogin(url, token)` 换成 `api.authLogin(url, username, password)`，断言的秘密换成密码。18.4 子代理。
+  - `e2e/desktop.e2e.test.ts:239`（P1c 的端到端，`ids.login.token`）：登录改填用户名密码，后端照 `ui-kit` 改。18.4 子代理。
+  - `ui/ids.ts`：`login.token` 换成 `login.username`、`login.password`，另加新页面的 id。18.2 主代理。
+
+  不受影响（grep 命中但和登录无关）：`session-bridge.test.ts`、`exec-usage.int.test.ts`、`exec-stats.ui.test.ts`（命中的是用量里的 token 计数）；`scenarios/desktop-client/log-redact.test.ts` 三个用例和 `log-redact.test.ts` 四个用例（脱敏层的接口不变，`moor_rt_`、`moor_tk_` 的格式规则在 18.5 另补单元测试）；`removed.ui.test.ts:311` 断言 `window.api` 里有 `authLogin`，名字保留；`userdata.ui.test.ts` 只经 `loginMoor`。
 - [ ] 18.4 派子代理写场景测试，放在 `client/test/scenarios/desktop-client/`；`ui-kit` 的 `startUiBackend` 改用 `startTestManager`，另给它加"给子账号分配一台就绪的 VM"的准备函数：
   - 集成层（`*.int.test.ts`）：「每次连接换新的票据」；「被管理端断开」四个场景的状态处理；「停止」的五个提示（用 `SessionBridge` 直接测，故障脚本 `controls-reject`、hold 住的回放、断开的 `via` 代理）；
   - 界面层（`*.ui.test.ts`）：「必须用子账号登录」七个场景；「记住登录的凭据加密保存」五个场景；「没有分配 VM」两个场景；「改密码」三个场景；「被管理端断开」每种关闭码各一个用例；「标题栏显示 VM 名」；「渲染进程隔离」的"主窗口的 CSP""回复里的远程图片"；「凭据不进日志和数据文件」；
   - 按 18.3 的清单，REMOVED 的两条需求对应的旧测试由子代理按新需求改写，提交说明写明对应哪条需求。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 18.5 实现登录页、`auth-store`、取票据、改密码、退出、没有 VM 的页面、被断开的处理、标题（决策 17），补单元测试：旧格式的 `auth.json` 读到时当作没登录，删掉 token 字段；423 的分钟数向上取整。验证：`pnpm test:related client/src/main/ client/test/scenarios/desktop-client/` 通过（集成层）。
-- [ ] 18.6 实现停止的中文提示和 `step` 为 `stop_task` 时按已停止收尾（决策 17）。验证：`pnpm test:related client/src/main/session-bridge.ts client/test/scenarios/desktop-client/` 通过。
-- [ ] 18.7 实现 CSP 和远程图片显示成链接（决策 17「CSP」），`crpage://` 的 CSP 不改。补单元测试：Markdown 图片、HTML `<img>`、`data:` 图片（保留）、`file:` 图片（保留）。验证：
+  - 结果：分两个子代理。
+    - 第一个：`ui-kit` 改用测试管理端（`startUiBackend` 默认建子账号、分到就绪的 vm-a；`withVm:false`、`assignReadyVm`、`ticketFn`），`chat-bridge`、`resume-bridge`、`crash-dialog`、端到端等改形状；集成层 `ticket-reconnect.int`（1）、`closed-by-manager.int`（4）、`stop-prompts.int`（5），10 个全部因"未实现"或 `stop()` 还在抛错而失败。为保留 RPC 记录改了 `manager/src/app.ts`（透传 `onForwardRequest`，review.md 第 119 条）。
+    - 第二个：界面层 `login.ui`（12，按 REMOVED 改写）、`no-vm.ui`（2）、`password.ui`（3）、`closed-by-manager.ui`（3）、`title.ui`（1）、`isolation.ui` 加 2、`secrets.ui`（4，改形状）；除「主窗口的 CSP」（CSP 已先改好）外都因缺登录页的元素而失败。删掉的旧用例只有「必须先登录 / token 不对」（由"密码不对""被锁定""账号已停用"取代）。
+    - 两处测试本身的错交回子代理改（review.md 第 120 条）；第二个子代理违规用了一次 heredoc（第 121 条）。
+- [x] 18.5 实现登录页、`auth-store`、取票据、改密码、退出、没有 VM 的页面、被断开的处理、标题（决策 17），补单元测试：旧格式的 `auth.json` 读到时当作没登录，删掉 token 字段；423 的分钟数向上取整。验证：`pnpm test:related client/src/main/ client/test/scenarios/desktop-client/` 通过（集成层）。
+  - 结果：提交 4b14b88（日志脱敏的格式规则）、e8c74eb（登录、取票据、改密码、退出、没有 VM、被断开、标题）。单元测试：`auth-store.test`（含旧格式）、`connection.int`（`loginFailureText` 含 423 向上取整，握手 401 重试、换票据 403/500 等，40 个）、`log-redact`。集成层场景 10 个通过。变异检查：握手 401 重试、4002 标记、4001 删凭据、标题、PEM 当证书问题，各自的测试都失败，已恢复；`main.js` 交给 ConnectionManager 的 `addSecret` 测不出（第二层格式规则兜住，review.md 第 123 条）。界面测试发现自己写错的一处（选 CA 冲掉密码框，第 124 条），已改。
+- [x] 18.6 实现停止的中文提示和 `step` 为 `stop_task` 时按已停止收尾（决策 17）。验证：`pnpm test:related client/src/main/session-bridge.ts client/test/scenarios/desktop-client/` 通过。
+  - 结果：提交 8d7e2b5。`stop-prompts.int` 5 个、`session-bridge.test` 60 个通过；漏列的旧测试（`session-bridge.test` 一个、`chat-turn.ui` 两个）按 MODIFIED 的「停止」改了断言的文字（review.md 第 117 条）。变异检查 `stop_task` 的 `stopped` 改成 false 时单元测试和场景测试都失败。
+- [x] 18.7 实现 CSP 和远程图片显示成链接（决策 17「CSP」），`crpage://` 的 CSP 不改。补单元测试：Markdown 图片、HTML `<img>`、`data:` 图片（保留）、`file:` 图片（保留）。验证：
   - `pnpm test:related client/src/ client/test/scenarios/desktop-client/` 通过；
   - `pnpm test:ui` 里 `client/test/` 下的界面测试全部通过；
   - 本组的场景测试全部通过。
-- [ ] 18.8 提交前自查：对照本组的规格逐条看；按 18.1 的清单逐条过一遍；`git diff` 里测试文件的删除行只有 18.3 清单里的。验证：查出的问题已改掉，或写明留到哪一组。
+  - 结果：提交 6cd981d。图片的"单元测试"写成界面层 `client/test/ui/markdown-images.ui.test.ts`（渲染层没有 DOM 的单元测试环境，review.md 第 122 条）。`pnpm test:ui client/test/` 33 个文件 129 个用例里 127 个通过，失败的 2 个是 `chat-turn.ui` 断言旧停止文字的用例，改后这个文件 6 个全部通过；`pnpm test:related client/src/ client/test/scenarios/desktop-client/` 61 个文件 379 个用例全部通过（2026-12-24）。
+- [x] 18.8 提交前自查：对照本组的规格逐条看；按 18.1 的清单逐条过一遍；`git diff` 里测试文件的删除行只有 18.3 清单里的。验证：查出的问题已改掉，或写明留到哪一组。
+  - 结果：18.1 清单逐条对过：退出登录的顺序是先关连接、再请管理端作废、最后删本地凭据（"先作废后删本地"成立）；`file:` 图片"保留"的含义见 review.md 第 122 条。测试删除行：`connection.int` 按新接口整个重写（18.3 清单里），其中旧 `openGateway` 的"CA 不是 PEM""网关不在"两个用例没有对应的新用例，补了（提交 d9f4397）；`login.ui`、`secrets.ui`、`auth-store`、`crash-dialog` 的删除都是改名或按 REMOVED 改写；清单外的删除是停止的三个用例（改写，见 18.6）。
 
 ## 19. 收尾
 

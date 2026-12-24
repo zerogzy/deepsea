@@ -152,6 +152,30 @@
     - `close()` 时取票据的函数还没返回的，返回后不再连接。
     - **命令行客户端跟着改了一处**（tasks.md 没排）：以前 4001 断开后重连会得到 401，chat 靠 `auth_failed` 退出；现在 client-core 收到 4001 就停止、不再有 `auth_failed`，握手 409 也停止，chat 会一直停在"断线，重连中"。改成 chat 收到 `token_unavailable` 或 `closed_by_manager 4001` 时以 1 退出，并提示 `no VM assigned`、`account disabled`；连接阶段的 409 只提示一次。测试 `packages/cli/test/manager-close.int.test.ts`（3 个），假的使用端入口放进 test-kit（`startFakeClientEntry`）。
 115. **又一次在后台测试运行时改了被测代码**（第 17 组，违反"后台跑测试时不改被测代码"，告诉用户）：17.3 的 test:related 在跑时，改了 `packages/cli/src/main.ts`、`packages/test-kit/src/index.ts`。那一次的结果作废，改完后整组重跑一次 test:related，以重跑的结果为准。
+116. **桌面应用连接管理的几处细节**（第 18 组，决策 17 没写到的）：
+    - 握手回 401（`auth_failed`，票据刚换到就被拒）：换一张新票据再连一次；连着两次才当登录失效（删凭据、回登录页"登录已失效，请重新登录"），连上一次就清零。不一回 401 就删凭据，免得票据过期这类偶发情况让用户重新登录。
+    - 换票据回 403 `disabled`：和 401 一样停止重连、删凭据，提示改成"账号已停用"（停用时管理端会作废全部凭据，平时走的是 401；403 只在停用和换票据赛跑时出现）。换票据回 500 这类别的失败、TLS 失败、响应不合格，都当暂时连不上，照常退避。
+    - 没有 VM 时点"重试"或 60 秒到点：client-core 收到 `token_unavailable` 后已经停下，所以关掉旧客户端、建一个新的（`'client'` 事件先发 null 再发新客户端）；重试期间停在没有 VM 的页面，连上了才换到主界面。"VM 已被收回"从收到 4002 开始标着，连上、退出登录、回登录页时清掉。
+    - 地址只接受 `wss://`，路径只能是空、`/` 或 `/client`，不能带查询串和 `#`（`accountApiBase` 只认 `/client`）。
+    - 退出登录：先关连接，再请管理端作废凭据（期限 5 秒，管理端不在时不让界面等满 30 秒），最后删本地凭据。
+    - 改密码：未登录时（没有凭据）提示"登录已失效，请重新登录"；回 401 同样；网络、证书问题分别提示"连不上管理端""证书校验失败"；其他失败"密码修改失败"。成功后新凭据存不下时：会话照常（内存里已换成新凭据），返回"密码已修改，但登录信息保存失败（错误码），下次启动需要重新登录"。
+    - 存不下时的错误码只放形如 `ENOSPC` 的大写码（最多 32 个字符），别的不放进提示。
+    - 登记给日志脱敏层的：登录和改密码用的密码、记住登录的凭据（保存的和新换的）、每张票据。
+117. **停止的结果改成返回值**（第 18 组，决策 17）：`SessionBridge.stop()` 失败时不再抛错，返回 `{ok:false, message, stopped}`；"会话在中转端已经没了"照旧按已停止收尾、返回 `{ok:true}`。按错误的 `name`（`ClientError`）、`kind`、`code`、`data.step` 判断（不用 `instanceof`，同 `isSessionGone`）。18.3 把 `client/test/session-bridge.test.ts` 列为不受影响，漏了：「停止失败：抛出错误……」这个用例断言 `stop()` 抛错，按决策 17 改成断言返回的提示；另在同一个文件加了 `stopFailure` 的单元测试。同样漏列的还有 `chat-turn.ui.test.ts` 的「停止 / 停止没有完成」「停止 / 没连上时停止：提示没连上 VM」（P1c 审查 R7、G2 加的，断言旧文字"停止没有完成：<原因>""没连上 VM"）：全量界面测试时发现，实际提示已是新规格的"这一轮没能中断""连接断了，停止没有完成"，交给子代理按 MODIFIED 的「停止」需求改断言的文字，其余断言保留。教训同 lessons「改协议形状的那一组，同时排上改断言了旧形状的测试」：18.3 只 grep 了 token、CSP 那几个词，没 grep 要改的提示文字。
+118. **回复里的远程图片**（任务 18.7，决策 17 写的是"marked 的图片渲染函数加 DOMPurify 之后的处理"）：只在 DOMPurify 的 `afterSanitizeAttributes` 钩子里统一处理 `<img>`，没另加 marked 的渲染函数：Markdown 图片和 HTML `<img>` 都经 marked 变成 `<img>`，DOMPurify 在惰性文档里解析、不会发请求，一处就够。`http:`、`https:` 换成链接"[图片] <alt>"（照现有链接加 `target=_blank`，点击走 `setWindowOpenHandler` → `shell.openExternal`）；`data:` 和本机 `file:` 保留；`file://主机/…`（UNC，会走 SMB）、协议相对地址和别的协议只留文字、不给链接。
+119. **场景测试子代理改了管理端的一个源文件**（任务 18.4，测试用的钩子）：测试管理端原来不记 RPC，界面测试的 `be.gateway.rpcs` 要保留，子代理给 `manager/src/app.ts` 的 `StartManagerOptions` 加了可选的 `onForwardRequest`，原样转给 `startGateway`（网关本来就有这个钩子，不传时行为不变）；test-kit 的 `startTestManager` 加了 `recordRpcs` 和 `rpcs`。看过，只是透传，保留；单独提交。另把 `startVmAgent` 的参数放宽成 `Pick<TestGateway, ...>`（端到端测试用测试管理端）。
+120. **场景测试的一处修正**（任务 18.4）：「VM 被收回」断言"没回过登录页"时看的是全部 view，登录前 `start`、`setCa` 本来就发登录页的 view。交回子代理，改成只看收回之后的 view。`connection.int.test.ts`（主代理写的）里改密码成功的用例有同样的问题，同样改了。界面层「回复里的远程图片」原来在 `message-list` 里找回复，页面上没有这个元素（`ids.ts` 里定义了、界面上没用，P1c 留下的），交回子代理改成在 `message-assistant` 里找，断言没动。`message-list` 这个 testid 留着没动。
+121. **界面层场景子代理用了 heredoc 追加文件**（任务 18.4，违反"改文件只用 Edit/Write"，告诉用户）：往 `isolation.ui.test.ts` 末尾追加两个用例时用了 `cat >> … <<'EOF'`。只是追加，原有内容没动，`tsc` 通过；之后的修改按规则用 Edit。
+122. **桌面应用界面的几处做法**（任务 18.5–18.7，决策 17 没写到的）：
+    - 登录页：用户名去掉首尾空白，密码原样（不 trim）；主进程只收字符串，超过 1024 个字符的截断。登录页上的变化（选 CA）不清密码框，换页时清。
+    - 没有 VM 的页面上也有"退出登录"；"重试"点下后按钮先禁用，等结果回来。
+    - 改密码放在设置"常规"页最上面（"登录密码"一行），对话框是现有的弹窗；成功提示"密码已修改"（toast）。
+    - 标题：主进程在每次 `change` 时按 `phase` 为 `main` 且有 `vmName` 设成 `Moor - <名字>`，否则 `Moor`；拦下页面 `<title>` 引起的 `page-title-updated`。
+    - 停止：渲染层直接显示主进程给的提示，没停下的后面加"，可以再点一次停止"；`stopped` 为 true 时只提示、照已停止收尾。主进程 `stopClaude` 不再自己拼"没连上 VM"（桥接按 `ClientError('disconnected')` 给"连接断了，停止没有完成"）。
+    - 删掉了 `agent-remote.ts` 里只给旧的 token 登录用的 `openGateway`、`LOGIN_FAILURE_TEXT`；连接状态 `auth_failed` 的文字从"token 不对"改成"登录已失效"（ConnectionManager 不再进入这个状态，保留是为了 `nextConnectionState` 的穷举）。
+    - 18.7 要的图片单元测试：渲染层没有 DOM 的单元测试环境，写成界面层 `client/test/ui/markdown-images.ui.test.ts`，在页面里直接调 `renderMarkdown`。本机 `file:` 图片：DOMPurify 本来就去掉 `file:` 的 `src`（P1c 起就这样），所以"保留"的意思是不换成链接或文字，测试按这个断言；UNC 地址同样被 DOMPurify 去掉 `src`。
+123. **变异检查测不出主进程把 `addSecret` 交给 ConnectionManager 这一处**（任务 18.5）：去掉 `main.js` 里 `addSecret: (s) => logRedactor.addSecret(s)`，「凭据不进日志和数据文件」4 个用例照样通过：记住登录的凭据和票据由第二层格式规则（`moor_rt_`、`moor_tk_`）换掉，密码在 IPC 处理函数里另外登记。按 lessons「脱敏先按已知的真实秘密精确替换，格式规则只作第二层」保留这一处；ConnectionManager 把哪些秘密交给 `addSecret` 由 `connection.int.test.ts` 守着。标题和远程图片两处的变异检查放在同一次运行里做（两处互不相关，失败的用例各自对应）。
+124. **自己写错了一处、靠界面测试发现**（任务 18.5）：登录页的 `render` 起初每次都清密码框，选 CA 触发的 `change` 把已填的密码清掉，登录变成空密码、回"用户名或密码不对"，同时这个空密码没登记脱敏、错的密码原文也就没被换掉。改成只在换页时清。
 ## 范围外发现的问题（告诉用户）
 
 - `agent/test/scenarios/agent-exec/timeout.test.ts`「命令超时（宿主机，不检查子进程）」有一次报 `expected '' to be 'before\n'`（超时前的输出为空，2026-12-24，第 17 组的 test:related，246 个文件一起跑）；单独串行跑通过。进范围只是因为 test-kit 的 index 改了；本组没有改中转端。全量测试时再看。
