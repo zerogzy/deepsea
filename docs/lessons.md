@@ -400,3 +400,21 @@
 - 现象：fix/dev-scripts 提交 pnpm check 时把 `package.json`（只加了一行命令）和代码一起交给 `pnpm check`，跑了约 10 分钟、2820 个用例，中途起了 Electron。同一条命令还写成了 `node scripts/check.ts … | head -3 && git commit`，`head` 的退出码盖住了 check 的，失败也会照样提交（已有的"不接管道"那条又犯了一次）。
 - 原因：`vitest related` 遇到 `package.json` 这类配置文件就认为全部测试都受影响；`test:related` 只排除端到端层，界面层也在里面。
 - 做法：只改了 `package.json` 的脚本行、`.md` 文档这类不影响被测代码的文件时，`pnpm check` 只带改动的 `.ts` 文件，在提交说明里写明；确实改了依赖或测试配置的，就让它跑全部，放后台等。靠 check 决定是否提交时，先把输出重定向到文件、取 `$?`，不接管道。
+
+## 2026-12-24 P0 端到端断言"先增量、后完整消息"，claude 先想的时候必败
+
+- 现象：p2-manager 跑全量端到端时，p0-acceptance 的"第一条 assistant 消息在第一条文字增量之后"3 次失败 2 次，main 上偶尔也会这样。在失败说明里加上事件类型摘要以后看清了：`16:assistant[thinking]` 在第一条 `text_delta`（19）之前。
+- 原因：会话开着 `thinking: adaptive`。claude 先想的时候，SDK 先发 thinking 的增量，再发只含 thinking 块的完整 assistant 消息，之后才开始文字块。测试把"第一条 assistant 消息"当成了文字回复的完整消息。
+- 做法：断言真实 claude 的事件顺序时按内容块类型分，不假设第一条 assistant 消息就是文字：比"第一条含 text 块的 assistant 消息"，另外断言第一条文字增量之前没有含 text 块的消息。顺序类断言的失败说明里放上事件类型摘要（不含正文），失败一次就能看出原因。
+
+## 2026-12-24 测试工具的准备函数每步都重新登录，加了 scrypt 以后在 CI 上超时
+
+- 现象：p2-manager 第一次推上 CI，host 和 linux 的 job 里有六七个用例超过 5 秒的期限，每次挂的不一样；本机大多能过。同一个 backend.int 用例在 main 上 527ms，分支上 4.4 到 5 秒。
+- 原因：test-kit 的 createSubAccount、createVm、assign 每次都重新登录后台，P2 的登录要算一次 scrypt（N=2^15，空闲时约 110ms，负载下 700ms）。startUiBackend 这类准备函数加上初始化和子账号登录，一共六次左右 scrypt，CI 的 runner 上就到了 5 秒。另一个用例是 503 条逐条自动提交的插入，每条落盘一次。
+- 做法：给登录、哈希这类刻意做慢的操作加了代价之后，查一遍测试工具里每次都走这条路的函数：共用一个会话，回 401 时重新登录；批量插入放进一个事务。看分支和 main 上同一用例的耗时对比，不把"每次挂的不一样"当偶发。
+
+## 2026-12-24 新 worktree 里跑全量端到端，Hyper-V 的测试从头构建镜像
+
+- 现象：p2-manager 合入 P3a 后第一次跑 `MOOR_E2E=1 pnpm test:e2e`，Hyper-V 的两个文件准备约 400 秒后失败，第三个开始构建 base 镜像（P3a 构建一次约 2 小时），只好停掉重跑。
+- 原因：镜像缓存在 `<仓库根>/.dev/vm-images`，按 worktree 分开；这个 worktree 里没有，构建输入的哈希和主仓库那份一样，却还是要从头建。
+- 做法：新 worktree 要跑 Hyper-V 端到端，先把主仓库 `.dev/vm-images/` 里哈希对得上的 `*.vhdx` 和 `*.manifest.json` 复制过来。停掉跑到一半的端到端以后，残留的 `moor-test-` VM 和锁由下一次运行的 cleanupStaleResources 清理，不用手动删。

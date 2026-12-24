@@ -30,6 +30,7 @@
 - `writeFileSync` 的 `mode` 只对新建文件生效，写秘密文件后再 `chmodSync(0o600)`。
 - 靠前一个命令成败决定是否提交时不接管道（`| tail` 吞掉失败），或先 `set -o pipefail`；提交前看 `git diff --stat` 的行数。
 - 每个提交前都跑 `npx tsc --noEmit -p .`，只改测试也跑：vitest 不做类型检查。
+- 给登录这类刻意做慢的操作加代价后，查测试工具里每次都走它的准备函数（共用会话，401 时重登）；CI 上每次挂的不一样时先拿 main 比同一用例的耗时。
 - 测试以"文件出现"为信号时，写方先写临时文件再 `renameSync`；`copyFileSync`、`writeFileSync` 直接写目标会被读到半截。
 - 用 Playwright 启动 Electron：`-r` 预加载里把 `showErrorBox` 换成退出、先写下 PID，`launch` 失败时按 PID 结束；打包产物不依赖 `node_modules`。
 - 全量测试到处超时、每次不同：先看只起一个子进程的单元测试是否也超时，再用 `--maxWorkers` 小并发对照；调 `maxWorkers` 用 `Math.min(上限, CPU 数 - 1)`，写死的数字在小机器上反而变大。
@@ -77,6 +78,8 @@
 - 端到端时好时坏先在 VM 里分层查（直接发包、本机 resolver、服务的状态和日志），不归给"上游不稳"；systemd-resolved 会把服务器降级成 TCP 并一直停在那里，DNS 链上有只听 UDP 的一环就不能用它的 stub。
 - 给 claude 命令行传提示词时前面加 `--` 或走 stdin：`--tools` 等可变参数会吞掉后面的提示词；照参考代码搬参数时连输入的送法一起对照。
 - 实测 claude 的探测脚本先断言进入了要测的状态，没进入就判无效；让一轮保持运行用单独一条消息加 python 等待，claude 会拦下单独的 `sleep`。
+- 断言真实 claude 的事件顺序按内容块类型分：开着 thinking 时只含 thinking 块的完整 assistant 消息先于第一条文字增量；失败说明里放事件类型摘要。
+- 新 worktree 跑 Hyper-V 端到端前，先从主仓库 `.dev/vm-images/` 复制哈希对得上的镜像，否则从头构建要几个小时。
 - 改协议形状的那一组，同时排上"改断言了旧形状的测试"，先 grep 出它们。
 - 列受影响的旧测试时，除了任务点名的词，再 grep MODIFIED、REMOVED 需求里要换掉的旧提示原文和改了契约的函数（抛错改返回值）。
 - 改协议形状时 grep 要包括 `*.linux.test.ts` 和测试替身手写的回应，当组就跑 `pnpm test:vm`。
