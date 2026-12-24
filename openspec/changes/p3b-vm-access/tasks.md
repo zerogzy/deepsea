@@ -293,11 +293,13 @@
   - 子代理写了 22 个场景（spec:coverage 22/22）加"被限制的请求不占 scrypt 的名额""改成 2 立即生效"和 `ip-throttle.test.ts` 的单元测试。测试要算 11 到 25 次 scrypt，子代理给这几个新文件的用例写了 15 到 30 秒的期限（新用例自己的期限，不是放宽已有测试），review.md 记了一条。
 - [x] 16.3 数据库第 4 个迁移（`sub_accounts.last_login_at`、`last_login_ip`，`vms.agent_version`、`vms.upgrade`）；登录成功时更新；后台子账号接口带上两个字段。验证：「最近登录的时间和来源地址」通过；迁移的单元测试覆盖从版本 3 升上来。
   - 第 4 个迁移同时带上第 17 组要的 `vms.agent_version`、`vms.upgrade`；`store.test` 加了从版本 3 升上来的用例；P2 的「建子账号（列表的形状）」用 `toEqual` 比整个列表，按 ADDED 的需求补上两个新字段（不是放宽断言）。
-- [ ] 16.4 按地址的令牌桶（`accounts/ip-throttle.ts`）、设置 `login.ipAttemptsPerMinute`、审计 `rate_limited`；使用端对 429 的提示；使用端对登录 503 的提示（`loginFailureText` 返回 `BUSY_TEXT`）。验证：「按来源地址限制登录尝试」和界面层的「登录尝试太频繁」「管理端忙」通过。
+- [x] 16.4 按地址的令牌桶（`accounts/ip-throttle.ts`）、设置 `login.ipAttemptsPerMinute`、审计 `rate_limited`；使用端对 429 的提示；使用端对登录 503 的提示（`loginFailureText` 返回 `BUSY_TEXT`）。验证：「按来源地址限制登录尝试」和界面层的「登录尝试太频繁」「管理端忙」通过。
+  - 使用端：`loginFailureText` 对 429 回"尝试太频繁，请稍后再试"、对 503 回"管理端忙，请稍后再试"；改密码对话框对 429 同样提示。界面层「登录尝试太频繁」「管理端忙」通过（子代理自己起测试管理端，`scryptGates` 用 hold 占住名额）；`connection.int.test.ts` 补了 429、503 的两处断言和改密码 429 的一行。变异检查：去掉登录的 429、改密码的 429、登录的 503，各有用例失败。
 - [x] 16.5 scrypt 的限流器拆成两个实例。验证：admin-console 的 2 个场景通过；P2 已有的"排队超过上限回 503"测试通过。
   - 子账号的限流器同时 4 个、排队 64 个，后台的同时 2 个、排队 16 个；`ScryptGate` 加了只给测试用的 `hold`（拿到名额后、算 scrypt 前等它）。P2 的"排队超过上限回 503"在 sub-accounts 和 admin-console 的回归里通过（210 个里 209 个通过，失败的是上面那条形状断言，改后通过）。
   - 变异检查：去掉按地址限制 9 个失败；后台用子账号的限流器 2 个失败；不记最近登录 4 个失败；改每分钟次数不立即生效 1 个失败；每次被限制都记审计 1 个失败。
-- [ ] 16.6 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/sub-accounts`、`manager/test/scenarios/admin-console` 通过。
+- [x] 16.6 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/sub-accounts`、`manager/test/scenarios/admin-console` 通过。
+  - 管理端部分 4d75dad，使用端部分本提交。
 
 ## 17. 管理端的升级调度（agent-upgrade「自动升级不打断对话」「升级的结果和失败后的处理」「立即升级」；design 决策 9）
 

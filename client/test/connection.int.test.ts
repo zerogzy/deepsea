@@ -137,6 +137,8 @@ describe('loginFailureText', () => {
     expect(loginFailureText({ status: 423, error: 'locked', retryAfterSec: 601 })).toBe('尝试次数过多，请 11 分钟后再试');
     expect(loginFailureText({ status: 423, error: 'locked', retryAfterSec: 1 })).toBe('尝试次数过多，请 1 分钟后再试');
     expect(loginFailureText({ status: 403, error: 'disabled' })).toBe('账号已停用');
+    expect(loginFailureText({ status: 429, error: 'too_many_attempts', retryAfterSec: 6 })).toBe('尝试太频繁，请稍后再试');
+    expect(loginFailureText({ status: 503, error: 'busy' })).toBe('管理端忙，请稍后再试');
     expect(loginFailureText({ kind: 'tls' })).toBe('证书校验失败');
     expect(loginFailureText({ kind: 'network' })).toBe('连不上管理端');
     expect(loginFailureText({ kind: 'bad_url' })).toBe('地址必须以 wss:// 开头');
@@ -681,6 +683,7 @@ describe('ConnectionManager / 改密码', () => {
     [{ ok: false, status: 423, error: 'locked', retryAfterSec: 600 }, '尝试次数过多，请 10 分钟后再试'],
     [{ ok: false, status: 423, error: 'locked' }, '尝试次数过多，请稍后再试'],
     [{ ok: false, status: 503, error: 'busy' }, '管理端忙，请稍后再试'],
+    [{ ok: false, status: 429, error: 'too_many_attempts', retryAfterSec: 6 }, '尝试太频繁，请稍后再试'],
   ] as const)('改密码回 %j：提示"%s"，仍保持登录（D4）', async (reply, text) => {
     const api = countingApi();
     api.changePassword = async () => (api.calls.changePassword!++, { ...reply });

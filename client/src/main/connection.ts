@@ -118,6 +118,8 @@ const LOGOUT_TIMEOUT_MS = 5_000;
 const RELOGIN_TEXT = '登录已失效，请重新登录';
 const DISABLED_TEXT = '账号已停用';
 const BUSY_TEXT = '管理端忙，请稍后再试';
+/** 按来源地址被限制（p3b-vm-access 决策 8）：登录和改密码回 429 时。 */
+const RATE_LIMITED_TEXT = '尝试太频繁，请稍后再试';
 /** 子账号密码的最大长度（sub-accounts 规格：8 到 128 个字符）。 */
 const MAX_PASSWORD_LENGTH = 128;
 
@@ -372,6 +374,7 @@ export class ConnectionManager extends EventEmitter {
       // 锁定、scrypt 排队满：和登录页同样的提示（第 1 轮审查 D4）
       if (r.status === 423) return { ok: false, error: loginFailureText(r) };
       if (r.status === 503) return { ok: false, error: BUSY_TEXT };
+      if (r.status === 429) return { ok: false, error: RATE_LIMITED_TEXT };
       return { ok: false, error: '密码修改失败' };
     }
     this.addSecret(r.refreshToken);
@@ -635,5 +638,8 @@ export function loginFailureText(failure: { status: number; error: string; retry
     return `尝试次数过多，请 ${Math.ceil(sec / 60)} 分钟后再试`;
   }
   if (failure.status === 403 && failure.error === 'disabled') return DISABLED_TEXT;
+  // 按来源地址被限制、scrypt 排队满（p3b-vm-access 决策 8，P2 审查 D4）
+  if (failure.status === 429) return RATE_LIMITED_TEXT;
+  if (failure.status === 503) return BUSY_TEXT;
   return '登录失败';
 }
