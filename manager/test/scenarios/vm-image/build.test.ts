@@ -48,8 +48,8 @@ const ITEMS: { ubuntuIso: DownloadItem; node: DownloadItem } = {
 
 const CLAUDE_VERSION = '2.1.999 (Claude Code)';
 const NODE_VERSION = 'v24.24.0';
-/** provisioning 脚本往串口写的清单行（去掉 `MOOR-BUILD ` 前缀后的样子）。 */
-const MANIFEST_MARKER = `manifest ${JSON.stringify({ claudeVersion: CLAUDE_VERSION, nodeVersion: NODE_VERSION })}`;
+/** provisioning 脚本往串口写的清单行（去掉 `MOOR-BUILD ` 前缀后的样子）。p3b 起要带 autoUpdatesChannel（vm-image「claude 走 stable 通道」）。 */
+const MANIFEST_MARKER = `manifest ${JSON.stringify({ claudeVersion: CLAUDE_VERSION, nodeVersion: NODE_VERSION, autoUpdatesChannel: 'stable' })}`;
 
 const AGENT_V1: TarEntry[] = [
   { path: 'agent/package.json', data: Buffer.from('{"name":"@moor/agent"}') },

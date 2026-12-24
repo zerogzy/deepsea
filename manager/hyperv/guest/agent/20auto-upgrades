@@ -1,0 +1,3 @@
+// 由 Moor 的 agent 镜像放置（p3b-vm-access design.md 决策 10）：每天更新软件包列表并自动装安全补丁。
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";

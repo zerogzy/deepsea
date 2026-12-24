@@ -107,7 +107,7 @@ describe('provisioning 脚本和镜像里的文件', () => {
     expect(script.indexOf('serial "manifest ')).toBeGreaterThan(0);
     // 取最后一处（finish 里那条）
     expect(script.indexOf('serial "manifest ')).toBeLessThan(script.lastIndexOf('then s done;'));
-    expect(script).toContain("sudo -u moor -H bash -c 'cd ~ && curl -fsSL https://claude.ai/install.sh | bash'");
+    expect(script).toContain("sudo -u moor -H bash -c 'cd ~ && curl -fsSL https://claude.ai/install.sh | bash -s stable'");
     expect(script).toContain(`test -x ${CLAUDE_PATH}`);
     expect(script).toContain('pnpm install --prod --frozen-lockfile --filter "@moor/agent..."');
   });
@@ -237,7 +237,7 @@ describe('buildImages 用真实模板生成的 seed', () => {
           const dns = img.files.find((f) => f.name === DNSMASQ_CONF);
           if (dns !== undefined) expect(Buffer.from(dns.data).toString('utf8')).toBe(dnsmasqConf());
           writeFileSync(spec.outputDisk, 'disk');
-          return { markers: spec.kind === 'agent' ? ['manifest {"claudeVersion":"c","nodeVersion":"v"}', 'done'] : [spec.doneMarker.slice(11)] };
+          return { markers: spec.kind === 'agent' ? ['manifest {"claudeVersion":"c","nodeVersion":"v","autoUpdatesChannel":"stable"}', 'done'] : [spec.doneMarker.slice(11)] };
         },
       });
     } finally {

@@ -1,7 +1,7 @@
 #!/bin/bash
 # agent 镜像的 provisioning（p3a-vm-infra design.md 决策 7「agent 镜像的 provisioning」、决策 9）。
 # 在构建 VM 里以 root 跑，seed 挂在 /mnt/moor-seed。进度和结果只经串口（/dev/ttyS0）带 `MOOR-BUILD ` 前缀的行回报：
-#   MOOR-BUILD manifest {"claudeVersion":...,"nodeVersion":...}
+#   MOOR-BUILD manifest {"claudeVersion":...,"nodeVersion":...,"autoUpdatesChannel":"stable"}
 #   MOOR-BUILD done            做完了，随后关机
 #   MOOR-BUILD failed <原因>   出错了，随后关机
 set -euo pipefail
@@ -59,10 +59,27 @@ chown -R root:root /opt/moor
 chmod -R go-w /opt/moor
 serial "agent installed"
 
-# claude：以 moor 跑官方原生安装脚本，装到 /home/moor/.local/bin/claude
-sudo -u moor -H bash -c 'cd ~ && curl -fsSL https://claude.ai/install.sh | bash'
+# claude：以 moor 跑官方原生安装脚本，装到 /home/moor/.local/bin/claude。走 stable 通道（p3b-vm-access design.md 决策 10）：
+# 安装脚本自己把 ~/.claude/settings.json 写成 {"autoUpdatesChannel":"stable"}，每天的 claude update 就留在 stable。
+# 装完断言这一项在，claude 以后改了行为能马上发现
+sudo -u moor -H bash -c 'cd ~ && curl -fsSL https://claude.ai/install.sh | bash -s stable'
 test -x /home/moor/.local/bin/claude
+auto_updates_channel="$(python3 -c 'import json, sys; v = json.load(open(sys.argv[1])).get("autoUpdatesChannel"); print(v if isinstance(v, str) else "")' /home/moor/.claude/settings.json)"
+if [[ "$auto_updates_channel" != "stable" ]]; then
+  on_error "$LINENO" "claude autoUpdatesChannel is not stable"
+  exit 1
+fi
 serial "claude installed"
+
+# 自动装安全补丁，不自动重启（决策 10）；needrestart 不重启中转端
+apt-get update
+apt-get install -y --no-install-recommends unattended-upgrades
+install -m 0644 "$GUEST/20auto-upgrades" /etc/apt/apt.conf.d/20auto-upgrades
+install -m 0644 "$GUEST/52moor-unattended-upgrades" /etc/apt/apt.conf.d/52moor-unattended-upgrades
+install -d -m 0755 /etc/needrestart/conf.d
+install -m 0644 "$GUEST/needrestart-moor.conf" /etc/needrestart/conf.d/moor.conf
+systemctl enable apt-daily.timer apt-daily-upgrade.timer
+serial "unattended-upgrades configured"
 
 # 服务和登录 shell 的 PATH
 install -m 0644 "$GUEST/moor-agent.service" /etc/systemd/system/moor-agent.service
@@ -91,7 +108,7 @@ fi
 # 清单
 claude_version="$(sudo -u moor -H bash -lc 'claude --version' | head -n 1)"
 node_version="$(bash -lc 'node --version')"
-serial "manifest $(python3 -c 'import json, sys; print(json.dumps({"claudeVersion": sys.argv[1], "nodeVersion": sys.argv[2]}, separators=(",", ":")))' "$claude_version" "$node_version")"
+serial "manifest $(python3 -c 'import json, sys; print(json.dumps({"claudeVersion": sys.argv[1], "nodeVersion": sys.argv[2], "autoUpdatesChannel": sys.argv[3]}, separators=(",", ":")))' "$claude_version" "$node_version" "$auto_updates_channel")"
 
 # 清理：下次开机按新的 seed 当作新实例
 rm -rf "$GUEST" /root/.cache /root/.npm /root/.local/share/pnpm /home/moor/.cache/claude-cli-nodejs

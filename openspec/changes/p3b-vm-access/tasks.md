@@ -94,13 +94,14 @@
 
 ## 5. 镜像：stable 通道、安全补丁、构建的进度和重建序号（vm-image「claude 走 stable 通道」「自动装安全补丁，不自动重启」；design 决策 3、10）
 
-- [ ] 5.1 派子代理写场景测试，放在 `manager/test/scenarios/vm-image/`：
+- [x] 5.1 派子代理写场景测试，放在 `manager/test/scenarios/vm-image/`：
   - 集成层（用可注入的 `stageRunner`）：「装完没有这一项」（替身的第二阶段报告没有 `autoUpdatesChannel`，构建失败、没有产物）；`salt` 不同产出不同文件名、`salt` 为 0 时哈希和现在一样；`onProgress` 按阶段依次被调用；
   - 端到端层（并进 `image.e2e.test.ts`）：「设置里是 stable 通道」「更新时查的是 stable 通道」「自动更新已打开」「只有安全源」「定时器已启用」「装补丁后不重启中转端」。
   验证：集成测试能运行并失败。
-- [ ] 5.2 `provision/agent/provision.sh`：claude 的安装命令加 `-s stable`，装完断言 settings.json 里 `autoUpdatesChannel` 是 `stable`，否则失败；装 unattended-upgrades，放 `20auto-upgrades`、`52moor-unattended-upgrades` 和 needrestart 的覆盖。验证：`bash -n` 通过；5.1 的集成测试里"装完没有这一项"通过。
-- [ ] 5.3 `buildImages` 加 `salt` 和 `onProgress`。验证：5.1 的集成测试全部通过；`manager/test/scenarios/vm-image/` 已有的单元和集成测试通过（`salt` 为 0 时已有镜像的文件名不变）。
-- [ ] 5.4 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/vm-image` 通过。
+- [x] 5.2 `provision/agent/provision.sh`：claude 的安装命令加 `-s stable`，装完断言 settings.json 里 `autoUpdatesChannel` 是 `stable`，否则失败；装 unattended-upgrades，放 `20auto-upgrades`、`52moor-unattended-upgrades` 和 needrestart 的覆盖。验证：`bash -n` 通过；5.1 的集成测试里"装完没有这一项"通过。
+- [x] 5.3 `buildImages` 加 `salt` 和 `onProgress`。验证：5.1 的集成测试全部通过；`manager/test/scenarios/vm-image/` 已有的单元和集成测试通过（`salt` 为 0 时已有镜像的文件名不变）。
+- [x] 5.4 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/vm-image` 通过。
+  - 实际跑的：`pnpm typecheck`；vitest（unit、integration）带 `manager/test/scenarios/vm-image`、`manager/test/hyperv-unit` 通过（除 review.md 第 2 条）。`hyperv-unit/image.test.ts`、`guest-files.test.ts` 里替身的清单行加 `autoUpdatesChannel`、安装命令改成 `bash -s stable`：需求变了（vm-image「claude 走 stable 通道」），不是迁就实现。`52moor-unattended-upgrades` 在开发 VM 上用 `APT_CONFIG` 核对过（review.md 第 8 条）。
 
 ## 6. 中转端的版本、目录布局和升级脚本（agent-upgrade「中转端报告自己的版本」「VM 里先装好再切换，连不回就退回」；vm-image「中转端按版本放目录」；design 决策 9）
 
