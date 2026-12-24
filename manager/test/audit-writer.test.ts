@@ -1,5 +1,7 @@
 // 单元测试：审计的写入、启动时恢复、读取和每日清理（p2-manager 任务 13.5，design.md 决策 10）。
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { open } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createFakeClock, FAKE_CLOCK_START, makeTempDir } from '../../packages/test-kit/src/index.ts';
@@ -69,6 +71,51 @@ describe('AuditWriter', () => {
     const rows = store.auditIndex.query({ limit: 10 });
     expect(rows.map((r) => r.id)).toEqual([b, a]);
     expect(await readRecords(dir, rows)).toEqual([recs[1], recs[0]]);
+  });
+
+  // 第 1 轮审查 B5
+  test('一条写到一半失败：记 audit_write_failed；下一条另起一行写，索引的偏移对，读得出来', async () => {
+    const { store, clock, logger, logs, dir } = setup();
+    let failNext = false;
+    let opens = 0;
+    const openFile = async (file: string, flags: string): Promise<FileHandle> => {
+      opens++;
+      const fh = await open(file, flags);
+      return new Proxy(fh, {
+        get(target, prop) {
+          if (prop === 'appendFile' && failNext) {
+            return async (data: string) => {
+              failNext = false;
+              await target.appendFile(data.slice(0, 7));
+              throw Object.assign(new Error('moor-test no space'), { code: 'ENOSPC' });
+            };
+          }
+          const v: unknown = Reflect.get(target, prop);
+          return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+        },
+      });
+    };
+    const w = new AuditWriter({ dir, store, clock, logger, openFile });
+    writers.push(w);
+    const a = w.append({ at: clock.now(), vmId: null, body: gap(1) });
+    await w.flush();
+    failNext = true;
+    w.append({ at: clock.now(), vmId: null, body: gap(2) });
+    await w.flush();
+    expect(logs.some((l) => l.includes('"audit_write_failed"'))).toBe(true);
+    const c = w.append({ at: clock.now(), vmId: null, body: gap(3) });
+    await w.flush();
+    // 失败后重新打开了一次
+    expect(opens).toBe(2);
+    const text = readFileSync(dayFile(dir, utcDay(clock.now())), 'utf8');
+    const fileLines = text.split('\n');
+    expect(fileLines).toHaveLength(4);
+    expect(fileLines[3]).toBe('');
+    expect(JSON.parse(fileLines[2]!)).toMatchObject({ id: c, fromSeq: 3 });
+    const rows = store.auditIndex.query({ limit: 10 });
+    expect(rows.map((r) => r.id)).toEqual([c, a]);
+    const recs = await readRecords(dir, rows);
+    expect(recs.map((r) => ('corrupt' in r ? 'corrupt' : (r as { fromSeq: number }).fromSeq))).toEqual([3, 1]);
   });
 
   test('跨 UTC 日期时写进新文件', async () => {

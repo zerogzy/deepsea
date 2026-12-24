@@ -6,7 +6,8 @@
 // - 启动时 recover：最新那个文件的长度超过索引记到的末尾时，把后面完整的行补进索引；文件末尾没有换行（上次写到一半）时，
 //   先追加一个 '\n'。半截行解析不了，不进索引，读的时候不会碰到它。
 // - pendingBytes 是排队还没写完的字节数；变化时调 onPending（审计订阅据此发 client_flow 暂停、恢复）。
-// - 写失败记 audit_write_failed（只有错误类型名），这一条丢掉，不影响后面的。
+// - 写失败记 audit_write_failed（只有错误类型名），这一条丢掉，不影响后面的：关掉句柄，下次写之前重新打开、取文件的
+//   实际长度，末尾不是换行（写了一半）就先补一个换行（第 1 轮审查 B5）。半截行同样不进索引。
 import { mkdirSync, readdirSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
@@ -56,6 +57,8 @@ export interface AuditWriterDeps {
   clock: Clock;
   logger: Logger;
   onPending?: (bytes: number) => void;
+  /** 打开审计文件的函数，默认 fs/promises 的 open；单元测试注入会写一半就失败的。 */
+  openFile?: (file: string, flags: string) => Promise<FileHandle>;
 }
 
 interface Job {
@@ -185,8 +188,24 @@ export class AuditWriter {
       if (this.#handle?.day !== day) {
         if (this.#handle !== undefined) await this.#handle.fh.close().catch(() => {});
         this.#handle = undefined;
-        const fh = await open(dayFile(dir, day), 'a');
-        this.#handle = { day, fh, size: (await fh.stat()).size };
+        // 'a+'：追加写，也能读最后一个字节
+        const fh = await (this.#d.openFile ?? open)(dayFile(dir, day), 'a+');
+        try {
+          let size = (await fh.stat()).size;
+          // 上次写到一半失败（或进程在写的途中停了）时文件末尾不是换行：先补一个，新记录从新的一行开始
+          if (size > 0) {
+            const last = Buffer.alloc(1);
+            await fh.read(last, 0, 1, size - 1);
+            if (last[0] !== 0x0a) {
+              await fh.appendFile('\n');
+              size += 1;
+            }
+          }
+          this.#handle = { day, fh, size };
+        } catch (err) {
+          await fh.close().catch(() => {});
+          throw err;
+        }
       }
       const h = this.#handle;
       const offset = h.size;
@@ -195,6 +214,12 @@ export class AuditWriter {
       store.auditIndex.insert(indexRow(job.record, day, offset, job.bytes));
     } catch (err) {
       logger.error('audit_write_failed', { errorName: err instanceof Error ? err.name : typeof err });
+      // 可能写了一半：关掉句柄，下次写之前重新打开、按文件的实际长度算偏移（第 1 轮审查 B5）
+      if (this.#handle !== undefined) {
+        const fh = this.#handle.fh;
+        this.#handle = undefined;
+        await fh.close().catch(() => {});
+      }
     } finally {
       this.#setPending(this.#pending - job.bytes);
     }
