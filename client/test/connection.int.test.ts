@@ -228,6 +228,32 @@ describe('ConnectionManager / 登录', () => {
     expect(store.saved).toEqual([]);
   });
 
+  test('CA 不是 PEM 证书：证书校验失败，不保存，不连接', async () => {
+    const { tm } = await setup();
+    const store = memoryStore();
+    const { m } = manager(store);
+    m.start();
+    m.setCa('ca.pem', 'moor-test-not-a-certificate');
+    expect(await m.login(tm.clientUrl, 'alice', PASSWORD)).toEqual({ ok: false, error: '证书校验失败' });
+    expect(store.saved).toEqual([]);
+    expect(m.client).toBeNull();
+  });
+
+  test('管理端不在（端口上没有服务）：连不上管理端，不保存', async () => {
+    const { tm: t } = await setup();
+    const url = t.clientUrl;
+    const ca = t.ca;
+    await t.stop();
+    tm = undefined;
+    const store = memoryStore();
+    const { m } = manager(store);
+    m.start();
+    m.setCa('ca.pem', ca);
+    expect(await m.login(url, 'alice', PASSWORD)).toEqual({ ok: false, error: '连不上管理端' });
+    expect(store.saved).toEqual([]);
+    expect(m.client).toBeNull();
+  });
+
   test('登录信息存不下：不连接，留在登录页并提示，提示里没有凭据', async () => {
     const { tm } = await setup();
     const store = memoryStore();
