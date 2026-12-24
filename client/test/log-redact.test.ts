@@ -28,6 +28,59 @@ test('留下的末尾按最长的可能开头算：两个秘密开头相同时�
   for (const c of out) expect(c).not.toContain('moor-key');
 });
 
+// p2-manager 决策 17：没登记到的记住登录的凭据、票据，按格式兜住。下面的串只是格式像，都是假的。
+const FAKE_RT = `moor_rt_${'A'.repeat(20)}-_${'b'.repeat(21)}`;
+const FAKE_TK = `moor_tk_${'9'.repeat(43)}`;
+
+test('格式规则：moor_rt_、moor_tk_ 开头的串没登记也整段换掉', () => {
+  const r = createRedactor();
+  expect(r.redact(`refresh=${FAKE_RT} ticket="${FAKE_TK}"`)).toBe(`refresh=${REDACTED} ticket="${REDACTED}"`);
+  // 只是前缀、或者只是单词里有 moor 的，不动
+  expect(r.redact('moorland moor_ moor_rx_abc')).toBe('moorland moor_ moor_rx_abc');
+});
+
+test('格式规则：切在两次写入之间的凭据，在任何位置切开都整段换掉，不漏出片段', () => {
+  for (const secret of [FAKE_RT, FAKE_TK]) {
+    const line = `a ${secret} b\n`;
+    for (let cut = 1; cut < line.length; cut++) {
+      const r = createRedactor();
+      const out: string[] = [];
+      const w = r.writer((t) => out.push(t));
+      w.write(line.slice(0, cut));
+      w.write(line.slice(cut));
+      w.flush();
+      expect(out.join(''), `cut at ${cut}`).toBe(`a ${REDACTED} b\n`);
+      for (const c of out) expect(c, `cut at ${cut}`).not.toMatch(/[A9b]{6,}/);
+    }
+  }
+});
+
+test('格式规则：写入以凭据结尾时先留着，flush 时换掉再写出', () => {
+  const r = createRedactor();
+  const out: string[] = [];
+  const w = r.writer((t) => out.push(t));
+  w.write(`token ${FAKE_TK}`);
+  expect(out.join('')).toBe('token ');
+  w.flush();
+  expect(out.join('')).toBe(`token ${REDACTED}`);
+});
+
+test('末尾是普通的 m、mo 时也只是暂留，下一次写入或 flush 时原样写出', () => {
+  const r = createRedactor();
+  const out: string[] = [];
+  const w = r.writer((t) => out.push(t));
+  w.write('hello m');
+  w.write('o and more');
+  w.flush();
+  expect(out.join('')).toBe('hello mo and more');
+});
+
+test('已知秘密和格式规则一起：已知的先精确替换', () => {
+  const r = createRedactor();
+  r.addSecret('moor-test-pass-plain');
+  expect(r.redact(`pw=moor-test-pass-plain rt=${FAKE_RT}`)).toBe(`pw=${REDACTED} rt=${REDACTED}`);
+});
+
 test('一行写完（以换行结尾）就整段写出，不留在缓冲里', () => {
   const r = createRedactor();
   r.addSecret('moor-test-token-plain');
