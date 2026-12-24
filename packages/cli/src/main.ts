@@ -137,7 +137,12 @@ function describe(err: unknown): string {
     return `${err.code}: ${cleanLine(err.message)}`;
   }
   if (err instanceof ClientError) {
-    return err.kind === 'auth_failed' ? 'authentication failed' : err.kind === 'timeout' ? 'request timed out' : err.kind;
+    if (err.kind === 'auth_failed') return 'authentication failed';
+    if (err.kind === 'timeout') return 'request timed out';
+    // 字符串 token 只会因握手 409 走到 token_unavailable（p2-manager 决策 16）
+    if (err.kind === 'token_unavailable') return 'no VM assigned';
+    if (err.kind === 'closed_by_manager') return 'account disabled';
+    return err.kind;
   }
   return 'unexpected error';
 }
@@ -155,6 +160,10 @@ async function connect(conn: Connection): Promise<MoorClient> {
       say('reconnected');
     } else if (s.type === 'auth_failed') {
       say('authentication failed');
+    } else if (s.type === 'token_unavailable') {
+      say('no VM assigned');
+    } else if (s.type === 'closed_by_manager' && s.code === 4001) {
+      say('account disabled');
     } else if (s.type === 'agent_status') {
       say(s.online ? 'agent online' : 'agent offline');
     }
@@ -163,8 +172,8 @@ async function connect(conn: Connection): Promise<MoorClient> {
     await client.waitConnected(CONNECT_TIMEOUT_MS);
   } catch (err) {
     await client.close();
-    // 鉴权失败已经由状态监听打印过
-    if (!(err instanceof ClientError && err.kind === 'auth_failed')) say(`cannot connect: ${describe(err)}`);
+    // 鉴权失败、没有 VM 已经由状态监听打印过
+    if (!(err instanceof ClientError && (err.kind === 'auth_failed' || err.kind === 'token_unavailable'))) say(`cannot connect: ${describe(err)}`);
     throw err;
   }
   return client;
@@ -236,9 +245,9 @@ function runChat(client: MoorClient, cmd: Extract<Command, { kind: 'chat' }>): P
     );
     const renderer = new ReplyRenderer((t) => held.out(t));
     const rl = createInterface({ input: process.stdin, terminal: process.stdin.isTTY === true });
-    // 会话期间 token 失效（鉴权失败不重连）：没法继续了
+    // 会话期间 token 失效（鉴权失败不重连）、没有 VM 了、被管理端以 4001 断开（都不再重连）：没法继续了
     const offStatus = client.onStatus((s) => {
-      if (s.type === 'auth_failed') finish(1);
+      if (s.type === 'auth_failed' || s.type === 'token_unavailable' || (s.type === 'closed_by_manager' && s.code === 4001)) finish(1);
     });
 
     const finish = (code: number): void => {
