@@ -8,6 +8,10 @@
 //   ClientError('auth_failed') 失败。
 // - 连接没建立起来（握手之前失败）时发出 connect_error 状态事件，只带类别：TLS 证书校验失败为 tls，其他为 network
 //   （p1c design.md 决策 3：使用端的登录页要区分"证书校验失败"）；错误对象本身不往外传（里面可能带地址）。之后照常重连。
+// - token 是函数时每次连接前调一次（p2-manager design.md 决策 16）：以 TokenError auth / no_vm 失败时停止重连、发出
+//   token_unavailable；其他失败按连接失败处理，照常退避。握手回 409（没有分配 VM）同样停止，reason 为 no_vm。
+// - 连上之后被管理端以 4001 到 4003 关闭：先发 closed_by_manager，再发 disconnected；4001 停止重连，4002、4003
+//   立即重连一次（不等退避、不发 reconnect_scheduled），这一次失败后按退避走。
 // - 心跳：每 intervalMs 发 ping，timeoutMs 内没收到服务端的任何数据就断开重连。
 // - 收到的帧用 decodeAtClient 解码：非法帧和不合格的二进制消息丢弃，连接保持；超大帧关闭连接（之后照常重连）。
 //   合格的流帧交给 streams.ts 的 StreamTable；连接断开、客户端关闭时通知它。
@@ -102,6 +106,8 @@ export class TokenError extends Error {
     this.kind = kind;
   }
 }
+
+const isManagerCloseCode = (code: number): code is ManagerCloseCode => code === 4001 || code === 4002 || code === 4003;
 
 /** 连接没建立起来的类别（见文件头）。 */
 export type ConnectErrorReason = 'tls' | 'network';
@@ -394,12 +400,44 @@ export function createClient(options: ClientOptions): MoorClient {
     }, delayMs);
   };
 
+  /** 取不到票据：停止重连，发出 token_unavailable。 */
+  const tokenUnavailable = (reason: TokenUnavailableReason): void => {
+    stop(new ClientError('token_unavailable'));
+    emit({ type: 'token_unavailable', reason });
+  };
+
+  /** 每次连接前取凭据：字符串直接用；函数每次调一次（决策 16）。 */
   function connect(): void {
     if (stopped) return;
+    const token = options.token;
+    if (typeof token === 'string') {
+      open(token);
+      return;
+    }
+    let p: Promise<string>;
+    try {
+      p = token();
+    } catch (err) {
+      p = Promise.reject(err);
+    }
+    p.then(
+      (t) => {
+        if (!stopped) open(t);
+      },
+      (err: unknown) => {
+        if (stopped) return;
+        // auth、no_vm 停止重连；network 和别的失败按连接失败处理，照常退避
+        if (err instanceof TokenError && (err.kind === 'auth' || err.kind === 'no_vm')) tokenUnavailable(err.kind);
+        else scheduleReconnect();
+      },
+    );
+  }
+
+  function open(bearer: string): void {
     // 只信任配置的 CA，按地址里的主机名校验证书；没有关闭校验的选项
     const sock = new WebSocket(options.url, {
       ca: options.ca,
-      headers: { authorization: `Bearer ${options.token}` },
+      headers: { authorization: `Bearer ${bearer}` },
       maxPayload: FORWARDED_FRAME_MAX_BYTES,
       perMessageDeflate: false,
       handshakeTimeout: hb.timeoutMs,
@@ -440,6 +478,9 @@ export function createClient(options: ClientOptions): MoorClient {
         // 鉴权失败不重连
         stop(new ClientError('auth_failed'));
         emit({ type: 'auth_failed', status });
+      } else if (status === 409) {
+        // 子账号没有分配 VM：重连也没用，停止（决策 16）
+        tokenUnavailable('no_vm');
       }
       sock.terminate();
     });
@@ -463,6 +504,12 @@ export function createClient(options: ClientOptions): MoorClient {
     sock.on('close', (code: number) => {
       if (hbTimer !== undefined) clearInterval(hbTimer);
       if (ws === sock) ws = undefined;
+      // 管理端的关闭码（决策 16）：先发 closed_by_manager；4001 停止重连，4002、4003 之后立即重连一次
+      const byManager = opened && endReason === undefined && isManagerCloseCode(code) ? code : null;
+      if (byManager !== null) {
+        emit({ type: 'closed_by_manager', code: byManager });
+        if (byManager === 4001) stop(new ClientError('closed_by_manager'));
+      }
       if (opened) {
         connected = false;
         failPending(endReason?.kind === 'closed' ? 'closed' : 'disconnected');
@@ -470,6 +517,11 @@ export function createClient(options: ClientOptions): MoorClient {
         else streams.disconnected();
         // 调用方自己 close() 的不算断线，不发状态（命令行客户端会据此提示"断线，重连中"）
         if (endReason?.kind !== 'closed') emit({ type: 'disconnected', code: code || null });
+      }
+      if (byManager === 4002 || byManager === 4003) {
+        // 不等退避；这一次失败后才按退避走
+        connect();
+        return;
       }
       scheduleReconnect();
     });
