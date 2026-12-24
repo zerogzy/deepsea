@@ -5,7 +5,8 @@
 //   以 mgr 调 session.list，没有 running 的会话。
 // - 队列一次只升级一台：begin → 逐块 chunk（UPGRADE_CHUNK_BYTES）→ commit；之后最多等 UPGRADE_WAIT_MS：
 //   这台的健康信息报目标版本算成功；到时仍不是，失败，原因取 lastUpgrade.reason（版本是目标版本、ok 为 false 时），没有就是 timeout。
-//   传包时中转端断开：失败，原因 agent_offline。
+//   传包时中转端断开：失败，原因 agent_offline。begin 回 busy（上一次升级还没收尾）：这次没开始，记 ok 为 null、原因 busy，
+//   连续失败次数不变，之后的健康检查再试。
 // - 结果写 vms.upgrade（UpgradeRecord），开始和结果各记一条管理审计 vm.upgrade（自动的 actor 为 null，即 system）。
 // - 对同一目标版本连续第 3 次失败：告警 upgrade_failed（每个目标版本一次），不再自动重试，直到目标版本变了或手动升级。
 // - 立即升级：不看会话，排到队首；409 agent_offline / up_to_date / upgrade_in_progress / unsupported，升级功能关闭时
@@ -30,7 +31,7 @@ export const UPGRADE_MAX_FAILURES = 3;
 /** queued：排着；sending：在传包；waiting：commit 之后等新版本；done：有了结果。 */
 export type UpgradePhase = 'queued' | 'sending' | 'waiting' | 'done';
 
-/** vms.upgrade 里存的最近一次升级（时间是毫秒）。failures 是对 target 连续失败的次数。 */
+/** vms.upgrade 里存的最近一次升级（时间是毫秒）。failures 是对 target 连续失败的次数。phase 为 done、ok 为 null 是没开始（busy）。 */
 export interface UpgradeRecord {
   target: string;
   phase: UpgradePhase;
@@ -268,6 +269,13 @@ export class Upgrader {
     const tar = pkg.tar;
     const sha256 = createHash('sha256').update(tar).digest('hex');
     let failed = await call('agent.upgrade.begin', { version: a.target, size: tar.length, sha256 });
+    if (a.done) return;
+    if (failed === 'busy') {
+      // 中转端上一次升级还没收尾（装包失败后的 10 分钟里也是这样）：这次没开始，不算失败，留给之后的健康检查再试（审查意见 F3）。
+      // 只认 begin 回的 busy：别的步骤回 busy 不合协议，照常算失败
+      this.#finish(a, null, 'busy');
+      return;
+    }
     for (let offset = 0; failed === null && offset < tar.length; offset += UPGRADE_CHUNK_BYTES) {
       if (a.done) return;
       const data = tar.subarray(offset, Math.min(offset + UPGRADE_CHUNK_BYTES, tar.length)).toString('base64');
@@ -302,25 +310,26 @@ export class Upgrader {
     }, UPGRADE_WAIT_MS);
   }
 
-  #finish(a: Active, ok: boolean, reason: string | null): void {
+  /** ok 为 null：这次没开始（begin 回 busy），连续失败次数不变、不告警，审计结果记 skipped。 */
+  #finish(a: Active, ok: boolean | null, reason: string | null): void {
     if (a.done) return;
     a.done = true;
     const { store, clock, logger } = this.#d;
     if (a.timer !== undefined) clock.clearTimeout(a.timer);
     a.timer = undefined;
-    const failures = ok ? 0 : a.failuresBefore + 1;
+    const failures = ok === true ? 0 : ok === false ? a.failuresBefore + 1 : a.failuresBefore;
     const vm = store.vms.get(a.vmId);
     if (vm !== undefined && vm.state !== 'destroyed') {
       store.vms.update(a.vmId, {
         upgrade: { target: a.target, phase: 'done', startedAt: a.startedAt, finishedAt: clock.now(), ok, reason, failures } satisfies UpgradeRecord,
       });
       // 连续第 3 次失败告警一次（之后不再自动重试；手动再失败不重复告警）
-      if (!ok && failures === UPGRADE_MAX_FAILURES) {
+      if (ok === false && failures === UPGRADE_MAX_FAILURES) {
         store.alerts.insert({ at: clock.now(), kind: 'upgrade_failed', vmId: a.vmId, subAccountId: vm.assignedTo, source: null, detail: { target: a.target, reason } });
         logger.info('alert_raised', { kind: 'upgrade_failed', vmId: a.vmId });
       }
     }
-    this.#audit(a, 'result', ok ? 'ok' : (reason ?? 'failed'), reason);
+    this.#audit(a, 'result', ok === true ? 'ok' : ok === null ? 'skipped' : (reason ?? 'failed'), reason);
     logger.info('upgrade_finished', { vmId: a.vmId, target: a.target, ok, reason, failures });
     if (this.#active === a) this.#active = undefined;
     this.#pump();

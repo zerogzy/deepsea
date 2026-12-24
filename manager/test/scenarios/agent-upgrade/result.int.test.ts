@@ -283,3 +283,31 @@ describe('agent-upgrade / 升级的结果和失败后的处理 / 补充：中转
     CASE_MS,
   );
 });
+
+describe('agent-upgrade / 升级的结果和失败后的处理 / 补充：begin 回 busy 不算失败（审查意见 F3）', () => {
+  test(
+    '中转端上一次升级还没收尾，begin 连续回 UPGRADE_FAILED busy：每次记为没开始（ok 为 null），连续失败次数不加、不告警；之后的健康检查照常再试，busy 过去后正常升级',
+    async () => {
+      const ctx = await start();
+      const a = await addAgent(ctx, 'vm-a');
+      a.upgradeError = { method: 'agent.upgrade.begin', code: 'UPGRADE_FAILED', data: { reason: 'busy' } };
+      for (const n of [1, 2, 3, 4]) {
+        await nextPoll(ctx, [a]);
+        await waitUpgrade(ctx, a.vmId, 'agent.upgrade.begin', n);
+        const vm = await waitVmCond(ctx.s, a.vmId, (v) => v.upgrade?.phase === 'done', `busy #${n} done`);
+        expect(vm.upgrade).toMatchObject({ target: ctx.pkg!.version, phase: 'done', ok: null, reason: 'busy', failures: 0 });
+        const recs = await waitUpgradeAudits(ctx.m, a.vmId, 2 * n);
+        expect(results(recs)[n - 1]).toMatchObject({ actor: null, outcome: 'skipped', detail: { phase: 'result', reason: 'busy' } });
+      }
+      // 前提：begin 之后没有传包
+      expect(ctx.log.upgrades(a.vmId).filter((e) => e.method === 'agent.upgrade.chunk')).toEqual([]);
+      expect(await alertsOf(ctx.s, 'upgrade_failed', a.vmId)).toEqual([]);
+
+      a.upgradeError = null;
+      await nextPoll(ctx, [a]);
+      await waitCommit(ctx, a.vmId);
+      expect((await getVm(ctx.s, a.vmId)).upgrade).toMatchObject({ phase: 'waiting', failures: 0 });
+    },
+    CASE_MS,
+  );
+});
