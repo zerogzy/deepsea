@@ -102,6 +102,7 @@ export type AdminAction =
   | 'vm.create'
   | 'vm.assign'
   | 'vm.restart'
+  /** 收回和删除：detail 是 {kind: 'reclaim'（分给了子账号）| 'delete'（没分配）, subAccountId}，按销毁前的分配关系。 */
   | 'vm.destroy'
   | 'vm.destroy_step'
   | 'sign_in.start'

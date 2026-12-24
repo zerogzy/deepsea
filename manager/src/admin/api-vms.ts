@@ -24,7 +24,7 @@
 // 不含 providerData 和接入凭据的哈希。
 import { noAudit } from '../audit/index.ts';
 import type { AuditSink } from '../audit/index.ts';
-import type { AdminAction } from '../audit/types.ts';
+import type { AdminAction, AuditSub } from '../audit/types.ts';
 import type { Logger } from '../log.ts';
 import type { VmRow } from '../store/index.ts';
 import type { VmLifecycle } from '../vm/lifecycle.ts';
@@ -124,12 +124,20 @@ export function vmRoutes(deps: VmRoutesDeps): Route[] {
   const view = (vm: VmRow): VmView => toVmView(vm, online(vm.id));
   const audit = deps.audit ?? noAudit;
   /** 记一条对这台 VM 的管理操作；记录的 sub 由写入方按这一刻的分配关系填。 */
-  const record = (req: ApiRequest, action: AdminAction, vmId: string, outcome: string, detail: Record<string, unknown> | null = null): void => {
+  const record = (
+    req: ApiRequest,
+    action: AdminAction,
+    vmId: string,
+    outcome: string,
+    detail: Record<string, unknown> | null = null,
+    sub?: AuditSub | null,
+  ): void => {
     audit.admin({
       actor: { id: req.admin!.adminId, username: req.admin!.username },
       action,
       target: { type: 'vm', id: vmId, name: deps.get(vmId)?.name ?? null },
       vmId,
+      ...(sub === undefined ? {} : { sub }),
       detail,
       outcome,
     });
@@ -192,10 +200,17 @@ export function vmRoutes(deps: VmRoutesDeps): Route[] {
       pattern: '/admin/api/vms/:id/destroy',
       handler: withVm(async (id, req) => {
         const b = req.body;
+        // 销毁之后这台 VM 不再算分给谁（记录的 sub 按写入那一刻填），分配关系在销毁前从数据库取（含上次没销毁成功、还在 destroying 的）：
+        // 分给了子账号的是收回（reclaim），没分配的是删除（delete）（第 1 轮审查 B14）
+        const before = deps.get(id);
+        const subAccountId = before !== undefined && before.state !== 'destroyed' ? before.assignedTo : null;
+        const sub = subAccountId === null ? null : { id: subAccountId, name: before!.assignedUsername ?? String(subAccountId) };
         const r = await vms.destroy(id, isRecord(b) ? b.confirmName : undefined);
         if (r.ok) logger.info('admin_vm_destroyed', { vmId: id, by: req.admin!.adminId });
         // 名字没对上的什么都没做，不记
-        if (r.ok || r.error !== 'confirm_mismatch') record(req, 'vm.destroy', id, r.ok ? 'ok' : r.error);
+        if (r.ok || r.error !== 'confirm_mismatch') {
+          record(req, 'vm.destroy', id, r.ok ? 'ok' : r.error, { kind: subAccountId === null ? 'delete' : 'reclaim', subAccountId }, sub);
+        }
         return r.ok ? { status: 200, body: view(r.vm) } : failed(r.error);
       }),
     },

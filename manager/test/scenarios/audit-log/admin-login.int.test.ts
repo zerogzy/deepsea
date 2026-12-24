@@ -8,7 +8,7 @@ import { login } from '../../../../packages/client-core/src/account-api.ts';
 import { createFakeProvider, startTestManager, TEST_ADMIN_PASSWORD } from '../../../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { INVALID_USERNAME_MARK } from '../../../src/audit/index.ts';
-import { createSubAccountAs, createVmAs } from '../helpers.ts';
+import { createSubAccountAs, createVmAs, subWithVmAs } from '../helpers.ts';
 import { ep } from '../sub-accounts/helpers.ts';
 import { auditFileNames, auditFileText, auditOf, auditRecords, auditText, PASSWORD, waitAudit } from './helpers.ts';
 import type { Rec } from './helpers.ts';
@@ -44,6 +44,24 @@ describe('audit-log / 记录管理操作和登录 / 收回 VM', () => {
     expect(r.vm).toEqual({ id: vmId, name: 'vm-a' });
     expect(Date.parse(r.at)).toBeGreaterThanOrEqual(started - 1000);
     expect(Date.parse(r.at)).toBeLessThanOrEqual(Date.now() + 1000);
+  });
+});
+
+// 第 1 轮审查 B14：销毁之后分配关系就没了，记录的 sub 和 detail 要用销毁前取的
+describe('audit-log / 记录管理操作和登录 / 收回和删除分得开（第 1 轮审查 B14）', () => {
+  test('分给 alice 的 vm-a 收回：detail 是 {kind: reclaim, subAccountId}、sub 是 alice；没分配的 vm-b 删除：{kind: delete, subAccountId: null}', async () => {
+    const m = (tm = await startTestManager());
+    const s = await m.adminSession();
+    const { subId, vmId: a } = await subWithVmAs(m, s, 'alice', PASSWORD, 'vm-a');
+    const { vmId: b } = await createVmAs(m, s, 'vm-b');
+    expect((await s.post(`/admin/api/vms/${a}/destroy`, { confirmName: 'vm-a' })).status).toBe(200);
+    expect((await s.post(`/admin/api/vms/${b}/destroy`, { confirmName: 'vm-b' })).status).toBe(200);
+    const recs = await waitAudit(m, (r) => adminRecs(r).filter((x) => x.action === 'vm.destroy').length >= 2, '两条 vm.destroy');
+    const of = (vmId: string): Rec => adminRecs(recs).find((x) => x.action === 'vm.destroy' && x.target?.id === vmId)!;
+    expect(of(a).detail).toEqual({ kind: 'reclaim', subAccountId: subId });
+    expect(of(a).sub).toEqual({ id: subId, name: 'alice' });
+    expect(of(b).detail).toEqual({ kind: 'delete', subAccountId: null });
+    expect(of(b).sub).toBeNull();
   });
 });
 
