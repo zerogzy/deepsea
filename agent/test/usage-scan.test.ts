@@ -3,7 +3,7 @@ import { mkdirSync, rmSync, symlinkSync, unlinkSync, utimesSync, writeFileSync }
 import path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { makeTempDir } from '../../packages/test-kit/src/index.ts';
-import { UNKNOWN_MODEL, USAGE_MAX_MODEL_NAME, USAGE_MAX_MODELS_PER_DAY, USAGE_REPORT_DAYS, UsageScanner } from '../src/usage/scan.ts';
+import { UNKNOWN_MODEL, USAGE_MAX_LINE_CHARS, USAGE_MAX_MODEL_NAME, USAGE_MAX_MODELS_PER_DAY, USAGE_REPORT_DAYS, UsageScanner } from '../src/usage/scan.ts';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -195,6 +195,49 @@ test('只返回最近 USAGE_REPORT_DAYS 天（含今天）', async () => {
   ]);
   const days = await scanner(dir).scan();
   expect(days).toEqual([expect.objectContaining({ day: firstDay, inputTokens: 2 })]);
+});
+
+test('晚于今天加 1 天的不报（第 1 轮审查 C8）', async () => {
+  const dir = configDir();
+  // NOW 是 2026-12-20
+  writeTranscript(path.join(dir, 'projects', 'p', 's.jsonl'), [
+    { id: 'today', input: 1, timestamp: '2026-12-20T23:59:59.000Z' },
+    { id: 'tomorrow', input: 2, timestamp: '2026-12-21T23:59:59.999Z' },
+    { id: 'after', input: 4, timestamp: '2026-12-22T00:00:00.000Z' },
+    { id: 'far', input: 8, timestamp: '2099-01-01T00:00:00.000Z' },
+    { id: 'max', input: 16, timestamp: '+275760-09-13T00:00:00.000Z' },
+  ]);
+  const days = await scanner(dir).scan();
+  expect(days.map((d) => [d.day, d.inputTokens])).toEqual([
+    ['2026-12-20', 1],
+    ['2026-12-21', 2],
+  ]);
+});
+
+test('单行超过上限的跳过这一行，前后的行照常（第 1 轮审查 C7）', async () => {
+  const dir = configDir();
+  const file = path.join(dir, 'projects', 'p', 's.jsonl');
+  mkdirSync(path.dirname(file), { recursive: true });
+  // 超长的行本身是一条合格的记录（多出来的长度在一个字段里）：不跳过的话会被算进去
+  const long = JSON.parse(record({ id: 'long', input: 100 })) as Record<string, unknown>;
+  long.pad = 'x'.repeat(USAGE_MAX_LINE_CHARS);
+  writeFileSync(file, [record({ id: 'before', input: 1 }), JSON.stringify(long), record({ id: 'after', input: 2 })].join('\n') + '\n');
+  const days = await scanner(dir).scan();
+  expect(days).toEqual([expect.objectContaining({ inputTokens: 3 })]);
+});
+
+test('正好上限长度的行照常解析', async () => {
+  const dir = configDir();
+  const file = path.join(dir, 'projects', 'p', 's.jsonl');
+  mkdirSync(path.dirname(file), { recursive: true });
+  const base = JSON.parse(record({ id: 'edge', input: 5 })) as Record<string, unknown>;
+  base.pad = '';
+  const overhead = JSON.stringify(base).length;
+  base.pad = 'x'.repeat(USAGE_MAX_LINE_CHARS - overhead);
+  const line = JSON.stringify(base);
+  expect(line.length).toBe(USAGE_MAX_LINE_CHARS);
+  writeFileSync(file, `${line}\n`);
+  expect(await scanner(dir).scan()).toEqual([expect.objectContaining({ inputTokens: 5 })]);
 });
 
 test('没有 projects 目录时返回空', async () => {
