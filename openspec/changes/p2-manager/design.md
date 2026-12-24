@@ -481,6 +481,7 @@
 **中转端**
 - `agent.health` 每次调用时现取：
   - `claude --version`（10 秒）和 `claude auth status --json`（15 秒），并行跑；
+    - `auth status` 以非 0 退出时，一般 `auth` 为 `null`；例外是 stdout 是合法 JSON 且 `loggedIn` 为 `false`，这时照常返回 `auth` 对象（`loggedIn: false`）。依据：录制 `auth-status-logged-out`（claude 2.1.330，空配置目录）里没登录就是输出这样的 JSON 并以 1 退出；不这样处理，管理端永远标不上 `loginInvalid`。
   - 家目录的 `statfs` 和内存（Linux 读 `/proc/meminfo` 的 MemAvailable，其他平台用 `os.freemem()`）。
 - 连接器和额度由后台计时器维护：中转端启动时先跑一次，之后每 10 分钟一次，结果缓存起来，随 `agent.health` 返回。
   - 连接器：在去掉 `ENABLE_CLAUDEAI_MCP_SERVERS` 的环境里跑 `claude mcp list`，最多 60 秒。以 `claude.ai ` 开头的行，取到第一个 `:` 之前作为名字。超时或失败时，`connectors` 为 `null`。

@@ -13,8 +13,12 @@
 - **THEN** 返回的 `claudeVersion` 是录制里的版本；`auth.loggedIn` 为 `true`，`auth.email` 是录制脱敏后的地址；`disk.totalBytes`、`memory.totalBytes` 是正整数，`disk.freeBytes`、`memory.availableBytes` 是不大于总量的非负整数
 
 #### Scenario: claude 命令失败
-- **WHEN** `claude auth status --json` 以非 0 退出
+- **WHEN** `claude auth status --json` 以非 0 退出，且输出不是 `loggedIn` 为 `false` 的合法 JSON
 - **THEN** `auth` 为 `null`，`claudeVersion`、`disk`、`memory` 照常返回
+
+#### Scenario: 没登录时 auth status 以非 0 退出
+- **WHEN** `claude auth status --json`（按录制 `auth-status-logged-out` 回放）输出 `loggedIn` 为 `false` 的合法 JSON 并以 1 退出
+- **THEN** `auth` 不为 `null`，`auth.loggedIn` 为 `false`；`claudeVersion`、`disk`、`memory` 照常返回
 
 #### Scenario: 每 60 秒取一次
 - **WHEN** 一台 VM 在线 3 分钟（测试用可注入的时钟）
