@@ -128,9 +128,9 @@ test('sub-accounts / 子账号的用户名和密码 / 建子账号（列表的�
   expect(list.status).toBe(200);
   expect(list.body).toEqual({
     subAccounts: [
-      { id: aliceId, username: 'alice', disabled: false, createdAt: aliceAt, vm: null },
+      { id: aliceId, username: 'alice', disabled: false, createdAt: aliceAt, lastLoginAt: null, lastLoginIp: null, vm: null },
       // 用户名按建的时候的大小写显示
-      { id: bobId, username: 'Bob', disabled: false, createdAt: bobAt, vm: null },
+      { id: bobId, username: 'Bob', disabled: false, createdAt: bobAt, lastLoginAt: null, lastLoginIp: null, vm: null },
     ],
   });
   // 列表里没有密码或哈希
@@ -140,5 +140,5 @@ test('sub-accounts / 子账号的用户名和密码 / 建子账号（列表的�
   // 停用后 disabled 为 true
   expect((await s.post(`/admin/api/sub-accounts/${aliceId}/disable`)).status).toBe(204);
   const after = await s.get('/admin/api/sub-accounts');
-  expect(after.body.subAccounts[0]).toEqual({ id: aliceId, username: 'alice', disabled: true, createdAt: aliceAt, vm: null });
+  expect(after.body.subAccounts[0]).toEqual({ id: aliceId, username: 'alice', disabled: true, createdAt: aliceAt, lastLoginAt: null, lastLoginIp: null, vm: null });
 });

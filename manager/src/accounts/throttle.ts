@@ -101,15 +101,26 @@ export class BusyError extends Error {
   override name = 'BusyError';
 }
 
+export interface ScryptGateOptions {
+  maxConcurrent?: number;
+  maxQueue?: number;
+  /** 拿到名额以后、算 scrypt 之前等它。只给测试用。 */
+  hold?: () => Promise<void>;
+}
+
 export class ScryptGate {
   readonly #maxConcurrent: number;
   readonly #maxQueue: number;
   #active = 0;
   readonly #queue: Array<() => void> = [];
 
-  constructor(options: { maxConcurrent?: number; maxQueue?: number } = {}) {
+  /** 拿到名额以后、算 scrypt 之前等它（测试用它把名额占住，p3b-vm-access 任务 16.2）。 */
+  readonly #hold: (() => Promise<void>) | undefined;
+
+  constructor(options: ScryptGateOptions = {}) {
     this.#maxConcurrent = options.maxConcurrent ?? MAX_CONCURRENT;
     this.#maxQueue = options.maxQueue ?? MAX_QUEUE;
+    this.#hold = options.hold;
   }
 
   /** 排队执行 fn；排队的已满时立即以 BusyError 拒绝。 */
@@ -122,7 +133,8 @@ export class ScryptGate {
         this.#active++;
         let p: Promise<T>;
         try {
-          p = fn();
+          const hold = this.#hold;
+          p = hold === undefined ? fn() : hold().then(fn);
         } catch (err) {
           p = Promise.reject(err);
         }

@@ -15,6 +15,8 @@ export interface Settings {
   'agentEntry.extraHostnames': string[];
   /** 中转端入口的来源限制（p3b-vm-access 决策 6）：vm-network 只接受 VM 网络来的连接，any 不限制。立即生效。 */
   'agentEntry.allowFrom': 'vm-network' | 'any';
+  /** 每个来源地址每分钟的子账号登录、改密码尝试次数（p3b-vm-access 决策 8），1 到 600，立即生效。 */
+  'login.ipAttemptsPerMinute': number;
   'clientEntry.host': string;
   'clientEntry.port': number;
   /** 使用端入口证书 SAN 里 localhost、127.0.0.1 之外的主机名。 */
@@ -48,6 +50,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   'agentEntry.port': 8443,
   'agentEntry.extraHostnames': [],
   'agentEntry.allowFrom': 'vm-network',
+  'login.ipAttemptsPerMinute': 10,
   'clientEntry.host': '0.0.0.0',
   'clientEntry.port': 8444,
   'clientEntry.hostnames': [],
@@ -114,6 +117,7 @@ const VALIDATORS: { readonly [K in SettingKey]: (v: unknown) => boolean } = {
   'agentEntry.port': isPort,
   'agentEntry.extraHostnames': isHostnameList,
   'agentEntry.allowFrom': (v) => v === 'vm-network' || v === 'any',
+  'login.ipAttemptsPerMinute': (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 600,
   'clientEntry.host': isListenHost,
   'clientEntry.port': isPort,
   'clientEntry.hostnames': isHostnameList,

@@ -34,6 +34,9 @@ export interface SubAccountRow {
   passwordHash: string;
   disabled: boolean;
   createdAt: number;
+  /** 最近一次登录成功的时间和来源地址（p3b-vm-access 决策 8）；没登录过为 null。 */
+  lastLoginAt: number | null;
+  lastLoginIp: string | null;
 }
 
 export interface RefreshTokenRow {
@@ -215,12 +218,14 @@ export interface Store {
   };
   subAccounts: {
     /** 用户名已存在（不分大小写）时抛 UniqueError。ID 用 AUTOINCREMENT，删掉的不再用。 */
-    insert(row: Omit<SubAccountRow, 'id'>): SubAccountRow;
+    insert(row: Omit<SubAccountRow, 'id' | 'lastLoginAt' | 'lastLoginIp'>): SubAccountRow;
     get(id: number): SubAccountRow | undefined;
     byUsername(username: string): SubAccountRow | undefined;
     list(): SubAccountRow[];
     setDisabled(id: number, disabled: boolean): void;
     setPassword(id: number, passwordHash: string): void;
+    /** 登录成功时记下时间和来源地址。 */
+    setLastLogin(id: number, at: number, ip: string | null): void;
     delete(id: number): void;
   };
   refreshTokens: {
@@ -341,6 +346,8 @@ function subAccountFrom(r: Row): SubAccountRow {
     passwordHash: String(r.password_hash),
     disabled: bool(r.disabled),
     createdAt: num(r.created_at),
+    lastLoginAt: r.last_login_at === null || r.last_login_at === undefined ? null : num(r.last_login_at),
+    lastLoginIp: r.last_login_ip === null || r.last_login_ip === undefined ? null : String(r.last_login_ip),
   };
 }
 
@@ -575,7 +582,7 @@ export function openStore(file: string): Store {
             row.createdAt,
           ),
         );
-        return { ...row, id: r.lastInsertRowid };
+        return { ...row, id: r.lastInsertRowid, lastLoginAt: null, lastLoginIp: null };
       },
       get: (id) => {
         const r = one('SELECT * FROM sub_accounts WHERE id = ?', id);
@@ -588,6 +595,7 @@ export function openStore(file: string): Store {
       list: () => all('SELECT * FROM sub_accounts ORDER BY id').map(subAccountFrom),
       setDisabled: (id, disabled) => void run('UPDATE sub_accounts SET disabled = ? WHERE id = ?', disabled ? 1 : 0, id),
       setPassword: (id, passwordHash) => void run('UPDATE sub_accounts SET password_hash = ? WHERE id = ?', passwordHash, id),
+      setLastLogin: (id, at, ip) => void run('UPDATE sub_accounts SET last_login_at = ?, last_login_ip = ? WHERE id = ?', at, ip, id),
       delete: (id) => void run('DELETE FROM sub_accounts WHERE id = ?', id),
     },
 

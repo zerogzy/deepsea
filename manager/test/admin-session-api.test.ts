@@ -313,6 +313,7 @@ describe('设置 API', () => {
     'agentEntry.port': 65536,
     'agentEntry.extraHostnames': ['bad host'],
     'agentEntry.allowFrom': 'lan',
+    'login.ipAttemptsPerMinute': 0,
     'clientEntry.host': '',
     'clientEntry.port': -1,
     'clientEntry.hostnames': 'localhost',

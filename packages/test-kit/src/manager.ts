@@ -50,6 +50,8 @@ export interface TestManagerOptions {
   agentEntrySource?: StartManagerOptions['agentEntrySource'];
   /** 公网入口的注入（frpc.exe 所在目录、读状态的间隔），原样交给 startManager。 */
   publicEntry?: StartManagerOptions['publicEntry'];
+  /** scrypt 两个限流器的参数（测试用 hold 占住名额），原样交给 startManager。 */
+  scryptGates?: StartManagerOptions['scryptGates'];
   /** 假的中转端升级包和版本（决策 9），原样交给 startManager。 */
   upgradePackage?: () => Promise<AgentUpgradePackage | null>;
   /** 备份的注入（建硬链接、icacls、每一步开始前的钩子），原样交给 startManager；skipAcl 默认 true（测试只用临时目录）。 */
@@ -272,6 +274,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
       ...(opts.hyperv !== undefined ? { hyperv: opts.hyperv } : {}),
       ...(opts.agentEntrySource !== undefined ? { agentEntrySource: opts.agentEntrySource } : {}),
       ...(opts.publicEntry !== undefined ? { publicEntry: opts.publicEntry } : {}),
+      ...(opts.scryptGates !== undefined ? { scryptGates: opts.scryptGates } : {}),
       ...(opts.upgradePackage !== undefined ? { upgradePackage: opts.upgradePackage } : {}),
       backup: { skipAcl: true, ...opts.backup },
     });

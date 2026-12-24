@@ -149,6 +149,13 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE vms ADD COLUMN account_key TEXT;
   `,
+  // 4：子账号最近一次登录的时间和来源地址（p3b-vm-access 决策 8）；中转端包版本和最近一次升级（决策 9，第 17 组用）
+  `
+  ALTER TABLE sub_accounts ADD COLUMN last_login_at INTEGER;
+  ALTER TABLE sub_accounts ADD COLUMN last_login_ip TEXT;
+  ALTER TABLE vms ADD COLUMN agent_version TEXT;
+  ALTER TABLE vms ADD COLUMN upgrade TEXT;
+  `,
 ];
 
 /** 代码认得的最新版本。 */

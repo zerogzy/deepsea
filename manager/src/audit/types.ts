@@ -81,8 +81,9 @@ export type AuditBody =
       cat: 'login';
       kind: 'login';
       who: 'admin' | 'sub';
-      action: 'login' | 'logout' | 'login_failed' | 'locked';
-      username: string;
+      action: 'login' | 'logout' | 'login_failed' | 'locked' | 'rate_limited';
+      /** rate_limited 时为 null。 */
+      username: string | null;
       accountId: number | null;
       error: string | null;
       remote: string | null;

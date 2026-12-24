@@ -21,6 +21,8 @@ import { CLIENT_API_PREFIX, createClientApi } from './accounts/client-api.ts';
 import { DbDirectory, subIdentity } from './accounts/directory.ts';
 import { SubAccountService } from './accounts/sub-accounts.ts';
 import { LoginThrottle, ScryptGate } from './accounts/throttle.ts';
+import type { ScryptGateOptions } from './accounts/throttle.ts';
+import { IpThrottle } from './accounts/ip-throttle.ts';
 import { TicketTable } from './accounts/tickets.ts';
 import { adminAccountRoutes } from './admin/api-admins.ts';
 import { auditRoutes } from './admin/api-audit.ts';
@@ -98,6 +100,10 @@ export interface StartManagerOptions {
    * 中转端入口的来源限制（决策 6）用的可注入部分：网卡列表和连接的来源地址。测试注入；默认 os.networkInterfaces、socket.remoteAddress。
    */
   agentEntrySource?: Pick<AgentSourceFilterOptions, 'networkInterfaces' | 'remoteAddress'>;
+  /**
+   * scrypt 的两个限流器（决策 8：子账号登录和后台登录各一个）的参数；测试用 hold 把名额占住。不给时用默认（子账号 4/64，后台 2/16）。
+   */
+  scryptGates?: { sub?: ScryptGateOptions; admin?: ScryptGateOptions };
   /** 公网入口（决策 7）的可注入部分：frpc.exe 所在目录（测试"不在或被换过"）、读状态的间隔。没有"frpc 路径"的设置。 */
   publicEntry?: Pick<PublicEntryOptions, 'binaryDir' | 'statusIntervalMs'>;
   /** 中转端升级包（决策 9）。默认从仓库现算；测试给假的包和版本，返回 null 表示升级功能关闭。 */
@@ -296,8 +302,14 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     });
     await audit.start();
 
-    // scrypt 的并发上限是整个管理端的（决策 4），后台和子账号共用一个队列；锁定各一份
-    const gate = new ScryptGate();
+    // scrypt 的并发：子账号登录和后台登录各一个限流器（p3b-vm-access 决策 8），外网把子账号那份占满时管理员照样能登录；锁定各一份
+    const gate = new ScryptGate({ maxConcurrent: 4, maxQueue: 64, ...options.scryptGates?.sub });
+    const adminGate = new ScryptGate({ maxConcurrent: 2, maxQueue: 16, ...options.scryptGates?.admin });
+    // 按来源地址限制子账号的登录和改密码（决策 8），改设置立即生效
+    const ipThrottles = {
+      login: new IpThrottle({ clock, perMinute: settings['login.ipAttemptsPerMinute'] }),
+      password: new IpThrottle({ clock, perMinute: settings['login.ipAttemptsPerMinute'] }),
+    };
     const tickets = new TicketTable(clock);
     // 网关在后面才起来；停用、改密码、重置密码时以 4001 / 4003 断开这个子账号的所有连接（决策 5、6）
     let gateway: Gateway | undefined;
@@ -327,10 +339,15 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
           audit.login({ who: 'sub', action: 'logout', username: e.username, accountId: e.subAccountId, remote: e.remote ?? null, clientVersion: e.clientVersion ?? null }),
       },
     });
-    const clientApi = createClientApi({ accounts, logger: log });
+    const clientApi = createClientApi({
+      accounts,
+      logger: log,
+      ipThrottles,
+      onRateLimited: (remote) => audit.login({ who: 'sub', action: 'rate_limited', username: null, remote }),
+    });
     const sessions = new AdminSessions(store, clock);
     const adminApi = createAdminServer({ logger: log, authenticate: (cookie) => sessions.authenticate(cookie) });
-    adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate, audit }));
+    adminApi.register(adminAccountRoutes({ store, clock, logger: log, sessions, throttle: new LoginThrottle(clock), gate: adminGate, audit }));
     adminApi.register(auditRoutes({ query: audit.query }));
     adminApi.register(usageRoutes({ store }));
     // 健康信息（决策 13）：中转端连上后每 60 秒取一次，授权成功后立即取一次；网关起来后接上 requestAgent
@@ -430,6 +447,10 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
         // 使用端的限速改了立即生效：已有的令牌桶截到新上限（决策 5）；回收时长改了下发给在线的中转端
         onChange: (changed, after) => {
           if (changed.includes('agentEntry.allowFrom')) agentSource.setAllowFrom(after['agentEntry.allowFrom']);
+          if (changed.includes('login.ipAttemptsPerMinute')) {
+            ipThrottles.login.setPerMinute(after['login.ipAttemptsPerMinute']);
+            ipThrottles.password.setPerMinute(after['login.ipAttemptsPerMinute']);
+          }
           if (changed.includes('backup.hour')) backup.reschedule();
           if (changed.some((k) => k.startsWith('limits.client.'))) gateway?.setClientLimits(clientLimitsOf(after));
           if (changed.some((k) => k.startsWith('reclaim.'))) void reclaim.pushAll();
