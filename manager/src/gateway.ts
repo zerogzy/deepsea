@@ -57,6 +57,8 @@
 //   因限速或中转端拥塞暂停读取期间不判超时；超时到了时，最近 STALLED_BACKLOG_TIMEOUT_FACTOR 倍心跳超时以内
 //   发送积压减少过（某次检查比上次少），也算对端有回应（决策 8 第 4 条）。
 // - 处理帧时的未预料异常：带合法 id 的请求回 INTERNAL（message 固定，不带异常内容），连接保持。
+import { clientAddress, createFrontServer } from './frp/proxy-protocol.ts';
+import type { FrontMode, FrontServer } from './frp/proxy-protocol.ts';
 import { readFileSync } from 'node:fs';
 import https from 'node:https';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -110,6 +112,11 @@ export interface GatewayEntry {
    * TCP 连接一来、TLS 握手之前调（p3b-vm-access 决策 6 的来源限制）。返回 false 时直接 destroy 这条连接。不给时都接受。
    */
   acceptSocket?: (socket: import('node:net').Socket) => boolean;
+  /**
+   * 前置层（p3b-vm-access 决策 7）：给了就由 frp/proxy-protocol.ts 的前置层监听，处理完的连接交给 HTTPS 服务器；
+   * 模式能用 Gateway.setEntryMode 立即换。不给时 HTTPS 服务器自己监听（中转端入口）。
+   */
+  front?: { mode: FrontMode };
   /** 普通 HTTP 请求（不是升级）。不给时一律回 404。 */
   onRequest?: (req: IncomingMessage, res: ServerResponse) => void;
 }
@@ -167,6 +174,11 @@ export interface Gateway {
   /** 使用端的限速和连接数上限改了（设置立即生效）：已有的令牌桶截到新上限。 */
   setClientLimits(limits: ClientLimits): void;
   isAgentOnline(agentId: string): boolean;
+  /**
+   * 换一个有前置层的入口的模式（p3b-vm-access 决策 7）：断开这个入口上的全部连接，按新模式重新监听，返回新的地址；
+   * addresses 里这一项跟着更新。入口没有前置层时抛错。
+   */
+  setEntryMode(name: string, mode: FrontMode): Promise<ListenAddress>;
   /** 管理端以 cid mgr 向中转端发请求（决策 9），见 Router.requestAgent。 */
   requestAgent<M extends MgrMethod>(agentId: string, method: M, params: MgrParamsOf<M>, opts: { timeoutMs: number }): Promise<AgentRequestResult<M>>;
   /** 以 cid mgr 给中转端发 client_flow（审计订阅的背压，决策 10），见 Router.sendMgrFlow。 */
@@ -224,7 +236,7 @@ function rejectUpgrade(socket: Duplex, status: keyof typeof STATUS_TEXT): void {
 }
 
 function remoteAddress(req: IncomingMessage): string {
-  return (req.socket as Socket).remoteAddress ?? 'unknown';
+  return clientAddress(req.socket as Socket) ?? 'unknown';
 }
 
 function toBytes(data: RawData): Uint8Array {
@@ -700,10 +712,21 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
     });
   }
 
+  // 有前置层的入口由前置层监听，处理完的连接交给 HTTPS 服务器（p3b-vm-access 决策 7）
+  const fronts: Array<FrontServer | undefined> = entries.map((entry, i) =>
+    entry.front === undefined
+      ? undefined
+      : createFrontServer({ mode: entry.front.mode, name: entry.name, logger: log, onConnection: (socket) => servers[i]!.emit('connection', socket) }),
+  );
   const addresses: ListenAddress[] = [];
   try {
     for (const [i, server] of servers.entries()) {
       const entry = entries[i]!;
+      const front = fronts[i];
+      if (front !== undefined) {
+        addresses.push(await front.listen(entry.host, entry.port));
+        continue;
+      }
       await new Promise<void>((resolve, reject) => {
         server.once('error', reject);
         server.listen(entry.port, entry.host, () => {
@@ -715,6 +738,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       addresses.push({ host: a.address, port: a.port });
     }
   } catch (err) {
+    await Promise.all(fronts.map((f) => f?.close()));
     await Promise.all(servers.map((s) => new Promise<void>((resolve) => (s.listening ? s.close(() => resolve()) : resolve()))));
     throw err;
   }
@@ -754,6 +778,17 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       for (const c of allClients) c.inbound.kick();
     },
     isAgentOnline: (agentId) => router.isAgentOnline(agentId),
+    setEntryMode: async (name, mode) => {
+      const i = entries.findIndex((e) => e.name === name);
+      const front = i < 0 ? undefined : fronts[i];
+      if (front === undefined) throw new Error(`entry ${name} has no front server`);
+      const entry = entries[i]!;
+      // 已经交给 HTTPS 服务器的连接也由前置层一起断开
+      const a = await front.setMode(mode, entry.host, entry.port);
+      addresses[i] = a;
+      log.info('entry_mode_changed', { entry: name, mode, ...a });
+      return a;
+    },
     requestAgent: (agentId, method, params, opts) => router.requestAgent(agentId, method, params, opts),
     sendMgrFlow: (agentId, paused) => router.sendMgrFlow(agentId, paused),
     async close() {
@@ -762,6 +797,7 @@ export async function startGateway(options: GatewayOptions): Promise<Gateway> {
       await new Promise((r) => setTimeout(r, 20));
       for (const ws of sockets) ws.terminate();
       wss.close();
+      await Promise.all(fronts.map((f) => f?.close()));
       await Promise.all(
         servers.map(
           (s) =>

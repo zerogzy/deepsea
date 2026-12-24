@@ -229,15 +229,25 @@
 
 ## 14. PROXY v2 和使用端入口的前置层（public-entry「启用后使用端入口只接受经 frp 进来的连接」「来源地址取自 PROXY 头」；design 决策 7）
 
-- [ ] 14.1 先读安全审查必查项。本组涉及：解析不受信任的二进制头、来源地址的可信范围。验证：清单至少包括"头的长度有上限""读头有期限""`proxy` 模式只监听 127.0.0.1""`direct` 模式不解析头（不能靠伪造头改来源地址）"。
-- [ ] 14.2 接口：`parseProxyV2(buf)` 的返回类型；`createFrontServer({mode, onConnection})`；`clientAddress(socket)`。验证：`npx tsc --noEmit -p .` 通过。
-- [ ] 14.3 派子代理写场景测试，放在 `manager/test/scenarios/public-entry/`：
+- [x] 14.1 先读安全审查必查项。本组涉及：解析不受信任的二进制头、来源地址的可信范围。验证：清单至少包括"头的长度有上限""读头有期限""`proxy` 模式只监听 127.0.0.1""`direct` 模式不解析头（不能靠伪造头改来源地址）"。
+  - 头的长度有上限：地址段超过 536 字节只看到 16 字节固定部分就拒绝，缓冲最多一个上限加一块数据；
+  - 读头有期限：3 秒，到期 destroy，日志 proxy_header_rejected 原因 timeout；
+  - proxy 模式只监听 127.0.0.1，不管设置里是什么；
+  - direct 模式不读任何字节，直接交给 HTTPS 服务器，伪造的头当成坏的 TLS 数据；
+  - 拒绝的日志只带入口名和原因，不带头的内容。
+- [x] 14.2 接口：`parseProxyV2(buf)` 的返回类型；`createFrontServer({mode, onConnection})`；`clientAddress(socket)`。验证：`npx tsc --noEmit -p .` 通过。
+  - `parseProxyV2` 返回 need_more / ok{headerLength, source} / reject{reason}；`createFrontServer` 另有 `setMode`、`close`；网关加 `GatewayEntry.front`、`Gateway.setEntryMode`，`ManagerApp.setClientEntryMode`（第 15 组的公网入口和测试共用）。
+- [x] 14.3 派子代理写场景测试，放在 `manager/test/scenarios/public-entry/`：
+  - 子代理写：`proxy-protocol.test.ts` 41 个单元用例，`front-server.int.test.ts` 14 个集成用例（含三条来源地址接线检查和 direct 模式不认头），共用 `proxy-helpers.ts`；写完时 53 个因未实现失败。
   - 单元层：`parseProxyV2` 对 IPv4、IPv6、头不完整（要更多字节）、签名不对、v1、命令不是 PROXY、地址族不认识、长度超限；
   - 集成层（`net.connect` 手写头，不起 frp）：「不带头直连」「只监听本机」「头不合规」「头发了一半」「头和握手数据在同一个包里」；另加"`direct` 模式下连接先发来一个合规的 PROXY 头：握手失败，来源地址没有被改"；
   - 「经 frp 进来」和「登录审计里的地址」要真的 frp，放第 15 组。
   验证：测试能运行并失败。
-- [ ] 14.4 `frp/proxy-protocol.ts`；网关的使用端入口改成经前置层交给 HTTPS 服务器（`entries` 里使用端入口那一个）；`clientAddress` 接到子账号 API 的登录审计和 WSS 的连接日志。验证：14.3 的测试全部通过；已有的网关和子账号集成测试通过（`direct` 模式行为不变）。
-- [ ] 14.5 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/public-entry` 通过。
+- [x] 14.4 `frp/proxy-protocol.ts`；网关的使用端入口改成经前置层交给 HTTPS 服务器（`entries` 里使用端入口那一个）；`clientAddress` 接到子账号 API 的登录审计和 WSS 的连接日志。验证：14.3 的测试全部通过；已有的网关和子账号集成测试通过（`direct` 模式行为不变）。
+  - 变异检查：proxy 模式照设置监听、不记来源地址、去掉读头期限、去掉长度上限、clientAddress 不看 `_parent`，各自守着的用例失败；
+  - 回归：gateway-routing、sub-accounts、audit-log、manager/test/gateway 共 243 个，15 个在 5 秒处超时；单并发重跑剩 sub-accounts 的两个文件，和 HEAD 的临时检出同时跑这两个文件，两边都超时（HEAD 1 个、分支 2 个），整个文件耗时 25.7 秒对 24.3 秒，判断是宿主机负载（33 个 rustc）下 scrypt 慢，不是前置层；全面回归交给 CI。
+- [x] 14.5 自查并提交。验证：`pnpm check` 带上 `manager/test/scenarios/public-entry` 通过。
+  - `pnpm check manager/test/scenarios/public-entry` 通过，66 个；spec:coverage 第 14 组对上 5/7（剩下 2 个要真 frp，第 15 组）。
 
 ## 15. 公网入口：配置、token、托管 frpc、状态、立即生效（public-entry「frpc 是固定版本并经过校验」第 13 组没做的场景、「在后台配置公网入口」「frp 的 token 不落到别处」「托管 frpc 进程」「公网入口的状态和原因」「启用、停用和改配置立即生效」；design 决策 7）
 

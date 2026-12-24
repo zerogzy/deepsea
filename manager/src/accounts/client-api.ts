@@ -17,7 +17,8 @@
 //   password Authorization: Bearer <refreshToken> + {oldPassword, newPassword}
 //            → 200 {refreshToken, expiresAt}；401 凭据不对；423 锁定；403 {error:'bad_credentials'}（旧密码不对）；
 //              400 {error:'weak_password'}；503 busy
-// Bearer 缺失、方案不对、为空都按 bad_credentials。登录审计的来源地址取 socket 的 remoteAddress。
+// Bearer 缺失、方案不对、为空都按 bad_credentials。登录审计的来源地址取 clientAddress（公网入口启用时是 PROXY 头里的地址，p3b-vm-access 决策 7）。
+import { clientAddress } from '../frp/proxy-protocol.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { lingerOnClose } from '../http-linger.ts';
 import type { Logger } from '../log.ts';
@@ -134,7 +135,7 @@ export function createClientApi(deps: ClientApiDeps): (req: IncomingMessage, res
       if (typeof username !== 'string' || typeof password !== 'string') return err(400, 'bad_request');
       if (clientVersion !== undefined && typeof clientVersion !== 'string') return err(400, 'bad_request');
       const r = await accounts.login(username, password, {
-        ...(req.socket.remoteAddress !== undefined ? { remote: req.socket.remoteAddress } : {}),
+        ...(clientAddress(req.socket) !== undefined ? { remote: clientAddress(req.socket) } : {}),
         ...(clientVersion !== undefined ? { clientVersion } : {}),
       });
       if (r.ok) return { status: 200, body: { refreshToken: r.refreshToken, expiresAt: new Date(r.expiresAt).toISOString() } };
@@ -174,7 +175,8 @@ export function createClientApi(deps: ClientApiDeps): (req: IncomingMessage, res
       if (!r.ok) return err(401, r.error);
       return { status: 200, body: { ticket: r.ticket, expiresInMs: r.expiresInMs, vm: r.vm } };
     }
-    const r = accounts.logout(token, req.socket.remoteAddress !== undefined ? { remote: req.socket.remoteAddress } : {});
+    const remote = clientAddress(req.socket);
+    const r = accounts.logout(token, remote !== undefined ? { remote } : {});
     return r.ok ? { status: 204 } : err(401, r.error);
   };
 

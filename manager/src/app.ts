@@ -47,6 +47,7 @@ import { startGateway } from './gateway.ts';
 import type { Gateway } from './gateway.ts';
 import type { InfraPreparerOptions } from './infra/prepare.ts';
 import { createAgentSourceFilter } from './infra/agent-source.ts';
+import type { FrontMode } from './frp/proxy-protocol.ts';
 import type { AgentSourceFilterOptions } from './infra/agent-source.ts';
 import type { FirewallCheck } from './infra/firewall-check.ts';
 import type { OpRunner } from './hyperv/vms.ts';
@@ -157,6 +158,11 @@ export interface ManagerApp {
   readonly usage: UsagePoller;
   /** 管理端以 mgr 向中转端发请求（决策 9；测试的进程内句柄用）。 */
   readonly requestAgent: Gateway['requestAgent'];
+  /**
+   * 换使用端入口的模式（p3b-vm-access 决策 7）：proxy 只监听 127.0.0.1、每条连接要先发 PROXY v2 头；direct 照设置监听。
+   * 公网入口启用、停用时调；测试的进程内句柄也用。clientEntry 跟着更新。
+   */
+  setClientEntryMode(mode: FrontMode): Promise<ListenAddress>;
   close(): Promise<void>;
 }
 
@@ -437,6 +443,8 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
           host: settings['clientEntry.host'],
           port: settings['clientEntry.port'],
           tls: certs.clientEntry,
+          // 前置层：公网入口启用时换成 proxy（决策 7），启动时是 direct
+          front: { mode: 'direct' },
           paths: ['/client'],
           onRequest: (req, res) => {
             if ((req.url ?? '').startsWith(CLIENT_API_PREFIX)) clientApi(req, res);
@@ -500,7 +508,10 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
     let closing: Promise<void> | undefined;
     return {
       agentEntry,
-      clientEntry,
+      // 换模式以后跟着网关更新（setClientEntryMode）
+      get clientEntry() {
+        return gw.addresses[1] ?? clientEntry;
+      },
       admin,
       ca: certs.ca,
       store,
@@ -509,6 +520,7 @@ export async function startManager(options: StartManagerOptions): Promise<Manage
       audit,
       usage,
       requestAgent: (agentId, method, params, opts) => gw.requestAgent(agentId, method, params, opts),
+      setClientEntryMode: (mode) => gw.setEntryMode('clientEntry', mode),
       close() {
         closing ??= (async () => {
           if (pruneTimer !== undefined) clock.clearTimeout(pruneTimer);
