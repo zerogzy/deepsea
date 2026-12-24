@@ -528,9 +528,19 @@
 
 ## 13. 审计（audit-log 全部）
 
-- [ ] 13.1 先读「审查循环」的安全审查必查项。这一组涉及：审计里的凭据、外泄检测、审计只给管理员看。把要测的项写在本任务下面。验证：清单至少包括"走完全部流程后审计文件和数据库里没有任何凭据""使用端入口上查不到审计""下载流跨分片也能查到"。
-- [ ] 13.2 主代理写接口定义：审计订阅、记录的类型（照决策 10 的 JSON）、写入、打码、外泄检测、`StreamScanner`、查询接口（决策 10、11）。验证：`pnpm typecheck` 通过。
-- [ ] 13.3 派子代理写场景测试，放在 `manager/test/scenarios/audit-log/`，用 `startTestManager`、`startTestAgent`、client-core 和回放：
+- [x] 13.1 先读「审查循环」的安全审查必查项。这一组涉及：审计里的凭据、外泄检测、审计只给管理员看。把要测的项写在本任务下面。验证：清单至少包括"走完全部流程后审计文件和数据库里没有任何凭据""使用端入口上查不到审计""下载流跨分片也能查到"。
+  - 要测的项：
+    1. 走完全部流程（管理员登录、建子账号、建 VM、授权、分配、子账号登录、对话、exec、上传下载、改密码、收回）后，审计文件和数据库里找不到任何一个密码、记住登录凭据、票据、后台会话凭据、接入凭据、授权 code（`no-secrets.int`）；
+    2. 使用端入口上 `GET /client/api/audit`、`GET /admin/api/audit` 都回 404；后台的审计接口没有管理员会话回 401；子账号 API 不返回审计；
+    3. 下载流里的 Claude 凭据在分片边界的每一个位置切开都能查到（`StreamScanner` 单元测试，场景 `leak.int` 测 64 KiB 边界）；一个流只告警一次；
+    4. 写进审计前所有字符串值先打码（两条格式规则），键不动；形似的反例保持原文；`mcp add-json` 的 stdin 按 JSON 打码 `env`、`headers`，解析不了的整段省略；
+    5. 管理操作和登录的审计不记密码、code、链接的查询部分、会话凭据；授权只记开始、成功、失败原因、取消；
+    6. 日志模块对每个字符串字段过同样两条规则（第二道防线），单元测试断言日志里的凭据格式被打码；
+    7. 文件内容不进审计（上传下载只记路径、字节数、SHA-256）；exec 的输出只存前 256 KiB，外泄检测查完整内容；
+    8. 审计查询只在后台（管理员会话），参数校验（`limit` 最多 200，时间、ID 格式不对回 400），读正文按索引的偏移和长度，不拼路径（日期文件名由索引里的 `day` 按固定格式生成，`day` 校验为 `YYYY-MM-DD`）。
+    9. 分配关系：审计记录的 `sub` 取这一刻 VM 分配给的子账号；不涉及指令转发的校验（转发前的分配关系校验在第 7 组，已有测试）。
+- [x] 13.2 主代理写接口定义：审计订阅、记录的类型（照决策 10 的 JSON）、写入、打码、外泄检测、`StreamScanner`、查询接口（决策 10、11）。验证：`pnpm typecheck` 通过。
+- [x] 13.3 派子代理写场景测试，放在 `manager/test/scenarios/audit-log/`，用 `startTestManager`、`startTestAgent`、client-core 和回放：
   - `subscription.int.test.ts`：「审计订阅」三个场景；
   - `commands.int.test.ts`：「记录会话指令」四个场景；
   - `messages.int.test.ts`：「记录完整消息」两个场景；
@@ -546,20 +556,23 @@
   - 网页上的显示放第 16 组。
 
   验证：测试能运行，并且因为还没有实现而失败。
-- [ ] 13.4 实现打码和外泄检测（决策 11），补单元测试：
+  - 结果：12 个文件、58 个用例（含 destroy.int 追加的几条），另补了 `claude-sign-in/submit.int` 里"code 和链接不落地"的审计那一半。**没看到"未实现而失败"**：子代理写的同时主代理在接线，它跑时已经接好了（review.md 第 102 条）；补救是 13.7 里对主要接线做的变异检查。
+- [x] 13.4 实现打码和外泄检测（决策 11），补单元测试：
   - 每条格式规则的正例和形似的反例；
   - 给规则加的任何例外，都要有一个"不该被放过"的真格式反例（lessons「给检测规则加豁免时……」）；
   - `mcp add-json` 的 stdin：合法 JSON、解析不了的、`env` 里的值本身是 `sk-ant-` 格式；
   - `StreamScanner`：凭据在分片边界的每一个位置切开都能查到；一个流只告警一次。
 
   验证：`pnpm test:related manager/src/audit/redact.ts manager/src/audit/leak-detect.ts` 通过。
-- [ ] 13.5 实现写入、启动时恢复和每日清理（决策 10），补单元测试：
+  - 结果：`manager/test/audit-redact.test.ts` 37 个、`log.test.ts` 加 2 个（第二道防线）。"例外"的反例：快速判断（文本里没有 `moor_`、`sk-ant-` 就跳过）对长文本中间的凭据照样打码；`mcp add-json` 的 stdin 只按 JSON 打码 `env`、`headers`，其余字段里的凭据由写入时整条记录的 `redactDeep` 打码。范围包含在 13.6 那次 test:related 里，通过。
+- [x] 13.5 实现写入、启动时恢复和每日清理（决策 10），补单元测试：
   - 跨 UTC 日期时写进新文件；
   - 末尾半截行：追加换行后原有内容不变，半截行之后的新记录照常可读；
   - 清理的边界：保留 30 天时第 30 天的留下。
 
   验证：`pnpm test:related manager/src/audit/writer.ts manager/src/audit/retention.ts` 通过。
-- [ ] 13.6 实现审计订阅、各类记录和查询（决策 10），补单元测试：
+  - 结果：`manager/test/audit-writer.test.ts` 18 个（另含读取时"损坏的一行"、关闭后不写、ID 接着数据库）。范围包含在 13.6 那次 test:related 里，通过。
+- [x] 13.6 实现审计订阅、各类记录和查询（决策 10），补单元测试：
   - 游标：重复的序号跳过；`stream_event` 推进游标但不记；
   - 缺口记录的范围；
   - 背压：待写超过 8 MiB 时发 `client_flow` 暂停，降到 2 MiB 以下恢复。
@@ -567,7 +580,17 @@
   验证：
   - `pnpm test:related manager/src/audit/ manager/src/router.ts manager/test/scenarios/audit-log/` 通过；
   - 本组的场景测试全部通过。
-- [ ] 13.7 提交前自查：对照本组的规格逐条看；按 13.1 的清单逐条过一遍；对两条打码规则、`StreamScanner` 的拼接各做一次变异检查。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+  - 结果：单元测试 `audit-subscriber.test.ts` 14 个、`audit-recorder.test.ts` 39 个、`audit-api.test.ts` 23 个，test-kit `answer-audit.test.ts` 3 个。test:related 按本组全部改动的 48 个文件跑（234 个测试文件），2 个失败都是起子进程的 5 秒超时（`client/test/ui-kit/sandbox.int`、`desktop-client/exec-cli.int`，之前记过的负载敏感），`--maxWorkers=1` 重跑通过。第 8 组的两个场景测试辅助因审计订阅的 mgr 请求要适配，交子代理改（review.md 第 101 条），`gateway-routing` 18 个文件全部通过。
+  - 单元测试查出并改掉的：`Capture` 截断时最后一个字符不完整，按"下一个字节"判断（越界）没退回去，解码成 U+FFFD 超过 256 KiB；改成按最后一个字符的首字节算长度。
+- [x] 13.7 提交前自查：对照本组的规格逐条看；按 13.1 的清单逐条过一遍；对两条打码规则、`StreamScanner` 的拼接各做一次变异检查。验证：查出的问题已改掉，或写明留到哪一组；变异检查的结果写进本任务下面。
+  - 规格逐条：审计订阅、会话指令、完整消息、exec、文件操作、管理操作和登录、打码、外泄告警、存储和保留、查看审计、没有凭据，每条都有场景测试；`locked` 登录和 60 秒合并没有规格场景，由单元测试覆盖。
+  - 13.1 清单：1 `no-secrets.int`（15 个秘密，先断言每类审计都有记录）；2 `query.int`；3 `audit-redact` 每个位置切开、`leak.int` 64 KiB 边界；4 `audit-redact`、`redact.int`；5 `admin-login.int`、`submit.int`；6 `log.test`；7 `files.int`、`exec.int`、`audit-recorder`；8 `audit-api`、`query.int`；9 `audit-writer`、`audit-recorder` 的子账号取这一刻。
+  - 留下的：登录失败记用户名时可能记下误填的密码（review.md 第 96 条，请用户定）；网页上的显示在第 16 组。
+  - 变异检查（每次只改一处，确认失败后改回，grep 核对）：
+    - moor 规则去掉 `as` → 1 个失败；长度 43 改 42 → 8 个失败；
+    - Claude 规则字母 3–8 改 3–5 → `abcdefgh12` 失败；正文 20 改 21 → "正好 20 个字符"失败；
+    - `StreamScanner` 不接尾巴 → 6 个失败（含 recorder 的下载跨分片）；尾巴只留 20 字节 → 4 个失败；
+    - 接线（补 13.3）：去掉网关的 `observer` → commands/exec/files 11 个全失败；去掉订阅的 `attach` → subscription/messages 7 个全失败；去掉 `vm.destroy` 的审计调用 → admin-login 1 个、destroy.int 3 个失败；子账号登录失败记成 login → admin-login 1 个失败。
 
 ## 14. 用量（usage-report 全部）
 
