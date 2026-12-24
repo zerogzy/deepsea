@@ -49,6 +49,8 @@ import type { RunCommand } from '../data-dir.ts';
 export const MANIFEST_FILE = 'manifest.json';
 /** 写到一半的备份目录名的前缀：`.tmp-<名字>-<随机>`。启动时清掉。 */
 export const BACKUP_TEMP_PREFIX = '.tmp-';
+/** 写到一半的备份目录名的完整形状：`.tmp-<backupName>-<8 位小写十六进制>`（第 1 组是 backupName，不带 -2 这类序号）。 */
+export const BACKUP_TEMP_RE = /^\.tmp-(\d{4}-\d{2}-\d{2}_\d{4})-[0-9a-f]{8}$/;
 /** 数据目录里 frp 的 token 文件（相对路径，备份里同样的位置）。 */
 export const FRP_TOKEN_REL = 'frp/token';
 /** 正式名字：本地时间 YYYY-MM-DD_HHmm，同一分钟的第二份起加 -2、-3……。 */

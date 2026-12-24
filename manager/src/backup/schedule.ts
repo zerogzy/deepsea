@@ -20,7 +20,7 @@ import type { Clock, TimerHandle } from '../clock.ts';
 import type { RunCommand } from '../data-dir.ts';
 import type { Logger } from '../log.ts';
 import type { Store } from '../store/index.ts';
-import { BACKUP_NAME_RE, BACKUP_TEMP_PREFIX, MANIFEST_FILE, parseBackupName, runBackup } from './run.ts';
+import { BACKUP_NAME_RE, BACKUP_TEMP_RE, MANIFEST_FILE, parseBackupName, runBackup } from './run.ts';
 import type { BackupErrorCategory, BackupManifest, BackupResult, BackupStep } from './run.ts';
 
 /** 默认的备份目录：<数据目录>\backups（设置 backup.dir 为空字符串时）。 */
@@ -52,7 +52,20 @@ export function nextRunAt(now: number, hour: number): number {
   }
 }
 
-/** dir 下的正式备份：名字、时间（分钟）和同一分钟里的序号；读不了目录时为空。 */
+/**
+ * dir/name 是本程序写的正式备份：有 manifest.json，读得出来，里面的 name 等于目录名（统一审查 S4）。
+ * 备份目录可以是已有的目录，别的程序按日期命名的目录不算。
+ */
+function isOwnBackup(dir: string, name: string): boolean {
+  try {
+    const m = JSON.parse(readFileSync(path.join(dir, name, MANIFEST_FILE), 'utf8')) as unknown;
+    return typeof m === 'object' && m !== null && (m as { name?: unknown }).name === name;
+  } catch {
+    return false;
+  }
+}
+
+/** dir 下的正式备份（名字是正式名字，且 isOwnBackup）：名字、时间（分钟）和同一分钟里的序号；读不了目录时为空。 */
 function listBackups(dir: string): Array<{ name: string; t: number; n: number }> {
   let list: Dirent[];
   try {
@@ -64,7 +77,7 @@ function listBackups(dir: string): Array<{ name: string; t: number; n: number }>
   for (const e of list) {
     if (!e.isDirectory()) continue;
     const t = parseBackupName(e.name);
-    if (t === undefined) continue;
+    if (t === undefined || !isOwnBackup(dir, e.name)) continue;
     out.push({ name: e.name, t, n: Number(BACKUP_NAME_RE.exec(e.name)?.[6] ?? 1) });
   }
   return out;
@@ -73,7 +86,7 @@ function listBackups(dir: string): Array<{ name: string; t: number; n: number }>
 /**
  * 删掉早于保留天数的正式备份：名字的本地日期早于"今天（now 的本地日期）减 keepDays 天"的删掉，
  * 例如 keepDays 14 时 14 天前的留下、15 天前的删掉。keep 指定的那份（最新的成功备份）不删；
- * 不是正式名字的目录和文件（含 .tmp-）不动。返回删掉的名字。
+ * 不是本程序写的正式备份（见 listBackups）的目录和文件（含 .tmp-）不动。返回删掉的名字。
  */
 export function pruneBackups(dir: string, keepDays: number, keep: string, now: number): string[] {
   const d = new Date(now);
@@ -87,7 +100,10 @@ export function pruneBackups(dir: string, keepDays: number, keep: string, now: n
   return removed;
 }
 
-/** 删掉 dir 下全部 `.tmp-` 开头的目录；dir 不在时什么都不做。返回删掉的名字。 */
+/**
+ * 删掉 dir 下 runBackup 留下的临时目录（名字合 BACKUP_TEMP_RE、里面的名字部分是合法的正式名字；统一审查 S4），
+ * 别的 `.tmp-` 开头的目录不动；dir 不在时什么都不做。返回删掉的名字。
+ */
 export function cleanTempDirs(dir: string): string[] {
   let list: Dirent[];
   try {
@@ -97,7 +113,9 @@ export function cleanTempDirs(dir: string): string[] {
   }
   const removed: string[] = [];
   for (const e of list) {
-    if (!e.isDirectory() || !e.name.startsWith(BACKUP_TEMP_PREFIX)) continue;
+    if (!e.isDirectory()) continue;
+    const m = BACKUP_TEMP_RE.exec(e.name);
+    if (m === null || parseBackupName(m[1]!) === undefined) continue;
     rmSync(path.join(dir, e.name), { recursive: true, force: true });
     removed.push(e.name);
   }

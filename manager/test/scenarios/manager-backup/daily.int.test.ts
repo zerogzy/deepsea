@@ -248,7 +248,7 @@ it(
     expect(formalEntries(e.backupDir)).toEqual([]);
 
     // 上次进程被杀留下的临时目录（里面有半份内容）：下次启动（新的 scheduler start）后被清掉
-    const leftover = path.join(e.backupDir, `.tmp-${backupName(e.clock.now() - DAY_MS)}-moortest`);
+    const leftover = path.join(e.backupDir, `.tmp-${backupName(e.clock.now() - DAY_MS)}-0123abcd`);
     mkdirSync(path.join(leftover, 'audit'), { recursive: true });
     writeFileSync(path.join(leftover, DB_FILE), 'half');
     const next = e.scheduler();
