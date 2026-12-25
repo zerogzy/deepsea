@@ -225,3 +225,12 @@
 - 增量规格只有 ADDED，按 openspec-archive-change 内联合并：新建 `openspec/specs/product-naming/spec.md`，两条需求和全部场景逐字照搬（和增量比过）。增量里没有 `## Purpose`，`openspec archive` 会填 TBD；主规格里别的 29 份都有 Purpose，这里照 proposal.md「Capabilities」那一句写了一段，不改任何要求。`openspec validate --specs` 30 份全部通过。
 - 场景测试文件头的「依据：openspec/changes/rename-to-deepsea/specs/…」归档后路径失效，照以前几次归档的做法不改（只是注释）。
 - 归档时 tasks 是 30/32：8.7（推送和 CI）、8.8（合回和清理）按 tasks.md 的顺序本来就排在归档之后。
+
+## 推送和 CI（8.7）
+
+- bf8bf45：归档后从例外表删掉变更目录那一条。验证：`openspec/changes/` 下只剩 `archive`，`pnpm old-name scan` 0 处，`pnpm check`（例外表和两个守卫测试）19 passed，`tsc --noEmit -p .` 通过。
+- 这个 worktree 里 `npx tsc` 解析到了错误的路径（`C:\Users\12953\Desktop\typescript\bin\tsc`，找不到模块），和代码无关；改用 `node node_modules/typescript/bin/tsc --noEmit -p .`，和 `pnpm check` 里的类型检查是同一条命令，都通过。
+- merge main：Already up to date（main 仍是 1507d74）。
+- `pnpm scan:secrets` 退出码 0（没有发现）后推送 `change/rename-to-deepsea`（ceb5b4a..bf8bf45）。
+- CI 运行 51781535850（bf8bf45）：8 个 job 全部成功。
+- 之后的 8.7、8.8 勾选和本节只改 tasks.md、review.md，不再单独推分支，随合并提交由 main 的 CI 再跑一遍。
