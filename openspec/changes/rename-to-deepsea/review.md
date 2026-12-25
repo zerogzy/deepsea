@@ -2,11 +2,12 @@
 
 ## 场景对照（8.2）
 
-`pnpm spec:coverage rename-to-deepsea --strict`：合计 11 个场景，对上 11 个，没对上 0 个。
+`pnpm spec:coverage rename-to-deepsea --strict`：合计 12 个场景，对上 12 个，没对上 0 个（「登记过的旧前缀接入凭据」是第 1 轮统一审查后加的）。
 
 | 需求 | 场景 | 测试文件 | 测试名 |
 |---|---|---|---|
 | 旧名字的凭据和环境变量不再有效 | 旧前缀的接入凭据 | `manager/test/scenarios/product-naming/old-credentials.int.test.ts` | product-naming / 旧名字的凭据和环境变量不再有效 / 旧前缀的接入凭据 |
+| 旧名字的凭据和环境变量不再有效 | 登记过的旧前缀接入凭据 | `manager/test/scenarios/product-naming/old-credentials.int.test.ts` | product-naming / 旧名字的凭据和环境变量不再有效 / 登记过的旧前缀接入凭据 |
 | 旧名字的凭据和环境变量不再有效 | 旧前缀的登录凭据和票据 | `manager/test/scenarios/product-naming/old-credentials.int.test.ts` | product-naming / 旧名字的凭据和环境变量不再有效 / 旧前缀的登录凭据和票据 |
 | 旧名字的凭据和环境变量不再有效 | 旧名字的后台 cookie | `manager/test/scenarios/product-naming/old-admin.int.test.ts` | product-naming / 旧名字的凭据和环境变量不再有效 / 旧名字的后台 cookie |
 | 旧名字的凭据和环境变量不再有效 | 旧名字的后台请求头 | `manager/test/scenarios/product-naming/old-admin.int.test.ts` | product-naming / 旧名字的凭据和环境变量不再有效 / 旧名字的后台请求头 |
@@ -22,7 +23,7 @@
 
 - 第 1 组：录制目录（`packages/test-kit/recordings/` 等三处）照 design 决策 2 整个放行；其中 `README.md`（录制目录和 `faults/` 下的说明）是手写的，不算"录制里出现过的写法"的来源，`faults/*.json` 是在真实录制上改出来的故障录制，算来源。
 - 第 1 组：例外表里 `docs/architecture.md` 不按"只放行 `Moor` 这个写法"做，而是只放行落在"由 Moor 改名为 DeepSea"这句话里的那一处：按写法放行会让 `apply` 把这份文档里所有的显示名都留成旧名字。
-- 第 1 组：写法（扫描报出的"这一处的写法"）取旧名字向两边扩到字母、数字、`_`、`-` 为止；判断"录制里出现过"时用宽写法（再算上 `.`、`/`、`~`），看它是不是录制数据里的子串，免得 `@moor/protocol` 这类写法因为录制里有 `/home/moor` 的 `moor` 而被放行。
+- 第 1 组：写法（扫描报出的"这一处的写法"）取旧名字向两边扩到字母、数字、`_`、`-` 为止；判断"录制里出现过"时用宽写法（再算上 `.`、`/`、`~`），看它是不是录制数据里的子串，免得 `@moor/protocol` 这类写法因为录制里有 `/home/moor` 的 `moor` 而被放行。（第 1 轮统一审查后改掉了：回放测试的例外改成逐个文件列出录制里的完整短语，见「统一审查第 1 轮」。）
 - 第 1 组：`verify` 里按规则改的文件名只报出来、不算手工改动（第 3 组的提交全是改名）；新增、删除的文件和不按规则的改名算手工改动。
 
 ## 第 2 组里被替换的需求名和场景名（第 4 组核对测试名）
@@ -139,3 +140,28 @@
 - base `5b75eb1e63c2d97b`（19:14–19:22，第三次构建；前两次失败见上面「镜像构建（5.1）中途的两次失败」）；
 - router `95cd264770d37d75`（19:22–19:24）；
 - agent `fff8dc6bd73bc598`（19:26–19:35，在第 4 组提交 5c2b9a0 之后）。清单里的输入是 `guest/agent/deepsea-agent.service`、`deepsea-claude-update.timer`、`deepsea-agent-upgrade` 等新名字。构建脚本（`set -e`）一路跑到 `DEEPSEA-BUILD done`，`useradd ... deepsea`、`/opt/deepsea`、`/var/lib/deepsea`、`systemctl enable deepsea-agent.service deepsea-claude-update.timer` 都执行成功；claude 2.1.352、node v24.24.0。
+
+## 统一审查第 1 轮（8.3）
+
+四个只读子代理：功能审查按模块分三路（manager；agent、packages 和根配置；client、scripts、docs、CLAUDE.md 和 openspec），另加一路安全审查。材料是 `git diff -M c556508..HEAD` 按模块拆开的补丁、`pnpm old-name verify` 的输出、本变更的规格和设计，以及上面的场景对照表。
+
+采纳的（每条单独提交）：
+
+| 来源 | 意见 | 处理 | 提交 |
+|---|---|---|---|
+| 功能（client、scripts、文档）1 | 回放测试的例外按"宽写法在录制里作为整词出现过"放行太宽：录制里有光秃的 `Moor`、`moor`，流式残片 `moor-`、`moor-b`，以及 `moor-test@`，19 个文件里再写回这些写法守卫都不报 | 改成逐个文件列出录制里的完整短语（假邮箱、假组织名、连接器名、命令输出、MCP 名），旧名字要落在列出的短语里、短语在录制里出现过；补反例单元测试和守卫用例 | 735e17f |
+| 功能（client、scripts、文档）4 | `anywhere`（`moor-dev`）不看前一个字符，`xmoor-dev` 也放行 | 内容和文件名扫描都要求前一个字符不是字母、数字、`_`、`-`；补反例 | f48394e |
+| 功能（agent、packages、根配置）1 | `session-control/controls.int` 的否定断言 `not.toContain('deepsea-no-such-model')` 比的是录制里没有的串，恒真（第 4 组按"测试失败才改回"找录制写法，否定断言不会失败） | 改回录制里的模型名；按"否定断言里的新名字在录制里有对应旧写法"扫了全仓库，其余 4 处是测试自己写的输入 | 5f773e9 |
+| 功能（manager）1 | `gateway-routing/p2-logs.int` 的假票据主体含名字，改名后变成 46 个字符，在格式检查就被拒，不再走"格式对、查不到" | 主体截回 43 个字符，加格式和长度的前提断言 | 142ee07 |
+| 功能（client、scripts、文档）2 | `client/test/log-redact.test` "末尾是 m、mo 时暂留"改名后不再暂留，测不到原来的路径 | 改成 `deeps` + `ide…`，断言确实暂留 | a4ca283 |
+| 功能（client、scripts、文档）3 | 守卫不看非 UTF-8 文件（UTF-16 的 .ps1 混进来不报） | 「扫描通过」断言被当成二进制的只能是 .png、.ico、.icns | e2cb89f |
+| 安全 1 | 中转端接入凭据从来没有格式检查，改名前数据目录里登记过的 `moor_at_` 凭据新代码仍接受，和规格 MUST NOT、决策 10 不符 | 协调会话代用户定选 (a)（理由：决策 10 和规格写的本来就是"格式检查这一步就不通过"，补上第四个格式正则是把代码做成已定的设计，只会更严，合法签发的凭据不受影响；(b) 只改设计文字要靠"没有旧数据目录"这个仓库外的前提，MUST NOT 没有测试守着）。先改 design.md 决策 10、规格加场景「登记过的旧前缀接入凭据」，再加场景测试（先因未实现失败）和 `authenticateAgent` 开头的格式检查；`vm-lifecycle.test` 里手写的 `deepsea_at_nope` 换成格式对的输入，断言不变。改行为，第 2 轮复审带上 | e130d32、76f73eb |
+| 安全 2 | 规格要拒绝 `moor_as_`，没有测试 | 后台 cookie 场景补"旧前缀的会话凭据放在新 cookie 里" | 1f43e74 |
+| 功能（agent、packages、根配置）2 | cli-client 两处注释把录制里的旧写法写成了新名字 | 改成"旧产品名开头的 …"的说法 | a2a0375 |
+| 安全 3（第二点） | 决策 12 说主仓库 `.dev` 的 token 是旧前缀，实际不带前缀 | 更正 design.md | 15eb85e |
+
+不采纳的：
+
+- 功能（client、scripts、文档）5：`log-redact.ts` 末尾的 base64url 串以完整前缀开头、长于 `MAX_FORMAT_HOLD` 时不再检查末尾的半截前缀。改名前就是这个结构，不是改名引入的；触发要凭据前面紧贴一段 74 个字符以上、以完整前缀开头的串，再紧接着下一次写入真凭据的剩余部分。不在这个变更的范围里。
+- 功能（manager）2：`hyperv-provider/reconcile.int` 里 `moor-dev`（按决策 8 保留旧名字）不再是"带 VM 名前缀、但不是 `<前缀>vm-`"的边界。这个边界还有 `deepsea-router` 守着，覆盖没丢。
+- 安全 3（第一点）：`caps-cli.int` 测试名写 `deepsea-mcp`、实际值是录制里的 `moor-mcp`。测试名照的是 desktop-client 规格的场景原文（规格里写的是 `deepsea-mcp`），spec:coverage 按测试名对场景；值保持录制写法是决策 7，第 4 组「回放录制的测试里改回旧写法的字面量」已说明。`caps-fixtures.ts:41` 的注释同样引的是规格原文。
