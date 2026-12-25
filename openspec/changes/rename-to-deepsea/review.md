@@ -206,3 +206,16 @@
 - **文档**：`docs/architecture.md`（产品名那一行写明改名）、`docs/dev-vm.md`（决策 8，只改脚本建的目录）、`docs/lessons.md` 和 `lessons-summary.md`（第 6 组新加的三条踩坑记录）、`tasks.md`（勾选）。
 - **`.gitleaksignore`**：给改名后的假凭据加了一条指纹（ceb5b4a），原有指纹不动。
 - **`package.json`**：加 `old-name` 脚本（第 1 组）。
+
+## 关机前的状态（2026-12-25 20:50 前后）
+
+用户要关机，协调会话让停在安全的地方。
+
+- 做到哪一步：8.1–8.5 完成；8.6 的 review.md 已补全（104b90e，tasks.md 里 8.6 已勾），**归档还没做**（还没移动任何文件，`openspec/changes/rename-to-deepsea/` 原样在）。8.7、8.8 没开始，没有推送过 8.3 之后的提交（分支上最后一次推送和 CI 是 ceb5b4a，运行 51769691363）。
+- 最后一个提交：104b90e（本节是它之后单独的一个提交）。
+- 工作区：除本节外没有没改完的文件，`git status` 干净。
+- 后台进程：没有自己启动的测试、构建 VM 或 ci:wait 在跑；`.dev\vm-images\work` 下没有构建 VM 的残留。
+- 开机后接着做：
+  1. 8.6 的归档：`openspec/specs/product-naming/spec.md` 是新能力，增量只有 ADDED，按 openspec-archive-change 同步规格（新建主规格）后移到 `openspec/changes/archive/2026-12-25-rename-to-deepsea`（日期按开机当天会变，tasks 不要求固定日期）；归档后删掉例外表里变更目录那条（`openspec/changes/rename-to-deepsea/`），`pnpm old-name scan` 退出码 0，提交。注意本节的日期 12-25 和归档目录名可能不一致，不影响。
+  2. 8.7：merge 最新的 main，`pnpm scan:secrets` 输出到文件、单独取退出码，0 才推送，`pnpm ci:wait`。
+  3. 8.8：合回、清理、主仓库同步，发 worker_done。
