@@ -26,6 +26,9 @@ test('product-naming / 旧名字的凭据和环境变量不再有效 / 旧名字
   expect(issued, '登录响应里有 deepsea_admin cookie').toBeDefined();
   const value = issued!.slice('deepsea_admin='.length).split(';')[0]!;
   expect(value.length).toBeGreaterThan(0);
+  // 前提：会话凭据是新前缀加 43 个字符，换成旧前缀后只差前缀
+  expect(value).toMatch(/^deepsea_as_[A-Za-z0-9_-]{43}$/);
+  const oldPrefixed = 'moor_as_' + value.slice('deepsea_as_'.length);
 
   for (const p of ['/admin/api/me', '/admin/api/vms']) {
     // 对照：不带 cookie 的回应
@@ -35,6 +38,11 @@ test('product-naming / 旧名字的凭据和环境变量不再有效 / 旧名字
     const old = await mgr.adminRequest('GET', p, { cookie: `moor_admin=${value}` });
     expect(old.status, `${p} 旧名字的 cookie`).toBe(401);
     expect(old.body, `${p} 旧名字的 cookie`).toEqual(none.body);
+
+    // 旧前缀的会话凭据（真会话的主体）放在新名字的 cookie 里
+    const oldValue = await mgr.adminRequest('GET', p, { cookie: `deepsea_admin=${oldPrefixed}` });
+    expect(oldValue.status, `${p} 旧前缀的会话凭据`).toBe(401);
+    expect(oldValue.body, `${p} 旧前缀的会话凭据`).toEqual(none.body);
   }
 
   // 对照：同一个凭据放在 deepsea_admin 里能用

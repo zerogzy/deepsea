@@ -69,8 +69,8 @@ export const OLD_NAME_EXCEPTIONS: readonly ExceptionRule[] = [
   {
     kind: 'tokens',
     paths: ['manager/test/scenarios/product-naming/old-admin.int.test.ts'],
-    tokens: [`${OLD}_admin`, `X-${Old}-Admin`],
-    reason: 'product-naming「旧名字的凭据和环境变量不再有效」的场景测试拿旧名字的 cookie 和请求头当输入',
+    tokens: [`${OLD}_admin`, `X-${Old}-Admin`, `${OLD}_as_`],
+    reason: 'product-naming「旧名字的凭据和环境变量不再有效」的场景测试拿旧名字的 cookie、请求头和旧前缀的会话凭据当输入',
   },
   {
     kind: 'tokens',
