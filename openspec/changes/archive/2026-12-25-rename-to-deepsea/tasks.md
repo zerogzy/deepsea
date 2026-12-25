@@ -116,7 +116,7 @@
 - [x] 8.5 确认三个镜像都已建成（第 5 组）。验证：5.1、5.2 的验证都满足。没建成不往下走。
 - [x] 8.6 `review.md` 写清：实施中自己定下的事项、`verify` 列出的手工改动和原因、审查意见和处理、没在真实环境验证的、仓库外面留下的旧名字资源（design.md 决策 12）。归档变更（`/openspec-archive-change`），提交。验证：`openspec/changes/` 下只剩 `archive`；`openspec/specs/product-naming/spec.md` 存在；`pnpm old-name scan` 退出码 0（归档后例外表里变更目录那一条可以删掉）。
 - [x] 8.7 用 merge 把最新的 main 合进分支，`pnpm scan:secrets` 没有发现后推送，等 CI（`pnpm ci:wait`）。验证：这次推送的提交上 workflow 的所有 job 都成功。有失败按 `docs/review-and-testing.md`「什么时候跑什么」处理；CI 上出现每次不同的计时敏感失败时，停下把运行号和失败的用例发给协调会话，不靠重推碰运气。
-- [ ] 8.8 合回和清理（已同意）：
+- [x] 8.8 合回和清理（已同意）：
   - `git merge --no-ff` 合回 main，合并提交写明变更名、改了哪些类别的名字、CI 运行号、端到端没跑和没验证的事项、审查记录的位置；推 main，等 main 的 CI；
   - 删远端分支、worktree 和留下的 `node_modules`；
   - 主仓库：`pnpm install --frozen-lockfile`（包名变了）；按决策 12 重新生成 `.dev\`；把三个新镜像和清单复制到 `.dev\vm-images`（旧镜像不删）；
