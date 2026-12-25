@@ -35,3 +35,7 @@ b93c955d58e53ced419d89a1a6cdcee231142566:.gitleaksignore:generic-api-key:21
 5de51abdbc031536f8a5fae07f5c00ae5381dee1:client/test/scenarios/desktop-client/bundle-helpers.ts:private-key:29
 # 9968326 里上面两条的说明文字原样写了 PEM 头，被当成私钥；那只是说明文字，下一个提交已改掉
 99683269ce9957eec96eac95a8a0eb1169c1196c:.gitleaksignore:private-key:32
+
+# 同一处场景测试输入（上面 6b81347 那条），rename-to-deepsea 把前缀换成新名字后指纹变了：
+# 第 118 行仍是手写的三段假值（中间带空白），用来测参数错误时错误信息不回显 token 的任何部分。
+5c2b9a02cf5bfdcdeacb77f0d3b674d99cb7a933:manager/test/scenarios/vm-provisioning/params.test.ts:generic-api-key:118
