@@ -39,7 +39,6 @@ export const OLD_NAME_EXCEPTIONS: readonly ExceptionRule[] = [
   { kind: 'anywhere', text: `${OLD}-dev`, reason: '开发 VM 的真实名字（Hyper-V 名、主机名、ssh 别名），这台机器不改名（决策 8）' },
   { kind: 'file', path: 'docs/dev-vm.md', reason: '记的是开发 VM 这台真实机器的现状：用户、家目录、ssh 密钥名（决策 8）' },
   { kind: 'file', path: '.gitleaksignore', reason: '指纹指向历史提交里的路径和行' },
-  { kind: 'dir', prefix: 'openspec/changes/rename-to-deepsea/', reason: '这次改名自己的提案、设计和规格要写出旧名字' },
   { kind: 'dir', prefix: 'openspec/specs/product-naming/', reason: '改名能力的规格要写出旧名字（归档后规格从变更目录合到这里）' },
   { kind: 'file', path: 'scripts/lib/old-name.test.ts', reason: '扫描库自己的单元测试要拿旧名字当输入' },
   {
