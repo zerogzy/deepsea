@@ -154,7 +154,7 @@
 
 这是安全相关的部分，逐端写清：
 
-- **管理端签发和校验**：四个前缀常量（`AGENT_TOKEN_PREFIX`、`REFRESH_PREFIX`、`TICKET_PREFIX`、`SESSION_PREFIX`）和四个格式正则跟着改。校验只认新前缀；旧前缀的凭据在格式检查这一步就不通过，走和"格式不对"相同的路，返回的错误不变，不查库。
+- **管理端签发和校验**：四个前缀常量（`AGENT_TOKEN_PREFIX`、`REFRESH_PREFIX`、`TICKET_PREFIX`、`SESSION_PREFIX`）跟着改。改名前只有登录凭据、票据、后台会话三种有格式正则，接入凭据不查格式、直接按哈希查表；这次补上接入凭据的格式正则（`manager/src/vm/lifecycle.ts` 的 `authenticateAgent` 开头，新前缀加 43 个 base64url 字符，首尾锚定，不匹配就不求哈希、不查缓存），四种凭据从此都先过格式检查（第 1 轮统一审查安全审查第 1 条，协调会话代用户定）。校验只认新前缀；旧前缀的凭据在格式检查这一步就不通过，走和"格式不对"相同的路，返回的错误不变，不查库——改名前建的数据目录里登记过的旧前缀接入凭据也一样。配置文件模式（`ConfigDirectory`）的 token 是不带前缀的 `generateToken()`，按配置里的哈希比，不在这条的范围里。
 - **管理端审计脱敏**（`manager/src/audit/redact.ts`）：`deepsea_(at|rt|tk|as)_` 加 43 个 base64url 字符换成 `[已打码:deepsea]`；截断文本末尾的 `deepsea_…` 片段同样换掉；提前返回的判断（`text.includes('moor_')`）跟着改。旧前缀不再脱敏（不会再有旧前缀的真凭据）。
 - **使用端日志脱敏**（`client/src/main/log-redact.ts`）：格式规则和分片保留规则按新前缀重写（决策 9 第一条）。规格场景「使用端日志按新前缀脱敏，切成两段写也一样」把每一个切分点都测到；对保留规则做变异检查（去掉某一个前缀长度的保留，对应切分点的用例必须失败）。
 - **后台**：cookie 名 `deepsea_admin`，请求头 `x-deepsea-admin`，前端 `app.js` 发的头跟着改。
