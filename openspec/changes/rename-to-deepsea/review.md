@@ -104,3 +104,13 @@
 ## CI（4.7）
 
 - 第 4 组提交后第一次推分支（ceb5b4a，包含 .gitleaksignore 的新指纹）：运行 51769691363，8 个 job 全部成功（linux、host 1–3、ui 1–2、typecheck、secrets）。本机因为负载超时的那些用例在 CI 上都通过了。
+
+## 第 7 组：守卫
+
+- 场景测试 `scripts/test/scenarios/product-naming/only-new-name.test.ts`（子代理写的），四个场景。源码里不写旧名字的字面量，用 `OLD` 拼出来，所以不用进例外表。「扫描通过」读全部受管文件，单独设 30 秒超时，注释写明了原因（本机约 0.4 秒）。
+- 例外表定稿（7.2）：逐条去掉再扫，每条都会多出命中，只有 `openspec/specs/product-naming/` 例外。它要等 8.6 归档、规格合进 `openspec/specs/product-naming/spec.md` 以后才用得上，所以保留，并在原因里写明。"回放录制的测试"的 19 个文件逐个去掉后都会多出命中，说明每个都确实有和录制相同的字面量。
+- 变异检查（7.3），每次做完都用 `git diff` 确认已还原：
+  1. 往 `agent/src/config.ts` 加一行旧名字：「扫描通过」失败；
+  2. 去掉"任何文件里的 `moor-dev`"那一条：「扫描通过」和「开发 VM 的名字」失败；
+  3. 给"回放录制的测试"列表里的第一个文件加一条整个文件放行：「例外只放行清单里的写法」失败。
+- `spec:coverage rename-to-deepsea 7`：4 个场景都对上；`pnpm check` 带上守卫测试和例外表通过。

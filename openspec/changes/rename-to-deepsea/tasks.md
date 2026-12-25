@@ -102,10 +102,10 @@
 
 ## 7. 守卫：product-naming「仓库里只用新名字」
 
-- [ ] 7.1 派子代理写 product-naming「仓库里只用新名字」的四个场景测试，单元层，放 `scripts/test/scenarios/product-naming/`（确认 vitest 能收集到）。材料：`pnpm spec:brief rename-to-deepsea 7` 的输出和 `scripts/lib/old-name.ts` 的函数签名。「扫描通过」对真实仓库扫描；另外三个在临时目录里造文件测。「扫描通过」要读全部受管文件，超过单元层 0.1 秒的预算，在测试里注释写明原因。验证：四个测试通过（这时仓库已经改完）。
-- [ ] 7.2 例外表定稿：每条有原因；没有用到的条目删掉；"回放录制的测试"的文件列表里每个文件都确实有和录制相同的字面量。验证：`pnpm old-name scan` 退出码 0。
-- [ ] 7.3 变异检查（一次只做一处，做完用 `git diff` 确认还原）：往一个不在例外里的受管文件加一行旧名字，「扫描通过」失败；从例外表去掉"任何文件里的 `moor-dev`"那一条，「扫描通过」失败；把"回放录制的测试"改成整个文件放行，「例外只放行清单里的写法」失败。验证：三次变异各自让对应的测试失败。
-- [ ] 7.4 提交前自查：`pnpm spec:coverage rename-to-deepsea 7` 四个场景都对上；`pnpm check` 带上 `scripts/test/scenarios/product-naming` 通过。提交（`repo:`）。
+- [x] 7.1 派子代理写 product-naming「仓库里只用新名字」的四个场景测试，单元层，放 `scripts/test/scenarios/product-naming/`（确认 vitest 能收集到）。材料：`pnpm spec:brief rename-to-deepsea 7` 的输出和 `scripts/lib/old-name.ts` 的函数签名。「扫描通过」对真实仓库扫描；另外三个在临时目录里造文件测。「扫描通过」要读全部受管文件，超过单元层 0.1 秒的预算，在测试里注释写明原因。验证：四个测试通过（这时仓库已经改完）。
+- [x] 7.2 例外表定稿：每条有原因；没有用到的条目删掉；"回放录制的测试"的文件列表里每个文件都确实有和录制相同的字面量。验证：`pnpm old-name scan` 退出码 0。
+- [x] 7.3 变异检查（一次只做一处，做完用 `git diff` 确认还原）：往一个不在例外里的受管文件加一行旧名字，「扫描通过」失败；从例外表去掉"任何文件里的 `moor-dev`"那一条，「扫描通过」失败；把"回放录制的测试"改成整个文件放行，「例外只放行清单里的写法」失败。验证：三次变异各自让对应的测试失败。
+- [x] 7.4 提交前自查：`pnpm spec:coverage rename-to-deepsea 7` 四个场景都对上；`pnpm check` 带上 `scripts/test/scenarios/product-naming` 通过。提交（`repo:`）。
 
 ## 8. 收尾
 
