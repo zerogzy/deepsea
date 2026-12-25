@@ -44,9 +44,12 @@ function makeRepo(files: Record<string, string>): string {
 
 // 要读仓库里全部受管文件（上千个），超过单元层 0.1 秒的预算；本机实测约 0.4 秒（扫 900 多个文件），留足余量给 CI 的慢 runner 和并发时的磁盘争用。
 test('product-naming / 仓库里只用新名字 / 扫描通过', { timeout: 30_000 }, () => {
-  const { findings, scannedFiles } = scanRepo(REPO_ROOT, OLD_NAME_EXCEPTIONS);
+  const { findings, scannedFiles, binaryFiles } = scanRepo(REPO_ROOT, OLD_NAME_EXCEPTIONS);
   // 确实扫到了仓库（不是空列表侥幸通过）。
   expect(scannedFiles).toBeGreaterThan(100);
+  // 只看文件名、不看内容的只能是图片和图标：UTF-16 之类不是 UTF-8 的文本（如 Windows PowerShell 写出的脚本）混进来时这里失败
+  const notImages = binaryFiles.filter((f) => !/\.(png|ico|icns)$/.test(f));
+  expect(notImages, '不是图片却被当成二进制跳过的文件').toEqual([]);
   expect(findings, `扫描报出 ${findings.length} 处，前 20 处：\n${JSON.stringify(findings.slice(0, 20), null, 2)}`).toEqual([]);
 });
 
