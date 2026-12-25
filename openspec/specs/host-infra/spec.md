@@ -83,8 +83,8 @@
 镜像就绪后，管理端 SHALL 检查隔离网络：路由 VM 不在，或者它的配置（路由镜像、中转端口、丢弃名单里的宿主机地址）和现在要的不一样，就重新安装；路由 VM 在、配置一样但关着，就把它开机。安装失败时状态为 `failed`，记一条告警 `network_failed`。因为没有权限建交换机而失败时，状态里 SHALL 带上要以管理员身份运行的命令。
 
 #### Scenario: 第一次启动
-- **WHEN** Hyper-V 上没有 Moor 的交换机和路由 VM，启动管理端，镜像就绪
-- **THEN** 建出 Private 交换机 `moor-sw` 和路由 VM `moor-router`；网络的状态变为 `ready`
+- **WHEN** Hyper-V 上没有 DeepSea 的交换机和路由 VM，启动管理端，镜像就绪
+- **THEN** 建出 Private 交换机 `deepsea-sw` 和路由 VM `deepsea-router`；网络的状态变为 `ready`
 
 #### Scenario: 已经装好
 - **WHEN** 交换机和路由 VM 都在、路由 VM 在运行、配置和上次一样，重启管理端
@@ -100,7 +100,7 @@
 
 #### Scenario: 没有权限建交换机
 - **WHEN** 建交换机以权限错误失败
-- **THEN** 网络的状态为 `failed`；`GET /admin/api/infra` 里带一条要以管理员身份运行的命令，里面有 `install-network-admin.ps1` 和 `moor-sw`；告警列表里有一条 `network_failed`
+- **THEN** 网络的状态为 `failed`；`GET /admin/api/infra` 里带一条要以管理员身份运行的命令，里面有 `install-network-admin.ps1` 和 `deepsea-sw`；告警列表里有一条 `network_failed`
 
 #### Scenario: 重新安装网络
 - **WHEN** 管理员 `admin` 在后台点"重新安装网络"

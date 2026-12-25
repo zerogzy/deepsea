@@ -11,8 +11,8 @@
 管理端 SHALL 提供 `node manager/src/main.ts init --data-dir <目录>`。它从 stdin 读第一个管理员的用户名和密码（各一行，不回显），在目录里建数据库、自签 CA 和中转端入口、使用端入口的证书，退出码 0。目录里已有数据库时，MUST 以退出码 2 结束，不改动任何文件。
 
 #### Scenario: 初始化一个空目录
-- **WHEN** 对一个空目录运行 `init`，stdin 依次给出 `admin` 和 `moor-test-admin-1`
-- **THEN** 退出码 0；目录里有数据库文件、CA 证书和两个入口的证书；之后 `serve` 起来，`admin` 用这个密码能登录后台；目录下任何文件里都找不到 `moor-test-admin-1`
+- **WHEN** 对一个空目录运行 `init`，stdin 依次给出 `admin` 和 `deepsea-test-admin-1`
+- **THEN** 退出码 0；目录里有数据库文件、CA 证书和两个入口的证书；之后 `serve` 起来，`admin` 用这个密码能登录后台；目录下任何文件里都找不到 `deepsea-test-admin-1`
 
 #### Scenario: 目录已经初始化过
 - **WHEN** 对已经初始化过的目录再运行 `init`
@@ -24,15 +24,15 @@
 
 ### Requirement: 中转端入口的证书
 
-`init` 生成的中转端入口证书 SHALL 带 SAN `DNS:moor-manager`，以及设置项"中转端入口的其他主机名"里的每一项；使用端入口证书带设置项"使用端入口的主机名"里的每一项和 `localhost`、`127.0.0.1`。两张证书都由数据目录里的 CA 签发。
+`init` 生成的中转端入口证书 SHALL 带 SAN `DNS:deepsea-manager`，以及设置项"中转端入口的其他主机名"里的每一项；使用端入口证书带设置项"使用端入口的主机名"里的每一项和 `localhost`、`127.0.0.1`。两张证书都由数据目录里的 CA 签发。
 
-#### Scenario: 中转端按 moor-manager 校验证书
-- **WHEN** 测试把 `moor-manager` 解析到管理端的中转端入口，用数据目录里的 CA 作为唯一信任的 CA 连接
+#### Scenario: 中转端按 deepsea-manager 校验证书
+- **WHEN** 测试把 `deepsea-manager` 解析到管理端的中转端入口，用数据目录里的 CA 作为唯一信任的 CA 连接
 - **THEN** TLS 握手成功，证书的主机名校验通过
 
 #### Scenario: 改了使用端入口的主机名
-- **WHEN** 管理员把"使用端入口的主机名"改成 `moor.example.invalid`，然后重启管理端
-- **THEN** 使用端入口的证书带 SAN `DNS:moor.example.invalid`，仍由同一个 CA 签发
+- **WHEN** 管理员把"使用端入口的主机名"改成 `deepsea.example.invalid`，然后重启管理端
+- **THEN** 使用端入口的证书带 SAN `DNS:deepsea.example.invalid`，仍由同一个 CA 签发
 
 ### Requirement: 后台只监听本机
 
@@ -60,19 +60,19 @@
 
 ### Requirement: 改数据的请求校验来源
 
-后台所有改数据的请求（POST、PUT、PATCH、DELETE）SHALL 同时满足两点，否则返回 403、不执行：Origin 头是 `http://127.0.0.1:<端口>` 或 `http://localhost:<端口>`；带请求头 `X-Moor-Admin: 1`。会话 cookie 设 `HttpOnly`、`SameSite=Strict`。
+后台所有改数据的请求（POST、PUT、PATCH、DELETE）SHALL 同时满足两点，否则返回 403、不执行：Origin 头是 `http://127.0.0.1:<端口>` 或 `http://localhost:<端口>`；带请求头 `X-DeepSea-Admin: 1`。会话 cookie 设 `HttpOnly`、`SameSite=Strict`。
 
 #### Scenario: 别的网站发来的请求
 - **WHEN** 带有效会话 cookie 的 `POST /admin/api/sub-accounts` 的 Origin 为 `https://evil.example.invalid`
 - **THEN** 返回 403，没有建子账号
 
 #### Scenario: 缺自定义请求头
-- **WHEN** Origin 正确、但没带 `X-Moor-Admin` 的 `DELETE /admin/api/sub-accounts/<ID>`
+- **WHEN** Origin 正确、但没带 `X-DeepSea-Admin` 的 `DELETE /admin/api/sub-accounts/<ID>`
 - **THEN** 返回 403，子账号还在
 
 #### Scenario: cookie 的属性
 - **WHEN** 管理员登录成功
-- **THEN** 响应的 `Set-Cookie` 里会话 cookie 带 `HttpOnly` 和 `SameSite=Strict`，值匹配 `^moor_as_[A-Za-z0-9_-]{43}$`
+- **THEN** 响应的 `Set-Cookie` 里会话 cookie 带 `HttpOnly` 和 `SameSite=Strict`，值匹配 `^deepsea_as_[A-Za-z0-9_-]{43}$`
 
 ### Requirement: 管理员登录和会话
 
@@ -163,7 +163,7 @@
 
 #### Scenario: 初始化和登录后的日志
 - **WHEN** 运行 `init`、`serve`，管理员登录后台、加一个管理员、改一次自己的密码
-- **THEN** 日志里找不到这几个密码、任何 `moor_as_` 开头的字符串和 `PRIVATE KEY` 字样
+- **THEN** 日志里找不到这几个密码、任何 `deepsea_as_` 开头的字符串和 `PRIVATE KEY` 字样
 
 ### Requirement: 后台登录不被子账号登录挤占
 

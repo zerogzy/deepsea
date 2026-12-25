@@ -2,7 +2,7 @@
 
 ## Purpose
 
-规定 Moor 桌面使用端的行为，包括以下几方面：
+规定 DeepSea 桌面使用端的行为，包括以下几方面：
 - 登录和连接；
 - 对话的收发、卡片、控制和停止；
 - 关掉应用后接回、补发、历史对话和分叉；
@@ -156,7 +156,7 @@ claude 输出思考摘要时，应用 SHALL 把它显示成可以折叠的思考
 
 ### Requirement: 卡片在别处结束时收起
 
-收到某个请求的 `moor_request_settled` 时，应用 SHALL 收起这张卡片，卡片上的按钮不能再点：
+收到某个请求的 `deepsea_request_settled` 时，应用 SHALL 收起这张卡片，卡片上的按钮不能再点：
 - `outcome` 为 `answered` 而不是本窗口回答的，标为"已在别处回答"；
 - `outcome` 为 `cancelled` 的，标为"已作废"。
 
@@ -191,8 +191,8 @@ claude 输出思考摘要时，应用 SHALL 把它显示成可以折叠的思考
 - **THEN** 中转端收到 `session.stopTask`，`taskId` 是这个任务的 ID；任务结束通知到达后，列表里这个任务标为已结束
 
 #### Scenario: 查看任务输出
-- **WHEN** 一个后台任务的输出文件里有文本 `moor-task-output`，打开这个任务的输出
-- **THEN** 输出面板里显示 `moor-task-output`
+- **WHEN** 一个后台任务的输出文件里有文本 `deepsea-task-output`，打开这个任务的输出
+- **THEN** 输出面板里显示 `deepsea-task-output`
 
 ### Requirement: 关掉应用对话不停
 
@@ -268,27 +268,27 @@ claude 输出思考摘要时，应用 SHALL 把它显示成可以折叠的思考
 回答显示在旁问面板里。旁问 MUST NOT 往当前对话发消息。
 
 #### Scenario: 旁问
-- **WHEN** 对话进行过一轮后，输入 `/btw moor-side-question` 并发送
-- **THEN** VM 上的 claude 命令行参数里有 `--fork-session`、`--no-session-persistence` 和这个对话的 ID，没有 `moor-side-question`；stdin 里有 `moor-side-question`；旁问面板显示 claude 的回答；中转端没有收到 `session.send`
+- **WHEN** 对话进行过一轮后，输入 `/btw deepsea-side-question` 并发送
+- **THEN** VM 上的 claude 命令行参数里有 `--fork-session`、`--no-session-persistence` 和这个对话的 ID，没有 `deepsea-side-question`；stdin 里有 `deepsea-side-question`；旁问面板显示 claude 的回答；中转端没有收到 `session.send`
 
 ### Requirement: 本轮改过的文件
 
 一轮结束后，应用 SHALL 列出这一轮期间在对话工作目录里新建或修改过的文件。
 
 #### Scenario: 一轮里新建了文件
-- **WHEN** 一轮进行中，工作目录里新建了文件 `moor-new.txt`，这一轮随后结束
-- **THEN** 这一轮的"改过的文件"列表里有 `moor-new.txt`
+- **WHEN** 一轮进行中，工作目录里新建了文件 `deepsea-new.txt`，这一轮随后结束
+- **THEN** 这一轮的"改过的文件"列表里有 `deepsea-new.txt`
 
 ### Requirement: 上传文件
 
 经文件选择框、拖放或粘贴选中的本地文件和文件夹，应用 SHALL 用 `fs.upload` 上传到 VM 上对话工作目录下的 `uploads/<日期>/`，并把上传后的路径附在要发的消息里。同名文件已经存在时，自动换一个不重复的名字。粘贴的截图这类没有本地路径的内容，先存成临时文件再上传。
 
 #### Scenario: 选择文件上传
-- **WHEN** 用文件选择框选中本地文件 `moor-up.txt`，内容是 `moor-upload-content`，然后发送消息
-- **THEN** VM 上 `<工作目录>/uploads/<当天日期>/moor-up.txt` 的内容是 `moor-upload-content`；中转端收到的消息里有这个路径
+- **WHEN** 用文件选择框选中本地文件 `deepsea-up.txt`，内容是 `deepsea-upload-content`，然后发送消息
+- **THEN** VM 上 `<工作目录>/uploads/<当天日期>/deepsea-up.txt` 的内容是 `deepsea-upload-content`；中转端收到的消息里有这个路径
 
 #### Scenario: 同名文件已存在
-- **WHEN** VM 上当天的上传目录里已经有 `moor-up.txt`，再上传一个同名文件
+- **WHEN** VM 上当天的上传目录里已经有 `deepsea-up.txt`，再上传一个同名文件
 - **THEN** 已有的文件内容不变；新文件以另一个不重复的名字保存，消息里附的是新名字的路径
 
 #### Scenario: 拖放文件夹
@@ -305,11 +305,11 @@ claude 输出思考摘要时，应用 SHALL 把它显示成可以折叠的思考
 选中的是文件夹时，只上传其中的文件。渲染进程请求上传其他路径时，主进程 MUST 拒绝，并且 MUST NOT 读这个文件。
 
 #### Scenario: 请求上传没选过的文件
-- **WHEN** 本地临时目录里有文件 `moor-secret.txt`，从没被选中过；渲染进程直接用它的路径调用上传接口
+- **WHEN** 本地临时目录里有文件 `deepsea-secret.txt`，从没被选中过；渲染进程直接用它的路径调用上传接口
 - **THEN** 上传接口返回错误；中转端没有收到 `fs.upload`；VM 上没有这个文件
 
 #### Scenario: 选过的文件可以上传
-- **WHEN** 用文件选择框选中 `moor-up.txt` 后，渲染进程用它的路径调用上传接口
+- **WHEN** 用文件选择框选中 `deepsea-up.txt` 后，渲染进程用它的路径调用上传接口
 - **THEN** 上传成功
 
 ### Requirement: 下载文件
@@ -317,8 +317,8 @@ claude 输出思考摘要时，应用 SHALL 把它显示成可以折叠的思考
 应用 SHALL 用 `fs.download` 把 VM 上的文件下载到用户在保存框里选的本地位置。VM 上的文件名在本机不能用时，提示要改名，不写本地文件。
 
 #### Scenario: 下载一个文件
-- **WHEN** VM 上有文件 `moor-down.txt`，内容是 `moor-download-content`，在文件面板里下载它，保存到本地目录 L
-- **THEN** L 下的 `moor-down.txt` 内容是 `moor-download-content`
+- **WHEN** VM 上有文件 `deepsea-down.txt`，内容是 `deepsea-download-content`，在文件面板里下载它，保存到本地目录 L
+- **THEN** L 下的 `deepsea-down.txt` 内容是 `deepsea-download-content`
 
 #### Scenario: 文件名在本机不能用
 - **WHEN** VM 上有文件 `con.txt` 或 `a:b.txt`，在文件面板里下载它
@@ -332,12 +332,12 @@ claude 输出思考摘要时，应用 SHALL 把它显示成可以折叠的思考
 - 插件：用 `claude plugin` 命令列出、安装和删除。
 
 #### Scenario: 添加一个 Skill
-- **WHEN** 用文件选择框选中本地文件夹 `moor-skill`（含 `SKILL.md`），在设置里添加 Skill
-- **THEN** VM 上 `~/.claude/skills/moor-skill/SKILL.md` 和本地内容相同；Skill 列表里出现 `moor-skill`
+- **WHEN** 用文件选择框选中本地文件夹 `deepsea-skill`（含 `SKILL.md`），在设置里添加 Skill
+- **THEN** VM 上 `~/.claude/skills/deepsea-skill/SKILL.md` 和本地内容相同；Skill 列表里出现 `deepsea-skill`
 
 #### Scenario: 删除一个 MCP 服务器
-- **WHEN** VM 上配了 MCP 服务器 `moor-mcp`，在设置里删除它
-- **THEN** VM 上的 claude 命令行以 `mcp remove` 和 `moor-mcp` 被调用；MCP 列表里没有它
+- **WHEN** VM 上配了 MCP 服务器 `deepsea-mcp`，在设置里删除它
+- **THEN** VM 上的 claude 命令行以 `mcp remove` 和 `deepsea-mcp` 被调用；MCP 列表里没有它
 
 #### Scenario: 列出插件
 - **WHEN** 打开设置里的插件页
@@ -350,20 +350,20 @@ claude 输出思考摘要时，应用 SHALL 把它显示成可以折叠的思考
 列出 MCP 配置时，env 和 headers 的值 MUST 在 VM 上就去掉，只把名字传回应用。
 
 #### Scenario: 添加带 env 的 MCP 服务器
-- **WHEN** 在设置里添加 MCP 服务器 `moor-mcp`，命令为 `node server.js`，env 有 `API_KEY=moor-mcp-secret`
-- **THEN** VM 上的 claude 命令行以 `mcp add-json` 被调用，参数里有 `moor-mcp`，没有 `moor-mcp-secret`；stdin 里的 JSON 有 `"API_KEY":"moor-mcp-secret"`
+- **WHEN** 在设置里添加 MCP 服务器 `deepsea-mcp`，命令为 `node server.js`，env 有 `API_KEY=deepsea-mcp-secret`
+- **THEN** VM 上的 claude 命令行以 `mcp add-json` 被调用，参数里有 `deepsea-mcp`，没有 `deepsea-mcp-secret`；stdin 里的 JSON 有 `"API_KEY":"deepsea-mcp-secret"`
 
 #### Scenario: 列出带 env 的 MCP 配置
-- **WHEN** VM 上 claude 的配置里有 MCP 服务器 `moor-mcp`，env 为 `API_KEY=moor-mcp-secret`，headers 为 `Authorization: Bearer moor-mcp-header`；打开 MCP 列表
-- **THEN** 列表里显示 `moor-mcp` 和 env 名 `API_KEY`、header 名 `Authorization`；exec 的输出和传给渲染进程的数据里都没有 `moor-mcp-secret` 和 `moor-mcp-header`
+- **WHEN** VM 上 claude 的配置里有 MCP 服务器 `deepsea-mcp`，env 为 `API_KEY=deepsea-mcp-secret`，headers 为 `Authorization: Bearer deepsea-mcp-header`；打开 MCP 列表
+- **THEN** 列表里显示 `deepsea-mcp` 和 env 名 `API_KEY`、header 名 `Authorization`；exec 的输出和传给渲染进程的数据里都没有 `deepsea-mcp-secret` 和 `deepsea-mcp-header`
 
 ### Requirement: 按对话禁用 Skill 和 MCP 服务器
 
 新建对话时，应用 SHALL 允许勾选这个对话不用的 Skill 和 MCP 服务器。开会话时，把它们作为 `disabledSkills` 和 `disabledMcpServers` 传给中转端。对话开始后不能再改。
 
 #### Scenario: 禁用后开对话
-- **WHEN** 新建对话时勾掉 Skill `pdf` 和 MCP 服务器 `moor-mcp`，发出第一条消息
-- **THEN** 中转端收到的 `session.open` 参数里 `disabledSkills` 为 `["pdf"]`，`disabledMcpServers` 为 `["moor-mcp"]`
+- **WHEN** 新建对话时勾掉 Skill `pdf` 和 MCP 服务器 `deepsea-mcp`，发出第一条消息
+- **THEN** 中转端收到的 `session.open` 参数里 `disabledSkills` 为 `["pdf"]`，`disabledMcpServers` 为 `["deepsea-mcp"]`
 
 #### Scenario: 对话开始后不能改
 - **WHEN** 对话发出第一条消息之后，打开这个对话的 Skill 和 MCP 选择
@@ -427,8 +427,8 @@ claude 输出思考摘要时，应用 SHALL 把它显示成可以折叠的思考
 - **THEN** 对话里显示"Claude 的使用额度已用完，请稍后再试或联系管理员"，不显示重置时间
 
 #### Scenario: 模型列表
-- **WHEN** 打开模型选择，VM 上的 claude 返回的初始化响应里带账号邮箱 `moor-account@example.invalid`
-- **THEN** 模型选择里列出 claude 返回的模型；exec 的输出和传给渲染进程的数据里都没有 `moor-account@example.invalid`
+- **WHEN** 打开模型选择，VM 上的 claude 返回的初始化响应里带账号邮箱 `deepsea-account@example.invalid`
+- **THEN** 模型选择里列出 claude 返回的模型；exec 的输出和传给渲染进程的数据里都没有 `deepsea-account@example.invalid`
 
 #### Scenario: /status
 - **WHEN** 输入 `/status` 并发送
@@ -504,20 +504,20 @@ claude 输出思考摘要时，应用 SHALL 把它显示成可以折叠的思考
 - MCP 服务器 env 和 headers 的值。
 
 #### Scenario: 登录并添加 MCP 后
-- **WHEN** 用密码 `moor-test-pass-plain` 登录，添加 env 为 `API_KEY=moor-mcp-secret` 的 MCP 服务器，改一次密码，然后退出应用
-- **THEN** 数据目录下的所有文件和应用的日志里，都找不到 `moor-test-pass-plain`、新密码、`moor-mcp-secret`，以及任何 `moor_rt_`、`moor_tk_` 开头的字符串
+- **WHEN** 用密码 `deepsea-test-pass-plain` 登录，添加 env 为 `API_KEY=deepsea-mcp-secret` 的 MCP 服务器，改一次密码，然后退出应用
+- **THEN** 数据目录下的所有文件和应用的日志里，都找不到 `deepsea-test-pass-plain`、新密码、`deepsea-mcp-secret`，以及任何 `deepsea_rt_`、`deepsea_tk_` 开头的字符串
 
 ### Requirement: 便携版
 
 打包 SHALL 产出 Windows x64 的 zip，满足以下几点：
-- 解压后直接运行 `Moor.exe`，不需要安装；
-- exe 带 Moor 图标，产品名为 Moor。
+- 解压后直接运行 `DeepSea.exe`，不需要安装；
+- exe 带 DeepSea 图标，产品名为 DeepSea。
 
 打包后的主进程代码 MUST NOT 调用以下接口：写注册表、设开机自启、注册协议、文件关联、创建快捷方式、设跳转列表。
 
 #### Scenario: 打包产物
 - **WHEN** 运行打包命令
-- **THEN** 输出目录里有一个 zip，里面有 `Moor.exe`；exe 的图标资源和 `client/build/icon.ico` 里的图标相同；产品名为 Moor
+- **THEN** 输出目录里有一个 zip，里面有 `DeepSea.exe`；exe 的图标资源和 `client/build/icon.ico` 里的图标相同；产品名为 DeepSea
 
 #### Scenario: 不调写注册表的接口
 - **WHEN** 检查打包后的主进程代码
@@ -525,14 +525,14 @@ claude 输出思考摘要时，应用 SHALL 把它显示成可以折叠的思考
 
 ### Requirement: 数据目录
 
-应用 SHALL 把数据存在 `%APPDATA%\Moor`。开发和测试时，可以用环境变量 `MOOR_USERDATA` 改到别的目录。除数据目录和系统临时目录外，应用 MUST NOT 往别处写文件，用户在保存框里选的位置除外。
+应用 SHALL 把数据存在 `%APPDATA%\DeepSea`。开发和测试时，可以用环境变量 `DEEPSEA_USERDATA` 改到别的目录。除数据目录和系统临时目录外，应用 MUST NOT 往别处写文件，用户在保存框里选的位置除外。
 
 #### Scenario: 默认的数据目录
-- **WHEN** 没有设 `MOOR_USERDATA`，应用计算数据目录
-- **THEN** 结果是 `<系统的 AppData\Roaming 目录>\Moor`
+- **WHEN** 没有设 `DEEPSEA_USERDATA`，应用计算数据目录
+- **THEN** 结果是 `<系统的 AppData\Roaming 目录>\DeepSea`
 
 #### Scenario: 改到别的目录
-- **WHEN** 设 `MOOR_USERDATA` 为临时目录 T，启动应用并登录
+- **WHEN** 设 `DEEPSEA_USERDATA` 为临时目录 T，启动应用并登录
 - **THEN** 登录信息和对话记录都写在 T 下
 
 ### Requirement: 通知
@@ -608,11 +608,11 @@ claude 输出思考摘要时，应用 SHALL 把它显示成可以折叠的思考
 
 ### Requirement: 标题栏显示 VM 名
 
-连上后，窗口标题 SHALL 显示"Moor - <VM 显示名>"。
+连上后，窗口标题 SHALL 显示"DeepSea - <VM 显示名>"。
 
 #### Scenario: 标题
 - **WHEN** 分到 `vm-a` 的子账号登录并连上
-- **THEN** 主窗口的标题为 `Moor - vm-a`
+- **THEN** 主窗口的标题为 `DeepSea - vm-a`
 
 ### Requirement: 必须用子账号登录
 
@@ -670,8 +670,8 @@ claude 输出思考摘要时，应用 SHALL 把它显示成可以折叠的思考
 密码 MUST NOT 保存。下次启动时有保存的凭据，就自动连接。退出登录 SHALL 请管理端作废这个凭据，删掉保存的凭据，回到登录页，地址、CA 和用户名预先填好。
 
 #### Scenario: 保存的文件里没有凭据和密码原文
-- **WHEN** 用密码 `moor-test-pass-plain` 登录成功，然后退出应用
-- **THEN** 数据目录下任何文件里都找不到 `moor-test-pass-plain`，也找不到管理端发给它的 `moor_rt_` 凭据原文
+- **WHEN** 用密码 `deepsea-test-pass-plain` 登录成功，然后退出应用
+- **THEN** 数据目录下任何文件里都找不到 `deepsea-test-pass-plain`，也找不到管理端发给它的 `deepsea_rt_` 凭据原文
 
 #### Scenario: 重启后自动连接
 - **WHEN** 登录成功后退出应用，再启动

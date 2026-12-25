@@ -8,19 +8,19 @@
 
 ### Requirement: Hyper-V 上的 VM 名和保存的数据
 
-管理端 SHALL 用 `moor-<vmId>` 作为 Hyper-V 上的 VM 名，管理员填的名字只用来显示，MUST NOT 交给 Hyper-V。建成后保存的数据是 `{v: 1, name, vlan}`，以后对这台 VM 的每个操作都按它来。
+管理端 SHALL 用 `deepsea-<vmId>` 作为 Hyper-V 上的 VM 名，管理员填的名字只用来显示，MUST NOT 交给 Hyper-V。建成后保存的数据是 `{v: 1, name, vlan}`，以后对这台 VM 的每个操作都按它来。
 
 #### Scenario: 建一台 VM
 - **WHEN** 管理员新建一台名字为 `张三的机器` 的 VM，管理端给它的 vmId 是 `vm-0123456789ab`
-- **THEN** Hyper-V 上建出的 VM 名是 `moor-vm-0123456789ab`；这台 VM 保存的数据里 `name` 是这个名字，`vlan` 是 2 到 4094 的整数
+- **THEN** Hyper-V 上建出的 VM 名是 `deepsea-vm-0123456789ab`；这台 VM 保存的数据里 `name` 是这个名字，`vlan` 是 2 到 4094 的整数
 
 #### Scenario: 之后的操作按保存的名字
 - **WHEN** 对上面这台 VM 依次做弹出 seed、重启、查状态、销毁
-- **THEN** 每个操作交给 Hyper-V 的名字都是 `moor-vm-0123456789ab`
+- **THEN** 每个操作交给 Hyper-V 的名字都是 `deepsea-vm-0123456789ab`
 
 ### Requirement: VLAN 号的分配
 
-建 VM 时，管理端 SHALL 现查 Moor 交换机上所有网卡已经在用的 VLAN 号，取 2 到 4094 里最小的没人用的号。同一时刻在建的几台 VM MUST 拿到不同的号。这个分配 MUST NOT 依赖数据库里的记录。
+建 VM 时，管理端 SHALL 现查 DeepSea 交换机上所有网卡已经在用的 VLAN 号，取 2 到 4094 里最小的没人用的号。同一时刻在建的几台 VM MUST 拿到不同的号。这个分配 MUST NOT 依赖数据库里的记录。
 
 #### Scenario: 第一台
 - **WHEN** 交换机上还没有任何中转端 VM，新建一台
@@ -48,11 +48,11 @@
 
 ### Requirement: 交给 Hyper-V 的建 VM 参数
 
-建 VM 时，管理端 SHALL 把这些交给 vm-provisioning 的建 VM：CPU、内存、磁盘、VLAN 号、`wss://moor-manager:<中转端入口的端口>/agent`、数据目录里的 CA 证书、这台 VM 的接入凭据、Moor 交换机、当前的 agent 镜像和 VM 根目录。接入凭据 MUST NOT 出现在管理端的日志和错误信息里。
+建 VM 时，管理端 SHALL 把这些交给 vm-provisioning 的建 VM：CPU、内存、磁盘、VLAN 号、`wss://deepsea-manager:<中转端入口的端口>/agent`、数据目录里的 CA 证书、这台 VM 的接入凭据、DeepSea 交换机、当前的 agent 镜像和 VM 根目录。接入凭据 MUST NOT 出现在管理端的日志和错误信息里。
 
 #### Scenario: 参数
 - **WHEN** 中转端入口监听在 8443，管理员新建 2 个 CPU、4096 MiB、64 GiB 的 VM
-- **THEN** 建 VM 收到的 `managerUrl` 是 `wss://moor-manager:8443/agent`，`caPem` 和数据目录里 `ca.crt` 的内容相同，`token` 匹配 `^moor_at_[A-Za-z0-9_-]{43}$`，CPU、内存、磁盘是这三个值
+- **THEN** 建 VM 收到的 `managerUrl` 是 `wss://deepsea-manager:8443/agent`，`caPem` 和数据目录里 `ca.crt` 的内容相同，`token` 匹配 `^deepsea_at_[A-Za-z0-9_-]{43}$`，CPU、内存、磁盘是这三个值
 
 #### Scenario: 建失败时日志里没有凭据
 - **WHEN** Hyper-V 在建 VM 的中途报错
@@ -76,15 +76,15 @@
 
 ### Requirement: 销毁是幂等的
 
-销毁 VM 时，Hyper-V 上已经没有这台 VM SHALL 算成功。建 VM 没成功、没有保存数据的 VM，销毁时 SHALL 按 `moor-<vmId>` 去删，同样不在也算成功。
+销毁 VM 时，Hyper-V 上已经没有这台 VM SHALL 算成功。建 VM 没成功、没有保存数据的 VM，销毁时 SHALL 按 `deepsea-<vmId>` 去删，同样不在也算成功。
 
 #### Scenario: VM 已经不在
 - **WHEN** 一台 VM 在 Hyper-V 上已经被人手动删掉，管理员在后台销毁它
 - **THEN** 返回成功，VM 的 `state` 为 `destroyed`
 
 #### Scenario: 建到一半失败的 VM
-- **WHEN** 一台 VM 建失败、没有保存数据，但 Hyper-V 上留下了 `moor-<vmId>`，管理员销毁它
-- **THEN** Hyper-V 上的 `moor-<vmId>` 被删掉，VM 的 `state` 为 `destroyed`
+- **WHEN** 一台 VM 建失败、没有保存数据，但 Hyper-V 上留下了 `deepsea-<vmId>`，管理员销毁它
+- **THEN** Hyper-V 上的 `deepsea-<vmId>` 被删掉，VM 的 `state` 为 `destroyed`
 
 ### Requirement: Hyper-V 操作到期没有结果时按失败处理
 
@@ -126,7 +126,7 @@
 
 管理端 SHALL 在基础设施就绪后、之后每 10 分钟，把数据库和 Hyper-V 核对一次：
 - 数据库里未销毁的 VM 在 Hyper-V 上找不到：告警 `vm_missing`，每台只告警一次；
-- Hyper-V 上名字以 `moor-vm-` 开头的 VM 在数据库里没有对应的未销毁记录：告警 `vm_orphan`，带上名字，每个名字只告警一次。
+- Hyper-V 上名字以 `deepsea-vm-` 开头的 VM 在数据库里没有对应的未销毁记录：告警 `vm_orphan`，带上名字，每个名字只告警一次。
 
 管理端 MUST NOT 因此自动删除任何 VM 或记录。
 
@@ -135,9 +135,9 @@
 - **THEN** 告警列表里有一条 `vm_missing`，对象是这台 VM；它在数据库里的记录和状态不变；再核对一次，没有第二条
 
 #### Scenario: Hyper-V 上有、库里没有
-- **WHEN** Hyper-V 上有一台 `moor-vm-ffffffffffff`，数据库里没有它，到了核对的时间
-- **THEN** 告警列表里有一条 `vm_orphan`，内容里有 `moor-vm-ffffffffffff`；这台 VM 在 Hyper-V 上还在
+- **WHEN** Hyper-V 上有一台 `deepsea-vm-ffffffffffff`，数据库里没有它，到了核对的时间
+- **THEN** 告警列表里有一条 `vm_orphan`，内容里有 `deepsea-vm-ffffffffffff`；这台 VM 在 Hyper-V 上还在
 
 #### Scenario: 别的 VM 不管
-- **WHEN** Hyper-V 上有一台名字不以 `moor-vm-` 开头的 VM（比如 `moor-router`、`moor-dev`、`win11`）
+- **WHEN** Hyper-V 上有一台名字不以 `deepsea-vm-` 开头的 VM（比如 `deepsea-router`、`moor-dev`、`win11`）
 - **THEN** 核对不因它告警

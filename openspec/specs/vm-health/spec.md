@@ -63,8 +63,8 @@
 中转端 SHALL 每 10 分钟在去掉 `ENABLE_CLAUDEAI_MCP_SERVERS` 的环境里跑一次 `claude mcp list`（最多 60 秒），把以 `claude.ai ` 开头的条目名作为连接器列表。列表不为空时，管理端在这台 VM 上标 `connectors`，告警页记一条，提示"这个订阅账号接了 claude.ai 连接器，子账号能用到，请到 claude.ai 断开"。
 
 #### Scenario: 接了一个连接器
-- **WHEN** `claude mcp list`（按录制回放）列出 `claude.ai Moor Test Docs: ... - ✔ Connected` 和一个 `plugin:` 开头的条目
-- **THEN** 健康信息里连接器列表只有 `claude.ai Moor Test Docs`；后台这台 VM 显示这句提示，告警页多一条
+- **WHEN** `claude mcp list`（按录制回放）列出 `claude.ai DeepSea Test Docs: ... - ✔ Connected` 和一个 `plugin:` 开头的条目
+- **THEN** 健康信息里连接器列表只有 `claude.ai DeepSea Test Docs`；后台这台 VM 显示这句提示，告警页多一条
 
 #### Scenario: 检测时不带关闭的变量
 - **WHEN** 中转端跑检测用的 `claude mcp list`

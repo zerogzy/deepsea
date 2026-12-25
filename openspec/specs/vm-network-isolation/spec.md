@@ -2,7 +2,7 @@
 
 ## Purpose
 
-规定 Moor 的 VM 怎样接入网络：每台 VM 一个 VLAN，经一台路由 VM 出网。VM 只能连管理端的中转端口、外网和路由 VM 提供的 DNS，连不到内网、宿主机的其他端口和别的 VM，也不能靠伪造源地址绕过。
+规定 DeepSea 的 VM 怎样接入网络：每台 VM 一个 VLAN，经一台路由 VM 出网。VM 只能连管理端的中转端口、外网和路由 VM 提供的 DNS，连不到内网、宿主机的其他端口和别的 VM，也不能靠伪造源地址绕过。
 
 ## Requirements
 
@@ -15,7 +15,7 @@
 路由 VM 用路由镜像建，配置（中转端口）经它自己的 seed 给定。安装不修改宿主机的网卡、IP 设置和 NAT。宿主机不接入这个 Private 交换机。
 
 #### Scenario: 安装后的设置
-- **WHEN** 用交换机名 `moor-test-<运行编号>-sw`、路由 VM 名 `moor-test-<运行编号>-router` 做网络安装
+- **WHEN** 用交换机名 `deepsea-test-<运行编号>-sw`、路由 VM 名 `deepsea-test-<运行编号>-router` 做网络安装
 - **THEN**
   - 有这个 Private 类型的交换机；
   - 路由 VM 在运行；
@@ -30,7 +30,7 @@
 ### Requirement: 按 VLAN 号分配地址
 
 VLAN 号为 v（2 ≤ v ≤ 4094）的 VM 所在子网 SHALL 是 `10.64.0.0` 加 4v 起的 /30：
-- 网络地址加 1 是路由 VM 在这个 VLAN 上的地址，也就是这台 VM 的网关、DNS 和 `moor-manager`；
+- 网络地址加 1 是路由 VM 在这个 VLAN 上的地址，也就是这台 VM 的网关、DNS 和 `deepsea-manager`；
 - 网络地址加 2 是这台 VM 的地址。
 
 所有 VM 的子网都在 `10.64.0.0/18` 里，互不重叠。
@@ -52,7 +52,7 @@ VLAN 号为 v（2 ≤ v ≤ 4094）的 VM 所在子网 SHALL 是 `10.64.0.0` 加
 
 ### Requirement: VM 能连管理端的中转端口
 
-路由 VM SHALL 把 VM 发往 `moor-manager`（本 VLAN 网关地址）、目标端口为中转端口的 TCP 连接转到上行网络的默认网关（宿主机）的同一端口，并做源地址转换。上行的默认网关变了（宿主机重启后 Default Switch 换网段），转发目标 SHALL 跟着换成新地址，不用重建路由 VM。
+路由 VM SHALL 把 VM 发往 `deepsea-manager`（本 VLAN 网关地址）、目标端口为中转端口的 TCP 连接转到上行网络的默认网关（宿主机）的同一端口，并做源地址转换。上行的默认网关变了（宿主机重启后 Default Switch 换网段），转发目标 SHALL 跟着换成新地址，不用重建路由 VM。
 
 #### Scenario: 中转端连回
 - **WHEN** 测试网关监听在中转端口上，路由 VM 和一台 VM 都已起来
@@ -123,7 +123,7 @@ VM SHALL 能经路由 VM 的 NAT 访问外网，能用路由 VM 本 VLAN 上的�
 路由 VM SHALL 只接受某个 VLAN 上源地址等于这个 VLAN 的 VM 地址的包，其余的丢弃。VM 里的用户有 root，改自己的地址也不能冒充别的 VM，也不能绕过上面的规则。
 
 #### Scenario: 冒用另一台 VM 的地址
-- **WHEN** 经 exec 在 VM 乙里用 sudo 给网卡加上 VM 甲的地址，并以它为源地址，用 5 秒期限去连 `moor-manager` 的中转端口
+- **WHEN** 经 exec 在 VM 乙里用 sudo 给网卡加上 VM 甲的地址，并以它为源地址，用 5 秒期限去连 `deepsea-manager` 的中转端口
 - **THEN** 连接失败；测试网关没有收到来自这个源的新连接
 
 ### Requirement: 路由 VM 不开管理入口

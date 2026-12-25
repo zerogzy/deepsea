@@ -51,7 +51,7 @@
 - **THEN** 审计里有 init、assistant、user、`result` 各条，没有 `stream_event`
 
 #### Scenario: 审批请求
-- **WHEN** 中转端发出一条 `control_request`（`can_use_tool`），之后又发出它的 `moor_request_settled`
+- **WHEN** 中转端发出一条 `control_request`（`can_use_tool`），之后又发出它的 `deepsea_request_settled`
 - **THEN** 两条都记在审计里
 
 ### Requirement: 记录 exec
@@ -67,8 +67,8 @@
 - **THEN** 审计里这条记录的 stdout、stderr 和管理端转发的流数据一致，退出码为 3
 
 #### Scenario: 添加 MCP 时的 stdin
-- **WHEN** 子账号执行 `claude mcp add-json -s user -- m1 -`，stdin 为 `{"command":"x","env":{"API_KEY":"moor-mcp-secret"},"headers":{"Authorization":"Bearer moor-mcp-secret2"}}`
-- **THEN** 审计里的 stdin 是 JSON，`command` 为 `x`，`env.API_KEY` 和 `headers.Authorization` 都是 `[已打码]`；审计文件里找不到 `moor-mcp-secret`
+- **WHEN** 子账号执行 `claude mcp add-json -s user -- m1 -`，stdin 为 `{"command":"x","env":{"API_KEY":"deepsea-mcp-secret"},"headers":{"Authorization":"Bearer deepsea-mcp-secret2"}}`
+- **THEN** 审计里的 stdin 是 JSON，`command` 为 `x`，`env.API_KEY` 和 `headers.Authorization` 都是 `[已打码]`；审计文件里找不到 `deepsea-mcp-secret`
 
 ### Requirement: 记录文件操作
 
@@ -96,14 +96,14 @@
 
 ### Requirement: 凭据打码
 
-写进审计的所有文本（包括 JSON 里的字符串）SHALL 先打码：匹配 `moor_(at|rt|tk|as)_` 加 43 个 base64url 字符的换成 `[已打码:moor]`；匹配 `sk-ant-` 开头的 Claude 凭据格式的换成 `[已打码:claude]`。其余内容保持原文。
+写进审计的所有文本（包括 JSON 里的字符串）SHALL 先打码：匹配 `deepsea_(at|rt|tk|as)_` 加 43 个 base64url 字符的换成 `[已打码:deepsea]`；匹配 `sk-ant-` 开头的 Claude 凭据格式的换成 `[已打码:claude]`。其余内容保持原文。
 
 #### Scenario: 对话里出现凭据
-- **WHEN** claude 的一条回复里有 `sk-ant-oat01-` 开头的 80 个字符的串和一个 `moor_at_` 开头的接入凭据
-- **THEN** 审计里这条消息的这两处分别是 `[已打码:claude]` 和 `[已打码:moor]`，其余文字和原文相同；审计文件里找不到这两个串
+- **WHEN** claude 的一条回复里有 `sk-ant-oat01-` 开头的 80 个字符的串和一个 `deepsea_at_` 开头的接入凭据
+- **THEN** 审计里这条消息的这两处分别是 `[已打码:claude]` 和 `[已打码:deepsea]`，其余文字和原文相同；审计文件里找不到这两个串
 
 #### Scenario: 形似但不是凭据
-- **WHEN** 回复里有 `sk-ant-` 后面只跟 5 个字符的串，或者 `moor_at_` 后面只有 10 个字符
+- **WHEN** 回复里有 `sk-ant-` 后面只跟 5 个字符的串，或者 `deepsea_at_` 后面只有 10 个字符
 - **THEN** 审计里保持原文
 
 ### Requirement: 订阅凭据外泄告警
@@ -119,7 +119,7 @@
 - **THEN** 告警页多一条，来源为下载
 
 #### Scenario: 下载凭据文件
-- **WHEN** 子账号用 `fs.download` 下载 `/home/moor/.claude/.credentials.json`
+- **WHEN** 子账号用 `fs.download` 下载 `/home/deepsea/.claude/.credentials.json`
 - **THEN** 告警页多一条，来源为文件
 
 ### Requirement: 审计的存储和保留

@@ -47,8 +47,8 @@
 
 不写场景测试：只换名字，不改需求。
 
-- [ ] 2.1 `pnpm old-name apply openspec/specs`。验证：`pnpm old-name verify HEAD` 对工作区的结果（或提交后 `verify HEAD~1..HEAD`）是没有手工改动；`pnpm old-name scan` 在 `openspec/specs` 下没有发现；`openspec validate --specs --strict` 通过；`git diff --stat` 的增删行数相等。
-- [ ] 2.2 通读 diff 里场景名和需求名被替换的行，记下它们（第 4 组核对测试名跟着变了）。提交（`openspec:`，说明里写明只含工具的输出、依据决策 6）。
+- [x] 2.1 `pnpm old-name apply openspec/specs`。验证：`pnpm old-name verify HEAD` 对工作区的结果（或提交后 `verify HEAD~1..HEAD`）是没有手工改动；`pnpm old-name scan` 在 `openspec/specs` 下没有发现；`openspec validate --specs --strict` 通过；`git diff --stat` 的增删行数相等。
+- [x] 2.2 通读 diff 里场景名和需求名被替换的行，记下它们（第 4 组核对测试名跟着变了）。提交（`openspec:`，说明里写明只含工具的输出、依据决策 6）。
 
 ## 3. 文件改名
 

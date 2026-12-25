@@ -28,7 +28,7 @@
 
 #### Scenario: 新建成功
 - **WHEN** 管理员新建 VM，名字 `vm-a`，2 个 CPU，4096 MiB 内存，64 GiB 磁盘
-- **THEN** 返回 201；建 VM 的接口被调用一次，参数里有这些值和一个匹配 `^moor_at_[A-Za-z0-9_-]{43}$` 的凭据；VM 的 `state` 为 `creating`
+- **THEN** 返回 201；建 VM 的接口被调用一次，参数里有这些值和一个匹配 `^deepsea_at_[A-Za-z0-9_-]{43}$` 的凭据；VM 的 `state` 为 `creating`
 
 #### Scenario: 参数不合规
 - **WHEN** 管理员新建 VM 时内存填 512
@@ -44,7 +44,7 @@
 
 ### Requirement: 每台 VM 的接入凭据
 
-每台 VM SHALL 有自己的接入凭据，格式为 `moor_at_` 加 43 个 base64url 字符。管理端只存它的 SHA-256，MUST NOT 把原文写进数据目录、日志或审计。中转端用它连接时，管理端据此认出是哪台 VM。VM 销毁时凭据作废。
+每台 VM SHALL 有自己的接入凭据，格式为 `deepsea_at_` 加 43 个 base64url 字符。管理端只存它的 SHA-256，MUST NOT 把原文写进数据目录、日志或审计。中转端用它连接时，管理端据此认出是哪台 VM。VM 销毁时凭据作废。
 
 #### Scenario: 凭据不落盘
 - **WHEN** 管理员新建一台 VM
