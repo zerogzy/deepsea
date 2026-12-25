@@ -45,8 +45,11 @@ export type ExceptionRule =
   | { kind: 'tokens'; paths: string[]; tokens: string[]; reason: string }
   /** 这个文件里只放行落在这句话里的旧名字。 */
   | { kind: 'phrase'; path: string; phrase: string; reason: string }
-  /** 回放录制的测试：只放行录制里出现过的写法（宽写法是录制数据里的子串，见 wideToken）。 */
-  | { kind: 'recorded'; paths: string[]; reason: string };
+  /**
+   * 回放录制的测试：每个文件列出放行的短语（录制里的原文，如假邮箱、假组织名、命令输出）。
+   * 旧名字要正好落在其中一个短语里，短语前后不接字母、数字、_、-，并且扫描时这个短语确实出现在录制数据里。
+   */
+  | { kind: 'recorded'; files: Readonly<Record<string, readonly string[]>>; reason: string };
 
 export interface ExceptionContext {
   rules: readonly ExceptionRule[];
@@ -79,7 +82,6 @@ export function isRecordingData(file: string, rules: readonly ExceptionRule[]): 
 // 找出旧名字、取写法
 
 const NARROW = /[A-Za-z0-9_-]/;
-const WIDE = /[A-Za-z0-9_\-./~]/;
 
 function expand(text: string, start: number, end: number, cls: RegExp): [number, number] {
   let s = start;
@@ -95,24 +97,36 @@ export function narrowToken(text: string, index: number): string {
   return text.slice(s, e);
 }
 
-/** 宽写法：再算上 . / ~，用来判断是不是录制里出现过的路径或标记（`/home/OLD/x`）。 */
-export function wideToken(text: string, index: number): string {
-  const [s, e] = expand(text, index, index + OLD_LEN, WIDE);
-  return text.slice(s, e);
+/**
+ * text 里从 start 起是不是一个完整的 phrase：正好是它，并且不是更长的词的一部分——
+ * phrase 首字符是字母、数字、_、- 时前面不再接这类字符，末字符是时后面不再接（`plugin:x:` 以冒号结尾，后面接什么都行）。
+ */
+function phraseAt(text: string, start: number, phrase: string): boolean {
+  if (start < 0 || !text.startsWith(phrase, start)) return false;
+  const before = start === 0 ? '' : text[start - 1]!;
+  const after = text[start + phrase.length] ?? '';
+  const openStart = !NARROW.test(phrase[0]!) || before === '' || !NARROW.test(before);
+  const openEnd = !NARROW.test(phrase[phrase.length - 1]!) || after === '' || !NARROW.test(after);
+  return openStart && openEnd;
 }
 
-/**
- * 录制文本里有没有作为一个完整写法出现的 token：前面不接宽写法的字符，后面不接窄写法的字符。
- * 后面允许接 . / ~，测试里取录制路径的前一段（录制 `/tmp/OLD-spike-abc/x`，测试写 `/tmp/OLD-spike-abc`）照样认；
- * 只是子串不算：录制里有 `OLD-test-query`，不放行测试里的 `OLD-test`。
- */
-function containsAsToken(haystack: string, token: string): boolean {
-  let i = haystack.indexOf(token);
+/** 录制文本里有没有作为完整短语出现的 phrase（只是更长的词的一部分不算）。 */
+function containsPhrase(haystack: string, phrase: string): boolean {
+  let i = haystack.indexOf(phrase);
   while (i !== -1) {
-    const before = i === 0 ? '' : haystack[i - 1]!;
-    const after = haystack[i + token.length] ?? '';
-    if ((before === '' || !WIDE.test(before)) && (after === '' || !NARROW.test(after))) return true;
-    i = haystack.indexOf(token, i + 1);
+    if (phraseAt(haystack, i, phrase)) return true;
+    i = haystack.indexOf(phrase, i + 1);
+  }
+  return false;
+}
+
+/** text 里 index 处的旧名字是否落在一个完整的 phrase 里（phrase 里有几处旧名字就逐个对齐试）。 */
+function inWholePhrase(text: string, index: number, phrase: string): boolean {
+  const lowerPhrase = phrase.toLowerCase();
+  let r = lowerPhrase.indexOf(OLD);
+  while (r !== -1) {
+    if (phraseAt(text, index - r, phrase)) return true;
+    r = lowerPhrase.indexOf(OLD, r + OLD_LEN);
   }
   return false;
 }
@@ -160,12 +174,13 @@ export function isAllowed(file: string, text: string, index: number, ctx: Except
       case 'phrase':
         if (r.path === file && phraseCovers(text, index, r.phrase)) return true;
         break;
-      case 'recorded':
-        if (r.paths.includes(file)) {
-          const token = wideToken(text, index);
-          if (ctx.recordingTexts.some((t) => containsAsToken(t, token))) return true;
+      case 'recorded': {
+        const phrases = Object.hasOwn(r.files, file) ? r.files[file]! : [];
+        for (const p of phrases) {
+          if (inWholePhrase(text, index, p) && ctx.recordingTexts.some((t) => containsPhrase(t, p))) return true;
         }
         break;
+      }
       default:
         break;
     }
@@ -291,7 +306,7 @@ function readRegular(root: string, file: string): Buffer | null {
 
 /** 按例外表和仓库里的录制数据建上下文。 */
 export function loadContext(root: string, files: readonly string[], rules: readonly ExceptionRule[]): ExceptionContext {
-  const needRecordings = rules.some((r) => r.kind === 'recorded' && r.paths.length > 0);
+  const needRecordings = rules.some((r) => r.kind === 'recorded' && Object.keys(r.files).length > 0);
   const recordingTexts: string[] = [];
   if (needRecordings) {
     for (const f of files) {

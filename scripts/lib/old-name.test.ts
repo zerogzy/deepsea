@@ -103,29 +103,39 @@ describe('例外的四种放行方式', () => {
     expect(scanText('a.ts', 'ssh moor-dev', c)).toEqual([]);
     expect(scanText('a.ts', 'moor-dev.mshome.net ~/.ssh/moor-dev.pub', c)).toEqual([]);
     expect(scanText('a.ts', "ssh moor-dev 'ls ~/moor-e2e'", c)).toEqual([{ file: 'a.ts', line: 1, token: 'moor-e2e' }]);
-    expect(scanText('a.ts', 'moor-devices', c)).toEqual([{ file: 'a.ts', line: 1, token: 'moor-devices' }]);
-    expect(applyToText('a.ts', "ssh moor-dev 'ls ~/moor-e2e'", c)).toBe("ssh moor-dev 'ls ~/deepsea-e2e'");
+    expect(scanText('a.ts', 'moor-devices', c)).toEqual([{ file: 'a.ts', line: 1, token: 'moor-devices' }]);    expect(applyToText('a.ts', "ssh moor-dev 'ls ~/moor-e2e'", c)).toBe("ssh moor-dev 'ls ~/deepsea-e2e'");
   });
 
-  test('只放行录制里出现过的写法：录制里有的不报，没有的照报；不在文件列表里的文件照报', () => {
-    const rules: ExceptionRule[] = [{ kind: 'recorded', paths: ['agent/test/replay.test.ts'], reason: 'r' }];
-    const c = ctx(rules, ['{"text":"echo moor-bash-ok; cd /tmp/moor-spike-abc/x"}']);
-    const text = "expect(out).toBe('moor-bash-ok');\nconst cwd = '/tmp/moor-spike-abc';\nimport { x } from '@moor/protocol';\nMOOR_TOKEN";
+  test('回放测试只放行列出的、录制里出现过的完整短语：列出的不报，别的照报；不在文件表里的文件照报', () => {
+    const rules: ExceptionRule[] = [{ kind: 'recorded', files: { 'agent/test/replay.test.ts': ['moor-bash-ok', 'Moor Test Org'] }, reason: 'r' }];
+    const c = ctx(rules, ['{"text":"echo moor-bash-ok","org":"Moor Test Org"}']);
+    const text = "expect(out).toBe('moor-bash-ok');\nexpect(org).toBe('Moor Test Org');\nimport { x } from '@moor/protocol';\nMOOR_TOKEN";
     expect(scanText('agent/test/replay.test.ts', text, c).map((f) => [f.line, f.token])).toEqual([
       [3, 'moor'],
       [4, 'MOOR_TOKEN'],
     ]);
     expect(scanText('agent/test/other.test.ts', text, c)).toHaveLength(4);
     expect(applyToText('agent/test/replay.test.ts', text, c)).toBe(
-      "expect(out).toBe('moor-bash-ok');\nconst cwd = '/tmp/moor-spike-abc';\nimport { x } from '@deepsea/protocol';\nDEEPSEA_TOKEN",
+      "expect(out).toBe('moor-bash-ok');\nexpect(org).toBe('Moor Test Org');\nimport { x } from '@deepsea/protocol';\nDEEPSEA_TOKEN",
     );
   });
 
-  test('录制里只是子串的写法不放行：录制里有 moor-test-query、xmoor-bash-ok，测试里的 moor-test、moor-bash-ok 照报', () => {
-    const rules: ExceptionRule[] = [{ kind: 'recorded', paths: ['t.test.ts'], reason: 'r' }];
-    const c = ctx(rules, ['{"line":"https://claude.ai/oauth/authorize?moor-test-query","out":"xmoor-bash-ok"}']);
-    const text = "const a = 'moor-test';\nconst b = 'moor-bash-ok';\nconst q = 'moor-test-query';";
+  test('回放测试里光秃的产品名、短语的一部分、接长了的短语照报：录制里有 Moor Test Org、moor-mcp 也不放行 // Moor、moor-、moor-mcp-x', () => {
+    const rules: ExceptionRule[] = [{ kind: 'recorded', files: { 't.test.ts': ['Moor Test Org', 'moor-mcp'] }, reason: 'r' }];
+    const c = ctx(rules, ['{"org":"Moor Test Org","args":["moor-mcp"],"cut":"moor-"}']);
+    const text = "// Moor 管理端\nconst p = 'moor-';\nconst n = 'moor-mcp-x';\nconst o = 'Moor Test Orgs';\nconst ok = ['moor-mcp', 'Moor Test Org Inc'];";
     expect(scanText('t.test.ts', text, c).map((f) => [f.line, f.token])).toEqual([
+      [1, 'Moor'],
+      [2, 'moor-'],
+      [3, 'moor-mcp-x'],
+      [4, 'Moor'],
+    ]);
+  });
+
+  test('列出的短语录制里没有（或只是更长的词的一部分）时不放行', () => {
+    const rules: ExceptionRule[] = [{ kind: 'recorded', files: { 't.test.ts': ['moor-test', 'moor-bash-ok'] }, reason: 'r' }];
+    const c = ctx(rules, ['{"line":"authorize?moor-test-query","out":"xmoor-bash-ok"}']);
+    expect(scanText('t.test.ts', "const a = 'moor-test';\nconst b = 'moor-bash-ok';", c).map((f) => [f.line, f.token])).toEqual([
       [1, 'moor-test'],
       [2, 'moor-bash-ok'],
     ]);
@@ -178,11 +188,10 @@ describe('扫描文件', () => {
     expect(r.binaryFiles).toEqual(['img/moor.png']);
     expect(r.scannedFiles).toBe(1);
   });
-
   test('录制数据从录制目录里现取，说明文档不算', () => {
     const rules: ExceptionRule[] = [
       { kind: 'recordings', prefix: 'rec/', reason: 'r' },
-      { kind: 'recorded', paths: ['t.test.ts'], reason: 'r' },
+      { kind: 'recorded', files: { 't.test.ts': ['moor-perm-ok', 'moor-from-readme'] }, reason: 'r' },
     ];
     put('rec/a.jsonl', '{"x":"moor-perm-ok"}\n');
     put('rec/README.md', 'moor-from-readme\n');

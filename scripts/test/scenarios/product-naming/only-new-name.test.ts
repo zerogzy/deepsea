@@ -66,24 +66,31 @@ test('product-naming / 仓库里只用新名字 / 新加的旧名字会被报出
 });
 
 test('product-naming / 仓库里只用新名字 / 例外只放行清单里的写法', () => {
-  // 这条规则没了（或 paths 空了），下面的断言就测不到"只放行录制里出现过的写法"。
+  // 这条规则没了（或文件表空了），下面的断言就测不到"只放行录制里出现过的写法"。
   const recorded = OLD_NAME_EXCEPTIONS.find((r): r is Extract<ExceptionRule, { kind: 'recorded' }> => r.kind === 'recorded');
   expect(recorded).toBeDefined();
-  expect(recorded!.paths.length).toBeGreaterThan(0);
+  const recordedFiles = Object.keys(recorded!.files);
+  expect(recordedFiles.length).toBeGreaterThan(0);
   const recordings = OLD_NAME_EXCEPTIONS.find((r): r is Extract<ExceptionRule, { kind: 'recordings' }> => r.kind === 'recordings');
   expect(recordings).toBeDefined();
 
-  const testFile = recorded!.paths[0]!;
+  const testFile = recordedFiles[0]!;
+  const listed = recorded!.files[testFile]![0]!;
   const recordingFile = `${recordings!.prefix}x.jsonl`;
-  const recordedToken = `${OLD}-bash-ok`;
+  const unlisted = `${OLD}-bash-ok-x`;
   const newToken = `${UPPER}_TOKEN`;
   const root = makeRepo({
-    [recordingFile]: `{"type":"result","cwd":"${recordedToken}"}\n`,
-    [testFile]: `const dir = '${recordedToken}';\nconst env = '${newToken}';\n`,
+    [recordingFile]: `${JSON.stringify({ type: 'result', a: listed, b: unlisted })}\n`,
+    [testFile]: `const a = '${listed}';\nconst env = '${newToken}';\nconst b = '${unlisted}';\n// ${UPPER.charAt(0)}${OLD.slice(1)}\n`,
   });
 
+  // 清单里列出、录制里也有的放行；录制里有但没列出的、光秃的产品名照报
   const { findings } = scanFiles(root, [recordingFile, testFile], OLD_NAME_EXCEPTIONS);
-  expect(findings).toEqual<Finding[]>([{ file: testFile, line: 2, token: newToken }]);
+  expect(findings).toEqual<Finding[]>([
+    { file: testFile, line: 2, token: newToken },
+    { file: testFile, line: 3, token: unlisted },
+    { file: testFile, line: 4, token: `${UPPER.charAt(0)}${OLD.slice(1)}` },
+  ]);
 });
 
 test('product-naming / 仓库里只用新名字 / 开发 VM 的名字', () => {
