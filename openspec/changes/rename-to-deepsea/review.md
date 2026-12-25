@@ -1,5 +1,23 @@
 # rename-to-deepsea 审查记录
 
+## 场景对照（8.2）
+
+`pnpm spec:coverage rename-to-deepsea --strict`：合计 11 个场景，对上 11 个，没对上 0 个。
+
+| 需求 | 场景 | 测试文件 | 测试名 |
+|---|---|---|---|
+| 旧名字的凭据和环境变量不再有效 | 旧前缀的接入凭据 | `manager/test/scenarios/product-naming/old-credentials.int.test.ts` | product-naming / 旧名字的凭据和环境变量不再有效 / 旧前缀的接入凭据 |
+| 旧名字的凭据和环境变量不再有效 | 旧前缀的登录凭据和票据 | `manager/test/scenarios/product-naming/old-credentials.int.test.ts` | product-naming / 旧名字的凭据和环境变量不再有效 / 旧前缀的登录凭据和票据 |
+| 旧名字的凭据和环境变量不再有效 | 旧名字的后台 cookie | `manager/test/scenarios/product-naming/old-admin.int.test.ts` | product-naming / 旧名字的凭据和环境变量不再有效 / 旧名字的后台 cookie |
+| 旧名字的凭据和环境变量不再有效 | 旧名字的后台请求头 | `manager/test/scenarios/product-naming/old-admin.int.test.ts` | product-naming / 旧名字的凭据和环境变量不再有效 / 旧名字的后台请求头 |
+| 旧名字的凭据和环境变量不再有效 | 只设了旧名字的环境变量 | `packages/cli/test/scenarios/product-naming/old-env.int.test.ts` | product-naming / 旧名字的凭据和环境变量不再有效 / 只设了旧名字的环境变量 |
+| 旧名字的凭据和环境变量不再有效 | 审计按新前缀脱敏 | `manager/test/scenarios/product-naming/audit-redact.test.ts` | product-naming / 旧名字的凭据和环境变量不再有效 / 审计按新前缀脱敏 |
+| 旧名字的凭据和环境变量不再有效 | 使用端日志按新前缀脱敏，切成两段写也一样 | `client/test/scenarios/product-naming/log-redact.test.ts` | product-naming / 旧名字的凭据和环境变量不再有效 / 使用端日志按新前缀脱敏，切成两段写也一样 |
+| 仓库里只用新名字 | 扫描通过 | `scripts/test/scenarios/product-naming/only-new-name.test.ts` | product-naming / 仓库里只用新名字 / 扫描通过 |
+| 仓库里只用新名字 | 新加的旧名字会被报出 | `scripts/test/scenarios/product-naming/only-new-name.test.ts` | product-naming / 仓库里只用新名字 / 新加的旧名字会被报出 |
+| 仓库里只用新名字 | 例外只放行清单里的写法 | `scripts/test/scenarios/product-naming/only-new-name.test.ts` | product-naming / 仓库里只用新名字 / 例外只放行清单里的写法 |
+| 仓库里只用新名字 | 开发 VM 的名字 | `scripts/test/scenarios/product-naming/only-new-name.test.ts` | product-naming / 仓库里只用新名字 / 开发 VM 的名字 |
+
 ## 实施中自己定下的事项
 
 - 第 1 组：录制目录（`packages/test-kit/recordings/` 等三处）照 design 决策 2 整个放行；其中 `README.md`（录制目录和 `faults/` 下的说明）是手写的，不算"录制里出现过的写法"的来源，`faults/*.json` 是在真实录制上改出来的故障录制，算来源。
