@@ -55,12 +55,13 @@ describe('session-control / 控制指令的结果和错误 / claude 拒绝', () 
     const sid = await openSession(client);
     await firstTurn(client, sid);
 
-    const error = await controlFails(client, 'session.setModel', { sid, model: 'deepsea-no-such-model' }, 'rejected');
+    // 模型名和录制 controls-reject 里的相同（保持录制时的写法，rename-to-deepsea 决策 7）：下面的否定断言要拿录制里的原文比
+    const error = await controlFails(client, 'session.setModel', { sid, model: 'moor-no-such-model' }, 'rejected');
     // 前提：确实交给了 claude
-    expect(controlRequestsGiven(agent.claudes[0]!, 'set_model').map((r) => r.model)).toEqual(['deepsea-no-such-model']);
-    // message 是固定文字：录制里 claude 回的是 "Model 'deepsea-no-such-model' not found"
+    expect(controlRequestsGiven(agent.claudes[0]!, 'set_model').map((r) => r.model)).toEqual(['moor-no-such-model']);
+    // message 是固定文字：录制里 claude 回的是 "Model 'moor-no-such-model' not found"
     expect(typeof error.message).toBe('string');
-    expect(error.message).not.toContain('deepsea-no-such-model');
+    expect(error.message).not.toContain('moor-no-such-model');
     expect(error.message).not.toContain('not found');
 
     // 会话仍可用
