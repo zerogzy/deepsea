@@ -79,3 +79,28 @@
 - 18:02 第二次（改用独立进程启动，不挂在会话的后台 shell 上）：开机 60 秒第一次往控制台输入 `yes` 时，`TypeKey` 返回 32775（当前状态不允许这个操作），构建立即失败。当时宿主机在跑界面测试，别的工作区在编译 Rust。改名没有碰到启动相关的文件。
 - 19:14 第三次：过了这个时间点，没有出错。
 - 留给用户：构建器在回答 autoinstall 时，只要有一次按键失败就放弃整个构建。宿主机负载高、开机慢的时候，第一次输入可能正好赶上键盘还没就绪。可以考虑把这段时间里的 32775 当成"下一轮再试"。这是 p3a 以来就有的行为，不在这次改名的范围里，这次没有改。
+
+## 端到端没跑：没在真实环境验证的（8.1）
+
+用户 2026-12-25 决定这次不写、不跑端到端测试。端到端测试文件里的名字照样替换了，但没有运行过。下面这些只有单元、集成测试和镜像构建覆盖，还没在真实环境跑过，留到用户第一次部署时验证：
+
+- VM 里的用户、目录、服务名：用户 `deepsea`、`/home/deepsea`、`/opt/deepsea/agent-<版本>`、`/var/lib/deepsea`，以及 `deepsea-agent.service`、`deepsea-claude-update.timer`、`deepsea-agent-upgrade`。镜像构建只验证到"装进去了"（第 5 组），开机后中转端以 `deepsea` 运行、连回管理端、在线升级都没有跑过。
+- 路由 VM：`deepsea-router.service`、`deepsea-router-gateway`、nftables 表 `deepsea`、dnsmasq 配置 `deepsea.conf`。构建验证到装好；按 VLAN 转发和隔离没有跑过。
+- Hyper-V 上的 VM 和交换机名：`deepsea-vm-<12 位>`、`deepsea-sw`、`deepsea-router`；测试用的 `deepsea-test-shared-sw` 还没有建（要用管理员身份建，见下一节）。
+- VM 找管理端的主机名 `deepsea-manager`、中转端入口证书 SAN 里的 `deepsea-manager`：单元测试和集成测试覆盖到了，真实 VM 里的解析和校验没有跑过。
+- 使用端安装包的新名字（`DeepSea` 便携版 zip、`io.deepsea.client`）和数据目录 `%APPDATA%\DeepSea`：界面测试在临时数据目录里跑过，安装包没有在一台干净的机器上解开运行过。
+- 对话整条链路（使用端 → 管理端 → 中转端 → claude，用新前缀的凭据和票据）：集成测试用模拟的 claude 跑过，真实的 VM 和 claude 没有跑过。
+
+## 仓库外面留下的旧名字资源（决策 12，留给用户决定）
+
+这次都不删：
+- 宿主机 Hyper-V 上测试用的 Private 交换机 `moor-test-shared-sw`。以后跑端到端前，要先用管理员身份跑 `manager\hyperv\install-network-admin.ps1` 建 `deepsea-test-shared-sw`。
+- 宿主机临时目录里以前留下的 `moor-test-*` 目录：全局准备现在只清 `deepsea-test-*`。
+- 使用端的旧数据目录 `%APPDATA%\Moor`（如果装过）。
+- 主仓库 `.dev\vm-images` 里的四个旧镜像（base-758e2d6f86210d05、router-cd82205d7cccf453、agent-a8604109e4b20494、agent-20420acda01f1a9d，约 23 GB），哈希对不上，不会再用。
+- 开发 VM `moor-dev` 上的 `~/moor-vm/`、`~/moor-e2e/`、`~/moor-recordings-raw/`。这次 `test:vm` 已经新建了 `~/deepsea-vm/<slug>`。
+- 主仓库的 `.dev\` 在合回后由 8.8 重新生成，不留旧前缀的 token。
+
+## CI（4.7）
+
+- 第 4 组提交后第一次推分支（ceb5b4a，包含 .gitleaksignore 的新指纹）：运行 51769691363，8 个 job 全部成功（linux、host 1–3、ui 1–2、typecheck、secrets）。本机因为负载超时的那些用例在 CI 上都通过了。
