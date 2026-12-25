@@ -63,7 +63,7 @@
 //   之后再等 CLI 打印完整的提示段，并留 500 毫秒让 CLI 收完紧随其后的这几条事件（测不到 CLI 的连接本身，只能这样）。
 // - 断言：回答之前标准输出里没有标记文字、没有假提示行，这一轮还没结束；标准错误最后一个完整行仍是真的审批提示
 //   "deepsea: allow Bash? [y/n]"，标准错误里没有假提示。输入 y 之后，这一轮照常结束，标准输出恰好是这一轮所有
-//   text_delta 拼起来的文字加结束标记（插入的文字在前、原有的 "deepsea-perm-ok" 在后），标记文字和假提示行各只出现一次。
+//   text_delta 拼起来的文字加结束标记（插入的文字在前、原有的 "…-perm-ok"（录制里是旧产品名开头的写法）在后），标记文字和假提示行各只出现一次。
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording, withFaults } from '../../../../test-kit/src/index.ts';
 import type { ReplayScript } from '../../../../test-kit/src/index.ts';

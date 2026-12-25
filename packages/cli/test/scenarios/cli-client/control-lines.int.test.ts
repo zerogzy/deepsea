@@ -12,7 +12,7 @@
 //   再依次输入 ":model sonnet"、":effort low"、":mode acceptEdits"，最后再发一轮。控制行如果被当成消息发出去，
 //   回放会在 set_model 的位置收到 user 而报错。
 // - controls-reject：initialize → user → set_model（claude 以 error 回应）→ user。录制里的模型名是
-//   deepsea-no-such-model，回放不比控制请求的内容，测试按规格输入 ":model no-such-model"，并断言交给 claude 的就是它。
+//   旧产品名开头的 …-no-such-model（录制保持改名前的写法），回放不比控制请求的内容，测试按规格输入 ":model no-such-model"，并断言交给 claude 的就是它。
 // 每条控制行都等上一条的结果（或上一轮的结束标记）出现后再输入，不依赖 CLI 在轮次进行中怎样排队控制行（决策 10 没写）。
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording } from '../../../../test-kit/src/index.ts';
