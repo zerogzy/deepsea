@@ -117,6 +117,25 @@ test('product-naming / 旧名字的凭据和环境变量不再有效 / 旧前缀
     expect(headersWithoutDate(res), label).toEqual(headersWithoutDate(base));
   }
 
+  // 数据库里登记过的旧前缀登录凭据（改名前建的数据目录）：照真凭据那一行登记旧前缀、新前缀各一个，
+  // 新前缀的能换到票据（正对照，证明被拒是因为前缀），旧前缀的和格式不对的结果相同
+  const row = tm.store.refreshTokens.get(hashToken(refresh));
+  expect(row).toBeDefined();
+  const OTHER_BODY = 'Rk4Wm7-Np2Qs_8Tv3Xy6Za9Bc1De5Fg0Hj-Lo_Pu7We';
+  expect(OTHER_BODY).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  const registeredOld = 'moor_rt_' + OTHER_BODY;
+  const registeredNew = 'deepsea_rt_' + OTHER_BODY;
+  tm.store.refreshTokens.insert({ ...row!, tokenHash: hashToken(registeredOld) });
+  tm.store.refreshTokens.insert({ ...row!, tokenHash: hashToken(registeredNew) });
+  expect((await clientRaw(tm, '/client/api/ticket', { bearer: registeredNew })).status).toBe(200);
+  {
+    const label = '登录凭据：数据库里登记过的旧前缀';
+    const res = await clientRaw(tm, '/client/api/ticket', { bearer: registeredOld });
+    expect(res.status, label).toBe(base.status);
+    expect(jsonOf(res), label).toEqual(jsonOf(base));
+    expect(headersWithoutDate(res), label).toEqual(headersWithoutDate(base));
+  }
+
   // 连使用端入口：对照是格式不对的票据
   const ticket = await tm.ticket(refresh);
   const malformed = handshakeOutcome(await tm.connectClient(MALFORMED));

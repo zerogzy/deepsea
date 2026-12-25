@@ -4,6 +4,7 @@
 import { afterEach, expect, test } from 'vitest';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { AdminHttpResponse, TestManager } from '../../../../packages/test-kit/src/index.ts';
+import { hashToken } from '../../../src/tokens.ts';
 
 let mgr: TestManager | undefined;
 afterEach(async () => {
@@ -44,6 +45,22 @@ test('product-naming / 旧名字的凭据和环境变量不再有效 / 旧名字
     expect(oldValue.status, `${p} 旧前缀的会话凭据`).toBe(401);
     expect(oldValue.body, `${p} 旧前缀的会话凭据`).toEqual(none.body);
   }
+
+  // 数据库里登记过的旧前缀会话（改名前建的数据目录）：照真会话那一行登记旧前缀、新前缀各一个，
+  // 新前缀的能用（正对照，证明被拒是因为前缀），旧前缀的和不带 cookie 时相同
+  const row = mgr.store.adminSessions.get(hashToken(value));
+  expect(row).toBeDefined();
+  const OTHER_BODY = 'Sb6Yc1-Td4Ue_7Vf0Wg3Xh8Yi2Zj5Ak9Bl-Cm_Dn4Eo';
+  expect(OTHER_BODY).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  const registeredOld = 'moor_as_' + OTHER_BODY;
+  const registeredNew = 'deepsea_as_' + OTHER_BODY;
+  mgr.store.adminSessions.insert({ ...row!, tokenHash: hashToken(registeredOld) });
+  mgr.store.adminSessions.insert({ ...row!, tokenHash: hashToken(registeredNew) });
+  expect((await mgr.adminRequest('GET', '/admin/api/me', { cookie: `deepsea_admin=${registeredNew}` })).status).toBe(200);
+  const noneMe = await mgr.adminRequest('GET', '/admin/api/me');
+  const registered = await mgr.adminRequest('GET', '/admin/api/me', { cookie: `deepsea_admin=${registeredOld}` });
+  expect(registered.status, '登记过的旧前缀会话').toBe(401);
+  expect(registered.body, '登记过的旧前缀会话').toEqual(noneMe.body);
 
   // 对照：同一个凭据放在 deepsea_admin 里能用
   expect((await mgr.adminRequest('GET', '/admin/api/me', { cookie: `deepsea_admin=${value}` })).status).toBe(200);
