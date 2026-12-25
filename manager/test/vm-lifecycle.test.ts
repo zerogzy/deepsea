@@ -355,7 +355,8 @@ describe('中转端连上和在线状态', () => {
     const tokenA = (provider as FakeProvider).agentToken(a)!;
     const tokenB = (provider as FakeProvider).agentToken(b)!;
     expect(vms.authenticateAgent(tokenA)).toEqual({ agentId: a, label: 'vm-a' });
-    expect(vms.authenticateAgent('deepsea_at_nope')).toBeNull();
+    // 格式对、没登记过的凭据：走到按哈希查表、查不到
+    expect(vms.authenticateAgent(`deepsea_at_${'n'.repeat(43)}`)).toBeNull();
     const again = new VmLifecycle({ store, clock, logger: createLogger(() => {}), provider });
     expect(again.authenticateAgent(tokenB)).toEqual({ agentId: b, label: 'vm-b' });
     store.vms.update(a, { agentTokenHash: null });

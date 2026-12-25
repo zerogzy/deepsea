@@ -42,6 +42,8 @@ import type { NotReadyError } from './provider.ts';
 import type { VmCreateSpec, VmProvider } from './provider.ts';
 
 export const AGENT_TOKEN_PREFIX = 'deepsea_at_';
+/** 接入凭据的格式：前缀加 generateToken() 的 43 个 base64url 字符（rename-to-deepsea 决策 10）。 */
+const AGENT_TOKEN_PATTERN = /^deepsea_at_[A-Za-z0-9_-]{43}$/;
 export const VM_NAME_MAX = 64;
 /** 内存里的 last_seen_at 每隔这么久写回数据库（决策 8）。 */
 export const LAST_SEEN_FLUSH_MS = 60_000;
@@ -400,8 +402,10 @@ export class VmLifecycle {
   /**
    * 中转端握手：按接入凭据原文查未销毁、凭据哈希还在的 VM（内存缓存：哈希 → vmId）。
    * 缓存命中后再对一遍数据库里的行：销毁时清空了哈希的、已销毁的都不认。
+   * 格式不对的（含旧前缀的）先拒，不求哈希、不查缓存：改名前的数据目录里登记过的旧前缀凭据也不认（rename-to-deepsea 决策 10）。
    */
   authenticateAgent(bearer: string): { agentId: string; label: string } | null {
+    if (!AGENT_TOKEN_PATTERN.test(bearer)) return null;
     const hash = hashToken(bearer);
     const vmId = this.#agentTokens.get(hash);
     if (vmId === undefined) return null;

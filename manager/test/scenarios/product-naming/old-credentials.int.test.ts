@@ -10,6 +10,7 @@
 import { afterEach, expect, test } from 'vitest';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
+import { hashToken } from '../../../src/tokens.ts';
 import { handshakeOutcome, mustConnectAgent, subWithVm } from '../helpers.ts';
 import { clientRaw, headersWithoutDate, jsonOf } from '../sub-accounts/helpers.ts';
 
@@ -69,6 +70,33 @@ test('product-naming / 旧名字的凭据和环境变量不再有效 / 旧前缀
   // 对照：同一个主体配上新前缀（就是签发的真凭据）能连上
   expect(agentToken.startsWith('deepsea_at_')).toBe(true);
   expect(handshakeOutcome(await tm.connectAgent(agentToken))).toEqual({ ok: true });
+});
+
+test('product-naming / 旧名字的凭据和环境变量不再有效 / 登记过的旧前缀接入凭据', async () => {
+  // 改名前建的数据目录：VM 行里登记的是旧前缀接入凭据的哈希。用同样的办法给另一台登记一个新前缀的凭据作正对照，
+  // 证明被拒是因为前缀，不是登记的办法不对。管理端重启后只从数据库里读这些登记。
+  const OTHER_BODY = 'Pq7Rt2-Vn8Bc_4Hj6Fd1Gs5Ky0UeOaTiuZq3Xw9Lm-k';
+  expect(OTHER_BODY).toMatch(/^[A-Za-z0-9_-]{43}$/);
+  const oldToken = 'moor_at_' + BODY;
+  const newToken = 'deepsea_at_' + OTHER_BODY;
+  tm = await startTestManager();
+  const a = await tm.createVm('vm-a');
+  const b = await tm.createVm('vm-b');
+  tm.store.vms.update(a.vmId, { agentTokenHash: hashToken(oldToken) });
+  tm.store.vms.update(b.vmId, { agentTokenHash: hashToken(newToken) });
+  await tm.restart();
+  expect(tm.store.vms.get(a.vmId)?.agentTokenHash).toBe(hashToken(oldToken));
+
+  // 正对照：同样登记的新前缀凭据能连上
+  expect(handshakeOutcome(await tm.connectAgent(newToken))).toEqual({ ok: true });
+
+  // 对照：格式不对的凭据
+  const malformed = handshakeOutcome(await tm.connectAgent(MALFORMED));
+  expect(malformed).toEqual({ ok: false, status: 401 });
+  const malformedLog = await nthAuthFailure(tm, '/agent', 1);
+
+  expect(handshakeOutcome(await tm.connectAgent(oldToken))).toEqual(malformed);
+  expect(await nthAuthFailure(tm, '/agent', 2)).toEqual(malformedLog);
 });
 
 test('product-naming / 旧名字的凭据和环境变量不再有效 / 旧前缀的登录凭据和票据', async () => {
