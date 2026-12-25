@@ -114,3 +114,10 @@
   2. 去掉"任何文件里的 `moor-dev`"那一条：「扫描通过」和「开发 VM 的名字」失败；
   3. 给"回放录制的测试"列表里的第一个文件加一条整个文件放行：「例外只放行清单里的写法」失败。
 - `spec:coverage rename-to-deepsea 7`：4 个场景都对上；`pnpm check` 带上守卫测试和例外表通过。
+
+## 第 5 组：镜像
+
+三个镜像都建好了，在工作区 `.dev\vm-images`，构建日志里没有失败的步骤：
+- base `5b75eb1e63c2d97b`（19:14–19:22，第三次构建；前两次失败见上面「镜像构建（5.1）中途的两次失败」）；
+- router `95cd264770d37d75`（19:22–19:24）；
+- agent `fff8dc6bd73bc598`（19:26–19:35，在第 4 组提交 5c2b9a0 之后）。清单里的输入是 `guest/agent/deepsea-agent.service`、`deepsea-claude-update.timer`、`deepsea-agent-upgrade` 等新名字。构建脚本（`set -e`）一路跑到 `DEEPSEA-BUILD done`，`useradd ... deepsea`、`/opt/deepsea`、`/var/lib/deepsea`、`systemctl enable deepsea-agent.service deepsea-claude-update.timer` 都执行成功；claude 2.1.352、node v24.24.0。
