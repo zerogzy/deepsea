@@ -103,7 +103,11 @@ describe('例外的四种放行方式', () => {
     expect(scanText('a.ts', 'ssh moor-dev', c)).toEqual([]);
     expect(scanText('a.ts', 'moor-dev.mshome.net ~/.ssh/moor-dev.pub', c)).toEqual([]);
     expect(scanText('a.ts', "ssh moor-dev 'ls ~/moor-e2e'", c)).toEqual([{ file: 'a.ts', line: 1, token: 'moor-e2e' }]);
-    expect(scanText('a.ts', 'moor-devices', c)).toEqual([{ file: 'a.ts', line: 1, token: 'moor-devices' }]);    expect(applyToText('a.ts', "ssh moor-dev 'ls ~/moor-e2e'", c)).toBe("ssh moor-dev 'ls ~/deepsea-e2e'");
+    expect(scanText('a.ts', 'moor-devices', c)).toEqual([{ file: 'a.ts', line: 1, token: 'moor-devices' }]);
+    expect(scanText('a.ts', 'xmoor-dev foo-moor-dev', c)).toEqual([
+      { file: 'a.ts', line: 1, token: 'xmoor-dev' },
+      { file: 'a.ts', line: 1, token: 'foo-moor-dev' },
+    ]);    expect(applyToText('a.ts', "ssh moor-dev 'ls ~/moor-e2e'", c)).toBe("ssh moor-dev 'ls ~/deepsea-e2e'");
   });
 
   test('回放测试只放行列出的、录制里出现过的完整短语：列出的不报，别的照报；不在文件表里的文件照报', () => {
@@ -187,6 +191,18 @@ describe('扫描文件', () => {
     ]);
     expect(r.binaryFiles).toEqual(['img/moor.png']);
     expect(r.scannedFiles).toBe(1);
+  });
+
+  test('文件名里的 moor-dev 放行，前面接着字母或 - 的照报', () => {
+    put('ssh/moor-dev.pub', 'x\n');
+    put('ssh/xmoor-dev.pub', 'x\n');
+    put('ssh/a-moor-dev.pub', 'x\n');
+    const rules: ExceptionRule[] = [{ kind: 'anywhere', text: 'moor-dev', reason: 'r' }];
+    const r = scanFiles(root, ['ssh/moor-dev.pub', 'ssh/xmoor-dev.pub', 'ssh/a-moor-dev.pub'], rules);
+    expect(r.findings).toEqual([
+      { file: 'ssh/xmoor-dev.pub', line: 0, token: 'xmoor-dev' },
+      { file: 'ssh/a-moor-dev.pub', line: 0, token: 'a-moor-dev' },
+    ]);
   });
   test('录制数据从录制目录里现取，说明文档不算', () => {
     const rules: ExceptionRule[] = [

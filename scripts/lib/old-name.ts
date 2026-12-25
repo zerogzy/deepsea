@@ -39,7 +39,7 @@ export type ExceptionRule =
   | { kind: 'recordings'; prefix: string; reason: string }
   /** 整个文件放行。 */
   | { kind: 'file'; path: string; reason: string }
-  /** 这个写法在任何文件里都放行（从旧名字出现的位置起正好是它，后面不再接字母、数字、_、-）。 */
+  /** 这个写法在任何文件里都放行（从旧名字出现的位置起正好是它，前后不接字母、数字、_、-）。 */
   | { kind: 'anywhere'; text: string; reason: string }
   /** 这些文件里只放行这几个写法（按写法整个比较，见 narrowToken）。 */
   | { kind: 'tokens'; paths: string[]; tokens: string[]; reason: string }
@@ -163,8 +163,9 @@ export function isAllowed(file: string, text: string, index: number, ctx: Except
     switch (r.kind) {
       case 'anywhere': {
         if (text.startsWith(r.text, index)) {
+          const prev = index === 0 ? undefined : text[index - 1];
           const next = text[index + r.text.length];
-          if (next === undefined || !NARROW.test(next)) return true;
+          if ((prev === undefined || !NARROW.test(prev)) && (next === undefined || !NARROW.test(next))) return true;
         }
         break;
       }
@@ -275,8 +276,9 @@ export function scanPath(file: string, ctx: ExceptionContext): Finding[] {
   for (const i of findMatches(file)) {
     const allowed = ctx.rules.some((r) => {
       if (r.kind !== 'anywhere' || !file.startsWith(r.text, i)) return false;
+      const prev = i === 0 ? undefined : file[i - 1];
       const next = file[i + r.text.length];
-      return next === undefined || !NARROW.test(next);
+      return (prev === undefined || !NARROW.test(prev)) && (next === undefined || !NARROW.test(next));
     });
     if (!allowed) out.push({ file, line: 0, token: narrowToken(file, i) });
   }
