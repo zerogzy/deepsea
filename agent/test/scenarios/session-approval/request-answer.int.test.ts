@@ -1,13 +1,13 @@
 // 场景测试：session-approval / 审批和提问请求合成为事件、回答请求
 // 依据：openspec/changes/p1a-session-interaction/specs/session-approval/spec.md；design.md 决策 6、11；
-// 接口 @moor/protocol 的 ControlRequestEvent、PermissionAnswer、MethodSpec['session.answer']。
+// 接口 @deepsea/protocol 的 ControlRequestEvent、PermissionAnswer、MethodSpec['session.answer']。
 // 「同一会话的请求 ID 不重复」要休眠又接上，在第 6 组测。
 //
 // 回放会核对审批回答的 behavior 和录制是否相同（allow 用 perm-allow，deny 用 perm-deny），
 // 但不比 message、updatedInput 的内容，所以交给 claude 的回答从模拟进程的 inputMessages 里断言。
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, test } from 'vitest';
-import { ID_PATTERN, MAX_ID_LENGTH } from '@moor/protocol';
+import { ID_PATTERN, MAX_ID_LENGTH } from '@deepsea/protocol';
 import { loadRecording } from '../../../../packages/test-kit/src/index.ts';
 import {
   Cleanups,
@@ -297,7 +297,7 @@ describe('session-approval / 回答请求 / 会话不存在', () => {
     const req = await waitForControlRequest(client, sid);
 
     // 请求 ID 是真实存在的那个，只有 sid 不存在
-    const res = await answer(client, 'moor-test-no-such-session', req.msg.request_id, { behavior: 'allow' });
+    const res = await answer(client, 'deepsea-test-no-such-session', req.msg.request_id, { behavior: 'allow' });
     expect(res.result).toBeUndefined();
     expect(res.error?.code).toBe('NO_SUCH_SESSION');
     await sleep(200);

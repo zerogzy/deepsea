@@ -1,6 +1,6 @@
 // 路由的 mgr 通道的单元测试（p2-manager design.md 决策 9，任务 9.4）：管理端自己发给中转端的请求，
 // cid 为 mgr 的帧不投递给使用端。连接用假的 Peer，超时用假时钟。
-import { encodeStreamFrame } from '@moor/protocol';
+import { encodeStreamFrame } from '@deepsea/protocol';
 import { describe, expect, test } from 'vitest';
 import { createFakeClock } from '../../packages/test-kit/src/fake-clock.ts';
 import { createLogger } from '../src/log.ts';
@@ -86,10 +86,10 @@ describe('requestAgent', () => {
     const agent = router.attachAgent('a', ap);
     const p = router.requestAgent('a', 'agent.logout', {}, { timeoutMs: 30_000 });
     const [fwd] = ap.take();
-    router.handleAgentMessage(agent, text({ ch: 'rpc', id: fwd.id, result: { leaked: 'moor_secret_value' } }));
+    router.handleAgentMessage(agent, text({ ch: 'rpc', id: fwd.id, result: { leaked: 'deepsea_secret_value' } }));
     expect(await p).toEqual({ ok: false, error: 'bad_result' });
     expect(logs().some((l) => l.event === 'mgr_bad_result')).toBe(true);
-    expect(JSON.stringify(logs())).not.toContain('moor_secret_value');
+    expect(JSON.stringify(logs())).not.toContain('deepsea_secret_value');
   });
 
   test('中转端不在线：立即 agent_offline，不发帧', async () => {

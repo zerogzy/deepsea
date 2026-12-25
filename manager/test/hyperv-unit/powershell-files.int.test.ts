@@ -1,6 +1,6 @@
 // 集成层：manager/hyperv 下 PowerShell 文件的静态检查（tasks 8.1，design.md 决策 2）。
 // 用 PowerShell 自己的语言解析器（fixtures/inspect-ps.ps1）解析每个文件：没有语法错误；没有把字符串当代码执行的
-// 命令（Invoke-Expression 等）和方法（[scriptblock]::Create 等）；`&`、`.` 调用的只有 Invoke-MoorBuild 里的 `$Body`，
+// 命令（Invoke-Expression 等）和方法（[scriptblock]::Create 等）；`&`、`.` 调用的只有 Invoke-DeepSeaBuild 里的 `$Body`，
 // 而它的每个调用方都传脚本块字面量。另查文件只含 ASCII（Windows PowerShell 5.1 按 ANSI 代码页读无 BOM 的文件）。
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -87,9 +87,9 @@ describe('manager/hyperv 的 PowerShell 文件', () => {
     expect(r.vmNameParams).toEqual(['Get-VM']);
   }, 60_000);
 
-  test('模块导出的只有 Invoke-MoorHyperVOp，每个 OPS 里的操作都有分支', async () => {
+  test('模块导出的只有 Invoke-DeepSeaHyperVOp，每个 OPS 里的操作都有分支', async () => {
     const text = readFileSync(path.join(HYPERV, 'DeepSeaHyperV.psm1'), 'utf8');
-    expect(text).toMatch(/^Export-ModuleMember -Function Invoke-MoorHyperVOp$/m);
+    expect(text).toMatch(/^Export-ModuleMember -Function Invoke-DeepSeaHyperVOp$/m);
     const { OPS } = await import('../../src/hyperv/validate.ts');
     for (const op of Object.keys(OPS)) expect(text, op).toContain(`    '${op}' { return `);
   });

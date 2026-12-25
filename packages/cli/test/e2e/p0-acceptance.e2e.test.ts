@@ -39,8 +39,8 @@ const PROMPT_LONG = '从 1 数到 200，每行一个阿拉伯数字，不要输�
 const PROMPT_INTERRUPTED = '从 1 数到 300，每行一个阿拉伯数字，不要输出其他任何内容，不要使用任何工具。';
 const PROMPT_SHORT = '只回复 OK 两个字母，不要输出其他任何内容，不要使用任何工具。';
 
-const DISCONNECTED = 'moor: disconnected, reconnecting';
-const RECONNECTED = 'moor: reconnected';
+const DISCONNECTED = 'deepsea: disconnected, reconnecting';
+const RECONNECTED = 'deepsea: reconnected';
 
 interface Ev {
   seq: number;
@@ -124,7 +124,7 @@ describe('P0 端到端验收', () => {
     cleanups.add(() => agent.stop());
     caFile = writeCaFile(gw.ca);
     connArgs = ['--url', `${gw.url}/client`, '--ca', caFile];
-    env = cliEnv({ MOOR_TOKEN: gw.clientToken(CLIENT) });
+    env = cliEnv({ DEEPSEA_TOKEN: gw.clientToken(CLIENT) });
   }, 900_000);
 
   afterAll(() => cleanups.run(), 60_000);

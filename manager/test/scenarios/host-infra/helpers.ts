@@ -48,9 +48,9 @@ export const STAGE_WAIT_MS = 8_000;
 export const NO_RETRY_OBSERVE_MS = 500;
 const POLL_MS = 20;
 
-export const SWITCH = 'moor-sw';
+export const SWITCH = 'deepsea-sw';
 /** 路由 VM 名、上行交换机（第 10 组；管理端的默认名字）。 */
-export const ROUTER = 'moor-router';
+export const ROUTER = 'deepsea-router';
 export const UPLINK_SWITCH = 'Default Switch';
 /** 假镜像的虚拟大小（P3a 的 createVm 要求磁盘不小于它；假镜像不是真的 VHDX）。 */
 const IMAGE_VIRTUAL_BYTES = 10 * 1024 ** 3;
@@ -70,15 +70,15 @@ export function sleep(ms: number): Promise<void> {
 
 const ISO_URL = 'https://example.invalid/ubuntu-host-infra.iso';
 const NODE_URL = 'https://example.invalid/node-host-infra.tar.xz';
-const ISO_GOOD = Buffer.from('moor-test 假的 Ubuntu ISO 内容（host-infra）\n');
-const NODE_GOOD = Buffer.from('moor-test 假的 Node 二进制包内容（host-infra）\n');
+const ISO_GOOD = Buffer.from('deepsea-test 假的 Ubuntu ISO 内容（host-infra）\n');
+const NODE_GOOD = Buffer.from('deepsea-test 假的 Node 二进制包内容（host-infra）\n');
 const ITEMS: { ubuntuIso: DownloadItem; node: DownloadItem } = {
   ubuntuIso: { name: 'ubuntu-host-infra.iso', url: ISO_URL, sha256: sha256(ISO_GOOD) },
   node: { name: 'node-host-infra.tar.xz', url: NODE_URL, sha256: sha256(NODE_GOOD) },
 };
 
 const AGENT_PACKAGE: TarEntry[] = [
-  { path: 'agent/package.json', data: Buffer.from('{"name":"@moor/agent"}') },
+  { path: 'agent/package.json', data: Buffer.from('{"name":"@deepsea/agent"}') },
   { path: 'agent/src/main.ts', data: Buffer.from('host-infra') },
 ];
 
@@ -91,12 +91,12 @@ const fakeDownload: Downloader = async (url, dest) => {
 function makeHypervDir(): string {
   const dir = makeTempDir('hostinfra-hyperv');
   const files: Record<string, string> = {
-    'autoinstall/user-data': '#cloud-config\n# moor-test autoinstall\n',
+    'autoinstall/user-data': '#cloud-config\n# deepsea-test autoinstall\n',
     'autoinstall/meta-data': '',
-    'provision/agent/provision.sh': '#!/bin/bash\necho moor-test agent\n',
-    'provision/router/provision.sh': '#!/bin/bash\necho moor-test router\n',
-    'guest/agent/moor-agent.service': '[Unit]\nDescription=moor-test\n',
-    'guest/router/moor-router.sh': '#!/bin/bash\necho moor-test router guest\n',
+    'provision/agent/provision.sh': '#!/bin/bash\necho deepsea-test agent\n',
+    'provision/router/provision.sh': '#!/bin/bash\necho deepsea-test router\n',
+    'guest/agent/deepsea-agent.service': '[Unit]\nDescription=deepsea-test\n',
+    'guest/router/deepsea-router.sh': '#!/bin/bash\necho deepsea-test router guest\n',
   };
   for (const [rel, content] of Object.entries(files)) {
     const full = path.join(dir, ...rel.split('/'));
@@ -139,18 +139,18 @@ export interface HoldStageRunner {
 function successResult(spec: StageSpec): StageResult {
   // 真执行器在把工作盘合成独立的盘（Convert-VHD）之前调 onConvert。
   spec.onConvert?.();
-  writeFileSync(spec.outputDisk, Buffer.from(`moor-test 占位盘 ${spec.kind} ${spec.vmName}\n`));
+  writeFileSync(spec.outputDisk, Buffer.from(`deepsea-test 占位盘 ${spec.kind} ${spec.vmName}\n`));
   const markers: string[] = [];
   if (spec.kind === 'agent') {
     markers.push(`manifest ${JSON.stringify({ claudeVersion: CLAUDE_VERSION, nodeVersion: NODE_VERSION, autoUpdatesChannel: 'stable' })}`);
   }
   markers.push(spec.doneMarker);
-  const prefix = 'MOOR-BUILD ';
+  const prefix = 'DEEPSEA-BUILD ';
   if (spec.doneMarker.startsWith(prefix)) markers.push(spec.doneMarker.slice(prefix.length));
   return { markers };
 }
 
-const FAIL_RESULT: StageResult = { markers: ['failed moor-test 假的阶段失败', 'MOOR-BUILD failed moor-test 假的阶段失败'] };
+const FAIL_RESULT: StageResult = { markers: ['failed deepsea-test 假的阶段失败', 'DEEPSEA-BUILD failed deepsea-test 假的阶段失败'] };
 
 export function createHoldStageRunner(initial: StageMode = 'hold'): HoldStageRunner {
   const stages: HeldStage[] = [];
@@ -241,7 +241,7 @@ export interface InfraEnvOptions {
   /** 给了就作为 hyperv.repoRoot，并且不给 build.agentPackage（测"不在 git 检出里"）。 */
   repoRoot?: string;
   pidAlive?: (pid: number) => boolean;
-  /** 一开始 Hyper-V 上就有 Private 交换机 moor-sw，默认是。false 时只有上行交换机（"第一次启动"）。 */
+  /** 一开始 Hyper-V 上就有 Private 交换机 deepsea-sw，默认是。false 时只有上行交换机（"第一次启动"）。 */
   existingSwitch?: boolean;
   /** 交给 startTestManager 的时钟（测公网地址的定时比对）。 */
   clock?: Clock;
@@ -252,7 +252,7 @@ export interface InfraEnvOptions {
 }
 
 /**
- * 起测试管理端：假的 Hyper-V runner（有上行交换机 Default Switch，默认还建好 moor-sw）、假的构建输入、可控的 stageRunner，
+ * 起测试管理端：假的 Hyper-V runner（有上行交换机 Default Switch，默认还建好 deepsea-sw）、假的构建输入、可控的 stageRunner，
  * 不注入 infra。网卡列表和防火墙检查总是注入（默认只有私有地址、已放行），不读本机网卡、不启动 PowerShell。登录一次后台。
  */
 export async function startInfraEnv(opts: InfraEnvOptions = {}): Promise<InfraEnv> {
@@ -438,7 +438,7 @@ export interface RouterSeedView {
 }
 
 /**
- * 读现在这台路由 VM 的 seed（假 Hyper-V 里 moor-router 的 DVD），解出 relay.env 和 nft 规则集。
+ * 读现在这台路由 VM 的 seed（假 Hyper-V 里 deepsea-router 的 DVD），解出 relay.env 和 nft 规则集。
  * seed 的格式是 P3a 的 routerSeed（user-data 第一行 #cloud-config，第二行是 JSON 的 write_files）。
  */
 export function readRouterSeed(hv: FakeHyperV): RouterSeedView {

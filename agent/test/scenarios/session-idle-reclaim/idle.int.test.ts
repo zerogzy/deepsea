@@ -1,7 +1,7 @@
 // 场景测试：session-idle-reclaim / 空闲的会话安静一段时间后休眠；回收时长可以配置（空闲时长为 0）
 // 依据：openspec/changes/p1a-session-interaction/specs/session-idle-reclaim/spec.md；design.md 决策 4（活动时间、
 // 后台任务集合、回收步骤）、决策 9（reclaim 配置，0 表示永不）、决策 11（时长用几十到几百毫秒，只断言下限）。
-// 接口：AgentOptions.reclaim（TestAgent 透传）；休眠事件 {"type":"moor_session_state","state":"dormant","reason":"idle"}。
+// 接口：AgentOptions.reclaim（TestAgent 透传）；休眠事件 {"type":"deepsea_session_state","state":"dormant","reason":"idle"}。
 //
 // 关于"不早于"的断言：
 // - 以测试自己发出 RPC 之前的时刻为起点时，这个时刻一定早于中转端收到它（活动发生），下限是严格的；
@@ -59,7 +59,7 @@ describe('session-idle-reclaim / 空闲的会话安静一段时间后休眠 / �
     expectAwakeThroughFirstTurn(client, sid, seq);
 
     const dormant = await waitForEvent(client, sid, isDormant(), { timeoutMs: 3000 });
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' });
 
     // 这一轮最后一条事件：休眠事件之前的那一条（result 之后 claude 还会报告一次 session_state_changed）
     const evs = events(client, sid);
@@ -89,7 +89,7 @@ describe('session-idle-reclaim / 空闲的会话安静一段时间后休眠 / �
     expectAwakeThroughFirstTurn(client, sid, seq);
 
     const dormant = await waitForEvent(client, sid, isDormant(), { timeoutMs: 3000 });
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' });
     expect(client.isOpen).toBe(true);
     await waitUntil(() => exited(seq.spawns[0]!.proc), 2000, 'claude exit');
 

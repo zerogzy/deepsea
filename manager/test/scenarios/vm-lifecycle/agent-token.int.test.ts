@@ -23,7 +23,7 @@ afterEach(async () => {
 });
 
 const GOOD = { name: 'vm-a', cpuCount: 2, memoryMiB: 4096, diskGiB: 64 };
-const TOKEN_PREFIX = 'moor_at_';
+const TOKEN_PREFIX = 'deepsea_at_';
 
 /** 凭据原文在数据目录、日志、给定的响应文本里都找不到（整串和去掉前缀的随机部分都查）。 */
 function expectTokenNowhere(m: TestManager, token: string, texts: string[], label: string): void {

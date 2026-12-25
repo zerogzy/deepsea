@@ -8,7 +8,7 @@
 // - 一轮结束由桥接合成（TurnTracker）：收到 result、没有待回答的请求、没有在跑的后台任务，安静满 3 秒发 end。
 // - 发给界面的每个 ev 都带上它来自的事件序号（lastSeq），界面存进本机记录，接回时从这里订阅。
 import { EventEmitter } from 'node:events';
-import type { MoorClient, Subscription } from '../../../packages/client-core/src/index.ts';
+import type { DeepSeaClient, Subscription } from '../../../packages/client-core/src/index.ts';
 import type { EffortLevel, PermissionAnswer, PermissionMode, SessionInfo } from '../../../packages/protocol/src/index.ts';
 
 // ---------- 渲染层的 ev ----------
@@ -24,7 +24,7 @@ export interface TurnEv {
   type: 'turn';
 }
 
-/** 请求被回答或作废（来自 moor_request_settled）。byMe：是这个窗口回答的。 */
+/** 请求被回答或作废（来自 deepsea_request_settled）。byMe：是这个窗口回答的。 */
 export interface SettledEv {
   type: 'settled';
   requestId: string;
@@ -33,7 +33,7 @@ export interface SettledEv {
 }
 
 /**
- * omitted：有一条消息太大没有显示（moor_event_omitted）；gap：有一段输出没收到（订阅的缺口）；
+ * omitted：有一条消息太大没有显示（deepsea_event_omitted）；gap：有一段输出没收到（订阅的缺口）；
  * quota：Claude 的使用额度用完了（rate_limit_event 为 rejected，或 result 是额度用完的报错），不带重置时间。
  */
 export interface NoticeEv {
@@ -246,12 +246,12 @@ export class EventTranslator {
     const out: BridgeEv[] = [];
     const type = d.type;
     // 中转端自己的事件
-    if (type === 'moor_request_settled') {
+    if (type === 'deepsea_request_settled') {
       if (typeof d.request_id === 'string') this.requests.delete(d.request_id);
       return out; // settled 的 byMe 由桥接补上
     }
-    if (type === 'moor_event_omitted') return [{ type: 'notice', kind: 'omitted' }];
-    if (type === 'moor_session_state') return out;
+    if (type === 'deepsea_event_omitted') return [{ type: 'notice', kind: 'omitted' }];
+    if (type === 'deepsea_session_state') return out;
     // 子助手（Agent 工具）内部的步骤：挂到派出它的那个工具调用下面
     if (typeof d.parent_tool_use_id === 'string' && d.parent_tool_use_id) {
       const parent = d.parent_tool_use_id;
@@ -560,7 +560,7 @@ export interface RunArgs {
   sessionId: string;
   prompt: string;
   /** 本机记下的中转端会话 sid 和收到的最后序号（开过会话的对话）。 */
-  moorSid?: string | null;
+  deepseaSid?: string | null;
   lastSeq?: number;
   /** 接上：VM 上 claude 的对话 ID（已经开始过的对话，会话已经没了时以它 resume）。 */
   resume?: string | null;
@@ -602,14 +602,14 @@ interface Conv {
   claudeSessionId: string | null;
   /** 会话的工作目录（开会话时给的，接上已有会话时取 session.list 的）。 */
   cwd: string | null;
-  /** 会话已经结束（moor_session_state ended、session.list 里没有）：下次发消息重新开。 */
+  /** 会话已经结束（deepsea_session_state ended、session.list 里没有）：下次发消息重新开。 */
   ended: boolean;
   sub: Subscription | null;
   readonly translator: EventTranslator;
   readonly tracker: TurnTracker;
   /** 这个对话的基础权限模式（批准计划时切回它）。 */
   perm: UiPermMode;
-  /** 这个窗口回答过的请求（moor_request_settled 到达时用来区分"已在别处回答"）。 */
+  /** 这个窗口回答过的请求（deepsea_request_settled 到达时用来区分"已在别处回答"）。 */
   readonly answered: Set<string>;
   /** 已经结束的请求（接回时 session.pendingRequests 的结果晚于 settled 到达，不再发卡片）。 */
   readonly settled: Set<string>;
@@ -636,7 +636,7 @@ function sameSid(a: Subscription | null, sid: string): boolean {
 
 /** 主进程里只有一个：管所有对话的会话、订阅和轮次。 */
 export class SessionBridge extends EventEmitter {
-  private client: MoorClient | null = null;
+  private client: DeepSeaClient | null = null;
   private readonly convs = new Map<string, Conv>();
   private readonly options: SessionBridgeOptions;
 
@@ -646,7 +646,7 @@ export class SessionBridge extends EventEmitter {
   }
 
   /** 换成新的客户端（登录、退出登录时）。退出登录时取消所有订阅，不停会话。 */
-  setClient(client: MoorClient | null): void {
+  setClient(client: DeepSeaClient | null): void {
     if (client === this.client) return;
     for (const conv of this.convs.values()) this.drop(conv);
     this.convs.clear();
@@ -740,7 +740,7 @@ export class SessionBridge extends EventEmitter {
     this.send(conv, { type: 'rebuild', claudeSessionId: conv.translator.claudeSessionId ?? conv.claudeSessionId });
   }
 
-  private need(): MoorClient {
+  private need(): DeepSeaClient {
     if (this.client === null) throw new Error('还没有登录');
     return this.client;
   }
@@ -816,13 +816,13 @@ export class SessionBridge extends EventEmitter {
     if (msg.type === 'control_request' && typeof msg.request_id === 'string' && (t.requests.has(msg.request_id) || conv.settled.has(msg.request_id))) return;
     const before = t.tokens;
     const evs = t.translate(msg);
-    if (msg.type === 'moor_request_settled' && typeof msg.request_id === 'string') {
+    if (msg.type === 'deepsea_request_settled' && typeof msg.request_id === 'string') {
       conv.settled.add(msg.request_id);
       const outcome = msg.outcome === 'cancelled' ? 'cancelled' : 'answered';
       const byMe = conv.answered.delete(msg.request_id) && outcome === 'answered';
       evs.push({ type: 'settled', requestId: msg.request_id, outcome, byMe });
     }
-    if (msg.type === 'moor_session_state' && msg.state === 'ended') conv.ended = true;
+    if (msg.type === 'deepsea_session_state' && msg.state === 'ended') conv.ended = true;
     if (msg.type === 'system' && msg.subtype === 'background_tasks_changed') conv.tasksHint = null;
     // turn 要在这条事件的 ev（比如 init）之前发
     conv.tracker.onEvent(msg, t.requests.size, conv.tasksHint ?? t.runningTasks.size);
@@ -909,7 +909,7 @@ export class SessionBridge extends EventEmitter {
       const conv = this.convs.get(args.sessionId);
       if (conv === undefined || !isSessionGone(err)) throw err;
       this.endConv(conv);
-      return await this.runOnce({ ...args, moorSid: null });
+      return await this.runOnce({ ...args, deepseaSid: null });
     }
   }
 
@@ -920,7 +920,7 @@ export class SessionBridge extends EventEmitter {
     let opened = false;
     if (conv.sid === null || conv.ended || conv.sub === null) {
       // 本机记着的会话还在就接着用，否则开新的
-      const known = conv.sid !== null && !conv.ended ? conv.sid : (args.moorSid ?? null);
+      const known = conv.sid !== null && !conv.ended ? conv.sid : (args.deepseaSid ?? null);
       const info = known !== null ? await this.liveSession(known) : null;
       if (info !== null) {
         this.bindSid(conv, info.sid);
@@ -970,13 +970,13 @@ export class SessionBridge extends EventEmitter {
     await this.subscribe(conv, r.sid, afterSeq);
   }
 
-  private session(sessionId: string): { client: MoorClient; conv: Conv; sid: string } | null {
+  private session(sessionId: string): { client: DeepSeaClient; conv: Conv; sid: string } | null {
     const conv = this.convs.get(sessionId);
     if (conv === undefined || conv.sid === null || conv.ended) return null;
     return { client: this.need(), conv, sid: conv.sid };
   }
 
-  private requireSession(sessionId: string): { client: MoorClient; conv: Conv; sid: string } {
+  private requireSession(sessionId: string): { client: DeepSeaClient; conv: Conv; sid: string } {
     const s = this.session(sessionId);
     if (s === null) throw new Error('这个对话还没有开始，或者会话已经结束');
     return s;

@@ -58,7 +58,7 @@ const REQUEST_DEADLINE_MS = 10_000;
 
 const MAIN = fileURLToPath(new URL('../../../src/main.ts', import.meta.url));
 const ADMIN = 'admin';
-const ADMIN_PASSWORD = 'moor-test-pe-admin-1';
+const ADMIN_PASSWORD = 'deepsea-test-pe-admin-1';
 
 let tm: TestManager | undefined;
 const serves = new Set<ChildProcess>();
@@ -87,7 +87,7 @@ beforeAll(async () => {
 
 describe('public-entry / 托管 frpc 进程 / 启用后连上', () => {
   test('本机有一个 frps 在跑，管理员按它的地址、端口和 token 启用公网入口：状态先是 starting，随后变为 connected', async () => {
-    const frps = await startFrps({ token: 'moor-test-frp-token' });
+    const frps = await startFrps({ token: 'deepsea-test-frp-token' });
     const remotePort = await freePort();
     const { m, s } = await startPeManager();
     tm = m;
@@ -103,7 +103,7 @@ describe('public-entry / 托管 frpc 进程 / 启用后连上', () => {
 
 describe('public-entry / 托管 frpc 进程 / frpc 被结束', () => {
   test('公网入口是 connected，frpc 进程被外部结束：管理端重新启动了一个 frpc，状态回到 connected', async () => {
-    const frps = await startFrps({ token: 'moor-test-frp-token' });
+    const frps = await startFrps({ token: 'deepsea-test-frp-token' });
     const remotePort = await freePort();
     const { m, s } = await startPeManager();
     tm = m;
@@ -125,7 +125,7 @@ describe('public-entry / 托管 frpc 进程 / frpc 被结束', () => {
 
 describe('public-entry / 托管 frpc 进程 / 停用', () => {
   test('管理员停用公网入口：管理端启动的 frpc 进程已经不在，状态为 disabled', async () => {
-    const frps = await startFrps({ token: 'moor-test-frp-token' });
+    const frps = await startFrps({ token: 'deepsea-test-frp-token' });
     const remotePort = await freePort();
     const { m, s } = await startPeManager();
     tm = m;
@@ -241,7 +241,7 @@ function adminHttp(port: number, method: string, urlPath: string, body: unknown,
         headers: {
           host: `127.0.0.1:${port}`,
           origin: `http://127.0.0.1:${port}`,
-          'x-moor-admin': '1',
+          'x-deepsea-admin': '1',
           'content-type': 'application/json',
           'content-length': Buffer.byteLength(payload),
           ...(cookie !== undefined ? { cookie } : {}),
@@ -289,13 +289,13 @@ async function exitScenario(withFrps: boolean): Promise<void> {
       store.close();
     }
     // frps 不在也会起 frpc（loginFailExit = false）
-    const frpsPort = withFrps ? (await startFrps({ token: 'moor-test-frp-token' })).bindPort : await freePort();
+    const frpsPort = withFrps ? (await startFrps({ token: 'deepsea-test-frp-token' })).bindPort : await freePort();
     const remotePort = await freePort();
 
     const serve = await startServe(dataDir);
     const login = await adminHttp(serve.adminPort, 'POST', '/admin/api/login', { username: ADMIN, password: ADMIN_PASSWORD });
     expect(login.status, login.text).toBe(200);
-    const set = [login.headers['set-cookie'] ?? []].flat().find((c) => c.startsWith('moor_admin='));
+    const set = [login.headers['set-cookie'] ?? []].flat().find((c) => c.startsWith('deepsea_admin='));
     expect(set).toBeDefined();
     const cookie = set!.split(';')[0]!;
     const put = await adminHttp(serve.adminPort, 'PUT', PE_PATH, enableBody(frpsPort, remotePort), cookie);

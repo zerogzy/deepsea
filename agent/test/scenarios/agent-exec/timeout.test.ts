@@ -1,7 +1,7 @@
 // 场景测试：agent-exec / 命令超时后整组结束。
 // "子进程一并结束"依赖 Linux 进程组，放在 timeout.linux.test.ts；这里只测和平台无关的部分。
 import { beforeEach, describe, expect, test } from 'vitest';
-import { decodeAtAgent, EXEC_DEFAULT_TIMEOUT_MS, EXEC_MAX_TIMEOUT_MS, FORWARDED_FRAME_MAX_BYTES, parseParams } from '@moor/protocol';
+import { decodeAtAgent, EXEC_DEFAULT_TIMEOUT_MS, EXEC_MAX_TIMEOUT_MS, FORWARDED_FRAME_MAX_BYTES, parseParams } from '@deepsea/protocol';
 import { makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 import { execWithTestShell } from './helpers.ts';
 

@@ -37,14 +37,14 @@ describe('autoinstall user-data', () => {
     expect(text).toMatch(/^ {2}shutdown: poweroff$/m);
     expect(text).toContain('datasource_list: [ NoCloud, None ]');
   });
-  test('建 moor、锁密码、免密 sudo（0440），最后往串口写标记', () => {
-    expect(text).toContain('useradd --create-home --shell /bin/bash --user-group moor');
-    expect(text).toContain('passwd --lock moor');
-    expect(text).toContain("printf 'moor ALL=(ALL) NOPASSWD:ALL\\n' > /target/etc/sudoers.d/90-moor");
-    expect(text).toContain('chmod 0440 /target/etc/sudoers.d/90-moor');
+  test('建 deepsea、锁密码、免密 sudo（0440），最后往串口写标记', () => {
+    expect(text).toContain('useradd --create-home --shell /bin/bash --user-group deepsea');
+    expect(text).toContain('passwd --lock deepsea');
+    expect(text).toContain("printf 'deepsea ALL=(ALL) NOPASSWD:ALL\\n' > /target/etc/sudoers.d/90-deepsea");
+    expect(text).toContain('chmod 0440 /target/etc/sudoers.d/90-deepsea');
     const late = text.slice(text.indexOf('late-commands:'));
     const lines = late.split('\n').filter((l) => l.startsWith('    - '));
-    expect(lines.at(-1)).toBe("    - echo 'MOOR-BUILD stage1-late' > /dev/ttyS0");
+    expect(lines.at(-1)).toBe("    - echo 'DEEPSEA-BUILD stage1-late' > /dev/ttyS0");
     expect(text).not.toMatch(/^ {2}identity:/m);
   });
   test('软件包有设计要的那些，没有 nftables、dnsmasq', () => {
@@ -74,50 +74,50 @@ describe('provisioning 脚本和镜像里的文件', () => {
       // 最后一步交给排在 cloud-final.service 之后的临时单元：clean 成功才写 done，否则写 failed，然后关机（审查 B1）
       const tail = script.trimEnd().split('\n').slice(-2);
       expect(tail).toEqual([
-        `finish='s() { timeout 20 python3 /run/moor-build-serial "$*" || printf "\\nMOOR-BUILD %s\\n" "$*" > /dev/ttyS0; }; if cloud-init clean --logs --machine-id; then s done; else s failed cloud-init clean; fi; systemctl poweroff --no-block'`,
-        'systemd-run --no-block --unit=moor-build-finish --property=Type=oneshot --property=After=cloud-final.service /bin/bash -c "$finish"',
+        `finish='s() { timeout 20 python3 /run/deepsea-build-serial "$*" || printf "\\nDEEPSEA-BUILD %s\\n" "$*" > /dev/ttyS0; }; if cloud-init clean --logs --machine-id; then s done; else s failed cloud-init clean; fi; systemctl poweroff --no-block'`,
+        'systemd-run --no-block --unit=deepsea-build-finish --property=Type=oneshot --property=After=cloud-final.service /bin/bash -c "$finish"',
       ]);
       // 脚本本身不再直接 clean、写 done
       expect(script.match(/cloud-init clean --logs/g)).toHaveLength(1);
       expect(script).not.toContain('serial "done"');
       // 串口一律经 /run 下的小脚本按 8 字节一块写（review.md 第 49 条），它在第一次 serial 之前写出来
       // 小脚本有 20 秒期限（R3-I-2），退路和小脚本都在标记前先写换行（R3-I-1）
-      expect(script).toContain('serial() { timeout 20 python3 /run/moor-build-serial "$*" || printf "\\nMOOR-BUILD %s\\n" "$*" > /dev/ttyS0 || true; }');
-      const helper = script.indexOf("cat > /run/moor-build-serial <<'PY'\n");
+      expect(script).toContain('serial() { timeout 20 python3 /run/deepsea-build-serial "$*" || printf "\\nDEEPSEA-BUILD %s\\n" "$*" > /dev/ttyS0 || true; }');
+      const helper = script.indexOf("cat > /run/deepsea-build-serial <<'PY'\n");
       expect(helper).toBeGreaterThan(0);
       expect(helper).toBeLessThan(script.indexOf(`serial "provision ${kind} start"`));
       const body = script.slice(helper, script.indexOf('\nPY\n', helper));
       expect(body).toContain('range(0, len(data), 8)');
-      expect(body).toContain('data = ("\\nMOOR-BUILD " + ');
+      expect(body).toContain('data = ("\\nDEEPSEA-BUILD " + ');
       expect(body).toContain('termios.tcdrain(fd)');
       // /run 挂载带 noexec：除了写出它的那一处，每次用到都经 python3 运行，不直接执行
       const code = script
         .split('\n')
         .filter((l) => !l.trimStart().startsWith('#'))
         .join('\n');
-      for (const m of code.matchAll(/(\S+ )?\/run\/moor-build-serial/g)) expect(['python3 ', '> '], m[0]).toContain(m[1]);
+      for (const m of code.matchAll(/(\S+ )?\/run\/deepsea-build-serial/g)) expect(['python3 ', '> '], m[0]).toContain(m[1]);
       // 除了 serial() 和收尾单元的退路，没有直接往 ttyS0 写的地方
       expect(script.match(/> \/dev\/ttyS0/g)).toHaveLength(2);
       expect(script).toContain('rm -f /etc/netplan/50-cloud-init.yaml');
     });
   }
 
-  test('agent：manifest 行在 done 之前，claude 以 moor 装到 CLAUDE_PATH', () => {
+  test('agent：manifest 行在 done 之前，claude 以 deepsea 装到 CLAUDE_PATH', () => {
     const script = read('provision/agent/provision.sh');
     expect(script.indexOf('serial "manifest ')).toBeGreaterThan(0);
     // 取最后一处（finish 里那条）
     expect(script.indexOf('serial "manifest ')).toBeLessThan(script.lastIndexOf('then s done;'));
-    expect(script).toContain("sudo -u moor -H bash -c 'cd ~ && curl -fsSL https://claude.ai/install.sh | bash -s stable'");
+    expect(script).toContain("sudo -u deepsea -H bash -c 'cd ~ && curl -fsSL https://claude.ai/install.sh | bash -s stable'");
     expect(script).toContain(`test -x ${CLAUDE_PATH}`);
     // p3b-vm-access 决策 9：装中转端挪进 install-agent.sh（构建镜像和升级共用），provision.sh 调它
-    expect(script).toContain('bash /usr/local/lib/moor/install-agent.sh "$SEED/agent.tar" "$agent_version"');
-    expect(read('guest/agent/install-agent.sh')).toContain('pnpm install --prod --frozen-lockfile --filter "@moor/agent..."');
+    expect(script).toContain('bash /usr/local/lib/deepsea/install-agent.sh "$SEED/agent.tar" "$agent_version"');
+    expect(read('guest/agent/install-agent.sh')).toContain('pnpm install --prod --frozen-lockfile --filter "@deepsea/agent..."');
   });
 
-  test('moor-agent.service：以 moor 跑、读 seed 写的配置、结束整个控制组、挂在 cloud-init.target 下', () => {
+  test('deepsea-agent.service：以 deepsea 跑、读 seed 写的配置、结束整个控制组、挂在 cloud-init.target 下', () => {
     const unit = read('guest/agent/deepsea-agent.service');
-    expect(unit).toContain('User=moor\n');
-    expect(unit).toContain(`ExecStart=/usr/local/bin/node /opt/moor/agent/agent/src/main.ts --config ${AGENT_CONFIG_DIR}/agent.json\n`);
+    expect(unit).toContain('User=deepsea\n');
+    expect(unit).toContain(`ExecStart=/usr/local/bin/node /opt/deepsea/agent/agent/src/main.ts --config ${AGENT_CONFIG_DIR}/agent.json\n`);
     expect(unit).toContain(`ConditionPathExists=${AGENT_CONFIG_DIR}/agent.json\n`);
     expect(unit).toContain('Restart=always\n');
     expect(unit).toContain('KillMode=control-group\n');
@@ -133,7 +133,7 @@ describe('provisioning 脚本和镜像里的文件', () => {
     expect(timer).toContain('Persistent=true\n');
     expect(timer).toContain('WantedBy=timers.target\n');
     const svc = read('guest/agent/deepsea-claude-update.service');
-    expect(svc).toContain('User=moor\n');
+    expect(svc).toContain('User=deepsea\n');
     expect(svc).toContain(`ExecStart=${CLAUDE_PATH} update\n`);
     expect(svc).toContain('TimeoutStartSec=15min\n');
   });
@@ -148,7 +148,7 @@ describe('provisioning 脚本和镜像里的文件', () => {
     expect(conf).toContain('[Resolve]');
     expect(conf).toContain('DNSStubListener=no');
     const script = read('provision/agent/provision.sh');
-    expect(script).toContain('install -m 0644 "$GUEST/resolved-no-stub.conf" /etc/systemd/resolved.conf.d/moor.conf\n');
+    expect(script).toContain('install -m 0644 "$GUEST/resolved-no-stub.conf" /etc/systemd/resolved.conf.d/deepsea.conf\n');
     expect(script).toContain('ln -sfn ../run/systemd/resolve/resolv.conf /etc/resolv.conf\n');
     expect(script).toContain(`grep -Eq '^hosts:.*\\bresolve\\b' /etc/nsswitch.conf`);
     // 清单和收尾之前做完：失败时还能经 on_error 报出来
@@ -159,10 +159,10 @@ describe('provisioning 脚本和镜像里的文件', () => {
   test('路由：drop-in、单元和 sysctl 装到对的位置，转发开关和服务依赖都在', () => {
     const script = read('provision/router/provision.sh');
     const installs: [string, string][] = [
-      ['nftables-keep-rules.conf', '/etc/systemd/system/nftables.service.d/moor.conf'],
-      ['dnsmasq-after-deepsea-router.conf', '/etc/systemd/system/dnsmasq.service.d/moor.conf'],
-      ['deepsea-router.service', '/etc/systemd/system/moor-router.service'],
-      ['99-deepsea-router.conf', '/etc/sysctl.d/99-moor-router.conf'],
+      ['nftables-keep-rules.conf', '/etc/systemd/system/nftables.service.d/deepsea.conf'],
+      ['dnsmasq-after-deepsea-router.conf', '/etc/systemd/system/dnsmasq.service.d/deepsea.conf'],
+      ['deepsea-router.service', '/etc/systemd/system/deepsea-router.service'],
+      ['99-deepsea-router.conf', '/etc/sysctl.d/99-deepsea-router.conf'],
     ];
     for (const [src, dest] of installs) expect(script, src).toContain(`install -m 0644 "$GUEST/${src}" ${dest}\n`);
     const lines = (rel: string): string[] => read(rel).split('\n');
@@ -172,25 +172,25 @@ describe('provisioning 脚本和镜像里的文件', () => {
     expect(keep).toContain('[Service]');
     expect(keep).toContain('ExecStop=');
     expect(keep).toContain('ExecReload=');
-    // PartOf 不传播启动：nftables 分成 stop、start 两步时也要把 moor-router 拉起来（R2-I-2）
+    // PartOf 不传播启动：nftables 分成 stop、start 两步时也要把 deepsea-router 拉起来（R2-I-2）
     expect(keep).toContain('[Unit]');
-    expect(keep).toContain('Wants=moor-router.service');
-    expect(keep.indexOf('Wants=moor-router.service')).toBeLessThan(keep.indexOf('[Service]'));
+    expect(keep).toContain('Wants=deepsea-router.service');
+    expect(keep.indexOf('Wants=deepsea-router.service')).toBeLessThan(keep.indexOf('[Service]'));
 
     // nftables 重启时跟着重新加载 seed 的规则集（B11）；停止时关转发（B2）
     const unit = lines('guest/router/deepsea-router.service');
     expect(unit).toContain('PartOf=nftables.service');
     expect(unit).toContain('After=cloud-init.service nftables.service');
-    expect(unit).toContain('ExecStart=/usr/local/sbin/moor-router-up');
+    expect(unit).toContain('ExecStart=/usr/local/sbin/deepsea-router-up');
     expect(unit).toContain('ExecStop=/usr/sbin/sysctl -q -w net.ipv4.ip_forward=0');
 
     // dnsmasq 在约 4093 个子接口上监听，要放开 fd 上限（B3）
     const dns = lines('guest/router/dnsmasq-after-deepsea-router.conf');
-    expect(dns).toContain('After=moor-router.service');
+    expect(dns).toContain('After=deepsea-router.service');
     expect(dns).toContain('LimitNOFILE=16384');
 
     const sysctl = lines('guest/router/99-deepsea-router.conf');
-    // IPv4 转发只由 moor-router 开关；sysctl.d 里设了，重新应用 sysctl 时会在运行中把它关掉（R2-S-3）
+    // IPv4 转发只由 deepsea-router 开关；sysctl.d 里设了，重新应用 sysctl 时会在运行中把它关掉（R2-S-3）
     // net.ipv4.conf.<网卡>.forwarding 是同一个开关的另一种写法（R3-I-3）
     expect(sysctl.filter((l) => !l.startsWith('#') && (l.includes('ip_forward') || /net\.ipv4\.conf\.[^.\s]+\.forwarding/.test(l)))).toEqual([]);
     expect(sysctl).toContain('net.ipv6.conf.all.forwarding = 0');
@@ -239,7 +239,7 @@ describe('buildImages 用真实模板生成的 seed', () => {
           const dns = img.files.find((f) => f.name === DNSMASQ_CONF);
           if (dns !== undefined) expect(Buffer.from(dns.data).toString('utf8')).toBe(dnsmasqConf());
           writeFileSync(spec.outputDisk, 'disk');
-          return { markers: spec.kind === 'agent' ? ['manifest {"claudeVersion":"c","nodeVersion":"v","autoUpdatesChannel":"stable"}', 'done'] : [spec.doneMarker.slice(11)] };
+          return { markers: spec.kind === 'agent' ? ['manifest {"claudeVersion":"c","nodeVersion":"v","autoUpdatesChannel":"stable"}', 'done'] : [spec.doneMarker.slice('DEEPSEA-BUILD '.length)] };
         },
       });
     } finally {

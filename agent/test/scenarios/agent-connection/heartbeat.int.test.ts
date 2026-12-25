@@ -36,7 +36,7 @@ interface PingOnlyManager {
  * 这样中转端能收到的数据只有管理端的 ping。
  */
 async function startPingOnlyManager(pingIntervalMs: number): Promise<PingOnlyManager> {
-  const ca = await generateCa({ commonName: 'Moor Test Heartbeat CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test Heartbeat CA' });
   const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
   const server = https.createServer({ cert: cert.certPem, key: cert.keyPem });
   const wss = new WebSocketServer({ server, path: '/agent', autoPong: false });
@@ -172,7 +172,7 @@ describe('agent-connection / 用心跳发现失效的连接（要求：中转端
     const conn = startAgent(cleanups, {
       url: `${mgr.url}/agent`,
       ca: mgr.ca,
-      token: 'moor-fake-agent-token-3b8e1f0a9c7d4e2b6a5f1c0d9e8b7a6c',
+      token: 'deepsea-fake-agent-token-3b8e1f0a9c7d4e2b6a5f1c0d9e8b7a6c',
       handlers: {},
       heartbeat: HB,
       backoff: { initialMs: 100, maxMs: 400, jitter: 0 },

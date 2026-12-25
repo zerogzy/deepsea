@@ -426,7 +426,7 @@ export async function startTestGateway(options: TestGatewayOptions = {}): Promis
   const agentTokens = new Map(agentIds.map((id) => [id, generateToken()]));
   const clientTokens = new Map(clients.map((c) => [c.name, generateToken()]));
 
-  const ca = await generateCa({ commonName: 'Moor Test CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test CA' });
   const server = await issueServerCert(ca, ['localhost', '127.0.0.1']);
   const dir = makeTempDir('gateway');
 

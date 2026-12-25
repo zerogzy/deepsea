@@ -12,32 +12,32 @@ import { DEFAULT_VM_NAME } from '../../ui-kit/backend.ts';
 import { expectText, ids, visible } from './chat-helpers.ts';
 import { expectLoginError, expectOnLoginPage, loginOk, savedAuth, scenario, SPEC_TEXT, waitDisconnectedWith } from './login-helpers.ts';
 
-const NEW_PASSWORD = 'moor-test-pass-2';
+const NEW_PASSWORD = 'deepsea-test-pass-2';
 
 test('被管理端断开 / 账号被停用（4001）：回到登录页，提示"账号已停用"，保存的凭据被删掉', async () => {
   await scenario(async ({ be, launch }) => {
-    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    await loginOk(moor, be);
+    const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+    await loginOk(deepsea, be);
     const s = await be.manager.adminSession();
     expect((await s.post(`/admin/api/sub-accounts/${be.subAccountId}/disable`)).status).toBe(204);
     await waitDisconnectedWith(be, 4001);
 
-    await expectLoginError(moor, SPEC_TEXT.disabled);
-    await expectOnLoginPage(moor);
-    expect(savedAuth(moor.userData), '保存的凭据应被删掉').not.toHaveProperty('refreshEnc');
+    await expectLoginError(deepsea, SPEC_TEXT.disabled);
+    await expectOnLoginPage(deepsea);
+    expect(savedAuth(deepsea.userData), '保存的凭据应被删掉').not.toHaveProperty('refreshEnc');
   });
 });
 
 test('被管理端断开 / VM 被收回（4002）：显示"VM 已被收回"和"管理员还没有给你分配 VM"', async () => {
   await scenario(async ({ be, launch }) => {
-    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    await loginOk(moor, be);
+    const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+    await loginOk(deepsea, be);
     const s = await be.manager.adminSession();
     const res = await s.post(`/admin/api/vms/${be.vmId!}/destroy`, { confirmName: DEFAULT_VM_NAME });
     expect(res.status, `收回：${String(res.body?.error)}`).toBe(200);
     await waitDisconnectedWith(be, 4002);
 
-    const w = moor.window;
+    const w = deepsea.window;
     await visible(w.getByTestId(ids.noVm.page));
     await expectText(w.getByTestId(ids.noVm.reclaimed), (t) => t.includes(SPEC_TEXT.reclaimed), `应提示"${SPEC_TEXT.reclaimed}"`);
     await expectText(w.getByTestId(ids.noVm.message), (t) => t.includes(SPEC_TEXT.noVm), `应提示"${SPEC_TEXT.noVm}"`);
@@ -48,16 +48,16 @@ test('被管理端断开 / VM 被收回（4002）：显示"VM 已被收回"和"�
 
 test('被管理端断开 / 别处改了密码（4003）：回到登录页，提示"登录已失效，请重新登录"，保存的凭据被删掉', async () => {
   await scenario(async ({ be, launch }) => {
-    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    await loginOk(moor, be);
+    const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+    await loginOk(deepsea, be);
     // 另一台电脑：同一个子账号另登录一次，用它的凭据改密码
     const ep = { base: be.manager.clientApiBase, ca: be.ca };
     const elsewhere = await be.manager.login(be.username, be.password);
     expect((await accountApi.changePassword(ep, elsewhere, { oldPassword: be.password, newPassword: NEW_PASSWORD })).ok).toBe(true);
     await waitDisconnectedWith(be, 4003);
 
-    await expectLoginError(moor, SPEC_TEXT.loginExpired);
-    await expectOnLoginPage(moor);
-    expect(savedAuth(moor.userData), '保存的凭据应被删掉').not.toHaveProperty('refreshEnc');
+    await expectLoginError(deepsea, SPEC_TEXT.loginExpired);
+    await expectOnLoginPage(deepsea);
+    expect(savedAuth(deepsea.userData), '保存的凭据应被删掉').not.toHaveProperty('refreshEnc');
   });
 });

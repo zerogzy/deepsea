@@ -35,7 +35,7 @@ interface Harness {
 function harness(gate = new ScryptGate()): Harness {
   const hold: Harness['hold'] = { verify: false, hash: false, held: [] };
   const wait = (on: boolean): Promise<void> | undefined => (on ? new Promise<void>((r) => hold.held.push(r)) : undefined);
-  const store = openStore(path.join(makeTempDir('sub-unit'), 'moor.db'));
+  const store = openStore(path.join(makeTempDir('sub-unit'), 'deepsea.db'));
   opened.push(store);
   const clock = createFakeClock();
   const tickets = new TicketTable(clock);
@@ -66,7 +66,7 @@ function harness(gate = new ScryptGate()): Harness {
 }
 
 async function withAlice(h: Harness): Promise<number> {
-  const r = await h.svc.create('alice', 'moor-test-pass-1');
+  const r = await h.svc.create('alice', 'deepsea-test-pass-1');
   if (!r.ok) throw new Error(r.error);
   return r.account.id;
 }
@@ -95,19 +95,19 @@ describe('SubAccountService.login', () => {
     const h = harness();
     await withAlice(h);
     h.verifyCalls.length = 0;
-    expect(await h.svc.login('nobody', 'moor-test-pass-1')).toEqual({ ok: false, error: 'bad_credentials' });
+    expect(await h.svc.login('nobody', 'deepsea-test-pass-1')).toEqual({ ok: false, error: 'bad_credentials' });
     expect(h.verifyCalls).toEqual([DUMMY_PASSWORD_HASH]);
     // 不合规的用户名也算一遍，但不计入锁定
-    expect(await h.svc.login('a b', 'moor-test-pass-1')).toEqual({ ok: false, error: 'bad_credentials' });
+    expect(await h.svc.login('a b', 'deepsea-test-pass-1')).toEqual({ ok: false, error: 'bad_credentials' });
     expect(h.verifyCalls).toEqual([DUMMY_PASSWORD_HASH, DUMMY_PASSWORD_HASH]);
   });
 
   test('锁定期间不校验密码', async () => {
     const h = harness();
     await withAlice(h);
-    for (let i = 0; i < 5; i++) await h.svc.login('alice', `moor-test-wrong-${i}`);
+    for (let i = 0; i < 5; i++) await h.svc.login('alice', `deepsea-test-wrong-${i}`);
     h.verifyCalls.length = 0;
-    const r = await h.svc.login('alice', 'moor-test-pass-1');
+    const r = await h.svc.login('alice', 'deepsea-test-pass-1');
     expect(r).toMatchObject({ ok: false, error: 'locked' });
     expect(h.verifyCalls).toEqual([]);
   });
@@ -115,13 +115,13 @@ describe('SubAccountService.login', () => {
   test('停用的子账号密码对回 disabled，不签发、不清零失败次数', async () => {
     const h = harness();
     const id = await withAlice(h);
-    for (let i = 0; i < 4; i++) await h.svc.login('alice', `moor-test-wrong-${i}`);
+    for (let i = 0; i < 4; i++) await h.svc.login('alice', `deepsea-test-wrong-${i}`);
     h.svc.disable(id);
-    expect(await h.svc.login('alice', 'moor-test-pass-1')).toEqual({ ok: false, error: 'disabled' });
+    expect(await h.svc.login('alice', 'deepsea-test-pass-1')).toEqual({ ok: false, error: 'disabled' });
     expect(h.store.db.prepare('SELECT COUNT(*) AS n FROM refresh_tokens').get()).toEqual({ n: 0 });
     h.svc.enable(id);
     // 失败次数还在：再错一次就锁
-    expect(await h.svc.login('alice', 'moor-test-wrong-x')).toMatchObject({ error: 'locked' });
+    expect(await h.svc.login('alice', 'deepsea-test-wrong-x')).toMatchObject({ error: 'locked' });
   });
 
   test('scrypt 排队满时回 busy', async () => {
@@ -131,23 +131,23 @@ describe('SubAccountService.login', () => {
     const h = harness(gate);
     await withAlice(h);
     const held = gate.run(() => blocker);
-    expect(await h.svc.login('alice', 'moor-test-pass-1')).toEqual({ ok: false, error: 'busy' });
-    expect(await h.svc.create('bob', 'moor-test-pass-1')).toEqual({ ok: false, error: 'busy' });
+    expect(await h.svc.login('alice', 'deepsea-test-pass-1')).toEqual({ ok: false, error: 'busy' });
+    expect(await h.svc.create('bob', 'deepsea-test-pass-1')).toEqual({ ok: false, error: 'busy' });
     release();
     await held;
-    expect((await h.svc.login('alice', 'moor-test-pass-1')).ok).toBe(true);
+    expect((await h.svc.login('alice', 'deepsea-test-pass-1')).ok).toBe(true);
   });
 
   test('登录审计：clientVersion 截到 64 个字符，不带密码', async () => {
     const h = harness();
     const id = await withAlice(h);
-    await h.svc.login('alice', 'moor-test-pass-1', { remote: '127.0.0.1', clientVersion: 'v'.repeat(100) });
-    await h.svc.login('nobody', 'moor-test-pass-1');
+    await h.svc.login('alice', 'deepsea-test-pass-1', { remote: '127.0.0.1', clientVersion: 'v'.repeat(100) });
+    await h.svc.login('nobody', 'deepsea-test-pass-1');
     expect(h.attempts).toEqual([
       { username: 'alice', subAccountId: id, ok: true, remote: '127.0.0.1', clientVersion: 'v'.repeat(64) },
       { username: 'nobody', ok: false, error: 'bad_credentials' },
     ]);
-    expect(JSON.stringify(h.attempts)).not.toContain('moor-test-pass-1');
+    expect(JSON.stringify(h.attempts)).not.toContain('deepsea-test-pass-1');
   });
 });
 
@@ -155,7 +155,7 @@ describe('记住登录的凭据', () => {
   test('满 30 天那一刻过期；作废先于过期判断', async () => {
     const h = harness();
     await withAlice(h);
-    const r = await h.svc.login('alice', 'moor-test-pass-1');
+    const r = await h.svc.login('alice', 'deepsea-test-pass-1');
     if (!r.ok) throw new Error(r.error);
     h.clock.advance(REFRESH_TTL_MS - 1);
     expect(h.svc.checkRefresh(r.refreshToken).ok).toBe(true);
@@ -167,7 +167,7 @@ describe('记住登录的凭据', () => {
 
   test('格式不对、查不到都是 bad_credentials', () => {
     const h = harness();
-    for (const t of ['', 'moor_rt_', `moor_rt_${'a'.repeat(42)}`, `moor_tk_${'a'.repeat(43)}`, `moor_rt_${'a'.repeat(43)}`]) {
+    for (const t of ['', 'deepsea_rt_', `deepsea_rt_${'a'.repeat(42)}`, `deepsea_tk_${'a'.repeat(43)}`, `deepsea_rt_${'a'.repeat(43)}`]) {
       expect(h.svc.checkRefresh(t), t).toEqual({ ok: false, error: 'bad_credentials' });
     }
   });
@@ -175,7 +175,7 @@ describe('记住登录的凭据', () => {
   test('过期超过 7 天的行被清理，没到的留着', async () => {
     const h = harness();
     await withAlice(h);
-    await h.svc.login('alice', 'moor-test-pass-1');
+    await h.svc.login('alice', 'deepsea-test-pass-1');
     h.clock.advance(REFRESH_TTL_MS + REFRESH_PRUNE_AFTER_MS - 1);
     expect(h.svc.pruneRefreshTokens()).toBe(0);
     h.clock.advance(2);
@@ -187,12 +187,12 @@ describe('作废全部登录', () => {
   test('改密码：其他凭据和票据作废，新凭据能用，通知 password', async () => {
     const h = harness();
     const id = await withAlice(h);
-    const a = await h.svc.login('alice', 'moor-test-pass-1');
-    const b = await h.svc.login('alice', 'moor-test-pass-1');
+    const a = await h.svc.login('alice', 'deepsea-test-pass-1');
+    const b = await h.svc.login('alice', 'deepsea-test-pass-1');
     if (!a.ok || !b.ok) throw new Error('login');
     const tb = h.svc.ticket(b.refreshToken);
     if (!tb.ok) throw new Error('ticket');
-    const r = await h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'moor-test-pass-2');
+    const r = await h.svc.changePassword(a.refreshToken, 'deepsea-test-pass-1', 'deepsea-test-pass-2');
     if (!r.ok) throw new Error(r.error);
     expect(h.svc.checkRefresh(a.refreshToken)).toEqual({ ok: false, error: 'revoked' });
     expect(h.svc.checkRefresh(b.refreshToken)).toEqual({ ok: false, error: 'revoked' });
@@ -204,19 +204,19 @@ describe('作废全部登录', () => {
   test('改密码的检查顺序：凭据 → 锁定 → 旧密码 → 新密码', async () => {
     const h = harness();
     await withAlice(h);
-    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    const a = await h.svc.login('alice', 'deepsea-test-pass-1');
     if (!a.ok) throw new Error('login');
-    expect(await h.svc.changePassword('moor_rt_x', 'x', 'y')).toEqual({ ok: false, error: 'bad_credentials' });
+    expect(await h.svc.changePassword('deepsea_rt_x', 'x', 'y')).toEqual({ ok: false, error: 'bad_credentials' });
     // 旧密码不对且新密码不合规：先报旧密码
-    expect(await h.svc.changePassword(a.refreshToken, 'moor-test-wrong', 'short')).toEqual({ ok: false, error: 'wrong_password' });
-    expect(await h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'short')).toEqual({ ok: false, error: 'weak_password' });
+    expect(await h.svc.changePassword(a.refreshToken, 'deepsea-test-wrong', 'short')).toEqual({ ok: false, error: 'wrong_password' });
+    expect(await h.svc.changePassword(a.refreshToken, 'deepsea-test-pass-1', 'short')).toEqual({ ok: false, error: 'weak_password' });
     expect(h.revoked).toEqual([]);
   });
 
   test('停用：凭据和票据作废，通知 disabled；重置密码通知 password；不存在的 ID not_found', async () => {
     const h = harness();
     const id = await withAlice(h);
-    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    const a = await h.svc.login('alice', 'deepsea-test-pass-1');
     if (!a.ok) throw new Error('login');
     const t = h.svc.ticket(a.refreshToken);
     if (!t.ok) throw new Error('ticket');
@@ -224,14 +224,14 @@ describe('作废全部登录', () => {
     expect(h.svc.checkRefresh(a.refreshToken)).toEqual({ ok: false, error: 'revoked' });
     expect(h.tickets.size).toBe(0);
     expect(h.svc.enable(id)).toEqual({ ok: true });
-    expect(await h.svc.resetPassword(id, 'moor-test-pass-3')).toEqual({ ok: true });
+    expect(await h.svc.resetPassword(id, 'deepsea-test-pass-3')).toEqual({ ok: true });
     expect(h.revoked).toEqual([
       [id, 'disabled'],
       [id, 'password'],
     ]);
     expect(h.svc.disable(999)).toEqual({ ok: false, error: 'not_found' });
     expect(h.svc.enable(999)).toEqual({ ok: false, error: 'not_found' });
-    expect(await h.svc.resetPassword(999, 'moor-test-pass-3')).toEqual({ ok: false, error: 'not_found' });
+    expect(await h.svc.resetPassword(999, 'deepsea-test-pass-3')).toEqual({ ok: false, error: 'not_found' });
     expect(await h.svc.resetPassword(id, 'short')).toEqual({ ok: false, error: 'weak_password' });
   });
 });
@@ -243,7 +243,7 @@ describe('scrypt 期间账号变了（第 1 轮审查 A1）', () => {
   /** 再错 n 次，返回最后一次的结果。 */
   async function failTimes(h: Harness, n: number): Promise<unknown> {
     let r: unknown;
-    for (let i = 0; i < n; i++) r = await h.svc.login('alice', `moor-test-wrong-${i}`);
+    for (let i = 0; i < n; i++) r = await h.svc.login('alice', `deepsea-test-wrong-${i}`);
     return r;
   }
 
@@ -251,9 +251,9 @@ describe('scrypt 期间账号变了（第 1 轮审查 A1）', () => {
     const h = harness();
     const id = await withAlice(h);
     h.hold.verify = true;
-    const p = h.svc.login('alice', 'moor-test-pass-1');
+    const p = h.svc.login('alice', 'deepsea-test-pass-1');
     expect(h.hold.held).toHaveLength(1);
-    expect(await h.svc.resetPassword(id, 'moor-test-pass-2')).toEqual({ ok: true });
+    expect(await h.svc.resetPassword(id, 'deepsea-test-pass-2')).toEqual({ ok: true });
     h.hold.verify = false;
     h.hold.held.shift()!();
     expect(await p).toEqual({ ok: false, error: 'bad_credentials' });
@@ -266,7 +266,7 @@ describe('scrypt 期间账号变了（第 1 轮审查 A1）', () => {
     const h = harness();
     const id = await withAlice(h);
     h.hold.verify = true;
-    const p = h.svc.login('alice', 'moor-test-pass-1');
+    const p = h.svc.login('alice', 'deepsea-test-pass-1');
     h.svc.disable(id);
     h.hold.held.shift()!();
     expect(await p).toEqual({ ok: false, error: 'disabled' });
@@ -277,7 +277,7 @@ describe('scrypt 期间账号变了（第 1 轮审查 A1）', () => {
     const h = harness();
     const id = await withAlice(h);
     h.hold.verify = true;
-    const p = h.svc.login('alice', 'moor-test-pass-1');
+    const p = h.svc.login('alice', 'deepsea-test-pass-1');
     h.store.subAccounts.delete(id);
     h.hold.held.shift()!();
     expect(await p).toEqual({ ok: false, error: 'bad_credentials' });
@@ -290,8 +290,8 @@ describe('scrypt 期间账号变了（第 1 轮审查 A1）', () => {
     const h = harness(new ScryptGate({ maxConcurrent: 8 }));
     await withAlice(h);
     h.hold.verify = true;
-    const wrong = [0, 1, 2, 3, 4].map((i) => h.svc.login('alice', `moor-test-wrong-${i}`));
-    const right = h.svc.login('alice', 'moor-test-pass-1');
+    const wrong = [0, 1, 2, 3, 4].map((i) => h.svc.login('alice', `deepsea-test-wrong-${i}`));
+    const right = h.svc.login('alice', 'deepsea-test-pass-1');
     expect(h.hold.held).toHaveLength(6);
     for (let i = 0; i < 5; i++) h.hold.held.shift()!();
     const results = await Promise.all(wrong);
@@ -304,25 +304,25 @@ describe('scrypt 期间账号变了（第 1 轮审查 A1）', () => {
   test('改密码在验旧密码时被重置了密码：按旧密码不对处理并计数，哈希留着重置的', async () => {
     const h = harness();
     const id = await withAlice(h);
-    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    const a = await h.svc.login('alice', 'deepsea-test-pass-1');
     if (!a.ok) throw new Error('login');
     h.hold.verify = true;
-    const p = h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'moor-test-pass-9');
-    expect(await h.svc.resetPassword(id, 'moor-test-pass-2')).toEqual({ ok: true });
+    const p = h.svc.changePassword(a.refreshToken, 'deepsea-test-pass-1', 'deepsea-test-pass-9');
+    expect(await h.svc.resetPassword(id, 'deepsea-test-pass-2')).toEqual({ ok: true });
     h.hold.verify = false;
     h.hold.held.shift()!();
     expect(await p).toEqual({ ok: false, error: 'wrong_password' });
-    expect(h.store.subAccounts.get(id)?.passwordHash).toBe('fake:moor-test-pass-2');
+    expect(h.store.subAccounts.get(id)?.passwordHash).toBe('fake:deepsea-test-pass-2');
     expect(await failTimes(h, 4)).toMatchObject({ ok: false, error: 'locked' });
   });
 
   test('改密码在验旧密码时子账号被删除：回 bad_credentials', async () => {
     const h = harness();
     const id = await withAlice(h);
-    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    const a = await h.svc.login('alice', 'deepsea-test-pass-1');
     if (!a.ok) throw new Error('login');
     h.hold.verify = true;
-    const p = h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'moor-test-pass-9');
+    const p = h.svc.changePassword(a.refreshToken, 'deepsea-test-pass-1', 'deepsea-test-pass-9');
     h.store.subAccounts.delete(id);
     h.hold.held.shift()!();
     expect(await p).toEqual({ ok: false, error: 'bad_credentials' });
@@ -331,54 +331,54 @@ describe('scrypt 期间账号变了（第 1 轮审查 A1）', () => {
   test('改密码在验旧密码时被停用：凭据已作废，回 revoked，不换哈希', async () => {
     const h = harness();
     const id = await withAlice(h);
-    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    const a = await h.svc.login('alice', 'deepsea-test-pass-1');
     if (!a.ok) throw new Error('login');
     h.hold.verify = true;
-    const p = h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'moor-test-pass-9');
+    const p = h.svc.changePassword(a.refreshToken, 'deepsea-test-pass-1', 'deepsea-test-pass-9');
     h.svc.disable(id);
     h.hold.held.shift()!();
     expect(await p).toEqual({ ok: false, error: 'revoked' });
-    expect(h.store.subAccounts.get(id)?.passwordHash).toBe('fake:moor-test-pass-1');
+    expect(h.store.subAccounts.get(id)?.passwordHash).toBe('fake:deepsea-test-pass-1');
   });
 
   test('改密码在算新哈希时哈希被换了（凭据没作废）：不改、不签发', async () => {
     const h = harness();
     const id = await withAlice(h);
-    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    const a = await h.svc.login('alice', 'deepsea-test-pass-1');
     if (!a.ok) throw new Error('login');
     h.hold.hash = true;
-    const p = h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'moor-test-pass-9');
+    const p = h.svc.changePassword(a.refreshToken, 'deepsea-test-pass-1', 'deepsea-test-pass-9');
     await Promise.resolve();
     await new Promise((r) => setImmediate(r));
     expect(h.hold.held).toHaveLength(1);
-    h.store.subAccounts.setPassword(id, 'fake:moor-test-pass-2');
+    h.store.subAccounts.setPassword(id, 'fake:deepsea-test-pass-2');
     h.hold.held.shift()!();
     expect(await p).toMatchObject({ ok: false });
-    expect(h.store.subAccounts.get(id)?.passwordHash).toBe('fake:moor-test-pass-2');
+    expect(h.store.subAccounts.get(id)?.passwordHash).toBe('fake:deepsea-test-pass-2');
     expect(tokenRows(h)).toEqual({ n: 1 });
   });
 
   test('同一子账号并发 5 次旧密码不对加 1 次对的改密码：锁定后对的也回 locked', async () => {
     const h = harness(new ScryptGate({ maxConcurrent: 8 }));
     const id = await withAlice(h);
-    const a = await h.svc.login('alice', 'moor-test-pass-1');
+    const a = await h.svc.login('alice', 'deepsea-test-pass-1');
     if (!a.ok) throw new Error('login');
     h.hold.verify = true;
-    const wrong = [0, 1, 2, 3, 4].map((i) => h.svc.changePassword(a.refreshToken, `moor-test-wrong-${i}`, 'moor-test-pass-9'));
-    const right = h.svc.changePassword(a.refreshToken, 'moor-test-pass-1', 'moor-test-pass-9');
+    const wrong = [0, 1, 2, 3, 4].map((i) => h.svc.changePassword(a.refreshToken, `deepsea-test-wrong-${i}`, 'deepsea-test-pass-9'));
+    const right = h.svc.changePassword(a.refreshToken, 'deepsea-test-pass-1', 'deepsea-test-pass-9');
     expect(h.hold.held).toHaveLength(6);
     for (let i = 0; i < 5; i++) h.hold.held.shift()!();
     expect((await Promise.all(wrong))[4]).toMatchObject({ ok: false, error: 'locked' });
     h.hold.held.shift()!();
     expect(await right).toMatchObject({ ok: false, error: 'locked' });
-    expect(h.store.subAccounts.get(id)?.passwordHash).toBe('fake:moor-test-pass-1');
+    expect(h.store.subAccounts.get(id)?.passwordHash).toBe('fake:deepsea-test-pass-1');
   });
 });
 
 // 第 8 组：握手时用掉票据（design.md 决策 4、5）
 describe('SubAccountService.redeemTicket 和 DbDirectory', () => {
   async function ticketFor(h: Harness): Promise<{ refreshToken: string; ticket: string }> {
-    const l = await h.svc.login('alice', 'moor-test-pass-1');
+    const l = await h.svc.login('alice', 'deepsea-test-pass-1');
     if (!l.ok) throw new Error('login');
     const t = h.svc.ticket(l.refreshToken);
     if (!t.ok) throw new Error('ticket');
@@ -395,7 +395,7 @@ describe('SubAccountService.redeemTicket 和 DbDirectory', () => {
     h.clock.advance(TICKET_TTL_MS);
     expect(h.svc.redeemTicket(b.ticket)).toEqual({ ok: false, reason: 'expired' });
     expect(h.svc.redeemTicket(b.ticket)).toEqual({ ok: false, reason: 'bad_token' });
-    expect(h.svc.redeemTicket('moor_rt_x')).toEqual({ ok: false, reason: 'bad_token' });
+    expect(h.svc.redeemTicket('deepsea_rt_x')).toEqual({ ok: false, reason: 'bad_token' });
   });
 
   test('换它的记住登录凭据已作废或过期 revoked；子账号停用或不在了 disabled；都先用掉票据', async () => {
@@ -456,7 +456,7 @@ describe('TicketTable', () => {
     const clock = createFakeClock();
     const t = new TicketTable(clock);
     const a = t.issue(1, 'h');
-    expect(a).toMatch(/^moor_tk_[A-Za-z0-9_-]{43}$/);
+    expect(a).toMatch(/^deepsea_tk_[A-Za-z0-9_-]{43}$/);
     clock.advance(TICKET_TTL_MS - 1);
     expect(t.take(a)).toEqual({ ok: true, entry: { subAccountId: 1, refreshHash: 'h', expiresAt: clock.now() + 1 } });
     expect(t.take(a)).toEqual({ ok: false, reason: 'unknown' });
@@ -493,7 +493,7 @@ describe('TicketTable', () => {
 
   test('格式不对的票据回 unknown', () => {
     const t = new TicketTable(createFakeClock());
-    for (const s of ['', 'moor_tk_', `moor_rt_${'a'.repeat(43)}`, `moor_tk_${'a'.repeat(44)}`]) expect(t.take(s)).toEqual({ ok: false, reason: 'unknown' });
+    for (const s of ['', 'deepsea_tk_', `deepsea_rt_${'a'.repeat(43)}`, `deepsea_tk_${'a'.repeat(44)}`]) expect(t.take(s)).toEqual({ ok: false, reason: 'unknown' });
   });
 });
 
@@ -501,7 +501,7 @@ describe('删除子账号（任务 9.5，决策 7）', () => {
   test('先停用、作废登录（4001 的通知），再销毁 VM，最后删行；同名可以再建', async () => {
     const h = harness();
     const id = await withAlice(h);
-    const login = await h.svc.login('alice', 'moor-test-pass-1');
+    const login = await h.svc.login('alice', 'deepsea-test-pass-1');
     if (!login.ok) throw new Error('login');
     const order: string[] = [];
     const r = await h.svc.remove(id, 'alice', async (subId) => {
@@ -515,8 +515,8 @@ describe('删除子账号（任务 9.5，决策 7）', () => {
     expect(h.revoked).toEqual([[id, 'disabled']]);
     expect(order).toEqual([`destroy:${id}`]);
     expect(h.store.subAccounts.get(id)).toBeUndefined();
-    expect((await h.svc.login('alice', 'moor-test-pass-1')).ok).toBe(false);
-    expect((await h.svc.create('alice', 'moor-test-pass-2')).ok).toBe(true);
+    expect((await h.svc.login('alice', 'deepsea-test-pass-1')).ok).toBe(false);
+    expect((await h.svc.create('alice', 'deepsea-test-pass-2')).ok).toBe(true);
   });
 
   test('确认名不对：什么都不做', async () => {
@@ -537,7 +537,7 @@ describe('删除子账号（任务 9.5，决策 7）', () => {
     expect(await h.svc.remove(id, 'alice', async () => false)).toEqual({ ok: false, error: 'destroy_failed' });
     const row = h.store.subAccounts.get(id);
     expect(row?.disabled).toBe(true);
-    expect(await h.svc.login('alice', 'moor-test-pass-1')).toMatchObject({ ok: false, error: 'disabled' });
+    expect(await h.svc.login('alice', 'deepsea-test-pass-1')).toMatchObject({ ok: false, error: 'disabled' });
     expect(await h.svc.remove(id, 'alice', async () => true)).toEqual({ ok: true });
     expect(h.store.subAccounts.get(id)).toBeUndefined();
   });
@@ -552,7 +552,7 @@ describe('票据里的 VM（review.md 第 70 条）', () => {
   test('分到的 VM 正在销毁时，票据的 vm 为 null；没在销毁时是它的名字', async () => {
     const h = harness();
     const id = await withAlice(h);
-    const login = await h.svc.login('alice', 'moor-test-pass-1');
+    const login = await h.svc.login('alice', 'deepsea-test-pass-1');
     if (!login.ok) throw new Error('login');
     h.store.vms.insert({ id: 'vm-0123456789ab', name: 'vm-a', cpuCount: 1, memoryMib: 1024, diskGib: 16, state: 'creating', agentTokenHash: 'h', createdAt: 0 });
     h.store.vms.update('vm-0123456789ab', { state: 'assigned', assignedTo: id, assignedUsername: 'alice', assignedAt: 0 });

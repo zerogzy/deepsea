@@ -18,7 +18,7 @@ import { waitUntil } from '../session-helpers.ts';
 import type { Cleanups } from '../session-helpers.ts';
 
 /** 假凭据：只给这个测试里的假管理端看，它不校验。 */
-const FAKE_AGENT_TOKEN = 'moor-fake-agent-token-3d5f7a9c1e2b4d6f8a0c2e4f6a8b0d2f';
+const FAKE_AGENT_TOKEN = 'deepsea-fake-agent-token-3d5f7a9c1e2b4d6f8a0c2e4f6a8b0d2f';
 
 /** 管理端这一侧看到的中转端连接。times 和 conn.frames 下标一一对应，是每一帧到达时的 Date.now()。 */
 export interface AgentLink {
@@ -33,7 +33,7 @@ export interface DirectEnv {
 
 /** 起假管理端和连到它的测试中转端，都登记到清理列表（先关中转端，再关假管理端）。 */
 export async function setupDirect(cleanups: Cleanups, agentOptions: TestAgentOptions): Promise<DirectEnv> {
-  const ca = await generateCa({ commonName: 'Moor Test CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test CA' });
   const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
   const server = https.createServer({ cert: cert.certPem, key: cert.keyPem });
   const wss = new WebSocketServer({ server, path: '/agent' });

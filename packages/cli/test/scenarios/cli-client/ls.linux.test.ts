@@ -1,6 +1,6 @@
 // 场景测试（Linux 专有）：cli-client / 列目录 / 名字含控制字符、名字不是合法 UTF-8
 // 依据：specs/cli-client/spec.md「列目录」；design.md 决策 14（名字里的控制字符写成 \xHH，反斜杠写成 \\；
-// omitted 大于 0 时，标准错误打印 "moor: <n> entries with non-UTF-8 names omitted"）、决策 7（fs.list 的 omitted）。
+// omitted 大于 0 时，标准错误打印 "deepsea: <n> entries with non-UTF-8 names omitted"）、决策 7（fs.list 的 omitted）。
 // Windows 的文件名不能含控制字符，也建不出名字含 0xFF 字节的文件，所以放在开发 VM 上跑（pnpm test:vm）。
 import { readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -51,7 +51,7 @@ describe('cli-client / 列目录 / 名字不是合法 UTF-8（审查意见 F-cli
     const exit = await cli.waitExit(15_000);
 
     expect(exit.code, cli.describe()).toBe(0);
-    expect(cli.stderrLines()).toContain('moor: 1 entries with non-UTF-8 names omitted');
+    expect(cli.stderrLines()).toContain('deepsea: 1 entries with non-UTF-8 names omitted');
     const lines = cli.stdout.split('\n');
     expect(lines.pop()).toBe('');
     expect(lines).toHaveLength(1);

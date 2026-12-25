@@ -109,7 +109,7 @@ describe('中转端解码管理端专用方法（决策 9，任务 9.4）', () =
   // 第 1 轮审查 C9：每个管理端方法都要守住，不只 agent.logout。参数照各方法合格的给，排除"参数不对"的干扰
   const VALID_PARAMS: { [M in (typeof MANAGER_METHODS)[number]]: unknown } = {
     'agent.signIn.start': {},
-    'agent.signIn.submit': { code: 'moor-test-code' },
+    'agent.signIn.submit': { code: 'deepsea-test-code' },
     'agent.signIn.cancel': {},
     'agent.logout': {},
     'agent.health': {},
@@ -146,11 +146,11 @@ describe('中转端解码管理端专用方法（决策 9，任务 9.4）', () =
   });
 
   test('cid 为 mgr、参数不合格：回 BAD_REQUEST，不带收到的值', () => {
-    const r = at({ ch: 'rpc', id: 'm1', method: 'agent.signIn.submit', params: { code: 'abc#def', extra: 'moor_secret_value' }, cid: 'mgr' });
+    const r = at({ ch: 'rpc', id: 'm1', method: 'agent.signIn.submit', params: { code: 'abc#def', extra: 'deepsea_secret_value' }, cid: 'mgr' });
     expect(r.kind).toBe('reply');
     if (r.kind === 'reply') {
       expect(r.error.code).toBe('BAD_REQUEST');
-      expect(JSON.stringify(r.error)).not.toContain('moor_secret_value');
+      expect(JSON.stringify(r.error)).not.toContain('deepsea_secret_value');
     }
   });
 

@@ -6,7 +6,7 @@ import { hasLeak, hasLeakDeep, LEAK_MERGE_MS, LeakAlerter, STREAM_TAIL_BYTES, St
 import {
   CLAUDE_MASK,
   isMcpAddJson,
-  MOOR_MASK,
+  DEEPSEA_MASK,
   redactDeep,
   redactMcpStdin,
   redactText,
@@ -19,22 +19,22 @@ import type { Store } from '../src/store/index.ts';
 
 const B64 = 'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_-';
 const body = (n: number): string => B64.repeat(Math.ceil(n / B64.length)).slice(0, n);
-const moor = (kind: string, n = 43): string => `moor_${kind}_${body(n)}`;
+const deepsea = (kind: string, n = 43): string => `deepsea_${kind}_${body(n)}`;
 const claude = (mid: string, n = 60): string => `sk-ant-${mid}-${body(n)}`;
 const OAT = claude('oat01');
 
-describe('redactText：moor 凭据', () => {
-  test.each(['at', 'rt', 'tk', 'as'])('moor_%s_ 加 43 个字符打码', (kind) => {
-    const t = moor(kind);
-    expect(redactText(`x ${t} y`)).toBe(`x ${MOOR_MASK} y`);
+describe('redactText：deepsea 凭据', () => {
+  test.each(['at', 'rt', 'tk', 'as'])('deepsea_%s_ 加 43 个字符打码', (kind) => {
+    const t = deepsea(kind);
+    expect(redactText(`x ${t} y`)).toBe(`x ${DEEPSEA_MASK} y`);
   });
 
   test('形似的保持原文：别的前缀、少一个字符、大写前缀', () => {
-    for (const t of [moor('xx'), moor('at', 42), `MOOR_at_${body(43)}`, `moor_at${body(44)}`]) expect(redactText(t)).toBe(t);
+    for (const t of [deepsea('xx'), deepsea('at', 42), `DEEPSEA_at_${body(43)}`, `deepsea_at${body(44)}`]) expect(redactText(t)).toBe(t);
   });
 
   test('同一段文本里的多个都打码', () => {
-    expect(redactText(`${moor('at')},${moor('rt')}`)).toBe(`${MOOR_MASK},${MOOR_MASK}`);
+    expect(redactText(`${deepsea('at')},${deepsea('rt')}`)).toBe(`${DEEPSEA_MASK},${DEEPSEA_MASK}`);
   });
 });
 
@@ -71,23 +71,23 @@ describe('redactText：Claude 凭据', () => {
 describe('redactDeep', () => {
   // 第 1 轮审查 B9 改了这条：原来断言"键不动"，凭据放在对象的键里就原样进了审计；现在键也打码
   test('所有字符串值和对象的键都打码，原值不变', () => {
-    const input = { a: OAT, b: [moor('tk'), 1, null, { c: `前${OAT}后` }], [OAT]: true, n: 3 };
+    const input = { a: OAT, b: [deepsea('tk'), 1, null, { c: `前${OAT}后` }], [OAT]: true, n: 3 };
     const copy = structuredClone(input);
     const out = redactDeep(input);
-    expect(out).toEqual({ a: CLAUDE_MASK, b: [MOOR_MASK, 1, null, { c: `前${CLAUDE_MASK}后` }], [CLAUDE_MASK]: true, n: 3 });
+    expect(out).toEqual({ a: CLAUDE_MASK, b: [DEEPSEA_MASK, 1, null, { c: `前${CLAUDE_MASK}后` }], [CLAUDE_MASK]: true, n: 3 });
     expect(JSON.stringify(out)).not.toContain(OAT);
     expect(input).toEqual(copy);
   });
 
   test('键打码后撞名时加序号区分，值都留着；没打码的键原样（第 1 轮审查 B9）', () => {
-    const t1 = moor('at');
-    const t2 = moor('rt');
-    const out = redactDeep({ [t1]: 1, [`x${t2}`]: { [t2]: 'v' }, [MOOR_MASK]: 2, [`${MOOR_MASK}#2`]: 3, plain: 4 });
+    const t1 = deepsea('at');
+    const t2 = deepsea('rt');
+    const out = redactDeep({ [t1]: 1, [`x${t2}`]: { [t2]: 'v' }, [DEEPSEA_MASK]: 2, [`${DEEPSEA_MASK}#2`]: 3, plain: 4 });
     expect(out).toEqual({
-      [MOOR_MASK]: 1,
-      [`x${MOOR_MASK}`]: { [MOOR_MASK]: 'v' },
-      [`${MOOR_MASK}#2`]: 2,
-      [`${MOOR_MASK}#2#2`]: 3,
+      [DEEPSEA_MASK]: 1,
+      [`x${DEEPSEA_MASK}`]: { [DEEPSEA_MASK]: 'v' },
+      [`${DEEPSEA_MASK}#2`]: 2,
+      [`${DEEPSEA_MASK}#2#2`]: 3,
       plain: 4,
     });
     expect(JSON.stringify(out)).not.toContain(t1);
@@ -144,7 +144,7 @@ describe('hasLeak', () => {
   });
 
   test('形似的不算', () => {
-    for (const t of ['credentials.json', '.credentials.jso', claude('oat01', 19), claude('OAT01'), moor('at'), '']) expect(hasLeak(t)).toBe(false);
+    for (const t of ['credentials.json', '.credentials.jso', claude('oat01', 19), claude('OAT01'), deepsea('at'), '']) expect(hasLeak(t)).toBe(false);
   });
 
   test('hasLeakDeep 查值也查键', () => {
@@ -227,7 +227,7 @@ describe('LeakAlerter', () => {
     for (const s of stores.splice(0)) s.close();
   });
   const setup = () => {
-    const store = openStore(path.join(makeTempDir('leak-unit'), 'moor.db'));
+    const store = openStore(path.join(makeTempDir('leak-unit'), 'deepsea.db'));
     stores.push(store);
     const clock = createFakeClock();
     const logs: string[] = [];

@@ -1,4 +1,4 @@
-// 由 Moor 的 agent 镜像放置（p3b-vm-access design.md 决策 10）。
+// 由 DeepSea 的 agent 镜像放置（p3b-vm-access design.md 决策 10）。
 // 装完补丁不重启 VM：重启会打断子账号的对话，内核补丁等管理员在后台重启 VM 时生效。
 Unattended-Upgrade::Automatic-Reboot "false";
 // 只装安全源（vm-image「只有安全源」）：Ubuntu 默认的列表里还有发行版本身的源（不带后缀），这里清空后只列安全源。

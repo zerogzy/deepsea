@@ -1,5 +1,5 @@
 // 中转端包（agent 镜像和在线升级装的 agent.tar）里的 package.json 不能有装依赖时跑的脚本：VM 里的 install-agent.sh 跑
-// `pnpm install --prod --frozen-lockfile --filter "@moor/agent..."`，pnpm 带 --filter 也跑根项目的 postinstall，
+// `pnpm install --prod --frozen-lockfile --filter "@deepsea/agent..."`，pnpm 带 --filter 也跑根项目的 postinstall，
 // 而包里只有 isAgentPackageFile 选出的文件（没有 scripts/ 等），脚本一跑就失败（p3b-vm-access 第 17 组之后重建镜像时发现）。
 import { readFileSync } from 'node:fs';
 import path from 'node:path';

@@ -2,7 +2,7 @@
 // 依据：specs/wire-protocol/spec.md；manager/src/gateway.ts 的说明（ws 的 maxPayload 等于 MAX_FRAME_BYTES，
 // 超过的帧关闭发送方连接，关闭码 1009）。
 // 协议包里的大小判定已有单元测试（packages/protocol/test/scenarios/wire-protocol/frame-size.test.ts）。
-import { MAX_FRAME_BYTES } from '@moor/protocol';
+import { MAX_FRAME_BYTES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestGateway } from '../../../../packages/test-kit/src/index.ts';
 import type { TestGateway } from '../../../../packages/test-kit/src/index.ts';

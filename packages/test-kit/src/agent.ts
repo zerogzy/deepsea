@@ -64,12 +64,12 @@ export interface TestAgentOptions {
    */
   cli?: CliReplay;
   /**
-   * Claude 授权（p2-manager 决策 12）：期限用短时长测；BROWSER 临时目录的父目录不给时用一个 moor-test- 开头的临时目录
-   * （测试只碰 moor-test- 开头的资源）。
+   * Claude 授权（p2-manager 决策 12）：期限用短时长测；BROWSER 临时目录的父目录不给时用一个 deepsea-test- 开头的临时目录
+   * （测试只碰 deepsea-test- 开头的资源）。
    */
   signIn?: { timeouts?: Partial<SignInTimeouts>; browserParentDir?: string };
   /**
-   * claude 的配置目录（p2-manager 决策 15）。不给时用 <沙箱>/.claude（给了 sandbox 时），否则一个 moor-test- 开头的空临时目录：
+   * claude 的配置目录（p2-manager 决策 15）。不给时用 <沙箱>/.claude（给了 sandbox 时），否则一个 deepsea-test- 开头的空临时目录：
    * 测试里的中转端绝不读本机真实的 ~/.claude。
    */
   claudeConfigDir?: string;
@@ -93,7 +93,7 @@ export interface TestAgentOptions {
 }
 
 /** 默认的额度请求：不访问网络，直接失败。 */
-const offlineQuotaFetch: QuotaFetch = () => Promise.reject(new Error('moor-test: network disabled'));
+const offlineQuotaFetch: QuotaFetch = () => Promise.reject(new Error('deepsea-test: network disabled'));
 
 export interface LogEntry {
   level: 'info' | 'warn' | 'error';

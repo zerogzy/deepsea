@@ -16,7 +16,7 @@ afterEach(async () => {
 });
 
 // 形状和真 token 一样、但不在配置里的假 token
-const WRONG_TOKEN = 'moor-wrong-token-0123456789abcdefghijklmnopqrstuv';
+const WRONG_TOKEN = 'deepsea-wrong-token-0123456789abcdefghijklmnopqrstuv';
 
 /** 每条连接各发一个请求，确认都得到响应、连接都还开着。 */
 async function expectAllServing(conns: TestConnection[], tag: string): Promise<void> {

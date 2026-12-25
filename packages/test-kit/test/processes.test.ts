@@ -50,7 +50,7 @@ describe('子进程登记', () => {
   });
 
   test('启动失败的子进程从登记表移除', async () => {
-    const child = spawnTracked('moor-test-no-such-command', [], { stdio: 'ignore' });
+    const child = spawnTracked('deepsea-test-no-such-command', [], { stdio: 'ignore' });
     const closed = new Promise((resolve) => child.once('close', resolve));
     await new Promise((resolve) => child.once('error', resolve));
     await closed;

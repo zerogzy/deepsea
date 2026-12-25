@@ -7,7 +7,7 @@
 //   2. 在 <数据目录>\client-package\.tmp-<随机> 下写连接文件（connection.ts，地址和 <数据目录>\ca.crt 里的证书块），
 //      起子进程 process.execPath [<buildScript>, '--connection', <连接文件>, '--out', <临时目录下的 out>]
 //      （参数数组，不经 shell，cwd 是仓库根目录，stdout、stderr 合起来收着最后 OUTPUT_TAIL_LINES 行）；
-//   3. 以 0 退出且 out 下正好一个 .zip：移到 <数据目录>\client-package\Moor-<使用端版本>-<UTC 时间>.zip，写 current.json，
+//   3. 以 0 退出且 out 下正好一个 .zip：移到 <数据目录>\client-package\DeepSea-<使用端版本>-<UTC 时间>.zip，写 current.json，
 //      删掉别的包；状态 succeeded。否则状态 failed，带输出的最后 OUTPUT_TAIL_LINES 行（或说明出了什么事的一行）；原来的包不动；
 //   4. 不管成败删掉临时目录；记管理审计 client_package.build（带地址，不带 CA 内容）。
 // 使用端版本取 <仓库根目录>\client\package.json 的 version。
@@ -35,8 +35,8 @@ export const CURRENT_FILE = 'current.json';
 export const TEMP_PREFIX = '.tmp-';
 /** 失败时带的输出行数。 */
 export const OUTPUT_TAIL_LINES = 20;
-/** 包的文件名：Moor-<版本>-<YYYYMMDD>-<HHmmss>.zip（UTC）。 */
-export const PACKAGE_NAME_RE = /^Moor-[0-9A-Za-z.+-]+-\d{8}-\d{6}\.zip$/;
+/** 包的文件名：DeepSea-<版本>-<YYYYMMDD>-<HHmmss>.zip（UTC）。 */
+export const PACKAGE_NAME_RE = /^DeepSea-[0-9A-Za-z.+-]+-\d{8}-\d{6}\.zip$/;
 
 /** 仓库根目录（这个文件在 manager/src/client-package/ 下）。 */
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -52,12 +52,12 @@ const TARGET: AuditTarget = { type: 'infra', id: 'client-package', name: null };
 
 const pad = (n: number, w = 2): string => String(n).padStart(w, '0');
 
-/** 包的文件名：Moor-<version>-<YYYYMMDD>-<HHmmss>.zip，时间取 UTC。 */
+/** 包的文件名：DeepSea-<version>-<YYYYMMDD>-<HHmmss>.zip，时间取 UTC。 */
 export function packageFileName(version: string, ms: number): string {
   const d = new Date(ms);
   const day = `${pad(d.getUTCFullYear(), 4)}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}`;
   const time = `${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
-  return `Moor-${version}-${day}-${time}.zip`;
+  return `DeepSea-${version}-${day}-${time}.zip`;
 }
 
 /** current.json 的内容。 */

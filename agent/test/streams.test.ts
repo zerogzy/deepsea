@@ -5,8 +5,8 @@ import {
   STREAM_WINDOW_BYTES,
   parseStreamEndPayload,
   parseStreamErrorPayload,
-} from '@moor/protocol';
-import type { AgentStreamFrame } from '@moor/protocol';
+} from '@deepsea/protocol';
+import type { AgentStreamFrame } from '@deepsea/protocol';
 import { describe, expect, test } from 'vitest';
 import { RpcFailure } from '../src/connection.ts';
 import { STREAM_BACKLOG_PAUSE_BYTES, StreamManager } from '../src/streams.ts';

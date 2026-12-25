@@ -40,8 +40,8 @@ it(
   'manager-backup / 每天备份一次管理端的数据 / 用备份能恢复',
   async () => {
     tm = await startBackupManager();
-    const subId = await tm.createSubAccount('moor-test-restore-sub', SUB_PASSWORD);
-    const { vmId } = await tm.createVm('moor-test-restore-vm');
+    const subId = await tm.createSubAccount('deepsea-test-restore-sub', SUB_PASSWORD);
+    const { vmId } = await tm.createVm('deepsea-test-restore-vm');
     tm.markReady(vmId);
     const assigned = await tm.assign(vmId, subId);
     expect(assigned.status, `assign error=${String(assigned.body?.error)}`).toBe(200);
@@ -81,25 +81,25 @@ it(
     // 原来的管理员能登录后台
     const adminLogin = await adminHttpTo(app.admin.port, 'POST', '/admin/api/login', { username: tm.admin.username, password: tm.admin.password });
     expect(adminLogin.status, `admin login error=${String(adminLogin.body?.error)}`).toBe(200);
-    const setCookie = [adminLogin.headers['set-cookie'] ?? []].flat().find((c) => c.startsWith('moor_admin='));
+    const setCookie = [adminLogin.headers['set-cookie'] ?? []].flat().find((c) => c.startsWith('deepsea_admin='));
     expect(setCookie).toBeDefined();
     const cookie = setCookie!.split(';')[0]!;
 
     // 原来的子账号和 VM 记录都在（数据库里，也经后台看得到）
-    expect(app.store.subAccounts.get(subId)?.username).toBe('moor-test-restore-sub');
+    expect(app.store.subAccounts.get(subId)?.username).toBe('deepsea-test-restore-sub');
     const vm = app.store.vms.get(vmId);
-    expect(vm?.name).toBe('moor-test-restore-vm');
+    expect(vm?.name).toBe('deepsea-test-restore-vm');
     expect(vm?.assignedTo).toBe(subId);
     expect(app.store.admins.byUsername(tm.admin.username)?.id).toBe(adminBefore?.id);
     const subs = await adminHttpTo(app.admin.port, 'GET', '/admin/api/sub-accounts', undefined, cookie);
     expect(subs.status).toBe(200);
-    expect(JSON.stringify(subs.body)).toContain('moor-test-restore-sub');
+    expect(JSON.stringify(subs.body)).toContain('deepsea-test-restore-sub');
     const vms = await adminHttpTo(app.admin.port, 'GET', '/admin/api/vms', undefined, cookie);
     expect(vms.status).toBe(200);
     expect(JSON.stringify(vms.body)).toContain(vmId);
 
     // 用原来的 CA 证书能 TLS 连上使用端入口，原子账号登录成功
-    const r = await accountLogin({ base: `https://localhost:${app.clientEntry.port}/client/api/`, ca: caBefore }, { username: 'moor-test-restore-sub', password: SUB_PASSWORD });
+    const r = await accountLogin({ base: `https://localhost:${app.clientEntry.port}/client/api/`, ca: caBefore }, { username: 'deepsea-test-restore-sub', password: SUB_PASSWORD });
     expect(r.ok, JSON.stringify(r.ok ? { ok: true } : r)).toBe(true);
   },
   RESTORE_TEST_MS,

@@ -1,6 +1,6 @@
 // e2e-vm-agent.ts 的临时目录清理和进程收尾（10.4 审查）：在 Linux 上直接跑辅助脚本，TMPDIR 指向测试自己的目录。
 // 中转端连的端口上没有网关，它会一直重连；测试关掉标准输入让辅助脚本结束它。
-// 收尾的测试把中转端换成假的（MOOR_E2E_VM_AGENT_MAIN），假中转端把自己和子进程的 PID 写进文件。
+// 收尾的测试把中转端换成假的（DEEPSEA_E2E_VM_AGENT_MAIN），假中转端把自己和子进程的 PID 写进文件。
 import { spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -11,7 +11,7 @@ import { getRunId, isProcessAlive, makeTempDir, spawnTracked, vmAgentCommand } f
 
 const SCRIPT = fileURLToPath(new URL('./e2e-vm-agent.ts', import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const FAKE_TOKEN = 'moor-fake-e2e-token-5c1f0a9d7e3b';
+const FAKE_TOKEN = 'deepsea-fake-e2e-token-5c1f0a9d7e3b';
 const FAKE_CA = '-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n';
 
 interface Run {
@@ -45,12 +45,12 @@ async function deadPid(): Promise<number> {
 
 test('启动时清掉进程已不在的残留目录，留下进程还在的；结束后自己的目录也删掉', async () => {
   const root = makeTempDir('e2evmroot');
-  const stale = path.join(root, 'moor-test-old-e2eagent-x');
-  const live = path.join(root, 'moor-test-other-e2eagent-y');
+  const stale = path.join(root, 'deepsea-test-old-e2eagent-x');
+  const live = path.join(root, 'deepsea-test-other-e2eagent-y');
   mkdirSync(stale);
   mkdirSync(live);
-  writeFileSync(path.join(stale, 'moor-test.pid'), String(await deadPid()));
-  writeFileSync(path.join(live, 'moor-test.pid'), String(process.pid));
+  writeFileSync(path.join(stale, 'deepsea-test.pid'), String(await deadPid()));
+  writeFileSync(path.join(live, 'deepsea-test.pid'), String(process.pid));
 
   const r = run(root);
   await expect.poll(() => r.stdout(), { timeout: 10_000 }).toContain('"event":"started"');
@@ -58,7 +58,7 @@ test('启动时清掉进程已不在的残留目录，留下进程还在的；�
   expect(existsSync(live)).toBe(true);
   r.child.stdin!.end();
   await r.exited;
-  expect(readdirSync(root).filter((n) => n.includes('e2eagent')).sort()).toEqual(['moor-test-other-e2eagent-y']);
+  expect(readdirSync(root).filter((n) => n.includes('e2eagent')).sort()).toEqual(['deepsea-test-other-e2eagent-y']);
 }, 30_000);
 
 test('临时目录建不起来时报错退出，不启动中转端，错误信息里没有 token', async () => {
@@ -121,7 +121,7 @@ function killLeftovers(pids: number[]): void {
 test('中转端 5 秒内不退出时，按进程组强杀，它的子进程也不留下', async () => {
   const root = makeTempDir('e2evmgrp');
   const fake = fakeAgent(root, { ignoreTerm: true, detachedChild: false });
-  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main });
+  const r = run(root, { DEEPSEA_E2E_VM_AGENT_MAIN: fake.main });
   try {
     await expect.poll(() => r.stdout(), { timeout: 10_000 }).toContain('"event":"started"');
     await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
@@ -140,7 +140,7 @@ test('中转端 5 秒内不退出时，按进程组强杀，它的子进程也�
 test('中转端响应 SIGTERM 退出、留下子进程时，子进程也被结束', async () => {
   const root = makeTempDir('e2evmorph');
   const fake = fakeAgent(root, { ignoreTerm: false, detachedChild: false });
-  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main });
+  const r = run(root, { DEEPSEA_E2E_VM_AGENT_MAIN: fake.main });
   try {
     await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
     const [, child] = fake.pids();
@@ -158,7 +158,7 @@ test('中转端退出后清组时，留下的子进程先收到 SIGTERM；组一
   const marker = path.join(root, 'got-term');
   const script = `trap 'echo term > "${marker}"; exit 0' TERM; while :; do sleep 0.1; done`;
   const fake = fakeAgent(root, { ignoreTerm: false, detachedChild: false, child: ['bash', ['-c', script]] });
-  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main });
+  const r = run(root, { DEEPSEA_E2E_VM_AGENT_MAIN: fake.main });
   try {
     await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
     const [, child] = fake.pids();
@@ -179,7 +179,7 @@ test('中转端退出后留下的子进程不响应 SIGTERM 时，2 秒后被 SI
   const root = makeTempDir('e2evmkill');
   const script = `trap '' TERM; while :; do sleep 0.1; done`;
   const fake = fakeAgent(root, { ignoreTerm: false, detachedChild: false, child: ['bash', ['-c', script]] });
-  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main });
+  const r = run(root, { DEEPSEA_E2E_VM_AGENT_MAIN: fake.main });
   try {
     await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
     const [, child] = fake.pids();
@@ -196,7 +196,7 @@ test('中转端自己意外退出后，清组期间再收到 stop，辅助脚本
   const root = makeTempDir('e2evmcrash');
   const script = `trap '' TERM; while :; do sleep 0.1; done`;
   const fake = fakeAgent(root, { ignoreTerm: false, detachedChild: false, child: ['bash', ['-c', script]] });
-  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main });
+  const r = run(root, { DEEPSEA_E2E_VM_AGENT_MAIN: fake.main });
   try {
     await expect.poll(() => fake.pids().length, { timeout: 10_000 }).toBe(2);
     const [agentPid] = fake.pids();
@@ -218,7 +218,7 @@ test('startVmAgent 的远程命令：运行期间持有共享锁；结束后留�
   const root = makeTempDir('e2evmlock');
   const lock = path.join(root, 'lock');
   const fake = fakeAgent(root, { ignoreTerm: false, detachedChild: true });
-  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main }, vmAgentCommand(REPO_ROOT, lock));
+  const r = run(root, { DEEPSEA_E2E_VM_AGENT_MAIN: fake.main }, vmAgentCommand(REPO_ROOT, lock));
   const tryExclusive = (): number | null => {
     const c = spawnSync('flock', ['-x', '-n', lock, 'true']);
     return c.status;
@@ -257,7 +257,7 @@ test.each([
       'setInterval(() => {}, 1000);',
     ].join('\n'),
   );
-  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: main }, undefined, extraInput);
+  const r = run(root, { DEEPSEA_E2E_VM_AGENT_MAIN: main }, undefined, extraInput);
   try {
     await expect.poll(() => existsSync(copy), { timeout: 10_000 }).toBe(true);
     const config = JSON.parse(readFileSync(copy, 'utf8')) as Record<string, unknown>;
@@ -293,13 +293,13 @@ function argsRecordingAgent(root: string): { main: string; config: string; args:
 test('isolatedClaudeConfig：配置的 claudeConfigDir 是临时目录里新建的 0700 空目录，started 报告它，结束后删掉', async () => {
   const root = makeTempDir('e2evmiso');
   const fake = argsRecordingAgent(root);
-  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main }, undefined, { isolatedClaudeConfig: true });
+  const r = run(root, { DEEPSEA_E2E_VM_AGENT_MAIN: fake.main }, undefined, { isolatedClaudeConfig: true });
   let configDir = '';
   try {
     await expect.poll(() => existsSync(fake.config), { timeout: 10_000 }).toBe(true);
     const config = JSON.parse(readFileSync(fake.config, 'utf8')) as Record<string, unknown>;
     configDir = String(config['claudeConfigDir']);
-    expect(path.dirname(configDir).startsWith(path.join(root, `moor-test-${getRunId()}-e2eagent-`))).toBe(true);
+    expect(path.dirname(configDir).startsWith(path.join(root, `deepsea-test-${getRunId()}-e2eagent-`))).toBe(true);
     expect(path.basename(configDir)).toBe('claude-config');
     expect(statSync(configDir).mode & 0o777).toBe(0o700);
     expect(readdirSync(configDir)).toEqual([]);
@@ -317,7 +317,7 @@ test('isolatedClaudeConfig：配置的 claudeConfigDir 是临时目录里新建�
 test('不给 isolatedClaudeConfig：配置里没有 claudeConfigDir，started 的 claudeConfigDir 为 null', async () => {
   const root = makeTempDir('e2evmnoiso');
   const fake = argsRecordingAgent(root);
-  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main });
+  const r = run(root, { DEEPSEA_E2E_VM_AGENT_MAIN: fake.main });
   try {
     await expect.poll(() => existsSync(fake.config), { timeout: 10_000 }).toBe(true);
     const config = JSON.parse(readFileSync(fake.config, 'utf8')) as Record<string, unknown>;
@@ -337,7 +337,7 @@ test.each([
 ])('%s：中转端的参数和输入一致', async (_n, extraInput, extraArgs) => {
   const root = makeTempDir('e2evmargs');
   const fake = argsRecordingAgent(root);
-  const r = run(root, { MOOR_E2E_VM_AGENT_MAIN: fake.main }, undefined, extraInput);
+  const r = run(root, { DEEPSEA_E2E_VM_AGENT_MAIN: fake.main }, undefined, extraInput);
   try {
     await expect.poll(() => existsSync(fake.args), { timeout: 10_000 }).toBe(true);
     const args = JSON.parse(readFileSync(fake.args, 'utf8')) as string[];

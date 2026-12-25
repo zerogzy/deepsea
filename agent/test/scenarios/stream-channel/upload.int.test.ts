@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { STREAM_MAX_DATA_BYTES, STREAM_WINDOW_BYTES } from '@moor/protocol';
+import { STREAM_MAX_DATA_BYTES, STREAM_WINDOW_BYTES } from '@deepsea/protocol';
 import { Cleanups, waitUntil } from '../session-helpers.ts';
 import { openDownload, openUpload, sendUploadData, setupFiles, tempLeftovers, waitNoTempFiles, waitTempFile } from '../file-helpers.ts';
 import { expectEnd, expectError, readStream, sid } from '../stream-helpers.ts';

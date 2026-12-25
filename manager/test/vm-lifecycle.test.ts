@@ -16,7 +16,7 @@ afterEach(() => {
 });
 
 function setup(provider: VmProvider = createFakeProvider()): { store: Store; vms: VmLifecycle; logs: string[]; provider: VmProvider; clock: FakeClock } {
-  const store = openStore(path.join(makeTempDir('vm-unit'), 'moor.db'));
+  const store = openStore(path.join(makeTempDir('vm-unit'), 'deepsea.db'));
   opened.push(store);
   const logs: string[] = [];
   const clock = createFakeClock();
@@ -70,7 +70,7 @@ describe('新建', () => {
     const { store, vms } = setup(provider);
     const id = newVm(vms, 'vm-a');
     const token = provider.agentToken(id)!;
-    expect(token).toMatch(/^moor_at_[A-Za-z0-9_-]{43}$/);
+    expect(token).toMatch(/^deepsea_at_[A-Za-z0-9_-]{43}$/);
     await vms.idle(id);
     expect(JSON.stringify(store.db.prepare('SELECT * FROM vms').all())).not.toContain(token);
   });
@@ -355,7 +355,7 @@ describe('中转端连上和在线状态', () => {
     const tokenA = (provider as FakeProvider).agentToken(a)!;
     const tokenB = (provider as FakeProvider).agentToken(b)!;
     expect(vms.authenticateAgent(tokenA)).toEqual({ agentId: a, label: 'vm-a' });
-    expect(vms.authenticateAgent('moor_at_nope')).toBeNull();
+    expect(vms.authenticateAgent('deepsea_at_nope')).toBeNull();
     const again = new VmLifecycle({ store, clock, logger: createLogger(() => {}), provider });
     expect(again.authenticateAgent(tokenB)).toEqual({ agentId: b, label: 'vm-b' });
     store.vms.update(a, { agentTokenHash: null });
@@ -627,7 +627,7 @@ describe('收回和删除（任务 9.5，决策 8）', () => {
   // 第 1 轮审查 B11：销毁成功后调 onDestroyed（app 接到重算重复账号）；失败时不调；回调抛错不影响结果
   test('onDestroyed：销毁成功后调一次，此时已是 destroyed；destroy 失败时不调；回调抛错照样回成功', async () => {
     const provider = createFakeProvider();
-    const store = openStore(path.join(makeTempDir('vm-unit'), 'moor.db'));
+    const store = openStore(path.join(makeTempDir('vm-unit'), 'deepsea.db'));
     opened.push(store);
     const logs: string[] = [];
     const seen: Array<{ vmId: string; state: string }> = [];

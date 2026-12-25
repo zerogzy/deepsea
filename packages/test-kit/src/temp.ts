@@ -1,15 +1,15 @@
 // 测试临时目录和残留清理（design.md 决策 5，docs/review-and-testing.md「测试不能伤到宿主机和订阅」）。
 //
-// - 临时目录一律命名为 `moor-test-<运行编号>-<标签>-<随机>`，里面写一个 pid 文件，记录这次运行的主进程 PID。
-// - 清理残留只动 `moor-test-` 开头的目录，并且只删 pid 文件里的进程已经不在的；
+// - 临时目录一律命名为 `deepsea-test-<运行编号>-<标签>-<随机>`，里面写一个 pid 文件，记录这次运行的主进程 PID。
+// - 清理残留只动 `deepsea-test-` 开头的目录，并且只删 pid 文件里的进程已经不在的；
 //   进程还在（可能是另一次正在跑的测试）、或者没有可读的 pid 文件（可能刚建好还没写入）的一律不碰。
 import { lstatSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { getRunId, getRunPid } from './run.ts';
 
-export const TEMP_PREFIX = 'moor-test-';
-export const PID_FILE = 'moor-test.pid';
+export const TEMP_PREFIX = 'deepsea-test-';
+export const PID_FILE = 'deepsea-test.pid';
 
 /** 进程是否还在。signal 0 只检查，不发信号；EPERM 说明进程存在但属于别的用户。 */
 export function isProcessAlive(pid: number): boolean {
@@ -58,7 +58,7 @@ function readPid(dir: string): number | undefined {
   return Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
 }
 
-/** 列出 root 下 `moor-test-` 开头的真实目录（符号链接不算，不跟随）。 */
+/** 列出 root 下 `deepsea-test-` 开头的真实目录（符号链接不算，不跟随）。 */
 function listTestDirs(root: string, prefix: string): string[] {
   let names: string[];
   try {

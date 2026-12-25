@@ -19,7 +19,7 @@
 //
 // 上传（openUpload，流方向 'in'）：
 // - lstat 目标：是目录回 is_dir；已存在且不覆盖回 exists；
-// - 在目标目录建临时文件 `.<目标名>.moor-<8 位随机十六进制>.part`（O_CREAT | O_EXCL | O_WRONLY，0o666；目标名太长时只取开头一段，
+// - 在目标目录建临时文件 `.<目标名>.deepsea-<8 位随机十六进制>.part`（O_CREAT | O_EXCL | O_WRONLY，0o666；目标名太长时只取开头一段，
 //   临时文件名不超过 255 字节）；
 //   上一级目录不存在得到 ENOENT，回 not_found；
 // - 打开完成时 stream.throwIfCancelled()；收到的 DATA 按顺序写入，写完 stream.consumed(n)；
@@ -32,8 +32,8 @@ import type { Stats } from 'node:fs';
 import { link, lstat, mkdir, open, opendir, realpath, rename, rm, rmdir, stat, unlink } from 'node:fs/promises';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
-import { FS_LIST_MAX_ENTRIES, STREAM_MAX_DATA_BYTES, partFileName, rpcError } from '@moor/protocol';
-import type { FsEntry, FsEntryType, FsFailReason, FsStat, ParamsOf, ResultOf } from '@moor/protocol';
+import { FS_LIST_MAX_ENTRIES, STREAM_MAX_DATA_BYTES, partFileName, rpcError } from '@deepsea/protocol';
+import type { FsEntry, FsEntryType, FsFailReason, FsStat, ParamsOf, ResultOf } from '@deepsea/protocol';
 import { RpcFailure } from './connection.ts';
 import type { StreamHandle } from './streams.ts';
 
@@ -45,8 +45,8 @@ export interface FilesOptions {
 /** FS_FAILED 的 message：固定文字，不带路径和 errno 原文（决策 7）。 */
 export const FS_FAILED_MESSAGE = 'file operation failed';
 
-/** 上传临时文件名里的标记：`.<目标名>.moor-<8 位十六进制>.part`。 */
-export const UPLOAD_TEMP_PATTERN = /\.moor-[0-9a-f]{8}\.part$/;
+/** 上传临时文件名里的标记：`.<目标名>.deepsea-<8 位十六进制>.part`。 */
+export const UPLOAD_TEMP_PATTERN = /\.deepsea-[0-9a-f]{8}\.part$/;
 
 const REASONS: Readonly<Record<string, FsFailReason>> = {
   ENOENT: 'not_found',

@@ -4,7 +4,7 @@
 //   1. Host 头必须是 `127.0.0.1:<实际端口>` 或 `localhost:<实际端口>`（localhost 不区分大小写），否则 421 misdirected。
 //      防 DNS 重绑定，静态文件也查。
 //   2. /admin/api/* 下改数据的请求（POST、PUT、PATCH、DELETE）：Origin 必须是 `http://127.0.0.1:<端口>` 或
-//      `http://localhost:<端口>`，没有 Origin 也拒绝（403 bad_origin）；必须带 `X-Moor-Admin: 1`（403 missing_header）。
+//      `http://localhost:<端口>`，没有 Origin 也拒绝（403 bad_origin）；必须带 `X-DeepSea-Admin: 1`（403 missing_header）。
 //      登录也一样。
 //   3. /admin/api/* 下除了不要登录的路由（auth: false，只有登录），先查会话 cookie，没有或无效 401 unauthorized。
 //      在找路由之前查：没登录时不管路径存不存在都回 401，不透露有哪些接口。
@@ -23,7 +23,7 @@ import type { Logger } from '../log.ts';
 import { apiError, MAX_BODY_BYTES } from './http.ts';
 import type { AdminPrincipal, ApiResponse, Route } from './http.ts';
 
-export const ADMIN_HEADER = 'x-moor-admin';
+export const ADMIN_HEADER = 'x-deepsea-admin';
 
 export const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";

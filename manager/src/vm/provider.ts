@@ -6,7 +6,7 @@ export interface VmCreateSpec {
   cpuCount: number;
   memoryMiB: number;
   diskGiB: number;
-  /** 接入凭据原文（moor_at_…）。只交给 create，管理端之后不再持有。 */
+  /** 接入凭据原文（deepsea_at_…）。只交给 create，管理端之后不再持有。 */
   agentToken: string;
 }
 
@@ -29,7 +29,7 @@ export interface VmProvider {
   /** 开机（已分配的 VM 被关机后自动开机，决策 4）。 */
   start?(vmId: string, providerData: unknown): Promise<void>;
   /**
-   * 宿主机上属于 Moor 中转端 VM 的名字（`<前缀>vm-` 开头的，决策 4 的核对）和每个名字对应的 vmId。
+   * 宿主机上属于 DeepSea 中转端 VM 的名字（`<前缀>vm-` 开头的，决策 4 的核对）和每个名字对应的 vmId。
    * 名字是 `<前缀><vmId>` 的才算，别的 VM（路由 VM、别人的 VM）不在里面。
    */
   listVms?(): Promise<Array<{ name: string; vmId: string }>>;

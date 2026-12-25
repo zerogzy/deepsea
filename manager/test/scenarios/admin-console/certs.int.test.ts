@@ -1,6 +1,6 @@
 // 场景测试：admin-console / 中转端入口的证书
 // 依据：openspec/changes/p2-manager/specs/admin-console/spec.md「中转端入口的证书」，design.md 决策 2、18，
-// tasks.md 4.1 的安全项（只信任数据目录的 CA、rejectUnauthorized 保持默认、按 moor-manager 校验主机名）。
+// tasks.md 4.1 的安全项（只信任数据目录的 CA、rejectUnauthorized 保持默认、按 deepsea-manager 校验主机名）。
 //
 // "改了使用端入口的主机名"要经后台的设置接口改，在 settings.int.test.ts。
 import { X509Certificate } from 'node:crypto';
@@ -42,23 +42,23 @@ function handshake(port: number, servername: string, ca: string): Promise<Handsh
   });
 }
 
-test('admin-console / 中转端入口的证书 / 中转端按 moor-manager 校验证书', async () => {
+test('admin-console / 中转端入口的证书 / 中转端按 deepsea-manager 校验证书', async () => {
   mgr = await startTestManager();
   const ca = readFileSync(path.join(mgr.dir, CA_CERT_FILE), 'utf8');
   expect(mgr.ca).toBe(ca);
   const port = mgr.app.agentEntry.port;
 
-  // 把 moor-manager 解析到管理端：连 127.0.0.1，用 moor-manager 作为 SNI 和要校验的主机名
-  expect(await handshake(port, 'moor-manager', ca)).toEqual({ ok: true, authorized: true });
+  // 把 deepsea-manager 解析到管理端：连 127.0.0.1，用 deepsea-manager 作为 SNI 和要校验的主机名
+  expect(await handshake(port, 'deepsea-manager', ca)).toEqual({ ok: true, authorized: true });
 
   // 反例：主机名不在证书里，握手失败
-  const wrongName = await handshake(port, 'moor-wrong.invalid', ca);
+  const wrongName = await handshake(port, 'deepsea-wrong.invalid', ca);
   expect(wrongName.ok).toBe(false);
   if (!wrongName.ok) expect(wrongName.error).not.toBe('timeout');
 
   // 反例：信任的是另一个 CA，握手失败
-  const otherCa = await generateCa({ commonName: 'moor-test-other-ca' });
-  const wrongCa = await handshake(port, 'moor-manager', otherCa.certPem);
+  const otherCa = await generateCa({ commonName: 'deepsea-test-other-ca' });
+  const wrongCa = await handshake(port, 'deepsea-manager', otherCa.certPem);
   expect(wrongCa.ok).toBe(false);
   if (!wrongCa.ok) expect(wrongCa.error).not.toBe('timeout');
 
@@ -67,7 +67,7 @@ test('admin-console / 中转端入口的证书 / 中转端按 moor-manager 校�
   const agentCert = new X509Certificate(readFileSync(path.join(mgr.dir, AGENT_ENTRY_CERT_FILE)));
   const clientCert = new X509Certificate(readFileSync(path.join(mgr.dir, CLIENT_ENTRY_CERT_FILE)));
   const sans = (c: X509Certificate): string[] => (c.subjectAltName ?? '').split(',').map((s) => s.trim());
-  expect(sans(agentCert)).toContain('DNS:moor-manager');
+  expect(sans(agentCert)).toContain('DNS:deepsea-manager');
   expect(sans(clientCert)).toEqual(expect.arrayContaining(['DNS:localhost', 'IP Address:127.0.0.1']));
   for (const cert of [agentCert, clientCert]) {
     expect(cert.checkIssued(caCert)).toBe(true);

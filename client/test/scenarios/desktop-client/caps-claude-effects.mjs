@@ -30,8 +30,8 @@ function update(file, change) {
   change(servers);
   cfg.mcpServers = servers;
   // 先写临时文件再改名：读的一方不会读到半截
-  writeFileSync(`${file}.moor-tmp`, JSON.stringify(cfg, null, 2));
-  renameSync(`${file}.moor-tmp`, file);
+  writeFileSync(`${file}.deepsea-tmp`, JSON.stringify(cfg, null, 2));
+  renameSync(`${file}.deepsea-tmp`, file);
 }
 
 async function main() {

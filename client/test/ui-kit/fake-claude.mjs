@@ -1,23 +1,23 @@
 // 假的 claude 命令行（p1c design.md 决策 14），装在沙箱的 bin/claude 里，由 node 运行：
 //   node fake-claude.mjs <参数...>
 // 环境变量（由 bin/claude 这个 sh 脚本设好）：
-//   MOOR_FAKE_CLAUDE_FIXTURES  录制目录（packages/test-kit/fixtures/claude-cli）
-//   MOOR_FAKE_CLAUDE_LOG       调用记录 claude-calls.jsonl
+//   DEEPSEA_FAKE_CLAUDE_FIXTURES  录制目录（packages/test-kit/fixtures/claude-cli）
+//   DEEPSEA_FAKE_CLAUDE_LOG       调用记录 claude-calls.jsonl
 //
 // - 按参数找录制：参数个数相同、逐个相等；录制里是 UUID 的位置，实际参数也是 UUID 就算相等（对话 ID 每次不同）。
 // - 匹配到：按录制顺序回放。录制里的一行 in 表示"这时等 stdin 来一行"（stdin 已经结束就不等）；
 //   out 写到 stdout，err 写到 stderr，exit 以录制的退出码结束。不按录制的时间间隔等待。
 //   录制里的 control_request 的 request_id 换成实际收到的，回应里的 request_id 跟着换。
 // - 匹配不到：以 2 退出，stderr 写明参数。
-// - 每次调用结束前，把参数和收到的 stdin 追加一行到 MOOR_FAKE_CLAUDE_LOG，供断言。
+// - 每次调用结束前，把参数和收到的 stdin 追加一行到 DEEPSEA_FAKE_CLAUDE_LOG，供断言。
 import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const args = process.argv.slice(2);
-const fixturesDir = process.env.MOOR_FAKE_CLAUDE_FIXTURES;
-const logFile = process.env.MOOR_FAKE_CLAUDE_LOG;
+const fixturesDir = process.env.DEEPSEA_FAKE_CLAUDE_FIXTURES;
+const logFile = process.env.DEEPSEA_FAKE_CLAUDE_LOG;
 
 let stdinText = '';
 const stdinLines = [];
@@ -89,7 +89,7 @@ function logCall(fixture, code) {
 
 async function main() {
   if (fixturesDir === undefined || fixturesDir === '') {
-    process.stderr.write('fake claude: MOOR_FAKE_CLAUDE_FIXTURES is not set\n');
+    process.stderr.write('fake claude: DEEPSEA_FAKE_CLAUDE_FIXTURES is not set\n');
     logCall(null, 2);
     process.exitCode = 2;
     return;

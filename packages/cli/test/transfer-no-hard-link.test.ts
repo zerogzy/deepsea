@@ -27,7 +27,7 @@ describe.each(['ENOTSUP', 'EPERM', 'EISDIR'])('link 以 %s 失败：先 lstat �
     linkError.code = code;
     const dir = makeTempDir('nolink');
     dirs.push(dir);
-    const tmp = path.join(dir, '.t.moor-00000000.part');
+    const tmp = path.join(dir, '.t.deepsea-00000000.part');
     const target = path.join(dir, 't');
     writeFileSync(tmp, 'new');
     return { tmp, target };
@@ -53,7 +53,7 @@ test('link 以别的错误失败（如 EACCES）：回 failed，不 rename', asy
   linkError.code = 'EACCES';
   const dir = makeTempDir('nolink');
   try {
-    const tmp = path.join(dir, '.t.moor-00000000.part');
+    const tmp = path.join(dir, '.t.deepsea-00000000.part');
     const target = path.join(dir, 't');
     writeFileSync(tmp, 'new');
     expect(await placeDownloaded(tmp, target, false)).toBe('failed');

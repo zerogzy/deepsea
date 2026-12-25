@@ -16,7 +16,7 @@
 // 用 AgentOptions.signIn.timeouts 配置的短时长，不等 60 秒、10 分钟。
 //
 // Linux 专有的"结束授权时整个进程组都结束""BROWSER 脚本的目录权限和清理"在 agent/test/sign-in.linux.test.ts。
-import { RESERVED_CID } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createCliReplay, loadRecording } from '../../../../packages/test-kit/src/index.ts';
 import type { CliReplay, ReplayProcess, TestAgent } from '../../../../packages/test-kit/src/index.ts';
@@ -51,7 +51,7 @@ const SHORT_LOGIN_MS = 300;
 /** 等回放进程被结束的期限。 */
 const END_DEADLINE_MS = 1500;
 /** 录制 auth-login-rejected 里写进去的 code（任意文本都能匹配录制的 in 行）。 */
-const REJECTED_CODE = 'moor-test-AbCd#EfGh';
+const REJECTED_CODE = 'deepsea-test-AbCd#EfGh';
 /** 规格「code 和链接不落地」里的 code。 */
 const SPEC_CODE = 'AbCdEfGhIj#KlMnOpQrSt';
 
@@ -194,23 +194,23 @@ describe('claude-sign-in / 提交 code / claude 说 code 不完整', () => {
   test('录制 auth-login-incomplete：回 SIGN_IN_FAILED incomplete_code，claude 进程还在', async () => {
     const e = await setup(createCliReplay([incompleteScript()]));
     expect(await startOk(e)).toBe(RECORDED_LINK);
-    const res = await submit(e, 'moor-test-incomplete');
+    const res = await submit(e, 'deepsea-test-incomplete');
     expectSignInFailed(res, 'incomplete_code');
     const p = proc(e, 0);
-    expect(p.inputs).toEqual(['moor-test-incomplete']);
+    expect(p.inputs).toEqual(['deepsea-test-incomplete']);
     expect(p.errors).toEqual([]);
     expect(procEnded(p)).toBe(false);
-    expectNoSecretsInLogs(e.agent, ['moor-test-incomplete']);
+    expectNoSecretsInLogs(e.agent, ['deepsea-test-incomplete']);
   });
 
   test('再提交一个 code 时 claude 照常收到（第二次写进同一个进程的 stdin）', async () => {
     const e = await setup(createCliReplay([incompleteTwiceScript()]));
     await startOk(e);
-    expectSignInFailed(await submit(e, 'moor-test-incomplete-1'), 'incomplete_code');
-    expectSignInFailed(await submit(e, 'moor-test-incomplete-2'), 'incomplete_code');
+    expectSignInFailed(await submit(e, 'deepsea-test-incomplete-1'), 'incomplete_code');
+    expectSignInFailed(await submit(e, 'deepsea-test-incomplete-2'), 'incomplete_code');
     const p = proc(e, 0);
     expect(e.cli.spawns).toHaveLength(1);
-    expect(p.inputs).toEqual(['moor-test-incomplete-1', 'moor-test-incomplete-2']);
+    expect(p.inputs).toEqual(['deepsea-test-incomplete-1', 'deepsea-test-incomplete-2']);
     expect(p.errors).toEqual([]);
     expect(procEnded(p)).toBe(false);
   });
@@ -312,7 +312,7 @@ describe('claude-sign-in / 提交 code / code 的格式（决策 12，tasks 11.1
     const first = submit(e, REJECTED_CODE);
     await waitUntil(() => p.inputs.length === 1, END_DEADLINE_MS, 'first code written');
 
-    const second = await submit(e, 'moor-test-Second#Code');
+    const second = await submit(e, 'deepsea-test-Second#Code');
     expect(second.result).toBeUndefined();
     expect(second.error?.code).toBe('BAD_REQUEST');
     expect(p.inputs).toEqual([REJECTED_CODE]);

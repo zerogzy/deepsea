@@ -41,10 +41,10 @@ function params(over: Partial<CreateVmParams> = {}): CreateVmParams {
     memoryMiB: 2048,
     diskGiB: 40,
     vlan: 100,
-    managerUrl: 'wss://moor-manager:8443/agent',
+    managerUrl: 'wss://deepsea-manager:8443/agent',
     caPem,
-    token: 'moor_at_abc',
-    switchName: 'moor-sw',
+    token: 'deepsea_at_abc',
+    switchName: 'deepsea-sw',
     baseImage: image,
     vmRoot: root,
     ...over,
@@ -113,22 +113,22 @@ describe('validateCreateVmParams', () => {
   });
 
   test.each([
-    'ws://moor-manager:8443/agent',
-    'wss://moor-manager/agent',
-    'wss://moor-manager:0/agent',
-    'wss://moor-manager:65536/agent',
-    'wss://moor-manager:8443/agent/',
+    'ws://deepsea-manager:8443/agent',
+    'wss://deepsea-manager/agent',
+    'wss://deepsea-manager:0/agent',
+    'wss://deepsea-manager:65536/agent',
+    'wss://deepsea-manager:8443/agent/',
     'wss://other:8443/agent',
-    'wss://moor-manager:8443/client',
-    'wss://moor-manager:08443/agent',
-    'wss://moor-manager:8443/agent\n',
+    'wss://deepsea-manager:8443/client',
+    'wss://deepsea-manager:08443/agent',
+    'wss://deepsea-manager:8443/agent\n',
   ])('managerUrl %j 不合格', (managerUrl) => {
     expect(paramError(() => validateCreateVmParams(params({ managerUrl }), size20)).param).toBe('managerUrl');
   });
 
   test('managerUrl 的端口 1 和 65535', () => {
-    expect(validateManagerUrl('wss://moor-manager:1/agent')).toBe(1);
-    expect(validateManagerUrl('wss://moor-manager:65535/agent')).toBe(65535);
+    expect(validateManagerUrl('wss://deepsea-manager:1/agent')).toBe(1);
+    expect(validateManagerUrl('wss://deepsea-manager:65535/agent')).toBe(65535);
   });
 
   test('CA 不是 PEM 证书时不行', () => {
@@ -152,7 +152,7 @@ describe('validateCreateVmParams', () => {
   });
 
   test('token 含空白时，错误信息里没有 token', () => {
-    const token = 'moor_at_S3cretA S3cretB';
+    const token = 'deepsea_at_S3cretA S3cretB';
     const e = paramError(() => validateCreateVmParams(params({ token }), size20));
     expect(e.param).toBe('token');
     for (const part of token.split(' ')) expect(`${e.message}\n${e.stack}\n${JSON.stringify(e)}`).not.toContain(part);

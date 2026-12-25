@@ -4,7 +4,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { isUsableLocalName } from '@moor/client-core';
+import { isUsableLocalName } from '@deepsea/client-core';
 import { UnusableLocalNameError } from './agent-remote.ts';
 import type { AgentRemote } from './agent-remote.ts';
 

@@ -22,7 +22,7 @@
 //
 // 审批和提问（design.md 决策 6）：canUseTool 被调用时登记一个待回答的请求，发布合成的 control_request 事件；
 // session.answer 回答它。请求在 claude 撤回（signal）、会话关闭、claude 退出时作废。每个请求只结束一次：
-// 先从登记表删掉、再发 moor_request_settled，后到的回答和重复的作废都找不到它。作废发生在结束事件之前。
+// 先从登记表删掉、再发 deepsea_request_settled，后到的回答和重复的作废都找不到它。作废发生在结束事件之前。
 // 日志只记 sid、请求 ID、工具名和结果，不记工具参数和回答内容。
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
@@ -30,7 +30,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { getSessionInfo, getSessionMessages, query } from '@anthropic-ai/claude-agent-sdk';
 import type { CanUseTool, Options, PermissionResult, Query, SDKUserMessage, SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk';
-import { DEFAULT_PERMISSION_MODE, normalizeMcpServerName, PERMISSION_MODES, rpcError } from '@moor/protocol';
+import { DEFAULT_PERMISSION_MODE, normalizeMcpServerName, PERMISSION_MODES, rpcError } from '@deepsea/protocol';
 import type {
   AgentSessionEvent,
   AgentSubscriptionLostCtl,
@@ -43,7 +43,7 @@ import type {
   ResultOf,
   SessionState,
   SessionStateEvent,
-} from '@moor/protocol';
+} from '@deepsea/protocol';
 import type { AgentLogger } from './connection.ts';
 import { RpcFailure } from './connection.ts';
 import { SessionEvents, toEventMsg } from './events.ts';
@@ -485,7 +485,7 @@ export class SessionManager {
     }
   }
 
-  /** 发布一条事件；发布算一次活动。返回事件是否被换成了 moor_event_omitted。 */
+  /** 发布一条事件；发布算一次活动。返回事件是否被换成了 deepsea_event_omitted。 */
   private publish(s: Session, m: EventMsg): boolean {
     const msg = toEventMsg(m);
     const seq = s.events.publish(msg);
@@ -510,7 +510,7 @@ export class SessionManager {
     // 一般走不到这里；这里是兜底，保证不依赖 SDK 的这个行为，每个请求也都会结束
     this.cancelAll(s);
     if (reason !== undefined && !s.closeRequested) {
-      const dormant: SessionStateEvent = { type: 'moor_session_state', state: 'dormant', reason };
+      const dormant: SessionStateEvent = { type: 'deepsea_session_state', state: 'dormant', reason };
       this.publish(s, dormant as unknown as EventMsg);
       this.opts.logger.info('session_dormant', { sid: s.sid, reason });
       // 回收中收到了消息：旧进程已经退出，立即接上
@@ -525,7 +525,7 @@ export class SessionManager {
     s.ended = true;
     clearTimeout(s.timer);
     s.timer = undefined;
-    const ended: SessionStateEvent = { type: 'moor_session_state', state: 'ended', reason };
+    const ended: SessionStateEvent = { type: 'deepsea_session_state', state: 'ended', reason };
     s.events.publish(ended as unknown as EventMsg);
     this.opts.logger.info('session_ended', { sid: s.sid, reason });
     this.retireEnded(s.sid);
@@ -676,7 +676,7 @@ export class SessionManager {
     s.pending.delete(requestId);
     p.detach();
     p.resolve(result);
-    const event: RequestSettledEvent = { type: 'moor_request_settled', request_id: requestId, outcome };
+    const event: RequestSettledEvent = { type: 'deepsea_request_settled', request_id: requestId, outcome };
     this.publish(s, event as unknown as EventMsg);
     this.opts.logger.info('approval_settled', {
       sid: s.sid,

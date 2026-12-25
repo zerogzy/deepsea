@@ -14,7 +14,7 @@ afterEach(async () => {
 });
 
 // 形状和真 token 一样、但不在配置里的假 token
-const WRONG_TOKEN = 'moor-wrong-token-0123456789abcdefghijklmnopqrstuv';
+const WRONG_TOKEN = 'deepsea-wrong-token-0123456789abcdefghijklmnopqrstuv';
 
 describe('gateway-routing / 中转端连接鉴权 / token 错误', () => {
   test('错误的 token：握手被拒绝（401），不建立 WebSocket', async () => {

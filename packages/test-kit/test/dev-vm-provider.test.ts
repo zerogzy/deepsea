@@ -5,8 +5,8 @@ import type { DevVmProviderDeps } from '../src/dev-vm-provider.ts';
 import type { VmAgent, VmAgentOptions, VmExecResult } from '../src/vm.ts';
 
 const RUN = 'r1abc9';
-const DIR = `/tmp/moor-test-${RUN}-e2eagent-Ab12Cd`;
-const TOKEN = 'moor_at_fake-dev-vm-provider-token';
+const DIR = `/tmp/deepsea-test-${RUN}-e2eagent-Ab12Cd`;
+const TOKEN = 'deepsea_at_fake-dev-vm-provider-token';
 const spec = (vmId: string) => ({ vmId, cpuCount: 2, memoryMiB: 4096, diskGiB: 64, agentToken: TOKEN });
 const waitForLog = async (): Promise<Record<string, unknown>> => ({});
 
@@ -129,7 +129,7 @@ describe('createDevVmProvider', () => {
   });
 
   test('起来的中转端临时目录不是本次运行的 e2eagent 目录：create 失败，中转端被结束，不删那个目录', async () => {
-    const f = fake({ dir: '/home/moor/.claude', claudeConfigDir: '/home/moor/.claude/claude-config' });
+    const f = fake({ dir: '/home/deepsea/.claude', claudeConfigDir: '/home/deepsea/.claude/claude-config' });
     const p = createDevVmProvider(f.deps);
     p.bind(target);
     await expect(p.create(spec('vm-000000000007'))).rejects.toThrow('not this run');
@@ -161,13 +161,13 @@ describe('createDevVmProvider', () => {
 describe('isOwnAgentDir', () => {
   test.each([
     [DIR, true],
-    [`/tmp/moor-test-${RUN}-e2eagent-zzzzzz`, true],
-    [`/tmp/moor-test-other1-e2eagent-Ab12Cd`, false],
-    [`/tmp/moor-test-${RUN}-e2eagent-Ab12Cd/claude-config`, false],
-    [`/tmp/moor-test-${RUN}-e2eagent-Ab'12C`, false],
-    [`/tmp/moor-test-${RUN}-e2eagent-*`, false],
-    ['/home/moor/.claude', false],
-    [`/tmp/moor-test-${RUN}-e2ep2-Ab12Cd`, false],
+    [`/tmp/deepsea-test-${RUN}-e2eagent-zzzzzz`, true],
+    [`/tmp/deepsea-test-other1-e2eagent-Ab12Cd`, false],
+    [`/tmp/deepsea-test-${RUN}-e2eagent-Ab12Cd/claude-config`, false],
+    [`/tmp/deepsea-test-${RUN}-e2eagent-Ab'12C`, false],
+    [`/tmp/deepsea-test-${RUN}-e2eagent-*`, false],
+    ['/home/deepsea/.claude', false],
+    [`/tmp/deepsea-test-${RUN}-e2ep2-Ab12Cd`, false],
   ])('%s → %s', (dir, ok) => {
     expect(isOwnAgentDir(dir, RUN)).toBe(ok);
   });

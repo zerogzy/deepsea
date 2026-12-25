@@ -19,7 +19,7 @@ import { IDS, tid } from './ids.ts';
 import type { TestId } from './ids.ts';
 
 const OLD_VERSION = '0123456789abcdef';
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 let ui: AdminUi | undefined;
 afterEach(async () => {

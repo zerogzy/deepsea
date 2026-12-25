@@ -1,6 +1,6 @@
 // vitest 全局准备（在 vitest 主进程里运行，可重复执行）：
 // - 定下本次的运行编号和主进程 PID，写进环境变量，之后启动的 worker 继承；
-// - 清理以前的运行留下、进程已经不在的 `moor-test-*` 临时目录；
+// - 清理以前的运行留下、进程已经不在的 `deepsea-test-*` 临时目录；
 // - 结束时删除本次运行的临时目录。
 import { initRun } from './run.ts';
 import { cleanupStaleTempDirs, removeRunTempDirs } from './temp.ts';

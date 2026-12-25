@@ -11,7 +11,7 @@ import { openStore } from '../src/store/index.ts';
 import type { Store } from '../src/store/index.ts';
 
 const actor = { id: 1, username: 'admin' };
-const ENABLE = { enabled: true, serverAddr: 'frps.example.com', serverPort: 7000, remotePort: 18444, token: 'moor-test-frp-token' };
+const ENABLE = { enabled: true, serverAddr: 'frps.example.com', serverPort: 7000, remotePort: 18444, token: 'deepsea-test-frp-token' };
 
 const stores: Store[] = [];
 const entries: PublicEntry[] = [];
@@ -22,7 +22,7 @@ afterEach(async () => {
 
 function setup(overrides: { setClientEntryMode?: (mode: FrontMode) => Promise<{ host: string; port: number }>; reissueClientCert?: (addr: string | null) => Promise<void> }) {
   const dataDir = makeTempDir('public-entry');
-  const store = openStore(`${dataDir}/moor.db`);
+  const store = openStore(`${dataDir}/deepsea.db`);
   stores.push(store);
   const modeCalls: FrontMode[] = [];
   const entry = createPublicEntry({

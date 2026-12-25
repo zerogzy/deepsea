@@ -1,6 +1,6 @@
 // 场景测试：session-event-stream / 事件原样转发 / 合成的审批请求和 claude 的消息一样编号
 // 依据：openspec/changes/p1a-session-interaction/specs/session-event-stream/spec.md（MODIFIED「事件原样转发」）、
-// specs/session-approval/spec.md；design.md 决策 6；接口 @moor/protocol 的 ControlRequestEvent。
+// specs/session-approval/spec.md；design.md 决策 6；接口 @deepsea/protocol 的 ControlRequestEvent。
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording } from '../../../../packages/test-kit/src/index.ts';
 import {
@@ -13,7 +13,7 @@ import {
   expectNoReplayErrors,
   getSession,
   isControlRequest,
-  isMoor,
+  isDeepSea,
   isToolResult,
   openSession,
   send,
@@ -58,8 +58,8 @@ describe('session-event-stream / 事件原样转发 / 合成的审批请求和 c
     const tool = all.find(isToolResult(req.msg.request.tool_use_id))!;
     expect(tool).toBeDefined();
     expect(tool.seq).toBeGreaterThan(req.seq);
-    // 合成的 control_request 不是 moor_ 事件，但和 claude 的消息共用同一套序号
-    expect(isMoor(req)).toBe(false);
+    // 合成的 control_request 不是 deepsea_ 事件，但和 claude 的消息共用同一套序号
+    expect(isDeepSea(req)).toBe(false);
 
     // 补发：另一条连接以 afterSeq 0 订阅，收到同样的 control_request，序号相同
     const c2 = await gw.connectClient(CLIENT);

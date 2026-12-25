@@ -35,11 +35,11 @@ const ISO_URL = 'https://example.invalid/ubuntu-test.iso';
 const NODE_URL = 'https://example.invalid/node-test.tar.xz';
 
 /** 正确的内容：items 里的 sha256 就是它们的哈希。 */
-const ISO_GOOD = Buffer.from('moor-test 假的 Ubuntu ISO 内容\n');
-const NODE_GOOD = Buffer.from('moor-test 假的 Node 二进制包内容\n');
+const ISO_GOOD = Buffer.from('deepsea-test 假的 Ubuntu ISO 内容\n');
+const NODE_GOOD = Buffer.from('deepsea-test 假的 Node 二进制包内容\n');
 /** 和写死的哈希对不上的内容。 */
-const ISO_BAD = Buffer.from('moor-test 被篡改的 ISO\n');
-const NODE_BAD = Buffer.from('moor-test 被篡改的 Node 包\n');
+const ISO_BAD = Buffer.from('deepsea-test 被篡改的 ISO\n');
+const NODE_BAD = Buffer.from('deepsea-test 被篡改的 Node 包\n');
 
 const ITEMS: { ubuntuIso: DownloadItem; node: DownloadItem } = {
   ubuntuIso: { name: ISO_NAME, url: ISO_URL, sha256: sha256(ISO_GOOD) },
@@ -48,15 +48,15 @@ const ITEMS: { ubuntuIso: DownloadItem; node: DownloadItem } = {
 
 const CLAUDE_VERSION = '2.1.999 (Claude Code)';
 const NODE_VERSION = 'v24.24.0';
-/** provisioning 脚本往串口写的清单行（去掉 `MOOR-BUILD ` 前缀后的样子）。p3b 起要带 autoUpdatesChannel（vm-image「claude 走 stable 通道」）。 */
+/** provisioning 脚本往串口写的清单行（去掉 `DEEPSEA-BUILD ` 前缀后的样子）。p3b 起要带 autoUpdatesChannel（vm-image「claude 走 stable 通道」）。 */
 const MANIFEST_MARKER = `manifest ${JSON.stringify({ claudeVersion: CLAUDE_VERSION, nodeVersion: NODE_VERSION, autoUpdatesChannel: 'stable' })}`;
 
 const AGENT_V1: TarEntry[] = [
-  { path: 'agent/package.json', data: Buffer.from('{"name":"@moor/agent"}') },
+  { path: 'agent/package.json', data: Buffer.from('{"name":"@deepsea/agent"}') },
   { path: 'agent/src/main.ts', data: Buffer.from('v1') },
 ];
 const AGENT_V2: TarEntry[] = [
-  { path: 'agent/package.json', data: Buffer.from('{"name":"@moor/agent"}') },
+  { path: 'agent/package.json', data: Buffer.from('{"name":"@deepsea/agent"}') },
   { path: 'agent/src/main.ts', data: Buffer.from('v2') },
 ];
 
@@ -81,12 +81,12 @@ function fakeDownloader(contents: Map<string, Buffer>, calls: DownloadCall[]): D
 function fakeStageRunner(specs: StageSpec[]): StageRunner {
   return async (spec) => {
     specs.push({ ...spec, dvds: [...spec.dvds] });
-    writeFileSync(spec.outputDisk, Buffer.from(`moor-test 占位盘 ${spec.kind}\n`));
+    writeFileSync(spec.outputDisk, Buffer.from(`deepsea-test 占位盘 ${spec.kind}\n`));
     const markers: string[] = [];
     if (spec.kind === 'agent') markers.push(MANIFEST_MARKER);
-    // doneMarker 是否带 `MOOR-BUILD ` 前缀接口里没写明（见回复里的歧义）：两种都给。
+    // doneMarker 是否带 `DEEPSEA-BUILD ` 前缀接口里没写明（见回复里的歧义）：两种都给。
     markers.push(spec.doneMarker);
-    const prefix = 'MOOR-BUILD ';
+    const prefix = 'DEEPSEA-BUILD ';
     if (spec.doneMarker.startsWith(prefix)) markers.push(spec.doneMarker.slice(prefix.length));
     return { markers };
   };
@@ -96,12 +96,12 @@ function fakeStageRunner(specs: StageSpec[]): StageRunner {
 function makeHypervDir(): string {
   const dir = makeTempDir('vmimage-hyperv');
   const files: Record<string, string> = {
-    'autoinstall/user-data': '#cloud-config\n# moor-test autoinstall\n',
+    'autoinstall/user-data': '#cloud-config\n# deepsea-test autoinstall\n',
     'autoinstall/meta-data': '',
-    'provision/agent/provision.sh': '#!/bin/bash\necho moor-test agent\n',
-    'provision/router/provision.sh': '#!/bin/bash\necho moor-test router\n',
-    'guest/agent/moor-agent.service': '[Unit]\nDescription=moor-test\n',
-    'guest/router/moor-router.sh': '#!/bin/bash\necho moor-test router guest\n',
+    'provision/agent/provision.sh': '#!/bin/bash\necho deepsea-test agent\n',
+    'provision/router/provision.sh': '#!/bin/bash\necho deepsea-test router\n',
+    'guest/agent/deepsea-agent.service': '[Unit]\nDescription=deepsea-test\n',
+    'guest/router/deepsea-router.sh': '#!/bin/bash\necho deepsea-test router guest\n',
   };
   for (const [rel, content] of Object.entries(files)) {
     const full = path.join(dir, ...rel.split('/'));
@@ -172,7 +172,7 @@ function options(extra: Partial<BuildImagesOptions> = {}): BuildImagesOptions {
     stageRunner: fakeStageRunner(stageSpecs),
     hypervDir,
     agentPackage: async () => agentPackage,
-    buildVmName: (kind, hash) => `moor-test-build-${kind}-${hash}`,
+    buildVmName: (kind, hash) => `deepsea-test-build-${kind}-${hash}`,
     ...extra,
   };
 }
@@ -317,7 +317,7 @@ describe('vm-image / 镜像按构建输入的内容哈希命名和缓存 / 中�
     const first = await buildImages(options());
     const before = (['base', 'agent', 'router'] as const).map((k) => mustGet(first, k).path);
 
-    writeFileSync(path.join(hypervDir, 'autoinstall', 'user-data'), '#cloud-config\n# moor-test autoinstall v2\n');
+    writeFileSync(path.join(hypervDir, 'autoinstall', 'user-data'), '#cloud-config\n# deepsea-test autoinstall v2\n');
     stageSpecs.length = 0;
     const second = await buildImages(options());
     const after = (['base', 'agent', 'router'] as const).map((k) => mustGet(second, k).path);
@@ -330,7 +330,7 @@ describe('vm-image / 镜像按构建输入的内容哈希命名和缓存 / 中�
     const agentBefore = mustGet(first, 'agent').path;
     const routerBefore = mustGet(first, 'router').path;
 
-    writeFileSync(path.join(hypervDir, 'provision', 'router', 'provision.sh'), '#!/bin/bash\necho moor-test router v2\n');
+    writeFileSync(path.join(hypervDir, 'provision', 'router', 'provision.sh'), '#!/bin/bash\necho deepsea-test router v2\n');
     stageSpecs.length = 0;
     const second = await buildImages(options());
 

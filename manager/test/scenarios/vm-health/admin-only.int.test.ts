@@ -8,7 +8,7 @@
 //
 // 中转端用原始连接，自动回一份带账号信息和额度的健康信息（answerHealth）；管理端用假时钟，前进 60 秒触发一次取健康信息。
 // 额度百分比用不会碰巧出现在别处的数（42.4242、10.1357）。
-import type { AgentHealth } from '@moor/protocol';
+import type { AgentHealth } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createFakeClock, startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { AdminClient, FakeClock, TestConnection, TestManager } from '../../../../packages/test-kit/src/index.ts';
@@ -22,7 +22,7 @@ afterEach(async () => {
   tm = undefined;
 });
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 const FIVE_HOUR = 42.4242;
 const SEVEN_DAY = 10.1357;
 
@@ -30,7 +30,7 @@ const SEVEN_DAY = 10.1357;
 function secretHealth(): AgentHealth {
   return healthWith({
     auth: authFromRecording('auth-status'),
-    connectors: ['claude.ai Moor Test Docs'],
+    connectors: ['claude.ai DeepSea Test Docs'],
     connectorsCheckedAt: '2026-12-24T00:00:00.000Z',
     quota: { fiveHour: { percent: FIVE_HOUR, resetsAt: '2026-12-24T05:00:00.000Z' }, sevenDay: { percent: SEVEN_DAY, resetsAt: '2026-12-30T07:00:00.000Z' } },
     quotaError: null,
@@ -50,7 +50,7 @@ function needles(): Array<[string, string]> {
     ['orgId', auth.orgId!],
     ['5 小时额度百分比', String(FIVE_HOUR)],
     ['每周额度百分比', String(SEVEN_DAY)],
-    ['连接器名', 'claude.ai Moor Test Docs'],
+    ['连接器名', 'claude.ai DeepSea Test Docs'],
   ];
 }
 
@@ -155,7 +155,7 @@ describe('vm-health / 健康信息只给管理员看 / 换票据的响应', () =
     texts.push(['登录的响应', login.body.toString('utf8')]);
     const refreshToken = jsonOf(login).refreshToken as string;
 
-    const pw = await clientRaw(e.m, '/client/api/password', { bearer: refreshToken, body: { oldPassword: PASSWORD, newPassword: 'moor-test-pass-2-longer' } });
+    const pw = await clientRaw(e.m, '/client/api/password', { bearer: refreshToken, body: { oldPassword: PASSWORD, newPassword: 'deepsea-test-pass-2-longer' } });
     texts.push(['改密码的响应', pw.body.toString('utf8')]);
     const rt2 = pw.status === 200 ? (jsonOf(pw).refreshToken as string) : refreshToken;
 

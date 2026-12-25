@@ -13,8 +13,8 @@ export const MINUTE = 60 * SECOND;
 export const DAY = 24 * 60 * MINUTE;
 
 /** 记住登录的凭据和票据的格式（规格 sub-accounts）。 */
-export const REFRESH_RE = /^moor_rt_[A-Za-z0-9_-]{43}$/;
-export const TICKET_RE = /^moor_tk_[A-Za-z0-9_-]{43}$/;
+export const REFRESH_RE = /^deepsea_rt_[A-Za-z0-9_-]{43}$/;
+export const TICKET_RE = /^deepsea_tk_[A-Za-z0-9_-]{43}$/;
 
 /** 一次本机回环 HTTPS 请求最多等多久（登录要算一次 scrypt，排队时可能更久）。 */
 export const REQUEST_DEADLINE_MS = 3_000;
@@ -26,7 +26,7 @@ export function ep(m: TestManager): AccountEndpoint {
 
 /**
  * 数据目录下哪些文件里出现了 needle（按 UTF-8 字节找）。自己递归，跳过符号链接；
- * 含 moor.db、moor.db-wal、moor.db-shm 和证书等所有普通文件。
+ * 含 deepsea.db、deepsea.db-wal、deepsea.db-shm 和证书等所有普通文件。
  */
 export function filesContaining(dir: string, needle: string): string[] {
   const bytes = Buffer.from(needle, 'utf8');

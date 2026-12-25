@@ -41,7 +41,7 @@ const TEST_TIMEOUT_MS = 2 * OP_TIMEOUT_MS + 10_000;
 
 const GiB = 1024 ** 3;
 /** 假的接入 token，特征明显，便于在输出里搜。 */
-const TOKEN = 'moor_at_TOKEN-MARKER-123';
+const TOKEN = 'deepsea_at_TOKEN-MARKER-123';
 /** token 里独有的一段：部分泄漏也能查到。 */
 const TOKEN_PART = 'TOKEN-MARKER';
 
@@ -153,9 +153,9 @@ describe('vm-provisioning / 参数经结构化数据传给 PowerShell / 脚本�
     diskGiB: 40,
     vlan: 100,
     switchName: 'sw-a',
-    baseImage: 'C:\\moor-test\\agent.vhdx',
-    vmRoot: 'C:\\moor-test',
-    seedPath: 'C:\\moor-test\\vm-a\\seed.iso',
+    baseImage: 'C:\\deepsea-test\\agent.vhdx',
+    vmRoot: 'C:\\deepsea-test',
+    seedPath: 'C:\\deepsea-test\\vm-a\\seed.iso',
   });
 
   test(
@@ -179,7 +179,7 @@ describe('vm-provisioning / 参数经结构化数据传给 PowerShell / 脚本�
     { what: 'cpus 是字符串 "2"', op: 'createVm', params: { ...validCreateVmOpParams(), cpus: '2' }, param: 'cpus' },
     { what: 'memoryMiB 是奇数 1025', op: 'createVm', params: { ...validCreateVmOpParams(), memoryMiB: 1025 }, param: 'memoryMiB' },
     { what: '未知操作', op: 'formatDisk', params: { name: 'vm-a' }, param: undefined },
-    { what: '路径里带 ..', op: 'getVhd', params: { path: 'C:\\moor-test\\..\\agent.vhdx' }, param: 'path' },
+    { what: '路径里带 ..', op: 'getVhd', params: { path: 'C:\\deepsea-test\\..\\agent.vhdx' }, param: 'path' },
   ];
 
   test.each(badRequests)(
@@ -256,15 +256,15 @@ function validCreateParams(label: string): CreateVmParams {
   const baseImage = path.join(root, 'agent-test.vhdx');
   writeFileSync(baseImage, 'not a real vhdx');
   return {
-    name: 'moor-test-vm1',
+    name: 'deepsea-test-vm1',
     cpus: 2,
     memoryMiB: 2048,
     diskGiB: 40,
     vlan: 100,
-    managerUrl: 'wss://moor-manager:8443/agent',
+    managerUrl: 'wss://deepsea-manager:8443/agent',
     caPem,
     token: TOKEN,
-    switchName: 'moor-test-sw',
+    switchName: 'deepsea-test-sw',
     baseImage,
     vmRoot: root,
   };

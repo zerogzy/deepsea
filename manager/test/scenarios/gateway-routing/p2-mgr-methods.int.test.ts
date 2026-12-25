@@ -3,13 +3,13 @@
 // 依据：openspec/changes/p2-manager/specs/gateway-routing/spec.md「使用端不能调管理端专用的方法」，
 // specs/wire-protocol/spec.md「管理端专用的方法和保留的 cid」，design.md 决策 5（方法名以 agent. 开头的使用端请求，
 // 在 METHODS 校验之前就回 UNKNOWN_METHOD，不转发）。保留的 cid 是 protocol 的 RESERVED_CID。
-import { RESERVED_CID } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { TestConnection, TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { autoReply, isRequest, isResponse, mustConnectAgent, mustConnectClient, sendRpc, subWithVm } from '../helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 let tm: TestManager | undefined;
 afterEach(async () => {

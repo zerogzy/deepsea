@@ -36,15 +36,15 @@ afterEach(async () => {
 });
 
 test(
-  'client-package / 安装包里没有凭据 / 检查包的内容：包里任何文件都找不到 CA 私钥正文的任何一行、frp token、已签发的各种凭据；moor-connection.json 只有 v、url、caPem，caPem 没有 PRIVATE KEY',
+  'client-package / 安装包里没有凭据 / 检查包的内容：包里任何文件都找不到 CA 私钥正文的任何一行、frp token、已签发的各种凭据；deepsea-connection.json 只有 v、url、caPem，caPem 没有 PRIVATE KEY',
   async () => {
     const fake = makeFakeBuild(['ok']);
     fakes.push(fake);
     tm = await startWithFake(fake);
     const s = await tm.adminSession();
-    const subName = 'moor-test-pkg-sub';
+    const subName = 'deepsea-test-pkg-sub';
     await tm.createSubAccount(subName, SUB_PASSWORD);
-    const { agentToken } = await tm.createVm('moor-test-pkg-vm');
+    const { agentToken } = await tm.createVm('deepsea-test-pkg-vm');
     // 子账号登录要在启用公网入口之前：启用后使用端入口只收带 PROXY 头的连接（public-entry 决策 7）
     const refresh = await tm.login(subName, SUB_PASSWORD);
     const ticket = await tm.ticket(refresh);
@@ -77,8 +77,8 @@ test(
       expect(e.data.toString('latin1'), `包里的 ${e.name} 不应有私钥`).not.toContain('PRIVATE KEY');
     }
 
-    const connEntry = zipEntry(entries, 'resources/moor-connection.json');
-    expect(connEntry, `包里应有 resources/moor-connection.json；实际：${entries.map((x) => x.name).join(', ')}`).toBeDefined();
+    const connEntry = zipEntry(entries, 'resources/deepsea-connection.json');
+    expect(connEntry, `包里应有 resources/deepsea-connection.json；实际：${entries.map((x) => x.name).join(', ')}`).toBeDefined();
     const connText = connEntry!.data.toString('utf8');
     const conn = JSON.parse(connText) as Record<string, unknown>;
     expect(Object.keys(conn).sort()).toEqual(['caPem', 'url', 'v']);
@@ -86,7 +86,7 @@ test(
     expect(conn.url).toBe('wss://frps.example.com:18444/client');
     expect(String(conn.caPem)).not.toContain('PRIVATE KEY');
     expect(conn.caPem).toBe(expectedCaPem(tm));
-    expect(connText).not.toMatch(/moor_[A-Za-z0-9_-]{8,}/);
+    expect(connText).not.toMatch(/deepsea_[A-Za-z0-9_-]{8,}/);
 
     // 交给构建的连接文件就是包里的这份，本身也不含秘密
     const run = fake.runs()[0]!;

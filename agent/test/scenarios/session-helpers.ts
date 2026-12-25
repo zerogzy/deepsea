@@ -5,8 +5,8 @@
 import os from 'node:os';
 import path from 'node:path';
 import { expect } from 'vitest';
-import { ID_PATTERN, MAX_ID_LENGTH, PERMISSION_MODES } from '@moor/protocol';
-import type { Method, PermissionMode, SessionInfo } from '@moor/protocol';
+import { ID_PATTERN, MAX_ID_LENGTH, PERMISSION_MODES } from '@deepsea/protocol';
+import type { Method, PermissionMode, SessionInfo } from '@deepsea/protocol';
 import { startTestAgent, startTestGateway } from '../../../packages/test-kit/src/index.ts';
 import type {
   ReceivedFrame,
@@ -219,7 +219,7 @@ export async function waitForResults(conn: TestConnection, sid: string, n: numbe
 
 export const isDelta = (e: Ev): boolean => e.msg?.type === 'stream_event' && e.msg?.event?.type === 'content_block_delta';
 export const isResult = (e: Ev): boolean => e.msg?.type === 'result';
-export const isMoor = (e: Ev): boolean => typeof e.msg?.type === 'string' && e.msg.type.startsWith('moor_');
+export const isDeepSea = (e: Ev): boolean => typeof e.msg?.type === 'string' && e.msg.type.startsWith('deepsea_');
 
 /** 从 first 开始、长度为 n 的连续整数。 */
 export function range(first: number, n: number): number[] {
@@ -328,14 +328,14 @@ export function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-// ---- 审批和提问（规格 session-approval；接口 @moor/protocol 的 ControlRequestEvent、RequestSettledEvent、PermissionAnswer） ----
+// ---- 审批和提问（规格 session-approval；接口 @deepsea/protocol 的 ControlRequestEvent、RequestSettledEvent、PermissionAnswer） ----
 
 /** 中转端合成的审批请求事件。 */
 export const isControlRequest = (e: Ev): boolean => e.msg?.type === 'control_request' && e.msg?.request?.subtype === 'can_use_tool';
 
 /** 请求结束事件；给了 requestId 时只认这个请求的。 */
 export function isSettled(requestId?: string): (e: Ev) => boolean {
-  return (e) => e.msg?.type === 'moor_request_settled' && (requestId === undefined || e.msg?.request_id === requestId);
+  return (e) => e.msg?.type === 'deepsea_request_settled' && (requestId === undefined || e.msg?.request_id === requestId);
 }
 
 /** 等下标 from 之后出现一条审批请求事件，返回它。默认只等 3 秒，比 vitest 的单个测试超时短，没等到时报出是哪一步。 */
@@ -386,11 +386,11 @@ export function recordedPermissionRequest(script: { lines: Array<{ dir: string; 
   throw new Error('recording has no can_use_tool request');
 }
 
-// ---- 空闲回收（规格 session-idle-reclaim；接口 @moor/protocol 的 SessionStateEvent、AgentOptions.reclaim） ----
+// ---- 空闲回收（规格 session-idle-reclaim；接口 @deepsea/protocol 的 SessionStateEvent、AgentOptions.reclaim） ----
 
 /** 休眠事件；给了 reason 时只认这个原因的。 */
 export function isDormant(reason?: 'idle' | 'unattended'): (e: Ev) => boolean {
-  return (e) => e.msg?.type === 'moor_session_state' && e.msg?.state === 'dormant' && (reason === undefined || e.msg?.reason === reason);
+  return (e) => e.msg?.type === 'deepsea_session_state' && e.msg?.state === 'dormant' && (reason === undefined || e.msg?.reason === reason);
 }
 
 /** 这条连接上每一帧的到达时刻（Date.now()），下标和 conn.frames 一一对应。 */
@@ -444,7 +444,7 @@ export function expectAwakeThroughFirstTurn(conn: TestConnection, sid: string, s
   expect(sequence.spawns, 'claude was spawned more than once before the first turn ended').toHaveLength(1);
 }
 
-// ---- 控制指令（规格 session-control；接口 @moor/protocol 的 session.setModel / setEffort / setPermissionMode / stopTask、ControlFailedData） ----
+// ---- 控制指令（规格 session-control；接口 @deepsea/protocol 的 session.setModel / setEffort / setPermissionMode / stopTask、ControlFailedData） ----
 
 /**
  * SDK 交给模拟 claude 的控制请求（inputMessages 里 type 为 control_request 的行的 request），按写入顺序。

@@ -7,12 +7,12 @@
 //   - 回复：录制 single 里 claude 回的文字 "pong"（流式的 text_delta 和 assistant 消息）换成一段带链接的 Markdown；
 //   - 工具结果：录制 bash 里 Bash 的输出 "moor-bash-ok"（user 消息里的 tool_result 和 tool_use_result）换成一段带授权链接的文字；
 //   其余各行（初始化、result、会话 ID）照录制原样，回放照常核对 SDK 的输入；
-// - shell.openExternal 由 stubs 替换，只记下调用（moor.stubCalls()），测试不会真的打开浏览器；
+// - shell.openExternal 由 stubs 替换，只记下调用（deepsea.stubCalls()），测试不会真的打开浏览器；
 // - "窗口没有跳转"：主进程里所有窗口的 webContents.getURL() 点之前和点之后一样，窗口也没有多出来。
 import { expect, test } from 'vitest';
 import type { Page } from 'playwright';
 import type { ReplayScript } from '../../../../packages/test-kit/src/index.ts';
-import type { MoorApp } from '../../ui-kit/index.ts';
+import type { DeepSeaApp } from '../../ui-kit/index.ts';
 import { ids, newChat, recording, send, sharedChat, UI_WAIT_MS, userInputText, visible, waitTurnEnd } from './chat-helpers.ts';
 import type { Json } from './chat-helpers.ts';
 import { callApi } from './files-ui-helpers.ts';
@@ -23,10 +23,10 @@ const HTTPS_LINK = 'https://example.invalid/page';
 const FILE_LINK = 'file:///C:/Windows/win.ini';
 const JS_LINK = 'javascript:alert(1)';
 /** 每个用例最后点的 https 链接（或直接调的接口）：等它被记下，说明前面的点击都已经处理完。 */
-const SENTINEL = 'https://example.invalid/moor-sentinel';
+const SENTINEL = 'https://example.invalid/deepsea-sentinel';
 const CLAUDE_AUTH = 'https://claude.ai/oauth/authorize?client_id=x&response_type=code';
 /** 对照：别的服务（GitHub）的授权链接照常显示卡片，证明这段工具结果确实走到了授权卡片的判断。 */
-const GITHUB_AUTH = 'https://github.com/login/oauth/authorize?client_id=moor-test&response_type=code';
+const GITHUB_AUTH = 'https://github.com/login/oauth/authorize?client_id=deepsea-test&response_type=code';
 
 // ---------- 手写的回放数据 ----------
 
@@ -81,31 +81,31 @@ function rewriteOut(script: ReplayScript, name: string, pick: (o: Json) => boole
 /** single 的回复文字换成 markdown（流式的 text_delta 和 assistant 消息里的 text 都换）。 */
 function replyWith(markdown: string): ReplayScript {
   const single = recording('single');
-  return rewriteOut(single, 'moor-test-links-reply', (o) => o.type === 'stream_event' || o.type === 'assistant', 'pong', markdown, 2);
+  return rewriteOut(single, 'deepsea-test-links-reply', (o) => o.type === 'stream_event' || o.type === 'assistant', 'pong', markdown, 2);
 }
 
 /** bash 的工具输出换成 text（user 消息里的 tool_result 和 tool_use_result 都换）。 */
 function toolOutputWith(text: string): ReplayScript {
   const bash = recording('bash');
-  return rewriteOut(bash, 'moor-test-links-tool', (o) => o.type === 'user', 'moor-bash-ok', text, 1);
+  return rewriteOut(bash, 'deepsea-test-links-tool', (o) => o.type === 'user', 'moor-bash-ok', text, 1);
 }
 
 // ---------- 观察 ----------
 
 /** 主进程里所有窗口的 webContents 地址。 */
-async function windowUrls(moor: MoorApp): Promise<string[]> {
-  return moor.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((win) => win.webContents.getURL()));
+async function windowUrls(deepsea: DeepSeaApp): Promise<string[]> {
+  return deepsea.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((win) => win.webContents.getURL()));
 }
 
 /** 从第 from 条起，shell.openExternal 收到的第一个参数。 */
-async function openedFrom(moor: MoorApp, from: number): Promise<unknown[]> {
-  return (await moor.stubCalls()).slice(from).filter((c) => c.name === 'shell.openExternal').map((c) => c.args[0]);
+async function openedFrom(deepsea: DeepSeaApp, from: number): Promise<unknown[]> {
+  return (await deepsea.stubCalls()).slice(from).filter((c) => c.name === 'shell.openExternal').map((c) => c.args[0]);
 }
 
 /** 等 shell.openExternal 收到 SENTINEL，返回从第 from 条起收到的全部链接。 */
-async function openedUntilSentinel(moor: MoorApp, from: number): Promise<unknown[]> {
-  await expect.poll(async () => ((await openedFrom(moor, from)).includes(SENTINEL) ? 'ok' : `还没收到 ${SENTINEL}`), { timeout: UI_WAIT_MS }).toBe('ok');
-  return openedFrom(moor, from);
+async function openedUntilSentinel(deepsea: DeepSeaApp, from: number): Promise<unknown[]> {
+  await expect.poll(async () => ((await openedFrom(deepsea, from)).includes(SENTINEL) ? 'ok' : `还没收到 ${SENTINEL}`), { timeout: UI_WAIT_MS }).toBe('ok');
+  return openedFrom(deepsea, from);
 }
 
 /** 新建对话，发 script 录制里的消息，等这一轮结束。 */
@@ -118,58 +118,58 @@ async function runReply(w: Page, script: ReplayScript): Promise<void> {
 // ---------- 外部链接和授权链接 ----------
 
 test('外部链接和授权链接 / 点击 https 链接', async () => {
-  const script = replyWith(`moor-links: [moor-https-link](${HTTPS_LINK}) and [moor-sentinel-link](${SENTINEL})`);
-  await chat([script], async ({ moor, w }) => {
+  const script = replyWith(`deepsea-links: [deepsea-https-link](${HTTPS_LINK}) and [deepsea-sentinel-link](${SENTINEL})`);
+  await chat([script], async ({ deepsea, w }) => {
     await runReply(w, script);
-    const link = w.getByTestId(ids.messages.link).filter({ hasText: 'moor-https-link' });
+    const link = w.getByTestId(ids.messages.link).filter({ hasText: 'deepsea-https-link' });
     await visible(link);
-    const urls = await windowUrls(moor);
-    const from = (await moor.stubCalls()).length;
+    const urls = await windowUrls(deepsea);
+    const from = (await deepsea.stubCalls()).length;
 
     await link.first().click({ timeout: UI_WAIT_MS });
-    await w.getByTestId(ids.messages.link).filter({ hasText: 'moor-sentinel-link' }).first().click({ timeout: UI_WAIT_MS });
+    await w.getByTestId(ids.messages.link).filter({ hasText: 'deepsea-sentinel-link' }).first().click({ timeout: UI_WAIT_MS });
 
     // 系统浏览器打开接口被调用一次，参数是这个链接（随后是对照用的 SENTINEL）
-    expect(await openedUntilSentinel(moor, from)).toEqual([HTTPS_LINK, SENTINEL]);
+    expect(await openedUntilSentinel(deepsea, from)).toEqual([HTTPS_LINK, SENTINEL]);
     // 应用窗口没有跳转，也没有新开窗口
-    expect(await windowUrls(moor)).toEqual(urls);
+    expect(await windowUrls(deepsea)).toEqual(urls);
   });
 });
 
 test('外部链接和授权链接 / 点击其他协议的链接', async () => {
-  const script = replyWith(`moor-links: [moor-file-link](${FILE_LINK}) [moor-js-link](${JS_LINK}) [moor-sentinel-link](${SENTINEL})`);
-  await chat([script], async ({ moor, w }) => {
+  const script = replyWith(`deepsea-links: [deepsea-file-link](${FILE_LINK}) [deepsea-js-link](${JS_LINK}) [deepsea-sentinel-link](${SENTINEL})`);
+  await chat([script], async ({ deepsea, w }) => {
     await runReply(w, script);
     const reply = w.getByTestId(ids.messages.assistant);
     // file:、javascript: 的链接文字显示出来了（渲染成不带地址的链接或纯文字都行，都去点它）
-    await visible(reply.getByText('moor-file-link'));
-    await visible(reply.getByText('moor-js-link'));
-    const urls = await windowUrls(moor);
-    const from = (await moor.stubCalls()).length;
+    await visible(reply.getByText('deepsea-file-link'));
+    await visible(reply.getByText('deepsea-js-link'));
+    const urls = await windowUrls(deepsea);
+    const from = (await deepsea.stubCalls()).length;
 
-    await reply.getByText('moor-file-link').first().click({ timeout: UI_WAIT_MS });
-    await reply.getByText('moor-js-link').first().click({ timeout: UI_WAIT_MS });
-    await w.getByTestId(ids.messages.link).filter({ hasText: 'moor-sentinel-link' }).first().click({ timeout: UI_WAIT_MS });
+    await reply.getByText('deepsea-file-link').first().click({ timeout: UI_WAIT_MS });
+    await reply.getByText('deepsea-js-link').first().click({ timeout: UI_WAIT_MS });
+    await w.getByTestId(ids.messages.link).filter({ hasText: 'deepsea-sentinel-link' }).first().click({ timeout: UI_WAIT_MS });
 
     // 前两次点击都没有调用系统浏览器打开接口：收到的只有对照用的 SENTINEL
-    expect(await openedUntilSentinel(moor, from)).toEqual([SENTINEL]);
-    expect(await windowUrls(moor)).toEqual(urls);
+    expect(await openedUntilSentinel(deepsea, from)).toEqual([SENTINEL]);
+    expect(await windowUrls(deepsea)).toEqual(urls);
   });
 });
 
 test('外部链接和授权链接 / 渲染进程直接调打开接口：只有 http、https 交给系统浏览器（15.0 的 T4）', async () => {
-  await chat([recording('single')], async ({ moor, w }) => {
-    const urls = await windowUrls(moor);
-    const from = (await moor.stubCalls()).length;
+  await chat([recording('single')], async ({ deepsea, w }) => {
+    const urls = await windowUrls(deepsea);
+    const from = (await deepsea.stubCalls()).length;
 
     // 不经渲染层的判断，直接调 preload 暴露的接口：主进程自己要挡住 file:、javascript:
     await callApi(w, 'openExternal', FILE_LINK);
     await callApi(w, 'openExternal', JS_LINK);
-    await callApi(w, 'openExternal', 'http://example.invalid/moor-http');
+    await callApi(w, 'openExternal', 'http://example.invalid/deepsea-http');
     await callApi(w, 'openExternal', SENTINEL);
 
-    expect(await openedUntilSentinel(moor, from)).toEqual(['http://example.invalid/moor-http', SENTINEL]);
-    expect(await windowUrls(moor)).toEqual(urls);
+    expect(await openedUntilSentinel(deepsea, from)).toEqual(['http://example.invalid/deepsea-http', SENTINEL]);
+    expect(await windowUrls(deepsea)).toEqual(urls);
   });
 });
 

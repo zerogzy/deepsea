@@ -341,7 +341,7 @@ const okStage =
   async (spec) => {
     extra(spec);
     writeFileSync(spec.outputDisk, `disk ${spec.kind}`);
-    return { markers: spec.kind === 'agent' ? [MANIFEST_LINE, 'done'] : [spec.doneMarker.slice('MOOR-BUILD '.length)] };
+    return { markers: spec.kind === 'agent' ? [MANIFEST_LINE, 'done'] : [spec.doneMarker.slice('DEEPSEA-BUILD '.length)] };
   };
 
 describe('buildImages', () => {
@@ -406,12 +406,12 @@ describe('buildImages', () => {
 
   test('串口上有 failed、没有做完的标记、没有清单行、没有出盘：都算失败', async () => {
     const cases: [string, StageRunner][] = [
-      ['failed', async (s) => (writeFileSync(s.outputDisk, 'd'), { markers: ['failed apt', s.doneMarker.slice(11)] })],
+      ['failed', async (s) => (writeFileSync(s.outputDisk, 'd'), { markers: ['failed apt', s.doneMarker.slice('DEEPSEA-BUILD '.length)] })],
       ['no done', async (s) => (writeFileSync(s.outputDisk, 'd'), { markers: [] })],
-      ['no disk', async (s) => ({ markers: [s.doneMarker.slice(11)] })],
+      ['no disk', async (s) => ({ markers: [s.doneMarker.slice('DEEPSEA-BUILD '.length)] })],
       [
         'no manifest',
-        async (s) => (writeFileSync(s.outputDisk, 'd'), { markers: s.kind === 'agent' ? ['done'] : [s.doneMarker.slice(11)] }),
+        async (s) => (writeFileSync(s.outputDisk, 'd'), { markers: s.kind === 'agent' ? ['done'] : [s.doneMarker.slice('DEEPSEA-BUILD '.length)] }),
       ],
     ];
     for (const [label, runner] of cases) {
@@ -464,7 +464,7 @@ function stageSpec(dir: string, extra: Partial<StageSpec> = {}): StageSpec {
   mkdirSync(path.join(dir, 'work'), { recursive: true });
   return {
     kind: 'agent',
-    vmName: 'moor-test-1-build-agent',
+    vmName: 'deepsea-test-1-build-agent',
     workDir: path.join(dir, 'work'),
     parentDisk: path.join(dir, 'base.vhdx'),
     diskGiB: 16,
@@ -489,7 +489,7 @@ describe('hypervStageRunner', () => {
       pollMs: 5,
       openSerial: async (p) => {
         pipes.push(p);
-        setTimeout(() => serial.write('noise\r\n[  1.0] MOOR-BUILD manifest {"a":1}\r\nMOOR-BUILD done\r\n'), 10);
+        setTimeout(() => serial.write('noise\r\n[  1.0] DEEPSEA-BUILD manifest {"a":1}\r\nDEEPSEA-BUILD done\r\n'), 10);
         return serial;
       },
     });
@@ -518,7 +518,7 @@ describe('hypervStageRunner', () => {
           setTimeout(() => first.end('rebooting\n'), 10);
           return first;
         }
-        setTimeout(() => second.write('MOOR-BUILD done\n'), 10);
+        setTimeout(() => second.write('DEEPSEA-BUILD done\n'), 10);
         return second;
       },
     });
@@ -536,7 +536,7 @@ describe('hypervStageRunner', () => {
       runner,
       pollMs: 5,
       openSerial: async () => {
-        setTimeout(() => serial.end('MOOR-BUILD something-else\n'), 10);
+        setTimeout(() => serial.end('DEEPSEA-BUILD something-else\n'), 10);
         return serial;
       },
     });
@@ -559,8 +559,8 @@ describe('hypervStageRunner', () => {
       openSerial: async () => {
         // 分两块送，\r 和后面的标记不在同一块
         setTimeout(() => {
-          serial.write('MOOR-BUILD manifest {"a":1}\r');
-          setTimeout(() => serial.write('MOOR-BUILD done\r\n'), 10);
+          serial.write('DEEPSEA-BUILD manifest {"a":1}\r');
+          setTimeout(() => serial.write('DEEPSEA-BUILD done\r\n'), 10);
         }, 10);
         return serial;
       },
@@ -583,7 +583,7 @@ describe('hypervStageRunner', () => {
       openSerial: async (_p, deadline) => {
         opened++;
         if (opened === 1) {
-          setTimeout(() => serial.end('MOOR-BUILD something-else\n'), 10);
+          setTimeout(() => serial.end('DEEPSEA-BUILD something-else\n'), 10);
           return serial;
         }
         // 管道不在了：一直连到给的期限才放弃
@@ -656,7 +656,7 @@ describe('hypervStageRunner', () => {
     const runner: OpRunner = async (op, params) => {
       const r = await base.runner(op, params);
       if (op === 'typeText') {
-        serial.end('MOOR-BUILD stage1-late\n');
+        serial.end('DEEPSEA-BUILD stage1-late\n');
         await new Promise((resolve) => setImmediate(resolve));
       }
       return r;
@@ -683,7 +683,7 @@ describe('hypervStageRunner', () => {
       runner,
       pollMs: 5,
       openSerial: async () => {
-        setTimeout(() => serial.write('MOOR-BUILD failed pnpm install\n'), 5);
+        setTimeout(() => serial.write('DEEPSEA-BUILD failed pnpm install\n'), 5);
         return serial;
       },
     });
@@ -703,7 +703,7 @@ describe('hypervStageRunner', () => {
     expect(Date.now() - t0).toBeGreaterThanOrEqual(490);
     const typed = calls.filter((c) => c.op === 'typeText');
     expect(typed.length).toBeGreaterThanOrEqual(2);
-    expect(typed[0]!.params).toEqual({ name: 'moor-test-1-build-agent', text: 'yes\r' });
+    expect(typed[0]!.params).toEqual({ name: 'deepsea-test-1-build-agent', text: 'yes\r' });
     expect(calls.at(-1)!.op).toBe('removeVm');
     expect(calls.some((c) => c.op === 'convertVhd')).toBe(false);
   });
@@ -738,7 +738,7 @@ describe('hypervStageRunner', () => {
       runner,
       pollMs: 5,
       openSerial: async () => {
-        setTimeout(() => serial.write('MOOR-BUILD done\n'), 5);
+        setTimeout(() => serial.write('DEEPSEA-BUILD done\n'), 5);
         return serial;
       },
     });

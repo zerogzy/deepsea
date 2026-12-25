@@ -9,7 +9,7 @@ import { describe, expect, test } from 'vitest';
 import { makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 import { AgentConfigError, parseAgentConfig } from '../../../src/config.ts';
 
-const FAKE_TOKEN = 'moor-fake-agent-token-reclaim-7d2c';
+const FAKE_TOKEN = 'deepsea-fake-agent-token-reclaim-7d2c';
 const PEM = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
 
 function configDir(): string {

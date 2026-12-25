@@ -14,7 +14,7 @@
 // "仍按原来的时长回收"：原时长 T 取 1 秒，下发不合法的值（其中好几个的 idleMs 是 1，被采纳就会马上休眠）之后，
 // 会话照样休眠，且离这一轮最后一条事件不早于 T。和 idle.int.test.ts 一样，按同一条连接上两条事件的到达间隔近似中转端的
 // 间隔，留 ARRIVAL_SLACK_MS 的余量。T 比第一条消息之前的空档（几个本机 RPC）大得多，并显式断言第一轮结束前没休眠过。
-import { RESERVED_CID } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createReplaySpawnSequence, loadRecording } from '../../../../packages/test-kit/src/index.ts';
 import type { ReplaySpawnSequence } from '../../../../packages/test-kit/src/index.ts';
@@ -59,7 +59,7 @@ async function firstTurn(link: AgentLink, seq: ReplaySpawnSequence): Promise<{ s
  */
 async function expectIdleAfterOriginalT(link: AgentLink, sid: string): Promise<LinkEv> {
   const dormant = await waitLinkEvent(link, 'c1', sid, isDormant(), 5000);
-  expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+  expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' });
   const lastOfTurn = linkEvents(link, 'c1', sid)
     .filter((e) => e.seq < dormant.seq)
     .at(-1)!;
@@ -87,7 +87,7 @@ describe('session-idle-reclaim / 回收时长可以配置 / 下发更短的空�
     expect(res.result).toEqual({});
 
     const dormant = await waitLinkEvent(link, 'c1', sid, isDormant(), 5000);
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' });
     expect(dormant.at - sentAt).toBeLessThan(NEW);
     await waitUntil(() => exited(seq.spawns[0]!.proc), 2000, 'claude exit');
     expect((await sessionOf(link, 'c1', sid)).state).toBe('dormant');
@@ -124,10 +124,10 @@ describe('session-idle-reclaim / 回收时长可以配置 / 下发更短的空�
     // 事后订阅：settled / cancelled 在 dormant / unattended 之前
     await subscribeAs(link, 'c9', sid, 0);
     const dormant = await waitLinkEvent(link, 'c9', sid, isDormant(), 3000);
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'unattended' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'unattended' });
     const settled = linkEvents(link, 'c9', sid).filter(isSettled(requestId));
     expect(settled).toHaveLength(1);
-    expect(settled[0]!.msg).toEqual({ type: 'moor_request_settled', request_id: requestId, outcome: 'cancelled' });
+    expect(settled[0]!.msg).toEqual({ type: 'deepsea_request_settled', request_id: requestId, outcome: 'cancelled' });
     expect(settled[0]!.seq).toBeLessThan(dormant.seq);
     expect(seq.errors).toEqual([]);
     expectNoReplayErrors(agent);

@@ -10,15 +10,15 @@
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import type { Readable } from 'node:stream';
-import { STREAM_MAX_DATA_BYTES, decodeStreamFrame, encodeStreamFrame } from '@moor/protocol';
-import type { StreamFrame } from '@moor/protocol';
+import { STREAM_MAX_DATA_BYTES, decodeStreamFrame, encodeStreamFrame } from '@deepsea/protocol';
+import type { StreamFrame } from '@deepsea/protocol';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import { generateCa, issueServerCert } from '../../../../../manager/src/tls.ts';
 import { startTcpProxy, startTestGateway } from '../../../../test-kit/src/index.ts';
 import type { ReceivedFrame, ReceivedStreamFrame, TcpProxy, TestConnection, TestGateway } from '../../../../test-kit/src/index.ts';
 import { createClient } from '../../../src/client.ts';
-import type { ClientStatus, MoorClient } from '../../../src/client.ts';
+import type { ClientStatus, DeepSeaClient } from '../../../src/client.ts';
 import type { DownloadHandle } from '../../../src/streams.ts';
 
 // ---------- 清理 ----------
@@ -129,7 +129,7 @@ export interface GatewayEnv {
   /** 模拟中转端（直连网关）。 */
   agent: TestConnection;
   /** 使用端（client-core），经代理连网关。 */
-  client: MoorClient;
+  client: DeepSeaClient;
   statuses: ClientStatus[];
 }
 
@@ -227,7 +227,7 @@ export interface FakeManager {
 }
 
 export async function startFakeManager(): Promise<FakeManager> {
-  const ca = await generateCa({ commonName: 'Moor Test CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test CA' });
   const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
   const httpsServer = https.createServer({ cert: cert.certPem, key: cert.keyPem });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 });
@@ -281,7 +281,7 @@ export async function startFakeManager(): Promise<FakeManager> {
 }
 
 /** 连假管理端的使用端。 */
-export async function fakeManagerClient(m: FakeManager): Promise<{ client: MoorClient; statuses: ClientStatus[] }> {
+export async function fakeManagerClient(m: FakeManager): Promise<{ client: DeepSeaClient; statuses: ClientStatus[] }> {
   const client = createClient({
     url: `wss://localhost:${m.port}/client`,
     ca: m.ca,
@@ -305,7 +305,7 @@ export const fakeReply =
   };
 
 /** 在假管理端上打开下载：等使用端的 fs.download 请求（假管理端按 reply 自动回结果），返回流 ID。 */
-export async function fakeOpenDownload(m: FakeManager, client: MoorClient, path: string): Promise<{ handle: DownloadHandle; streamId: number; result: Promise<Settled<{ bytes: number }>> }> {
+export async function fakeOpenDownload(m: FakeManager, client: DeepSeaClient, path: string): Promise<{ handle: DownloadHandle; streamId: number; result: Promise<Settled<{ bytes: number }>> }> {
   const handle = await client.download(path);
   const req = m.json.flat().find((f) => f.method === 'fs.download' && f.params?.path === path);
   if (req === undefined) throw new Error('fs.download request not seen');

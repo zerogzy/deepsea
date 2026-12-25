@@ -1,18 +1,18 @@
 <!DOCTYPE html>
-<!-- Moor 管理后台（p2-manager design.md 决策 7「网页」）。没有内联脚本、内联样式和 on* 属性：CSP 是 script-src 'self'、style-src 'self'。
+<!-- DeepSea 管理后台（p2-manager design.md 决策 7「网页」）。没有内联脚本、内联样式和 on* 属性：CSP 是 script-src 'self'、style-src 'self'。
      页面上的数据全部由 app.js 用 textContent / createElement 放进去。 -->
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Moor 管理后台</title>
+    <title>DeepSea 管理后台</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/style.css">
     <script type="module" src="/app.js"></script>
   </head>
   <body>
     <main id="login-view" class="login" hidden>
-      <h1>Moor 管理后台</h1>
+      <h1>DeepSea 管理后台</h1>
       <form data-testid="login-form" id="login-form" autocomplete="on">
         <label>用户名 <input data-testid="login-username" name="username" autocomplete="username" required></label>
         <label>密码 <input data-testid="login-password" name="password" type="password" autocomplete="current-password" required></label>
@@ -22,7 +22,7 @@
     </main>
     <div id="app-view" data-testid="app" hidden>
       <header class="top">
-        <strong>Moor 管理后台</strong>
+        <strong>DeepSea 管理后台</strong>
         <nav>
           <a data-testid="nav-home" href="#/">首页</a>
           <a data-testid="nav-vms" href="#/vms">VM</a>

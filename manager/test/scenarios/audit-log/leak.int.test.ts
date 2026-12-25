@@ -6,7 +6,7 @@
 // {id, at, kind, vmId, vmName, subAccountId, source, detail, ...}）；tasks.md 13.1 清单第 3 条。
 //
 // 凭据都是测试现拼的假串（符合格式），不读任何真实凭据。
-import { streamEndFrame, STREAM_MAX_DATA_BYTES } from '@moor/protocol';
+import { streamEndFrame, STREAM_MAX_DATA_BYTES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { AdminClient, TestManager } from '../../../../packages/test-kit/src/index.ts';
@@ -106,7 +106,7 @@ describe('audit-log / 订阅凭据外泄告警 / 下载时跨分片', () => {
     const re = /sk-ant-[a-z]{3,8}[0-9]{2}-[A-Za-z0-9_-]{20,}/;
     expect(re.test(first.toString('latin1'))).toBe(false);
     expect(re.test(second.toString('latin1'))).toBe(false);
-    const out = await download(ctx, 1, '/home/moor/notes.txt', [first, second]);
+    const out = await download(ctx, 1, '/home/deepsea/notes.txt', [first, second]);
     expect(out.toString('latin1')).toContain(token);
 
     const [alert] = await waitLeakAlerts(s, (a) => a.source === 'download', 1, '来源为下载的外泄告警');
@@ -119,16 +119,16 @@ describe('audit-log / 订阅凭据外泄告警 / 下载时跨分片', () => {
 });
 
 describe('audit-log / 订阅凭据外泄告警 / 下载凭据文件', () => {
-  test('子账号用 fs.download 下载 /home/moor/.claude/.credentials.json：告警页多一条，来源为文件', async () => {
+  test('子账号用 fs.download 下载 /home/deepsea/.claude/.credentials.json：告警页多一条，来源为文件', async () => {
     const { m, s, ctx } = await setup();
-    await download(ctx, 1, '/home/moor/.claude/.credentials.json', [Buffer.from('{"note":"placeholder without a token"}', 'utf8')]);
+    await download(ctx, 1, '/home/deepsea/.claude/.credentials.json', [Buffer.from('{"note":"placeholder without a token"}', 'utf8')]);
 
     const [alert] = await waitLeakAlerts(s, (a) => a.source === 'file', 1, '来源为文件的外泄告警');
     expectAlert(alert!, ctx, 'file');
     // 内容里没有凭据格式：不该有来源为下载的告警
     expect((await leakAlerts(s)).map((a) => a.source)).toEqual(['file']);
     const recs = await waitAudit(m, (r) => r.some((x) => x.kind === 'transfer'), '下载的记录');
-    expect(recs.find((x) => x.kind === 'transfer')).toMatchObject({ method: 'fs.download', path: '/home/moor/.claude/.credentials.json', outcome: 'completed' });
+    expect(recs.find((x) => x.kind === 'transfer')).toMatchObject({ method: 'fs.download', path: '/home/deepsea/.claude/.credentials.json', outcome: 'completed' });
   });
 });
 

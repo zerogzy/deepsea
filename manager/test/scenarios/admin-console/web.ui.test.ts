@@ -31,7 +31,7 @@ const REPORTED_LABEL = 'VM 上报，含 exec 里跑的 claude，可能不准';
 /** 子账号发出的那条消息（规格「审计里的 HTML 按原文显示」原文）。 */
 const HTML_MESSAGE = `<img src=x onerror="document.title='pwned'">`;
 /** 页面标题（index.html 的 <title>）。 */
-const PAGE_TITLE = 'Moor 管理后台';
+const PAGE_TITLE = 'DeepSea 管理后台';
 
 let ui: AdminUi | undefined;
 afterEach(async () => {
@@ -62,7 +62,7 @@ describe('admin-console / 后台网页 / 用浏览器登录后台', () => {
     const { m, page } = ui;
     // 准备：一台 VM（名字带 HTML，顺带查 VM 名按纯文本显示，tasks.md 16.1）和一个子账号
     const s = await m.adminSession();
-    const vmName = 'moor-test-<b>vm</b>';
+    const vmName = 'deepsea-test-<b>vm</b>';
     const { vmId } = await createVmAs(m, s, vmName);
     const subRes = await s.post('/admin/api/sub-accounts', { username: 'bob', password: PASSWORD });
     expect(subRes.status, `准备子账号：${String(subRes.body?.error)}`).toBe(201);

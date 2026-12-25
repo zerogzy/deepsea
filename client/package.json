@@ -1,8 +1,8 @@
 {
-  "name": "@moor/client",
-  "productName": "Moor",
+  "name": "@deepsea/client",
+  "productName": "DeepSea",
   "version": "1.10.4",
-  "description": "Moor 桌面使用端：经管理端网关使用 VM 上的 Claude Code",
+  "description": "DeepSea 桌面使用端：经管理端网关使用 VM 上的 Claude Code",
   "main": "out/main.js",
   "license": "MIT",
   "private": true,
@@ -14,8 +14,8 @@
     "dist": "node scripts/dist.mts"
   },
   "build": {
-    "appId": "io.moor.client",
-    "productName": "Moor",
+    "appId": "io.deepsea.client",
+    "productName": "DeepSea",
     "files": [
       "out/**",
       "src/renderer/**",
@@ -31,7 +31,7 @@
     "win": {
       "target": "zip",
       "icon": "build/icon.ico",
-      "artifactName": "Moor-${version}-win-x64.${ext}",
+      "artifactName": "DeepSea-${version}-win-x64.${ext}",
       "signAndEditExecutable": false
     },
     "npmRebuild": false,
@@ -43,7 +43,7 @@
     ]
   },
   "dependencies": {
-    "@moor/client-core": "workspace:*",
+    "@deepsea/client-core": "workspace:*",
     "dompurify": "3.5.2",
     "marked": "18.4.2"
   },

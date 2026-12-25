@@ -6,8 +6,8 @@
 // - file://主机/…（UNC）、协议相对地址、别的协议：不给链接，也不留指向那里的图片（UNC 的 src 由 DOMPurify 去掉，
 //   其余的只留文字）。
 import { expect, test } from 'vitest';
-import { launchMoor } from '../ui-kit/index.ts';
-import type { MoorApp } from '../ui-kit/index.ts';
+import { launchDeepSea } from '../ui-kit/index.ts';
+import type { DeepSeaApp } from '../ui-kit/index.ts';
 
 interface Rendered {
   html: string;
@@ -16,7 +16,7 @@ interface Rendered {
   text: string;
 }
 
-function render(moor: MoorApp, md: string): Promise<Rendered> {
+function render(deepsea: DeepSeaApp, md: string): Promise<Rendered> {
   // 测试的 tsconfig 没有 DOM 类型：页面里的元素按用到的几个成员写结构类型
   interface El {
     innerHTML: string;
@@ -24,7 +24,7 @@ function render(moor: MoorApp, md: string): Promise<Rendered> {
     getAttribute(name: string): string | null;
     querySelectorAll(sel: string): Iterable<El>;
   }
-  return moor.window.evaluate((text) => {
+  return deepsea.window.evaluate((text) => {
     const fn = (globalThis as unknown as { renderMarkdown: (t: string) => El }).renderMarkdown;
     const div = fn(text);
     return {
@@ -43,36 +43,36 @@ function render(moor: MoorApp, md: string): Promise<Rendered> {
 }
 
 test('回复里的图片：http(s) 换成链接，data: 保留，本机 file: 不当远程图片，其他地址只留文字', async () => {
-  const moor = await launchMoor();
+  const deepsea = await launchDeepSea();
   try {
-    const md = await render(moor, '![示意图](https://example.invalid/a.png)');
+    const md = await render(deepsea, '![示意图](https://example.invalid/a.png)');
     expect(md.imgs).toEqual([]);
     expect(md.links).toEqual([{ href: 'https://example.invalid/a.png', text: '[图片] 示意图', target: '_blank', rel: 'noopener noreferrer', testid: 'message-link' }]);
 
-    const html = await render(moor, 'x <img src="http://example.invalid/b.png" alt="b"> <img src="https://example.invalid/c.png">');
+    const html = await render(deepsea, 'x <img src="http://example.invalid/b.png" alt="b"> <img src="https://example.invalid/c.png">');
     expect(html.imgs).toEqual([]);
     expect(html.links.map((l) => [l.href, l.text])).toEqual([
       ['http://example.invalid/b.png', '[图片] b'],
       ['https://example.invalid/c.png', '[图片]'],
     ]);
 
-    const data = await render(moor, '![点](data:image/png;base64,iVBORw0KGgo=)');
+    const data = await render(deepsea, '![点](data:image/png;base64,iVBORw0KGgo=)');
     expect(data.links).toEqual([]);
     expect(data.imgs).toEqual([{ src: 'data:image/png;base64,iVBORw0KGgo=', alt: '点' }]);
 
-    const local = await render(moor, '![本机](file:///C:/moor-test/a.png)');
+    const local = await render(deepsea, '![本机](file:///C:/deepsea-test/a.png)');
     expect(local.links).toEqual([]);
     expect(local.imgs).toHaveLength(1);
     expect(local.text).not.toContain('[图片]');
 
-    for (const src of ['file://moor-test-host/share/a.png', '//example.invalid/d.png', 'ftp://example.invalid/e.png']) {
-      const other = await render(moor, `<img src="${src}" alt="o">`);
+    for (const src of ['file://deepsea-test-host/share/a.png', '//example.invalid/d.png', 'ftp://example.invalid/e.png']) {
+      const other = await render(deepsea, `<img src="${src}" alt="o">`);
       expect(other.links, src).toEqual([]);
       expect(other.imgs.filter((i) => i.src !== null && i.src.includes('example.invalid')), src).toEqual([]);
-      expect(other.html, src).not.toContain('moor-test-host');
+      expect(other.html, src).not.toContain('deepsea-test-host');
     }
   } finally {
-    await moor.close();
+    await deepsea.close();
   }
 });
 
@@ -81,21 +81,21 @@ test('回复里的图片：http(s) 换成链接，data: 保留，本机 file: �
 // 对照：页面里直接建的本机 file: 图片（应用自己的图标）会被记录器记下，说明 file: 的请求记得到。
 const FORBIDDEN_ATTRS = ['style', 'srcset', 'background', 'poster'];
 const FORBIDDEN_TAGS = ['video', 'audio', 'source', 'picture', 'input', 'svg', 'math'];
-const UNC = 'file://moor-test-host/share';
+const UNC = 'file://deepsea-test-host/share';
 /** 对照用的本机图片：应用自己的图标（renderer/img 下），地址后面加上 CONTROL_MARK 好在记录里认出来。 */
 const CONTROL_IMG = 'deepsea-icon.png';
-const CONTROL_MARK = 'moor-test-markdown-images';
+const CONTROL_MARK = 'deepsea-test-markdown-images';
 /** 等对照请求出现在记录里的期限。 */
 const REQUEST_WAIT_MS = 10_000;
 
 test('回复里的图片（D2）：style、srcset、background、poster 属性和 video、audio、source、picture、input、svg、math 标签都去掉，不发出 file://主机/ 的请求', async () => {
-  const moor = await launchMoor();
+  const deepsea = await launchDeepSea();
   try {
-    await moor.app.evaluate(({ BrowserWindow }) => {
-      const g = globalThis as { __moorTestRequests?: string[] };
-      g.__moorTestRequests = [];
+    await deepsea.app.evaluate(({ BrowserWindow }) => {
+      const g = globalThis as { __deepseaTestRequests?: string[] };
+      g.__deepseaTestRequests = [];
       BrowserWindow.getAllWindows()[0]!.webContents.session.webRequest.onBeforeRequest((details, callback) => {
-        g.__moorTestRequests!.push(details.url);
+        g.__deepseaTestRequests!.push(details.url);
         callback({});
       });
     });
@@ -110,15 +110,15 @@ test('回复里的图片（D2）：style、srcset、background、poster 属性�
       `<picture><source srcset="${UNC}/pic.png"><img src="data:image/png;base64,iVBORw0KGgo=" alt="pic"></picture>`,
       `<input type="image" src="${UNC}/i.png" alt="i">`,
       // 相对地址 //主机/：DOMPurify 的地址检查放行（不带协议），页面是 file: 时解析成 file://主机/
-      `<svg width="10" height="10"><image href="//moor-test-host/share/rel.png" width="10" height="10"/></svg>`,
+      `<svg width="10" height="10"><image href="//deepsea-test-host/share/rel.png" width="10" height="10"/></svg>`,
       `<svg width="10" height="10"><image href="${UNC}/svg.png" width="10" height="10"/></svg>`,
       `<svg><use href="${UNC}/u.svg#a"/></svg>`,
       `<math><mi>m</mi></math>`,
     ];
     for (const sample of samples) {
-      const r = await render(moor, `x ${sample} y`);
-      expect(r.html, sample).not.toContain('moor-test-host');
-      const found = await moor.window.evaluate(
+      const r = await render(deepsea, `x ${sample} y`);
+      expect(r.html, sample).not.toContain('deepsea-test-host');
+      const found = await deepsea.window.evaluate(
         ({ html, attrs, tags }) => {
           interface Node { querySelectorAll(sel: string): ArrayLike<unknown>; innerHTML: string }
           const doc = (globalThis as unknown as { document: { createElement(t: string): Node } }).document;
@@ -132,14 +132,14 @@ test('回复里的图片（D2）：style、srcset、background、poster 属性�
       expect(found, sample).toEqual([]);
     }
     // 对照：页面里直接建一个本机 file: 图片（不经 renderMarkdown，DOMPurify 会去掉 file: 的 src），它的请求记得到
-    await moor.window.evaluate(({ name, mark }) => {
+    await deepsea.window.evaluate(({ name, mark }) => {
       const doc = (globalThis as unknown as { document: { baseURI: string; createElement(t: string): { src: string } } }).document;
       doc.createElement('img').src = new URL(`img/${name}?${mark}`, doc.baseURI).href;
     }, { name: CONTROL_IMG, mark: CONTROL_MARK });
-    const requests = (): Promise<string[]> => moor.app.evaluate(() => (globalThis as { __moorTestRequests?: string[] }).__moorTestRequests ?? []);
+    const requests = (): Promise<string[]> => deepsea.app.evaluate(() => (globalThis as { __deepseaTestRequests?: string[] }).__deepseaTestRequests ?? []);
     await expect.poll(async () => ((await requests()).some((u) => u.includes(CONTROL_MARK)) ? 'ok' : '记录里还没有对照请求'), { timeout: REQUEST_WAIT_MS }).toBe('ok');
-    expect((await requests()).filter((u) => u.toLowerCase().includes('moor-test-host'))).toEqual([]);
+    expect((await requests()).filter((u) => u.toLowerCase().includes('deepsea-test-host'))).toEqual([]);
   } finally {
-    await moor.close();
+    await deepsea.close();
   }
 });

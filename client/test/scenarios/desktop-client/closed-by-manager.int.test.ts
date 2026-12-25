@@ -20,7 +20,7 @@ import { recording } from './chat-recording.ts';
 import { connectionApp, FAST, logCount, until } from './connection-helpers.ts';
 import type { ConnectionApp } from './connection-helpers.ts';
 
-const NEW_PASSWORD = 'moor-test-pass-2';
+const NEW_PASSWORD = 'deepsea-test-pass-2';
 /** 看"之后没有再发起连接"的窗口：client-core 的重连退避上限（FAST.backoff.maxMs）的好几倍。 */
 const NO_RECONNECT_WINDOW_MS = FAST.backoff.maxMs * 5;
 /** 每个用例的期限：起后端和登录（约 1 秒）、触发关闭、等状态变化，再加上面的窗口。 */
@@ -127,7 +127,7 @@ test('被管理端断开 / 自己改了密码：保存新凭据后 4003 → 用�
   // 先保存了管理端返回的新凭据
   expect(a.store.saved).toHaveLength(2);
   const newRefresh = a.store.saved[1]!.refreshToken;
-  expect(newRefresh).toMatch(/^moor_rt_/);
+  expect(newRefresh).toMatch(/^deepsea_rt_/);
   expect(newRefresh).not.toBe(oldRefresh);
   // 前提：管理端以 4003 断开了这个子账号的连接
   await until(() => disconnectedWith(b, 4003) > 0, '管理端以 4003 断开');

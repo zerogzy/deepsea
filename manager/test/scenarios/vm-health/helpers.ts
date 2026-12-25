@@ -3,8 +3,8 @@
 // 健康信息由测试站在中转端的位置回：原始连接 connectAgent(token, { answerHealth: false })，测试自己读 agent.health、回结果；
 // 管理端的时钟用假时钟（packages/test-kit/src/fake-clock.ts），每 60 秒一次的轮询靠 advanceAsync 推进。
 // 账号信息从真实录制 auth-status / auth-status-logged-out 的输出派生（authFromRecording），不手写。
-import { RESERVED_CID } from '@moor/protocol';
-import type { AgentHealth, HealthAuth } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
+import type { AgentHealth, HealthAuth } from '@deepsea/protocol';
 import { expect } from 'vitest';
 import { EMPTY_HEALTH, loadCliRecording } from '../../../../packages/test-kit/src/index.ts';
 import type { AdminClient, FakeClock, ReceivedFrame, TestConnection, TestManager } from '../../../../packages/test-kit/src/index.ts';

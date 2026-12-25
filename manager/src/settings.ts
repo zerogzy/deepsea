@@ -5,14 +5,14 @@
 // admin.host 固定为 127.0.0.1，不能改（规格「后台只监听本机」）。
 import net from 'node:net';
 import path from 'node:path';
-import { MAX_FRAME_BYTES } from '@moor/protocol';
+import { MAX_FRAME_BYTES } from '@deepsea/protocol';
 import { DEFAULT_LIMITS } from './config.ts';
 import { SWITCH_REF_PATTERN } from './hyperv/validate.ts';
 
 export interface Settings {
   'agentEntry.host': string;
   'agentEntry.port': number;
-  /** 中转端入口证书 SAN 里 moor-manager 之外的主机名。 */
+  /** 中转端入口证书 SAN 里 deepsea-manager 之外的主机名。 */
   'agentEntry.extraHostnames': string[];
   /** 中转端入口的来源限制（p3b-vm-access 决策 6）：vm-network 只接受 VM 网络来的连接，any 不限制。立即生效。 */
   'agentEntry.allowFrom': 'vm-network' | 'any';
@@ -101,7 +101,7 @@ export const RESTART_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>([
 ]);
 
 /** 中转端入口证书固定带的主机名。 */
-export const AGENT_ENTRY_HOSTNAME = 'moor-manager';
+export const AGENT_ENTRY_HOSTNAME = 'deepsea-manager';
 
 /** 证书 SAN 里一个主机名：域名（字母、数字、- 组成的标签，用 . 隔开）或 IP 地址，最长 253 个字符。 */
 const DNS_NAME = /^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
@@ -198,7 +198,7 @@ function dedupe(list: readonly string[]): string[] {
   return out;
 }
 
-/** 中转端入口证书的 SAN：moor-manager 加 agentEntry.extraHostnames，去重（不分大小写），保持顺序。 */
+/** 中转端入口证书的 SAN：deepsea-manager 加 agentEntry.extraHostnames，去重（不分大小写），保持顺序。 */
 export function agentEntryHostnames(s: Settings): string[] {
   return dedupe([AGENT_ENTRY_HOSTNAME, ...s['agentEntry.extraHostnames']]);
 }

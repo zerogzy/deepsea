@@ -27,7 +27,7 @@ beforeAll(async () => {
   caPem = (await generateCa()).certPem;
 });
 
-const TOKEN = `moor_at_${'A'.repeat(43)}`;
+const TOKEN = `deepsea_at_${'A'.repeat(43)}`;
 const spec = (vmId: string): Parameters<VmProvider['create']>[0] => ({ vmId, cpuCount: 2, memoryMiB: 4096, diskGiB: 64, agentToken: TOKEN });
 
 function within<T>(p: Promise<T>, what: string): Promise<T> {
@@ -53,7 +53,7 @@ function setup(): Env {
   const dir = makeTempDir('hvvlanrace');
   const vmRoot = path.join(dir, 'vms');
   const image = path.join(dir, 'agent-0123456789abcdef.vhdx');
-  writeFileSync(image, 'moor-test fake agent image, not a real vhdx\n');
+  writeFileSync(image, 'deepsea-test fake agent image, not a real vhdx\n');
   mkdirSync(vmRoot);
   const listHolds: Array<{ reached: () => void; gate: Promise<void> }> = [];
   const runner: OpRunner = async (op, params) => {
@@ -107,12 +107,12 @@ describe('hyperv-provider / VLAN 号的分配（并发，审查意见 F7）', ()
       const listB = holdListResult();
       const b = provider.create(spec('vm-bbbbbbbbbbbb'));
       await within(listB.reached, '第二台的 listSwitchVlans 查完');
-      expect(hv.vm('moor-vm-aaaaaaaaaaaa'), '前提：第二台查的时候第一台还没建出来').toBeUndefined();
+      expect(hv.vm('deepsea-vm-aaaaaaaaaaaa'), '前提：第二台查的时候第一台还没建出来').toBeUndefined();
 
       // 第一台建完（接上交换机，去掉"正在建"的登记），之后第二台的查询结果才回来
       createHold.release();
       const ra = await within(a, '第一台建完');
-      expect(hv.vm('moor-vm-aaaaaaaaaaaa')?.adapters.map((x) => x.accessVlan), '前提：第一台已经在交换机上').toEqual([2]);
+      expect(hv.vm('deepsea-vm-aaaaaaaaaaaa')?.adapters.map((x) => x.accessVlan), '前提：第一台已经在交换机上').toEqual([2]);
       listB.release();
       const rb = await within(b, '第二台建完');
 
@@ -135,7 +135,7 @@ describe('hyperv-provider / VLAN 号的分配（并发，审查意见 F7）', ()
       const ra = await within(provider.create(spec('vm-aaaaaaaaaaaa')), '第一台建完');
       expect(vlanOf(ra)).toBe(2);
       // 有人在 Hyper-V 上删了它：之后开始的查询里没有 VLAN 2
-      hv.dropVm('moor-vm-aaaaaaaaaaaa');
+      hv.dropVm('deepsea-vm-aaaaaaaaaaaa');
       const rb = await within(provider.create(spec('vm-bbbbbbbbbbbb')), '第二台建完');
       expect(vlanOf(rb), '不再被进程内的登记占着').toBe(2);
     },

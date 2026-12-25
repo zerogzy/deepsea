@@ -89,7 +89,7 @@ function bundledFor(b: UiBackend): BundledState {
 /** 测试直接对管理端（不经 appLink）用 be 的子账号登录，拿到真的记住登录的凭据。 */
 async function realRefresh(b: UiBackend): Promise<{ refreshToken: string; expiresAt: string }> {
   const r = await accountApi.login({ base: b.manager.clientApiBase, ca: b.ca }, { username: b.username, password: b.password });
-  if (!r.ok) throw new Error(`moor-test: 准备凭据时登录失败（${r.status} ${r.error}）`);
+  if (!r.ok) throw new Error(`deepsea-test: 准备凭据时登录失败（${r.status} ${r.error}）`);
   return { refreshToken: r.refreshToken, expiresAt: r.expiresAt };
 }
 
@@ -164,7 +164,7 @@ test('安装包自带连接信息 / 连接文件损坏：不是 JSON、url 以 w
   listener = await countingListener();
   const dir = makeTempDir('bundle-broken');
   const files = {
-    notJson: writeConnectionFile(dir, '{"v":1,"url":"wss://127.0.0.1/client", moor-test', 'not-json.json'),
+    notJson: writeConnectionFile(dir, '{"v":1,"url":"wss://127.0.0.1/client", deepsea-test', 'not-json.json'),
     ws: writeConnectionFile(dir, { v: 1, url: `ws://127.0.0.1:${listener.port}/client`, caPem: be.ca }, 'ws.json'),
     noCa: writeConnectionFile(dir, { v: 1, url: be.url }, 'no-ca.json'),
   };
@@ -201,7 +201,7 @@ test('安装包自带连接信息：带连接文件时 setCa 选别的 CA 不起
   const h = harness(bundledFor(be));
   h.m.start();
   const labelBefore = h.last().caLabel;
-  h.m.setCa('C:\\moor-test\\other-ca.pem', pems.caB.certPem);
+  h.m.setCa('C:\\deepsea-test\\other-ca.pem', pems.caB.certPem);
   expect(h.last().caLabel).toBe(labelBefore);
   await bundledLogin(h, be);
   expectUsedBackend(h, be);

@@ -16,3 +16,66 @@
 ## 本机因为宿主机负载没通过、交给 CI 判定的测试
 
 - 第 3 组（2026-12-25 16:16–16:40）：`client/test/ui/markdown-images.ui.test.ts`、`smoke.ui.test.ts` 本机超时（Electron 起来了，窗口 10 秒内没出现）。宿主机上别的工作区在编译 Rust（15 个 rustc、12 个 cargo，CPU 七成以上）。对照：把图标临时恢复成旧名字（`main.js` 那一行和 `moor-icon.png`），smoke 3 次里过 1 次、挂 2 次；改名后挂 3 次。两边都会挂，不是改名引起的。界面测试由 CI 判定。
+
+## 第 4 组：决策 9、10 逐类核对
+
+**按前缀逐字符写的正则**（grep `mo?`、`moo`、`moor?`、`moor_(`、`moor_[` 等）：只有 `client/src/main/log-redact.ts` 的 `FORMAT_TAIL_RE` 一处。重写成按前缀表算：末尾是完整前缀加 base64url 字符，或者是 `deepsea_rt_`、`deepsea_tk_` 某一个的开头 1 到 10 个字符（`d`、`de`、…、`deepsea_`、`deepsea_r`、`deepsea_rt`、`deepsea_t`、`deepsea_tk`）。机械替换后的 `deepsea?|mo?` 会漏掉 `dee`、`deep`、`deeps`、`deepse` 这几种切法。
+
+**写死的长度**：
+- `log-redact.ts` 注释"前缀 8 个字符加 43 个"改成 11 加 43；`MAX_FORMAT_HOLD = 128` 大于 54，不改。
+- 管理端四个格式正则（`REFRESH_PATTERN`、`TICKET_PATTERN`、会话的 `TOKEN_PATTERN`、审计的 `DEEPSEA_TOKEN_PATTERN`）是"前缀加 `{43}`"，前缀跟着换，长度不受影响；接入凭据按哈希查库，没有格式正则。
+- 外泄检测 `STREAM_TAIL_BYTES = 255` 大于凭据长度 54，不改。
+- 审计截断尾巴 `/deepsea_[A-Za-z0-9_-]*$/` 和提前返回的 `includes('deepsea_')` 是机械替换的结果，行为和改名前一样（末尾只剩前缀的一部分时不换，那里没有凭据内容）。
+- 镜像输入哈希取 16 位，构建 VM 名 `deepsea-build-<16 位>-router` 37 个字符，命名管道 `deepsea-build-<VM 名>` 去掉 `deepsea-` 后 43 个字符，在 `PIPE_NAME_PATTERN` 的 80 以内。
+
+**拿旧名字造的词**：
+- `manager/test/backup-prune.test.ts` 的 `moortest`：测的是"8 个字符但不是十六进制的后缀"，机械替换成 `deepseatest`（11 个字符）会变成因为长度不对而不匹配，手工改成 `deeptest`（8 个字符，`p`、`t`、`s` 不是十六进制）。
+- `client/test/log-redact.test.ts` 的 `moorland` → `deepsealand`：仍是"含名字但不是凭据"的反例，不改。
+- `client/test/e2e/desktop.e2e.test.ts` 的 `moorback` → `deepseaback`：只是让 claude 回的一个词，不改。
+
+**有长度上限的名字**：Hyper-V VM 名（`deepsea-vm-<12 位>` 22 个字符，规则上限 63）、Linux 用户名 `deepsea`、主机名 `deepsea-manager`、`deepsea-build`、nftables 表名 `deepsea`、frp 代理名 `deepsea-client`、cookie 名 `deepsea_admin` 都没超。路由 VM 网卡 MAC 由 `deepsea-router:<名字>` 的哈希算出，值变了，测试都是调函数算的，不写死。临时目录每层多 3 个字符，留给测试运行暴露。
+
+**凭据和脱敏（决策 10）**：四个前缀常量、四个格式正则、审计打码 `[已打码:deepsea]`、后台 cookie 和 `x-deepsea-admin`、后台 `app.js` 发的头、命令行的 `DEEPSEA_TOKEN`/`DEEPSEA_URL`/`DEEPSEA_CA` 都是机械替换，替换后不再认旧名字（没有"两个都认"的分支）。测试资源前缀 `deepsea-test-` 的护栏同样是机械替换。
+
+**`.dev\` 重新生成**：读过 `scripts/lib/dev-init.ts`，`--force` 只删掉再新建它自己的 7 个文件（`ca.crt`、`ca.key`、`server.crt`、`server.key`、`agent.token`、`client.token`、`manager.json`），不碰 `.dev\vm-images`。已在工作区跑过。
+
+**lockfile**：apply 之后 `pnpm install`（不带 `--frozen-lockfile`）没有再改 `pnpm-lock.yaml`，diff 只有 6 处 `@moor/*` → `@deepsea/*`，没有版本变化。
+
+**测试运行暴露的、上面漏掉的两类**（第 4 组跑测试时发现）：
+- 拿名字截出来的定长弱密码：`'moor-te'`（7 个字符，比密码下限 8 少 1）被换成 `'deepsea-te'`（10 个字符），弱密码变成合规密码，测"密码太短回 400"的 6 个文件全部拿到 201/204。改成 `'deepsea'`（7 个字符）：`manager/test/data-dir.int.test.ts`、`admin-console/admins.int`、`admin-console/init.int`、`sub-accounts/accounts.int`、`admin-actions.int`、`password.int`。
+- 排序后比较的列表：`data-dir.int.test.ts` 的 `sans()` 把证书 SAN 排序后比，`DNS:moor…` 排在 `DNS:localhost` 后面，`DNS:deepsea…` 排到前面。期望值按新顺序重排（两处），内容不变。
+- 另派了一个只读子代理按"替换后长度变了、代码依赖长度"逐块查 apply 的 diff，结果见下。
+
+## 第 4 组：回放录制的测试里改回旧写法的字面量（决策 7）
+
+录制里出现过的、测试拿来和录制比对的值保持录制时的旧写法，等以后重新录制时再一起换：
+- `packages/test-kit/src/redact.ts` 的脱敏假值 `AUTH_STATUS_PLACEHOLDERS`（`moor-test@example.invalid`、`Moor Test Org`）和 `SIGN_IN_LINK_QUERY`（`moor-test-query`）：录制里写的就是这几个值，`findSecrets` 只放过和它们完全相同的串。用它们断言的测试跟着保持旧值：`recordings.test`、`redact.test`、`cli-replay.test`、`scripts/redact-recording.test`、`agent/test/scenarios/claude-sign-in/derived-recordings.ts`、`vm-health/health.int`、`agent-connection/mgr-methods.int`、manager 的 `vm-health/admin-only.int`、`claude-sign-in/duplicate.int`。
+- 录制的连接器名 `claude.ai Moor Test Docs` 和插件前缀 `plugin:moor-test:`：`recordings.test` 的假名单、`cli-replay.test`、`agent/test/health-parts.test`（用录制的那一处）、agent 的 `vm-health/connectors.int`。手写的健康信息里的连接器名（manager `vm-health/*`、`protocol` 的 `p2.test`）不回放录制，用新名字。
+- 会话录制里的命令和输出：`moor-perm-dir`、`moor-perm-ok`（`session-approval/request-answer.int`、`settle.int`）、`moor-bash-ok`（`agent-session/list-permissions.int`）、`moor-no-such-model`（`agent/test/sessions.int`）。
+- 命令行录制里的 MCP 名 `moor-mcp`（`client/test/scenarios/desktop-client/caps-fixtures.ts` 的 `MCP_NAME` 和 `caps-cli.int` 里描述录制形态的两处注释）。规格 desktop-client 的场景里示例名写的是 `deepsea-mcp`（第 2 组机械替换），测试用录制里的名字；示例名不是要求的一部分，不改规格。`MCP_SECRET` 在录制里已脱敏成 `redacted`，用新名字。
+- 写进 stdin 的 code（`moor-test-AbCd#EfGh` 等）：回放对 `in` 行只要求有一行，任意文本都能匹配，用新名字。
+- 判断办法：测试失败、且失败值正是录制里的旧写法的，改回；没有失败的不改。护栏的 `recorded` 例外列这些文件（第 7 组定稿）。
+
+## 本机因为宿主机负载没通过、交给 CI 判定的测试（第 4 组）
+
+- `agent/test/scenarios/agent-files/ops.int.test.ts`「条目太多：10001 个文件」：`afterEach` 删 10001 个文件超过 10 秒。对照：在 main（1507d74）上交替跑同一用例，分支 2 次都挂、main 2 次里挂 1 次，和改名无关。
+- manager 的登录类用例（`sub-accounts/lockout`、`refresh`、`ticket-api`、`password` 等）并发跑时一批 5 秒超时，单并发重跑全部通过。当时宿主机别的工作区的 rustc/cargo 占约 5 GB 内存，空闲内存 3–8 GB。
+- agent 的 `connection.int`「连续发出远超上限总量的事件不会断开」、`main.int`（启动、退出码 2）、`agent-connection/tls.int`（退避间隔）：单并发重跑仍有失败；拿 main 交替跑同样三个文件，main 也挂（main 挂 3 个、分支挂 2 个），和改名无关。
+- `client/test/scenarios/desktop-client/caps-cli.int`：并发跑时一个用例超时，残留的 `mcp remove` 调用串进下一个用例。单并发对照：main 挂 4 个、分支全过。
+
+## 第 4 组测试结果（2026-12-25）
+
+- `test:host` 按目录分批跑（`--maxWorkers` 2 到 3，每批不超过 10 分钟）：agent、packages、scripts、client、manager 全部跑过。剩下的失败都是上一节列的负载超时，已经单独重跑过或拿 main 对照过。
+- `test:ui`：完整跑一遍，39 个文件 151 个用例全过（19:00–19:25，和镜像构建同时跑）。
+- `test:vm`：34 个文件 170 个用例全过。
+- 4.2 的 7 个场景测试全过；`spec:coverage rename-to-deepsea 4`：7 个场景都对上。
+- `log-redact.ts` 变异检查：跳过前缀开头 3 到 6 个字符（`dee`…`deepse`）的保留后，`product-naming/log-redact.test` 和 `client/test/log-redact.test` 的切分点用例都失败；恢复后 `git diff` 确认还原，重跑通过。
+- 护栏 `recorded` 例外改成整词判定（录制里只是子串的写法不放行），补了单元测试并做了变异检查（换回子串判定，新用例失败）。收紧后抓到 `redact.test.ts` 的反例 `xmoor-test`，按写法单独放行。
+- `verify` 修了一个误报：`.gitattributes` 里 `*.ps1 eol=crlf` 的文件在工作区是 CRLF、提交里是 LF，以前整文件都报成手工改动。提交里没有 `\r` 时，工作区的 CRLF 按 LF 比，并补了单元测试。
+
+## 镜像构建（5.1）中途的两次失败
+
+- 17:01 第一次：后台命令被 Claude Code 在内存紧张时停掉。构建 VM 卡在 Starting；按路径核对在工作区 `.dev\vm-images\work` 下以后，用 Stop-VM、Remove-VM 删掉。
+- 18:02 第二次（改用独立进程启动，不挂在会话的后台 shell 上）：开机 60 秒第一次往控制台输入 `yes` 时，`TypeKey` 返回 32775（当前状态不允许这个操作），构建立即失败。当时宿主机在跑界面测试，别的工作区在编译 Rust。改名没有碰到启动相关的文件。
+- 19:14 第三次：过了这个时间点，没有出错。
+- 留给用户：构建器在回答 autoinstall 时，只要有一次按键失败就放弃整个构建。宿主机负载高、开机慢的时候，第一次输入可能正好赶上键盘还没就绪。可以考虑把这段时间里的 32775 当成"下一轮再试"。这是 p3a 以来就有的行为，不在这次改名的范围里，这次没有改。

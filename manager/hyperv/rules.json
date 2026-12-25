@@ -54,7 +54,7 @@
     },
     "pipeName": {
       "type": "string",
-      "pattern": "^moor-[a-z0-9-]{1,80}$"
+      "pattern": "^deepsea-[a-z0-9-]{1,80}$"
     },
     "keyboardText": {
       "type": "string",

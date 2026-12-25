@@ -1,7 +1,7 @@
 // session-bridge 的单元测试（tasks 10.3）：回答的写法、一轮结束的合成、事件翻译、指令映射。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClientError, RpcCallError } from '../../packages/client-core/src/index.ts';
-import type { MoorClient, SubscriptionHandlers } from '../../packages/client-core/src/index.ts';
+import type { DeepSeaClient, SubscriptionHandlers } from '../../packages/client-core/src/index.ts';
 import {
   alwaysRule,
   askAnswer,
@@ -145,7 +145,7 @@ describe('TurnTracker', () => {
     t.begin();
     t.onEvent(RESULT, 1, 0);
     vi.advanceTimersByTime(10_000);
-    t.onEvent({ type: 'moor_request_settled' }, 0, 2);
+    t.onEvent({ type: 'deepsea_request_settled' }, 0, 2);
     vi.advanceTimersByTime(10_000);
     expect(log).toEqual([]);
     t.onEvent({ type: 'system', subtype: 'background_tasks_changed' }, 0, 0);
@@ -187,7 +187,7 @@ describe('EventTranslator', () => {
     const plan = tr.translate({ type: 'control_request', request_id: 'r3', request: { subtype: 'can_use_tool', tool_name: 'ExitPlanMode', input: { plan: 'P' }, tool_use_id: 'tu3' } });
     expect(plan[0]).toMatchObject({ type: 'plan', requestId: 'r3', plan: 'P' });
     expect([...tr.requests.keys()]).toEqual(['r1', 'r2', 'r3']);
-    expect(tr.translate({ type: 'moor_request_settled', request_id: 'r1', outcome: 'answered' })).toEqual([]);
+    expect(tr.translate({ type: 'deepsea_request_settled', request_id: 'r1', outcome: 'answered' })).toEqual([]);
     expect([...tr.requests.keys()]).toEqual(['r2', 'r3']);
   });
 
@@ -230,7 +230,7 @@ describe('EventTranslator', () => {
     expect(tr.translate({ type: 'assistant', parent_tool_use_id: 't9', message: { content: [{ type: 'text', text: 'sub' }] } })).toEqual([
       { type: 'sub', parent: 't9', ev: { type: 'text', text: 'sub' } },
     ]);
-    expect(tr.translate({ type: 'moor_event_omitted', reason: 'too_large', bytes: 9 })).toEqual([{ type: 'notice', kind: 'omitted' }]);
+    expect(tr.translate({ type: 'deepsea_event_omitted', reason: 'too_large', bytes: 9 })).toEqual([{ type: 'notice', kind: 'omitted' }]);
   });
 
   it('额度：rate_limit_event 只在 rejected 时发 notice quota，不带用量和重置时间', () => {
@@ -318,7 +318,7 @@ function bridge(): { fake: FakeClient; b: SessionBridge; out: BridgeOutput[]; ty
   const fake = new FakeClient();
   const out: BridgeOutput[] = [];
   const b = new SessionBridge({ emit: (o) => out.push(o) });
-  b.setClient(fake as unknown as MoorClient);
+  b.setClient(fake as unknown as DeepSeaClient);
   return { fake, b, out, types: () => out.map((o) => o.ev.type).filter((t) => t !== 'toks') };
 }
 
@@ -334,10 +334,10 @@ describe('SessionBridge', () => {
 
   it('第一条消息：session.open 带所选设置，订阅成功后 session.send', async () => {
     const { fake, b, out } = bridge();
-    const r = await b.run({ ...RUN, model: 'haiku', effort: 'low', appendSystemPrompt: '说中文', disabledSkills: ['pdf'], disabledMcpServers: ['moor-mcp'] });
+    const r = await b.run({ ...RUN, model: 'haiku', effort: 'low', appendSystemPrompt: '说中文', disabledSkills: ['pdf'], disabledMcpServers: ['deepsea-mcp'] });
     expect(r).toEqual({ sid: 's1', claudeSessionId: 'c1', opened: true });
     expect(fake.methods()).toEqual(['session.open', 'session.send']);
-    expect(fake.calls[0]!.params).toEqual({ cwd: '/home/u/w', permissionMode: 'default', model: 'haiku', effort: 'low', appendSystemPrompt: '说中文', disabledSkills: ['pdf'], disabledMcpServers: ['moor-mcp'] });
+    expect(fake.calls[0]!.params).toEqual({ cwd: '/home/u/w', permissionMode: 'default', model: 'haiku', effort: 'low', appendSystemPrompt: '说中文', disabledSkills: ['pdf'], disabledMcpServers: ['deepsea-mcp'] });
     expect(fake.subs.map((s) => [s.sid, s.afterSeq])).toEqual([['s1', 0]]);
     expect(fake.calls[1]!.params).toEqual({ sid: 's1', message: { type: 'user', message: { role: 'user', content: 'ping' } } });
     expect(out[0]).toEqual({ sessionId: 'local1', ev: { type: 'bound', sid: 's1', claudeSessionId: 'c1' } });
@@ -351,7 +351,7 @@ describe('SessionBridge', () => {
 
     const other = bridge();
     other.fake.sessions = [{ sid: 'old', state: 'idle', lastSeq: 1, claudeSessionId: 'c-old', cwd: '/home/u/old' } as never];
-    await other.b.run({ ...RUN, moorSid: 'old' });
+    await other.b.run({ ...RUN, deepseaSid: 'old' });
     expect(other.b.cwdOf('local1')).toBe('/home/u/old');
 
     const third = bridge();
@@ -374,7 +374,7 @@ describe('SessionBridge', () => {
 
     const other = bridge();
     other.fake.sessions = [{ sid: 'old', state: 'idle', lastSeq: 7, claudeSessionId: 'c-old' }];
-    const r = await other.b.run({ ...RUN, moorSid: 'old', lastSeq: 5 });
+    const r = await other.b.run({ ...RUN, deepseaSid: 'old', lastSeq: 5 });
     expect(r.opened).toBe(false);
     expect(other.fake.methods()).toEqual(['session.list', 'session.send']);
     expect(other.fake.subs.map((s) => [s.sid, s.afterSeq])).toEqual([['old', 5]]);
@@ -383,7 +383,7 @@ describe('SessionBridge', () => {
   it('本机记着的会话已经没了：以 claude 的对话 ID resume 重新开', async () => {
     const { fake, b } = bridge();
     fake.sessions = [{ sid: 'gone', state: 'ended', lastSeq: 3, claudeSessionId: 'c-gone' }];
-    const r = await b.run({ ...RUN, moorSid: 'gone', resume: 'c-gone' });
+    const r = await b.run({ ...RUN, deepseaSid: 'gone', resume: 'c-gone' });
     expect(r.opened).toBe(true);
     expect(fake.methods()).toEqual(['session.list', 'session.open', 'session.send']);
     expect(fake.calls[1]!.params).toMatchObject({ resume: 'c-gone' });
@@ -398,7 +398,7 @@ describe('SessionBridge', () => {
     expect(fake.subs[0]!.closed).toBe(true);
     expect(types().at(-1)).toBe('end');
     expect(b.alive()).toEqual([]);
-    await b.run({ ...RUN, prompt: 'again', moorSid: 's1' });
+    await b.run({ ...RUN, prompt: 'again', deepseaSid: 's1' });
     expect(fake.methods()).toEqual(['session.open', 'session.send', 'session.list', 'session.open', 'session.send']);
     expect(fake.calls.at(-1)!.params.sid).toBe('s2');
   });
@@ -444,7 +444,7 @@ describe('SessionBridge', () => {
     const { fake, b } = bridge();
     await b.run(RUN);
     fake.failOnce['session.send'] = Object.assign(new Error('没有这个会话'), { code: 'NO_SUCH_SESSION' });
-    const r = await b.run({ ...RUN, prompt: 'again', moorSid: 's1' });
+    const r = await b.run({ ...RUN, prompt: 'again', deepseaSid: 's1' });
     expect(r).toEqual({ sid: 's2', claudeSessionId: 'c2', opened: true });
     expect(fake.methods()).toEqual(['session.open', 'session.send', 'session.send', 'session.open', 'session.send']);
     expect(fake.subs[0]!.closed).toBe(true);
@@ -518,9 +518,9 @@ describe('SessionBridge', () => {
     expect(answers[0]).toEqual({ sid: 's1', requestId: 'r1', response: permAnswer('Bash', { command: 'a && b' }, true, true) });
     expect(answers[1]).toMatchObject({ requestId: 'r2', response: { behavior: 'allow', updatedPermissions: [{ type: 'setMode', mode: 'auto', destination: 'session' }] } });
     fake.push(
-      { type: 'moor_request_settled', request_id: 'r1', outcome: 'answered' },
-      { type: 'moor_request_settled', request_id: 'r3', outcome: 'answered' },
-      { type: 'moor_request_settled', request_id: 'r2', outcome: 'cancelled' },
+      { type: 'deepsea_request_settled', request_id: 'r1', outcome: 'answered' },
+      { type: 'deepsea_request_settled', request_id: 'r3', outcome: 'answered' },
+      { type: 'deepsea_request_settled', request_id: 'r2', outcome: 'cancelled' },
     );
     expect(out.filter((o) => o.ev.type === 'settled').map((o) => o.ev)).toEqual([
       { type: 'settled', requestId: 'r1', outcome: 'answered', byMe: true },
@@ -640,7 +640,7 @@ describe('SessionBridge', () => {
   it('会话结束（claude 退出）：立即收尾，下次发消息重新开', async () => {
     const { fake, b, types } = bridge();
     await b.run(RUN);
-    fake.push(INIT, { type: 'moor_session_state', state: 'ended', reason: 'claude_exited' });
+    fake.push(INIT, { type: 'deepsea_session_state', state: 'ended', reason: 'claude_exited' });
     expect(types().at(-1)).toBe('end');
     await b.run({ ...RUN, resume: 'c1' });
     expect(fake.methods().filter((m) => m === 'session.open')).toHaveLength(2);
@@ -770,7 +770,7 @@ describe('SessionBridge', () => {
     const { fake, b, out } = bridge();
     fake.sessions = [{ sid: 's', state: 'running', lastSeq: 5, claudeSessionId: 'c', pending: 1 }];
     fake.pending = { s: [REQ('r1')] };
-    fake.beforePending = () => fake.subs[0]!.handlers.onEvent(6, { type: 'moor_request_settled', request_id: 'r1', outcome: 'answered' });
+    fake.beforePending = () => fake.subs[0]!.handlers.onEvent(6, { type: 'deepsea_request_settled', request_id: 'r1', outcome: 'answered' });
     await b.resume([{ sessionId: 'a', sid: 's', lastSeq: 5, perm: 'manual' }]);
     expect(out.filter((o) => o.ev.type === 'perm')).toEqual([]);
   });

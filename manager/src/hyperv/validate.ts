@@ -21,9 +21,9 @@ export const DISK_MAX_GIB = 65536;
 export const VLAN_MIN = 2;
 export const VLAN_MAX = 4094;
 /** managerUrl 只能是这个形状，端口另外检查 1–65535。 */
-export const MANAGER_URL_PATTERN = '^wss://moor-manager:([1-9][0-9]{0,4})/agent$';
+export const MANAGER_URL_PATTERN = '^wss://deepsea-manager:([1-9][0-9]{0,4})/agent$';
 /**
- * token：1–512 个 base64url 字符（p3b-vm-access design.md 决策 14 的 A14）。P2 签发的 `moor_at_` 加 base64url 在范围内；
+ * token：1–512 个 base64url 字符（p3b-vm-access design.md 决策 14 的 A14）。P2 签发的 `deepsea_at_` 加 base64url 在范围内；
  * 只禁空白时 U+0085 这类字符经 YAML 会变样，所以收紧到不可能被 YAML、ISO 文件名或 shell 解释的字符。
  */
 export const TOKEN_PATTERN = '^[A-Za-z0-9_-]{1,512}$';
@@ -42,7 +42,7 @@ export const IPV4_PATTERN = '^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])\\
 /** 已有交换机的名字（上行交换机，如 `Default Switch`）：字母数字开头，只含字母、数字、空格、`.`、`_`、`(`、`)`、`-`。 */
 export const SWITCH_REF_PATTERN = '^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$';
 /** 构建 VM 的串口命名管道名（不含 `\\.\pipe\` 前缀）。 */
-export const PIPE_NAME_PATTERN = '^moor-[a-z0-9-]{1,80}$';
+export const PIPE_NAME_PATTERN = '^deepsea-[a-z0-9-]{1,80}$';
 /** 构建时经虚拟键盘输入的文本：只允许小写字母和回车（只用来回答 `Continue with autoinstall?`）。 */
 export const KEYBOARD_TEXT_PATTERN = '^[a-z\\r\\n]{1,16}$';
 /** 正常关机的期限，秒。 */
@@ -82,7 +82,7 @@ export type RuleName = keyof typeof RULES;
 
 /**
  * runner.ps1 接受的操作和每个操作的参数（参数名 → 规则名）。参数都是必填的，多给的参数也算错。
- * 新增操作要同时改这里、MoorHyperV.psm1 和 rules.json。
+ * 新增操作要同时改这里、DeepSeaHyperV.psm1 和 rules.json。
  */
 export const OPS = {
   createVm: {
@@ -152,7 +152,7 @@ export interface CreateVmParams {
   diskGiB: number;
   /** VLAN 号，2–4094，由调用方分配。 */
   vlan: number;
-  /** `wss://moor-manager:<端口>/agent`。 */
+  /** `wss://deepsea-manager:<端口>/agent`。 */
   managerUrl: string;
   /** 中转端信任的 CA 证书，PEM。 */
   caPem: string;
@@ -224,7 +224,7 @@ export function validateVlan(value: unknown, param = 'vlan'): number {
 export function validateManagerUrl(value: unknown, param = 'managerUrl'): number {
   const m = typeof value === 'string' ? fullMatch(MANAGER_URL_PATTERN, value) : null;
   const port = m === null ? NaN : Number(m[1]);
-  if (!(port >= 1 && port <= 65535)) throw new HyperVParamError(param, 'must be wss://moor-manager:<port>/agent');
+  if (!(port >= 1 && port <= 65535)) throw new HyperVParamError(param, 'must be wss://deepsea-manager:<port>/agent');
   return port;
 }
 

@@ -2,14 +2,14 @@
 # 路由 VM 跟踪上行网关（p3a-vm-infra design.md 决策 8「跟踪上行网关」）。
 #
 # 宿主机重启后 Default Switch 换网段，路由 VM 重新拿到 DHCP 地址，上行默认网关（宿主机）跟着变。
-# 开机时和每 10 秒（moor-router-gateway.timer）跑一次：读上行默认网关，和 nftables 里 host_target 的元素比较，
+# 开机时和每 10 秒（deepsea-router-gateway.timer）跑一次：读上行默认网关，和 nftables 里 host_target 的元素比较，
 # 变了才用一条 nft 命令（一个事务）替换中转端口的 DNAT 目标和 host_target。约定见 manager/src/hyperv/router-config.ts 的头注释。
 set -euo pipefail
 
-conf="${MOOR_ROUTER_CONF:-/etc/moor-router/relay.env}"
+conf="${DEEPSEA_ROUTER_CONF:-/etc/deepsea-router/relay.env}"
 port="$(sed -n 's/^RELAY_PORT=\([0-9]\{1,5\}\)$/\1/p' "$conf" | head -n 1)"
 if [[ -z "$port" ]] || (( port < 1 || port > 65535 )); then
-  echo "moor-router-gateway: no valid RELAY_PORT in $conf" >&2
+  echo "deepsea-router-gateway: no valid RELAY_PORT in $conf" >&2
   exit 2
 fi
 
@@ -32,19 +32,19 @@ valid_ipv4() {
 }
 
 if ! valid_ipv4 "$new"; then
-  echo "moor-router-gateway: default gateway is not an IPv4 address" >&2
+  echo "deepsea-router-gateway: default gateway is not an IPv4 address" >&2
   exit 3
 fi
 
-current="$(nft list set inet moor host_target | sed -n 's/^[[:space:]]*elements = { \([0-9.]*\) }[[:space:]]*$/\1/p' | head -n 1)"
+current="$(nft list set inet deepsea host_target | sed -n 's/^[[:space:]]*elements = { \([0-9.]*\) }[[:space:]]*$/\1/p' | head -n 1)"
 if [[ "$current" == "$new" ]]; then
   exit 0
 fi
 
 nft -f - <<EOF
-flush chain inet moor relay_target
-add rule inet moor relay_target meta l4proto tcp dnat ip to ${new}:${port}
-flush set inet moor host_target
-add element inet moor host_target { ${new} }
+flush chain inet deepsea relay_target
+add rule inet deepsea relay_target meta l4proto tcp dnat ip to ${new}:${port}
+flush set inet deepsea host_target
+add element inet deepsea host_target { ${new} }
 EOF
-echo "moor-router-gateway: relay target ${current:-none} -> ${new}:${port}"
+echo "deepsea-router-gateway: relay target ${current:-none} -> ${new}:${port}"

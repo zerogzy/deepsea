@@ -8,8 +8,8 @@
 // usage_reported 表、决策 9 的 agent.usage、决策 18（假时钟）。
 //
 // 中转端用原始连接：要看请求时机的用 answerUsage: false 自己读、自己回；其余给一份 answerUsage 由测试工具自动回。
-import { RESERVED_CID } from '@moor/protocol';
-import type { AgentUsageDay } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
+import type { AgentUsageDay } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import type { ReceivedFrame, TestConnection, TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { REPORTED_COLUMN_LABEL } from '../../../src/usage/report.ts';
@@ -135,7 +135,7 @@ describe('usage-report / 中转端上报的用量 / 管理端每小时取一次�
 
     const bad = poller.pollNow(ctx.vmId);
     const req = await ctx.A.next(isUsageRequest, REQUEST_WAIT_MS);
-    ctx.A.send({ ch: 'rpc', id: req.id, error: { code: 'INTERNAL', message: 'moor-test simulated failure' } });
+    ctx.A.send({ ch: 'rpc', id: req.id, error: { code: 'INTERNAL', message: 'deepsea-test simulated failure' } });
     expect(await bad).toBe(false);
     await m.waitForLog('usage_poll_failed', (e) => e.vmId === ctx.vmId);
     body = await getUsage(s, q);

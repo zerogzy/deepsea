@@ -10,7 +10,7 @@ import {
   expectConsecutive,
   expectNoReplayErrors,
   fails,
-  isMoor,
+  isDeepSea,
   isResult,
   listSessions,
   listed,
@@ -105,14 +105,14 @@ describe('agent-session / 已结束的会话最多保留 16 个 / 第 17 个会�
     const replay = await gw.connectClient(CLIENT);
     for (const sid of remaining) {
       await subscribe(replay, sid, 0);
-      const endEv = await waitForEvent(replay, sid, isMoor);
-      expect(endEv).toEqual({ seq: lastSeqOf.get(sid), msg: { type: 'moor_session_state', state: 'ended', reason: 'closed' } });
+      const endEv = await waitForEvent(replay, sid, isDeepSea);
+      expect(endEv).toEqual({ seq: lastSeqOf.get(sid), msg: { type: 'deepsea_session_state', state: 'ended', reason: 'closed' } });
       const evs = events(replay, sid);
       expectConsecutive(evs, 1);
       expect(evs.at(-1)).toEqual(endEv);
       expect(evs).toHaveLength(lastSeqOf.get(sid)!);
       expect(evs.filter(isResult)).toHaveLength(1);
-      expect(evs.filter(isMoor)).toHaveLength(1);
+      expect(evs.filter(isDeepSea)).toHaveLength(1);
     }
     // 被释放的会话在补发连接上同样不存在，也没有它的事件
     await fails(replay, 'session.subscribe', { sid: oldest, afterSeq: 0 }, 'NO_SUCH_SESSION');

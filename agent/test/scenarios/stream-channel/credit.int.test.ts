@@ -5,7 +5,7 @@
 // 拓扑：test-kit 网关 + startTestAgent + 使用端测试连接。命令只用 bash 内建命令（见 ../stream-helpers.ts），
 // 宿主机上中转端只结束 shell 本身，不会留下子进程。
 import { afterEach, describe, expect, test } from 'vitest';
-import { STREAM_WINDOW_BYTES } from '@moor/protocol';
+import { STREAM_WINDOW_BYTES } from '@deepsea/protocol';
 import { makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 import type { TestConnection } from '../../../../packages/test-kit/src/index.ts';
 import { Cleanups, setup } from '../session-helpers.ts';

@@ -12,8 +12,8 @@ import type { AuthStore, AuthToSave, SavedAuth } from '../src/main/auth-store.ts
 import { ConnectionManager, loginFailureText, SAVED_CA_LABEL, TLS_STATE_SUFFIX } from '../src/main/connection.ts';
 import type { AccountApiLike, ConnectionManagerOptions, ConnectionView } from '../src/main/connection.ts';
 
-const PASSWORD = 'moor-test-pass-1';
-const NEW_PASSWORD = 'moor-test-pass-2';
+const PASSWORD = 'deepsea-test-pass-1';
+const NEW_PASSWORD = 'deepsea-test-pass-2';
 const FAST = { backoff: { initialMs: 20, maxMs: 100, jitter: 0 } };
 
 let tm: TestManager | undefined;
@@ -95,7 +95,7 @@ describe('isGatewayUrl、trustedCa', () => {
   });
 
   test('没给 CA 时用 Node 自带的根证书，给了就用它', () => {
-    const pem = '-----BEGIN CERTIFICATE-----\nMOOR\n-----END CERTIFICATE-----\n';
+    const pem = '-----BEGIN CERTIFICATE-----\nDEEPSEA\n-----END CERTIFICATE-----\n';
     expect(trustedCa(pem)).toBe(pem);
     const roots = trustedCa(null);
     expect(roots).toContain('-----BEGIN CERTIFICATE-----');
@@ -164,16 +164,16 @@ describe('ConnectionManager / 登录', () => {
     const store = memoryStore();
     const { m, views } = manager(store);
     m.start();
-    m.setCa('C:\\moor-test\\ca.pem', tm.ca);
-    expect(await m.login(tm.clientUrl, 'alice', 'moor-test-wrong-pass')).toEqual({ ok: false, error: '用户名或密码不对' });
+    m.setCa('C:\\deepsea-test\\ca.pem', tm.ca);
+    expect(await m.login(tm.clientUrl, 'alice', 'deepsea-test-wrong-pass')).toEqual({ ok: false, error: '用户名或密码不对' });
     expect(store.saved).toEqual([]);
-    expect(views.at(-1)).toMatchObject({ phase: 'login', error: '用户名或密码不对', caLabel: 'C:\\moor-test\\ca.pem' });
+    expect(views.at(-1)).toMatchObject({ phase: 'login', error: '用户名或密码不对', caLabel: 'C:\\deepsea-test\\ca.pem' });
     expect(m.client).toBeNull();
 
     expect(await m.login(tm.clientUrl, 'alice', PASSWORD)).toEqual({ ok: true });
     expect(store.saved).toHaveLength(1);
     expect(store.saved[0]).toMatchObject({ url: tm.clientUrl, caPem: tm.ca, username: 'alice', expiresAt: expect.any(String) });
-    expect(store.saved[0]!.refreshToken).toMatch(/^moor_rt_/);
+    expect(store.saved[0]!.refreshToken).toMatch(/^deepsea_rt_/);
     await until(() => views.at(-1)?.state === 'connected', 'connected');
     expect(views.at(-1)).toMatchObject({ phase: 'main', error: null, stateText: '已连接', vmName: 'vm-a' });
   });
@@ -190,10 +190,10 @@ describe('ConnectionManager / 登录', () => {
     const all = JSON.stringify(views);
     expect(all).not.toContain(PASSWORD);
     expect(all).not.toContain(refresh);
-    expect(all).not.toMatch(/moor_(rt|tk)_/);
+    expect(all).not.toMatch(/deepsea_(rt|tk)_/);
     expect(secrets).toContain(PASSWORD);
     expect(secrets).toContain(refresh);
-    expect(secrets.some((s) => s.startsWith('moor_tk_'))).toBe(true);
+    expect(secrets.some((s) => s.startsWith('deepsea_tk_'))).toBe(true);
   });
 
   test('票据过了有效期再过宽限时间，从脱敏层的精确替换集合里移除；没过期的不移除（第 1 轮审查 D5）', async () => {
@@ -277,7 +277,7 @@ describe('ConnectionManager / 登录', () => {
     const store = memoryStore();
     const { m } = manager(store);
     m.start();
-    m.setCa('ca.pem', 'moor-test-not-a-certificate');
+    m.setCa('ca.pem', 'deepsea-test-not-a-certificate');
     expect(await m.login(tm.clientUrl, 'alice', PASSWORD)).toEqual({ ok: false, error: '证书校验失败' });
     expect(store.saved).toEqual([]);
     expect(m.client).toBeNull();
@@ -311,7 +311,7 @@ describe('ConnectionManager / 登录', () => {
     expect(r).toEqual({ ok: false, error: '登录信息保存失败（ENOSPC），请检查数据目录' });
     expect(m.client).toBeNull();
     expect(views.at(-1)).toMatchObject({ phase: 'login', error: r.ok ? null : r.error });
-    expect(JSON.stringify(views)).not.toMatch(/moor_rt_/);
+    expect(JSON.stringify(views)).not.toMatch(/deepsea_rt_/);
   });
 });
 
@@ -350,7 +350,7 @@ describe('ConnectionManager / 保存的凭据', () => {
       const r = await accountApi.ticket(ep, refresh);
       if (first && r.ok) {
         first = false;
-        return { ...r, ticket: 'moor_tk_not-accepted' };
+        return { ...r, ticket: 'deepsea_tk_not-accepted' };
       }
       return r;
     };
@@ -369,7 +369,7 @@ describe('ConnectionManager / 保存的凭据', () => {
     const api = countingApi();
     api.ticket = async () => {
       api.calls.ticket!++;
-      return { ok: true, ticket: 'moor_tk_not-accepted', expiresInMs: 60_000, vm: { name: 'vm-a' } };
+      return { ok: true, ticket: 'deepsea_tk_not-accepted', expiresInMs: 60_000, vm: { name: 'vm-a' } };
     };
     const store = memoryStore({ url: tm.clientUrl, caPem: tm.ca, username: 'alice', refreshToken, expiresAt: '2099-01-01T00:00:00.000Z' });
     const { m, views } = manager(store, { accountApi: api });
@@ -424,7 +424,7 @@ describe('ConnectionManager / 保存的凭据', () => {
     api.ticket = async (ep, refresh) => {
       api.calls.ticket!++;
       const step = plan.shift();
-      if (step === 'tls') throw new AccountApiError('tls', 'moor-test tls');
+      if (step === 'tls') throw new AccountApiError('tls', 'deepsea-test tls');
       if (step === 500) return { ok: false, status: 500, error: 'internal' };
       return accountApi.ticket(ep, refresh);
     };
@@ -446,7 +446,7 @@ describe('ConnectionManager / 保存的凭据', () => {
   test('保存的地址不合格（路径不是 /client、带查询串、不是 wss://）：回登录页，不连接，不换票据（第 1 轮审查 D6）', async () => {
     for (const url of ['wss://localhost:1/other', 'wss://localhost:1/client?x=1', 'ws://localhost:1/client', 'not a url']) {
       const api = countingApi();
-      const { m, views } = manager(memoryStore({ url, caPem: null, username: 'alice', refreshToken: 'moor_rt_fake-saved', expiresAt: '2099-01-01T00:00:00.000Z' }), { accountApi: api });
+      const { m, views } = manager(memoryStore({ url, caPem: null, username: 'alice', refreshToken: 'deepsea_rt_fake-saved', expiresAt: '2099-01-01T00:00:00.000Z' }), { accountApi: api });
       m.start();
       expect(views.at(-1), url).toMatchObject({ phase: 'login', url, username: 'alice', error: '地址必须以 wss:// 开头' });
       expect(m.client, url).toBeNull();
@@ -510,7 +510,7 @@ describe('ConnectionManager / 保存的凭据', () => {
     expect(m.client).toBeNull();
     expect(views.at(-1)).toMatchObject({ phase: 'login', state: 'closed', url: tm.clientUrl, username: 'alice' });
     expect(views.at(-1)?.error).toContain('本地登录信息没能删掉');
-    expect(JSON.stringify(views)).not.toMatch(/moor_rt_/);
+    expect(JSON.stringify(views)).not.toMatch(/deepsea_rt_/);
   });
 
   test('登录失效时删不掉本地的凭据：照样回登录页，提示里两件事都有（第 1 轮审查 D9）', async () => {
@@ -601,7 +601,7 @@ describe('ConnectionManager / 改密码', () => {
 
   test('原密码不对：提示"原密码不对"，仍保持登录；新密码太短：提示"新密码至少 8 位"', async () => {
     const { m, views, store } = await loggedIn();
-    expect(await m.changePassword('moor-test-wrong-old', NEW_PASSWORD, NEW_PASSWORD)).toEqual({ ok: false, error: '原密码不对' });
+    expect(await m.changePassword('deepsea-test-wrong-old', NEW_PASSWORD, NEW_PASSWORD)).toEqual({ ok: false, error: '原密码不对' });
     expect(await m.changePassword(PASSWORD, 'short', 'short')).toEqual({ ok: false, error: '新密码至少 8 位' });
     expect(views.at(-1)?.phase).toBe('main');
     expect(store.saved).toHaveLength(1);
@@ -616,7 +616,7 @@ describe('ConnectionManager / 改密码', () => {
     expect(await m.changePassword(PASSWORD, NEW_PASSWORD, NEW_PASSWORD)).toEqual({ ok: true });
     expect(store.saved).toHaveLength(2);
     const newRefresh = store.saved[1]!.refreshToken;
-    expect(newRefresh).toMatch(/^moor_rt_/);
+    expect(newRefresh).toMatch(/^deepsea_rt_/);
     expect(newRefresh).not.toBe(oldRefresh);
     expect(secrets).toContain(NEW_PASSWORD);
     expect(secrets).toContain(newRefresh);
@@ -697,13 +697,13 @@ describe('ConnectionManager / 改密码', () => {
   test('新密码超过 128 位：直接拒绝，不发请求；正好 128 位照常发（D4）', async () => {
     const api = countingApi();
     const { m } = await loggedIn(api);
-    const long = 'moor-test-'.padEnd(129, 'x');
+    const long = 'deepsea-test-'.padEnd(129, 'x');
     expect(await m.changePassword(PASSWORD, long, long)).toEqual({ ok: false, error: '新密码最多 128 位' });
     expect(api.calls.changePassword).toBe(0);
     // 超过上限的两次输入只差在末尾：先比较整串，提示不一致
     expect(await m.changePassword(PASSWORD, `${long}a`, `${long}b`)).toEqual({ ok: false, error: '两次输入的新密码不一样' });
     expect(api.calls.changePassword).toBe(0);
-    const max = 'moor-test-'.padEnd(128, 'y');
+    const max = 'deepsea-test-'.padEnd(128, 'y');
     expect(await m.changePassword(PASSWORD, max, max)).toEqual({ ok: true });
     expect(api.calls.changePassword).toBe(1);
   });
@@ -727,7 +727,7 @@ describe('ConnectionManager / 改密码', () => {
     release();
     const r = await pending;
     expect(r.ok).toBe(false);
-    expect(JSON.stringify(r)).not.toMatch(/moor_rt_/);
+    expect(JSON.stringify(r)).not.toMatch(/deepsea_rt_/);
     expect(store.saved).toHaveLength(1);
     expect(store.current?.refreshToken).toBeNull();
     expect(views.at(-1)).toMatchObject({ phase: 'login' });

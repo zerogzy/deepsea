@@ -2,7 +2,7 @@
 // 连接状态的显示（"连接断开，正在重连""VM 离线"）、"没连上"的提示和输入框在 chat-connection.ui.test.ts。
 //
 // 造数据：
-// - 桥接用的 MoorClient 经 appLink 代理连网关（chat-bridge.ts）。断开：be.appLink.blackhole() 再 dropAll()，
+// - 桥接用的 DeepSeaClient 经 appLink 代理连网关（chat-bridge.ts）。断开：be.appLink.blackhole() 再 dropAll()，
 //   dropAll 让客户端立刻发现断开，blackhole 让它的重连挂住；恢复：restore() 再 dropAll()，挂住的重连握手被关掉，
 //   客户端按退避（50～200 毫秒）立即重连；
 // - 「回复中断线后恢复」用录制 bash，在工具结果那一行之前注入延迟（依据见用例里的注释），让工具结果、回复文本和

@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { beforeEach, describe, expect, test } from 'vitest';
-import { EXEC_MAX_OUTPUT_BYTES, MAX_FRAME_BYTES } from '@moor/protocol';
+import { EXEC_MAX_OUTPUT_BYTES, MAX_FRAME_BYTES } from '@deepsea/protocol';
 import { makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 import { execWithTestShell, responseFrameBytes, utf8Bytes } from './helpers.ts';
 

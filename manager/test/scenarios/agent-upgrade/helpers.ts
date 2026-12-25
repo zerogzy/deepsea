@@ -13,8 +13,8 @@
 // 重新连上、报 lastUpgrade 的失败原因，或者推过 180 秒仍回旧版本（failAfterCommit）。
 // 时间全用假时钟推（健康检查每 60 秒一次，第一次在连上 60 秒后）。
 import { createHash, randomBytes } from 'node:crypto';
-import { RESERVED_CID } from '@moor/protocol';
-import type { AgentHealth, LastUpgrade, SessionInfo } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
+import type { AgentHealth, LastUpgrade, SessionInfo } from '@deepsea/protocol';
 import { expect } from 'vitest';
 import { createFakeClock, startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { AdminClient, FakeClock, ReceivedFrame, TestConnection, TestManager } from '../../../../packages/test-kit/src/index.ts';
@@ -90,7 +90,7 @@ export function session(sid: string, state: SessionInfo['state']): SessionInfo {
     lastSeq: 3,
     claudeSessionId: '00000000-0000-4000-8000-0000000000a1',
     pending: 0,
-    cwd: '/home/moor',
+    cwd: '/home/deepsea',
     model: null,
     effort: null,
     permissionMode: 'auto',

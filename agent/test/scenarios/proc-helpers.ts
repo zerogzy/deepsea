@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { getRunId } from '../../../packages/test-kit/src/index.ts';
 
-export const MARK_VAR = 'MOOR_STREAM_TEST_MARK';
+export const MARK_VAR = 'DEEPSEA_STREAM_TEST_MARK';
 
 const markers: string[] = [];
 

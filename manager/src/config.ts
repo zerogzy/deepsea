@@ -11,7 +11,7 @@
 // 校验失败抛 ConfigError，错误信息只写字段路径，不回显字段的值。
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { ID_PATTERN, MAX_FRAME_BYTES, MAX_ID_LENGTH } from '@moor/protocol';
+import { ID_PATTERN, MAX_FRAME_BYTES, MAX_ID_LENGTH } from '@deepsea/protocol';
 import { z } from 'zod';
 import { TOKEN_HASH_PATTERN } from './tokens.ts';
 

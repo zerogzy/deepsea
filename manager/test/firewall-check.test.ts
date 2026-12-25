@@ -78,7 +78,7 @@ test('firewallCommand：只是给管理员看的文字，里面有端口和程�
 describe('createFirewallCheck 的结束（审查意见 F15）', () => {
   test('把调用方的 AbortSignal 交给 execFile；被结束时回 error', async () => {
     const seen: Array<{ signal: AbortSignal | undefined }> = [];
-    const check = createFirewallCheck('C:\\moor-test\\node.exe', (_file, _args, options, cb) => {
+    const check = createFirewallCheck('C:\\deepsea-test\\node.exe', (_file, _args, options, cb) => {
       seen.push({ signal: options.signal });
       options.signal?.addEventListener('abort', () => cb(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }), ''), { once: true });
     });

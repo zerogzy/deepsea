@@ -1,10 +1,10 @@
 // 第 13 组场景测试（caps-*.int.test.ts、caps.ui.test.ts）共用：假的 MCP 凭据、沙箱里 claude 的配置和 Skill、
 // 假 claude 的录制目录。不依赖 Playwright 和 Electron。
 //
-// - 凭据一律是假的：env 的值 moor-mcp-secret，header 的值 Bearer moor-mcp-header；
+// - 凭据一律是假的：env 的值 deepsea-mcp-secret，header 的值 Bearer deepsea-mcp-header；
 // - VM 上 claude 的 MCP 配置：真实 VM 上不设 CLAUDE_CONFIG_DIR，在 ~/.claude.json；沙箱设了 CLAUDE_CONFIG_DIR=<沙箱>/.claude，
 //   真实 claude 会用 <沙箱>/.claude/.claude.json。两处都写同样的内容，读哪一处的实现都能看到（mcpConfigFiles）；
-// - useCapsFixtures 把全部录制复制到测试自己的临时目录（moor-test- 前缀），并且：
+// - useCapsFixtures 把全部录制复制到测试自己的临时目录（deepsea-test- 前缀），并且：
 //   - plugin-list.jsonl 的输出由录下的 [] 换成一个插件（录制时临时配置里没装插件；字段照 claude-remote 渲染层读的 id、
 //     version、scope、enabled），见 PLUGINS；
 //   - 另加两份手写的录制（基于 mcp-add.jsonl 改，meta 里写了 basis）：http 服务器的 add-json（MCP_HTTP_NAME），
@@ -23,23 +23,23 @@ import type { Json } from './chat-recording.ts';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const EFFECTS = path.join(HERE, 'caps-claude-effects.mjs');
 
-/** 规格里 MCP 服务器的名字、env 和 header。 */
+/** 规格里 MCP 服务器的名字、env 和 header。名字和 mcp-add、mcp-list、mcp-remove 录制里的相同，保持录制时的旧名字（rename-to-deepsea 决策 7）。 */
 export const MCP_NAME = 'moor-mcp';
 export const ENV_NAME = 'API_KEY';
-export const MCP_SECRET = 'moor-mcp-secret';
+export const MCP_SECRET = 'deepsea-mcp-secret';
 export const HEADER_NAME = 'Authorization';
-export const MCP_HEADER_SECRET = 'moor-mcp-header';
+export const MCP_HEADER_SECRET = 'deepsea-mcp-header';
 export const HEADER_VALUE = `Bearer ${MCP_HEADER_SECRET}`;
 /** 手写录制里的两个名字。 */
-export const MCP_HTTP_NAME = 'moor-mcp-http';
-export const MCP_HTTP_URL = 'https://moor-mcp.example.invalid/mcp';
-export const MCP_FAIL_NAME = 'moor-mcp-fail';
+export const MCP_HTTP_NAME = 'deepsea-mcp-http';
+export const MCP_HTTP_URL = 'https://deepsea-mcp.example.invalid/mcp';
+export const MCP_FAIL_NAME = 'deepsea-mcp-fail';
 
 /** 换进 plugin-list.jsonl 的插件列表。 */
-export const PLUGINS: Json[] = [{ id: 'moor-plugin@moor-market', version: '1.0.0', scope: 'user', enabled: true }];
+export const PLUGINS: Json[] = [{ id: 'deepsea-plugin@deepsea-market', version: '1.0.0', scope: 'user', enabled: true }];
 
-/** 规格「列出带 env 的 MCP 配置」：moor-mcp 带 env API_KEY 和 header Authorization。 */
-export function moorMcpConfig(): Json {
+/** 规格「列出带 env 的 MCP 配置」：deepsea-mcp 带 env API_KEY 和 header Authorization。 */
+export function deepseaMcpConfig(): Json {
   return { type: 'stdio', command: 'node', args: ['server.js'], env: { [ENV_NAME]: MCP_SECRET }, headers: { [HEADER_NAME]: HEADER_VALUE } };
 }
 
@@ -67,7 +67,7 @@ function pluginListFixture(): string {
   expect(outs.map((l) => l.line)).toEqual(['[]']);
   return lines
     .map((l, i) => {
-      if (i === 0) return JSON.stringify({ ...l, basis: 'moor-test：plugin-list.jsonl 的输出 [] 换成一个插件（录制时临时配置里没有装插件）' });
+      if (i === 0) return JSON.stringify({ ...l, basis: 'deepsea-test：plugin-list.jsonl 的输出 [] 换成一个插件（录制时临时配置里没有装插件）' });
       return JSON.stringify(l.dir === 'out' ? { ...l, line: JSON.stringify(PLUGINS) } : l);
     })
     .join('\n');
@@ -115,23 +115,23 @@ export function useCapsFixtures(sb: UiSandbox): string {
     writeFileSync(path.join(dir, name), name === 'plugin-list.jsonl' ? pluginListFixture() : readFileSync(path.join(CLAUDE_CLI_FIXTURES, name), 'utf8'));
   }
   writeFileSync(
-    path.join(dir, 'moor-test-mcp-add-http.jsonl'),
+    path.join(dir, 'deepsea-test-mcp-add-http.jsonl'),
     addJsonFixture(
       MCP_HTTP_NAME,
       { type: 'http', url: MCP_HTTP_URL, headers: { [HEADER_NAME]: HEADER_VALUE } },
       [{ dir: 'out', line: `Added http MCP server ${MCP_HTTP_NAME} to user config` }],
       0,
-      'moor-test：mcp-add.jsonl 换成 http 服务器（名字、stdin、输出）',
+      'deepsea-test：mcp-add.jsonl 换成 http 服务器（名字、stdin、输出）',
     ),
   );
   writeFileSync(
-    path.join(dir, 'moor-test-mcp-add-fail.jsonl'),
+    path.join(dir, 'deepsea-test-mcp-add-fail.jsonl'),
     addJsonFixture(
       MCP_FAIL_NAME,
       failConfig(),
       [{ dir: 'err', line: failEcho() }],
       1,
-      'moor-test：mcp-add.jsonl 改成失败、把配置原样回显到 stderr（13.0 的 S7：错误信息里的值要换掉）',
+      'deepsea-test：mcp-add.jsonl 改成失败、把配置原样回显到 stderr（13.0 的 S7：错误信息里的值要换掉）',
     ),
   );
   const exe = (p: string): string => (process.platform === 'win32' ? toPosixPath(p) : p);
@@ -143,7 +143,7 @@ export function useCapsFixtures(sb: UiSandbox): string {
   writeFileSync(
     script,
     `#!/bin/sh\n${[
-      `export MOOR_FAKE_CLAUDE_FIXTURES=${shQuote(dir)} MOOR_FAKE_CLAUDE_LOG=${shQuote(sb.claudeCallsFile)}`,
+      `export DEEPSEA_FAKE_CLAUDE_FIXTURES=${shQuote(dir)} DEEPSEA_FAKE_CLAUDE_LOG=${shQuote(sb.claudeCallsFile)}`,
       `export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'`,
       `node=${shQuote(exe(process.execPath))}`,
       `fake=${shQuote(FAKE_CLAUDE)}`,
@@ -186,8 +186,8 @@ export function readMcpServers(sb: UiSandbox): Json {
 }
 
 /** SKILL.md 的内容。 */
-export function skillMd(name: string, description = `moor test skill ${name}`): string {
-  return `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\nmoor-skill-body ${name}\n`;
+export function skillMd(name: string, description = `deepsea test skill ${name}`): string {
+  return `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\ndeepsea-skill-body ${name}\n`;
 }
 
 /** 在沙箱的 ~/.claude/skills/<dir>/ 放一个 Skill。 */

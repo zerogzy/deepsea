@@ -1,4 +1,4 @@
-// 经 Moor 网关访问 VM（p1c design.md 决策 3、4）：地址和 CA 的检查、连接状态，以及取代 ssh.js 的 AgentRemote。
+// 经 DeepSea 网关访问 VM（p1c design.md 决策 3、4）：地址和 CA 的检查、连接状态，以及取代 ssh.js 的 AgentRemote。
 //
 // 地址和 CA：地址必须以 wss:// 开头；没选 CA 文件时用 Node 自带的根证书（tls.rootCertificates），TLS 证书校验不关闭。
 // 登录和取票据在 connection.ts（p2-manager 决策 17）。
@@ -19,7 +19,7 @@ import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import tls from 'node:tls';
 import { isUsableLocalName, RpcCallError } from '../../../packages/client-core/src/index.ts';
-import type { ClientStatus, MoorClient } from '../../../packages/client-core/src/index.ts';
+import type { ClientStatus, DeepSeaClient } from '../../../packages/client-core/src/index.ts';
 
 // ---------- 地址和 CA（登录本身在 connection.ts，p2-manager 决策 17） ----------
 
@@ -152,7 +152,7 @@ const MAX_UNIQUE_TRIES = 1000;
 
 export interface AgentRemoteOptions {
   /** 当前的客户端；没登录时为 null，之后用 setClient 换。 */
-  client?: MoorClient | null;
+  client?: DeepSeaClient | null;
 }
 
 /** RPC 返回的 FS_FAILED 的原因（不是 FS_FAILED 时为 undefined）。 */
@@ -173,7 +173,7 @@ function streamDone(s: Readable): Promise<void> {
 }
 
 export class AgentRemote extends EventEmitter {
-  private client: MoorClient | null;
+  private client: DeepSeaClient | null;
   private offStatus: (() => void) | null = null;
   private current: ConnectionState = 'closed';
   /** homeDir 的缓存：换了客户端就作废。 */
@@ -193,7 +193,7 @@ export class AgentRemote extends EventEmitter {
   }
 
   /** 换成新的客户端（登录、退出登录时）。 */
-  setClient(client: MoorClient | null): void {
+  setClient(client: DeepSeaClient | null): void {
     this.offStatus?.();
     this.offStatus = null;
     this.client = client;
@@ -218,7 +218,7 @@ export class AgentRemote extends EventEmitter {
     this.emit('state', { state, message: CONNECTION_STATE_TEXT[state] });
   }
 
-  private need(): MoorClient {
+  private need(): DeepSeaClient {
     if (this.client === null) throw new Error('还没有登录');
     return this.client;
   }

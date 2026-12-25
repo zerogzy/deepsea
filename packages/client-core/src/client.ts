@@ -50,8 +50,8 @@ import {
   encodeStreamFrame,
   parseResult,
   parseStreamGapData,
-} from '@moor/protocol';
-import type { BackoffOptions, ClientInbound, ErrorCode, Method, ParamsOf, ResultOf } from '@moor/protocol';
+} from '@deepsea/protocol';
+import type { BackoffOptions, ClientInbound, ErrorCode, Method, ParamsOf, ResultOf } from '@deepsea/protocol';
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
 import { createStreamTable } from './streams.ts';
@@ -175,7 +175,7 @@ export interface Subscription {
   close(): void;
 }
 
-export interface MoorClient {
+export interface DeepSeaClient {
   readonly connected: boolean;
   /** 监听状态变化，返回取消监听的函数。 */
   onStatus(listener: (status: ClientStatus) => void): () => void;
@@ -223,7 +223,7 @@ interface Sub {
 }
 
 /** 创建客户端并立即开始连接。url 不是 wss://、ca 不含 PEM 证书时抛错。 */
-export function createClient(options: ClientOptions): MoorClient {
+export function createClient(options: ClientOptions): DeepSeaClient {
   if (new URL(options.url).protocol !== 'wss:') throw new Error('url must use wss://');
   // ca 为空时 Node 退回系统根证书，等于信任所有公网证书（design.md 决策 14）
   if (!options.ca.includes('-----BEGIN CERTIFICATE-----')) throw new Error('ca must be a PEM certificate');

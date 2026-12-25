@@ -4,7 +4,7 @@
 // - claude 命令行的录制在 packages/test-kit/fixtures/claude-cli/（任务 2.3），期望值（标题、/context 的文字、旁问的回答、
 //   模型列表）一律从录制里读，不手抄；
 // - 模型列表：录下的 models.jsonl 里账号邮箱已脱敏成 "redacted"。规格「模型列表」要求初始化响应里带
-//   moor-account@example.invalid：useAccountFixtures 把全部录制复制到测试自己的临时目录（moor-test- 前缀），只把
+//   deepsea-account@example.invalid：useAccountFixtures 把全部录制复制到测试自己的临时目录（deepsea-test- 前缀），只把
 //   models.jsonl 初始化响应里的 account.email 换成这个地址，再把沙箱的 bin/claude 改指向这个目录（其余录制原样复制，
 //   假 claude 的行为不变）。bin/claude 的写法和 ui-kit/sandbox.ts 的 prepareSandbox 相同，只换录制目录。
 import { chmodSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -17,7 +17,7 @@ import type { ExecRemote, ExecStream } from './exec-api.ts';
 import type { Json } from './chat-recording.ts';
 
 /** 规格「模型列表」里初始化响应带的账号邮箱。 */
-export const ACCOUNT_EMAIL = 'moor-account@example.invalid';
+export const ACCOUNT_EMAIL = 'deepsea-account@example.invalid';
 
 // ---------- claude 命令行的录制 ----------
 
@@ -129,7 +129,7 @@ function withExtraCommands(text: string, extra: Array<{ name: string; descriptio
 }
 
 /** 旁问的录制改出来的一份：参数去掉 --resume <ID> 和 --fork-session（对话还没开始时的旁问），其余照录制。 */
-export const BTW_UNSTARTED_FIXTURE = 'moor-test-btw-unstarted.jsonl';
+export const BTW_UNSTARTED_FIXTURE = 'deepsea-test-btw-unstarted.jsonl';
 
 /**
  * 复制全部录制到临时目录，另加一份 BTW_UNSTARTED_FIXTURE（btw.jsonl 的 meta 参数去掉 --resume <ID> 和 --fork-session，
@@ -147,7 +147,7 @@ export function useUnstartedBtwFixture(sb: UiSandbox): string[] {
   const j = args.indexOf('--fork-session');
   expect(j).toBeGreaterThanOrEqual(0);
   args.splice(j, 1);
-  const newMeta = { ...meta, args, command: `claude ${args.join(' ')}`, basis: 'moor-test：btw.jsonl 去掉 --resume <ID> 和 --fork-session，测对话还没开始时的旁问' };
+  const newMeta = { ...meta, args, command: `claude ${args.join(' ')}`, basis: 'deepsea-test：btw.jsonl 去掉 --resume <ID> 和 --fork-session，测对话还没开始时的旁问' };
   useFixtureDir(sb, (_name, t) => t, { [BTW_UNSTARTED_FIXTURE]: [JSON.stringify(newMeta), ...lines.slice(1)].join('\n') });
   return args;
 }
@@ -165,7 +165,7 @@ function useFixtureDir(sb: UiSandbox, edit: (name: string, text: string) => stri
   writeFileSync(
     script,
     `#!/bin/sh\n${[
-      `MOOR_FAKE_CLAUDE_FIXTURES=${shQuote(dir)} MOOR_FAKE_CLAUDE_LOG=${shQuote(sb.claudeCallsFile)} \\`,
+      `DEEPSEA_FAKE_CLAUDE_FIXTURES=${shQuote(dir)} DEEPSEA_FAKE_CLAUDE_LOG=${shQuote(sb.claudeCallsFile)} \\`,
       `MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' \\`,
       `exec ${shQuote(exe(process.execPath))} ${shQuote(FAKE_CLAUDE)} "$@"`,
     ].join('\n')}\n`,

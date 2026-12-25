@@ -1,9 +1,9 @@
 // 场景测试：hyperv-provider / Hyper-V 上的 VM 名和保存的数据
 // 依据：openspec/changes/p3b-vm-access/specs/hyperv-provider/spec.md「Hyper-V 上的 VM 名和保存的数据」；
-//       design.md 决策 2（VM 名 moor-<vmId>，管理员填的名字只显示、不交给 Hyper-V；providerData {v:1, name, vlan}，
+//       design.md 决策 2（VM 名 deepsea-<vmId>，管理员填的名字只显示、不交给 Hyper-V；providerData {v:1, name, vlan}，
 //       之后的 ejectSeed、restart、destroy、state 分别调 P3a 的 ejectSeed、restartVm、removeVm、getVmState）。
 //
-// vmId 由管理端生成，场景里的 vm-0123456789ab 只是举例：按实际返回的 ID 断言 moor-<ID>。
+// vmId 由管理端生成，场景里的 vm-0123456789ab 只是举例：按实际返回的 ID 断言 deepsea-<ID>。
 // 弹出 seed 走真实流程（用 seed 里的接入凭据连中转端入口，管理端在中转端第一次连上时弹出）；重启、销毁走后台 API；
 // 查状态管理端现在没有调用方（P2 的 VmProvider.state），这里直接调 m.provider.state（管理端实际用的那个实现）。
 import { afterEach, describe, expect, test } from 'vitest';
@@ -39,7 +39,7 @@ describe('hyperv-provider / Hyper-V 上的 VM 名和保存的数据', () => {
       const pd = await waitCreated(m, vmId);
       const name = vmNameOf(vmId);
 
-      // Hyper-V 上建出的 VM 名是 moor-<vmId>
+      // Hyper-V 上建出的 VM 名是 deepsea-<vmId>
       const call = createVmCall(hv, name);
       expect(hv.vm(name), `Hyper-V 上有 ${name}`).toBeDefined();
       expect(hv.vms.map((v) => v.name)).toEqual([name]);

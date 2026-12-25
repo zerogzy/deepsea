@@ -205,11 +205,11 @@ function withInitSlashCommands(script: ReplayScript, names: string[]): ReplayScr
     return { ...l, line: JSON.stringify({ ...obj, slash_commands: names }) };
   });
   expect(replaced, `${script.name} 里的 system/init`).toBe(1);
-  return { ...script, name: `${script.name}-moor-test-slash`, lines };
+  return { ...script, name: `${script.name}-deepsea-test-slash`, lines };
 }
 
 // 审查第 1 轮 R9：VM 上的 claude 真的返回 login、logout、upgrade 时（取模型列表的初始化响应里有，会话的 init 里也有），
-// 斜杠命令列表里也不出现。另加一条 moor-test-marker 作对照：它出现在列表里，说明列表确实是用这份命令刷新过的。
+// 斜杠命令列表里也不出现。另加一条 deepsea-test-marker 作对照：它出现在列表里，说明列表确实是用这份命令刷新过的。
 test('删掉的功能 / 设置页和菜单：claude 返回 login、logout、upgrade 时斜杠命令列表里也没有', async () => {
   const s = shared();
   const { w } = s;
@@ -218,7 +218,7 @@ test('删掉的功能 / 设置页和菜单：claude 返回 login、logout、upgr
     { name: 'logout', description: 'Sign out from your Anthropic account' },
     { name: 'upgrade', description: 'Upgrade to Max for higher rate limits' },
   ];
-  const marker = { name: 'moor-test-marker', description: 'moor test marker command' };
+  const marker = { name: 'deepsea-test-marker', description: 'deepsea test marker command' };
   assertSandboxPython(s.be.sandbox);
   useExtraCommandFixtures(s.be.sandbox, [...accountCmds, marker]);
   const script = withInitSlashCommands(recording('single'), [...accountCmds, marker].map((c) => c.name));
@@ -332,8 +332,8 @@ const REMOVED_IPC_CHANNELS = [
 ];
 
 test('删掉的功能 / 渲染进程拿不到这些接口：主进程没有注册对应的 IPC 通道', async () => {
-  const { moor } = shared();
-  const channels = await moor.app.evaluate(({ ipcMain }) => {
+  const { deepsea } = shared();
+  const channels = await deepsea.app.evaluate(({ ipcMain }) => {
     // _invokeHandlers 是 ipcMain 上未写进 electron.d.ts 的字段（ipcMain.handle 登记在这里）；
     // 先确认它在，不在就让用例失败而不是读到空表
     const invoke = (ipcMain as unknown as { _invokeHandlers?: unknown })._invokeHandlers;

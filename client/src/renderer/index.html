@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' data: file:; media-src 'self' file: blob:; frame-src crpage:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
-  <title>Moor</title>
+  <title>DeepSea</title>
   <script src="theme-early.js"></script>
   <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="newui.css" />
 </head>
-<body data-testid="moor-app" class="moor-booting">
+<body data-testid="deepsea-app" class="deepsea-booting">
   <!-- 登录页（p1c design.md 决策 3；p2-manager 决策 17）：没有保存的凭据时显示，登录成功之前不显示对话界面 -->
   <div id="login-page" class="login-page hidden" data-testid="login-page">
     <form id="login-form" class="login-card" autocomplete="off">
-      <h1 class="login-title">登录 Moor</h1>
+      <h1 class="login-title">登录 DeepSea</h1>
       <label id="login-url-field" class="login-field">网关地址
         <input id="login-url" data-testid="login-url" placeholder="wss://主机:端口/client" spellcheck="false" />
       </label>
@@ -56,7 +56,7 @@
       <div class="side-top">
         <div class="brand">
           <span class="brand-mark" aria-hidden="true"></span>
-          <span>Moor</span>
+          <span>DeepSea</span>
         </div>
         <button id="btn-new" class="new-chat" data-testid="new-conversation">
           <span class="ico" data-ico="plus"></span>新对话

@@ -12,12 +12,12 @@ import type { FileLister } from '../src/hyperv/image/agent-package.ts';
 const VERSION = /^[0-9a-f]{16}$/;
 
 const FILES: Record<string, string> = {
-  'package.json': '{"name":"moor","private":true}\n',
+  'package.json': '{"name":"deepsea","private":true}\n',
   'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
   'pnpm-workspace.yaml': 'packages:\n  - agent\n  - packages/*\n',
-  'agent/package.json': '{"name":"@moor/agent"}\n',
+  'agent/package.json': '{"name":"@deepsea/agent"}\n',
   'agent/src/main.ts': 'export const main = 1;\n',
-  'packages/protocol/package.json': '{"name":"@moor/protocol"}\n',
+  'packages/protocol/package.json': '{"name":"@deepsea/protocol"}\n',
   'packages/protocol/src/index.ts': 'export const p = 2;\n',
   // 不进包的文件
   'manager/src/app.ts': 'export {};\n',

@@ -96,7 +96,7 @@ function validHealth(): AgentHealth {
     },
     disk: { totalBytes: 100_000_000_000, freeBytes: 40_000_000_000 },
     memory: { totalBytes: 8_000_000_000, availableBytes: 3_000_000_000 },
-    connectors: ['claude.ai Moor Test Docs'],
+    connectors: ['claude.ai DeepSea Test Docs'],
     connectorsCheckedAt: '2026-12-24T00:00:00.000Z',
     quota: {
       fiveHour: { percent: 42, resetsAt: '2026-12-24T05:00:00.000Z' },
@@ -459,10 +459,10 @@ describe('wire-protocol / 管理端专用方法的结果', () => {
     it.each<[string, (h: Record<string, any>) => void]>([
       ['quotaError 不在 QUOTA_ERRORS 里', (h) => (h.quotaError = 'other')],
       ['quotaError 是数字', (h) => (h.quotaError = 401)],
-      ['connectors 含数字', (h) => (h.connectors = ['claude.ai Moor Test Docs', 1])],
+      ['connectors 含数字', (h) => (h.connectors = ['claude.ai DeepSea Test Docs', 1])],
       ['connectors 含 null', (h) => (h.connectors = [null])],
-      ['connectors 是字符串', (h) => (h.connectors = 'claude.ai Moor Test Docs')],
-      ['connectors 是对象', (h) => (h.connectors = { 0: 'claude.ai Moor Test Docs' })],
+      ['connectors 是字符串', (h) => (h.connectors = 'claude.ai DeepSea Test Docs')],
+      ['connectors 是对象', (h) => (h.connectors = { 0: 'claude.ai DeepSea Test Docs' })],
       ['claudeVersion 是数字', (h) => (h.claudeVersion = 2)],
       ['connectorsCheckedAt 是数字', (h) => (h.connectorsCheckedAt = 0)],
       ['quotaCheckedAt 是数字', (h) => (h.quotaCheckedAt = 0)],

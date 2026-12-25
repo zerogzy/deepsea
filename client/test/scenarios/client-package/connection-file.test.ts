@@ -97,13 +97,13 @@ describe('parseConnectionFile', () => {
   });
 
   test('连接文件的格式：caPem 里证书块之外有别的文字、空串、没有证书块、不是字符串、缺 caPem，指出是 caPem', () => {
-    const cases: unknown[] = [`note: moor-test\n${p.caA.certPem}`, `${p.caA.certPem}trailing moor-test text\n`, '', 'not a pem', 42, null];
+    const cases: unknown[] = [`note: deepsea-test\n${p.caA.certPem}`, `${p.caA.certPem}trailing deepsea-test text\n`, '', 'not a pem', 42, null];
     for (const caPem of cases) expectBad(parseConnectionFile(json({ v: 1, url: URL_OK, caPem })), 'caPem', 'caPem');
     expectBad(parseConnectionFile(json({ v: 1, url: URL_OK })), 'caPem', 'caPem');
   });
 
   test('连接文件的格式：有多余的键时判不合规（extra）', () => {
-    expectBad(parseConnectionFile(json({ v: 1, url: URL_OK, caPem: p.caA.certPem, token: 'moor-test-fake' })), 'extra');
+    expectBad(parseConnectionFile(json({ v: 1, url: URL_OK, caPem: p.caA.certPem, token: 'deepsea-test-fake' })), 'extra');
     expectBad(parseConnectionFile(json({ v: 1, url: URL_OK, caPem: p.caA.certPem, caKey: p.caA.keyPem })), 'extra');
   });
 
@@ -140,7 +140,7 @@ describe('parseConnectionFile', () => {
 describe('certificateBlocks', () => {
   test('手选的 CA 文件只保存证书 / 文件里同时有证书和私钥：只取出 CERTIFICATE 块，按出现的顺序，私钥丢掉', () => {
     // 私钥用和这两张证书无关的（pkcs8Key、ecKey）：证书自己的 EC 私钥 PEM 里带着同一个公钥点，有的行会是证书某一行的子串
-    const text = `${p.pkcs8Key}${p.caA.certPem}comment moor-test\n${p.ecKey}${p.caB.certPem}`;
+    const text = `${p.pkcs8Key}${p.caA.certPem}comment deepsea-test\n${p.ecKey}${p.caB.certPem}`;
     const keyLines = [...pemLines(p.pkcs8Key), ...pemLines(p.ecKey)];
     const certs = p.caA.certPem + p.caB.certPem;
     // 前提：私钥的行本来就不在证书里
@@ -169,17 +169,17 @@ describe('certificateBlocks', () => {
 // ---------- connectionFilePath ----------
 
 describe('connectionFilePath', () => {
-  const resources = path.join('C:', 'moor-test-app', 'resources');
-  const custom = path.join('C:', 'moor-test-elsewhere', 'conn.json');
+  const resources = path.join('C:', 'deepsea-test-app', 'resources');
+  const custom = path.join('C:', 'deepsea-test-elsewhere', 'conn.json');
 
-  test('安装包自带连接信息：打包后是 resourcesPath 下的 moor-connection.json，不认环境变量', () => {
-    expect(CONNECTION_FILE_NAME).toBe('moor-connection.json');
+  test('安装包自带连接信息：打包后是 resourcesPath 下的 deepsea-connection.json，不认环境变量', () => {
+    expect(CONNECTION_FILE_NAME).toBe('deepsea-connection.json');
     expect(connectionFilePath({ packaged: true, resourcesPath: resources, env: {} })).toBe(path.join(resources, CONNECTION_FILE_NAME));
     expect(connectionFilePath({ packaged: true, resourcesPath: resources, env: { [CONNECTION_FILE_ENV]: custom } })).toBe(path.join(resources, CONNECTION_FILE_NAME));
   });
 
-  test('安装包自带连接信息：没打包时只认 MOOR_CONNECTION_FILE，没设或为空时没有连接文件', () => {
-    expect(CONNECTION_FILE_ENV).toBe('MOOR_CONNECTION_FILE');
+  test('安装包自带连接信息：没打包时只认 DEEPSEA_CONNECTION_FILE，没设或为空时没有连接文件', () => {
+    expect(CONNECTION_FILE_ENV).toBe('DEEPSEA_CONNECTION_FILE');
     expect(connectionFilePath({ packaged: false, resourcesPath: resources, env: { [CONNECTION_FILE_ENV]: custom } })).toBe(custom);
     expect(connectionFilePath({ packaged: false, resourcesPath: resources, env: {} })).toBeNull();
     expect(connectionFilePath({ packaged: false, resourcesPath: resources, env: { [CONNECTION_FILE_ENV]: '' } })).toBeNull();
@@ -199,7 +199,7 @@ describe('loadBundledConnection', () => {
   test('安装包自带连接信息 / 连接文件损坏：不是 JSON、url 以 ws:// 开头、缺 caPem、caPem 混进私钥，都是 broken', () => {
     const dir = makeTempDir('bundle-load');
     const bad = [
-      'moor-test not json {',
+      'deepsea-test not json {',
       json({ v: 1, url: 'ws://frps.example.com:18444/client', caPem: p.caA.certPem }),
       json({ v: 1, url: URL_OK }),
       json({ v: 1, url: URL_OK, caPem: p.caA.certPem + p.caA.keyPem }),

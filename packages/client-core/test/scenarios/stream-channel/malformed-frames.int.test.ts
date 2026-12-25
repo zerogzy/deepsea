@@ -7,7 +7,7 @@
 //   这个流和同一连接上的另一个流照常收发，连接保持。
 // - 经假管理端：把格式不对的二进制消息直接发到使用端，测使用端自己的丢弃。
 import { afterEach, describe, expect, test } from 'vitest';
-import { STREAM_MAX_DATA_BYTES, STREAM_OPCODES, decodeStreamFrame, encodeStreamFrame, streamEndFrame } from '@moor/protocol';
+import { STREAM_MAX_DATA_BYTES, STREAM_OPCODES, decodeStreamFrame, encodeStreamFrame, streamEndFrame } from '@deepsea/protocol';
 import {
   collect,
   enc,
@@ -64,8 +64,8 @@ describe('stream-channel / 操作码和载荷 / 格式不对的流帧（使用�
     const m = await startFakeManager();
     m.reply = fakeReply(2);
     const { client, statuses } = await fakeManagerClient(m);
-    const a = await fakeOpenDownload(m, client, '/tmp/moor-test-dl-bad-a');
-    const b = await fakeOpenDownload(m, client, '/tmp/moor-test-dl-bad-b');
+    const a = await fakeOpenDownload(m, client, '/tmp/deepsea-test-dl-bad-a');
+    const b = await fakeOpenDownload(m, client, '/tmp/deepsea-test-dl-bad-b');
     expect(b.streamId).not.toBe(a.streamId);
     const gotA = collect(a.handle.data);
     const gotB = collect(b.handle.data);
@@ -100,8 +100,8 @@ describe('stream-channel / 操作码和载荷 / 格式不对的流帧（使用�
 describe('stream-channel / 操作码和载荷 / 格式不对的流帧（经网关：管理端先丢弃，测端到端结果）', () => {
   test('中转端发格式不对的流帧：这个流和同一连接上的另一个流照常收发，使用端连接保持', async () => {
     const env = await startGatewayEnv();
-    const a = await openDownload(env, '/tmp/moor-test-dl-gwbad-a', 2);
-    const b = await openDownload(env, '/tmp/moor-test-dl-gwbad-b', 2);
+    const a = await openDownload(env, '/tmp/deepsea-test-dl-gwbad-a', 2);
+    const b = await openDownload(env, '/tmp/deepsea-test-dl-gwbad-b', 2);
     expect(b.streamId).not.toBe(a.streamId);
     const gotA = collect(a.handle.data);
     const gotB = collect(b.handle.data);

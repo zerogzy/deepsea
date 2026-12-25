@@ -15,8 +15,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RESERVED_CID } from '@moor/protocol';
-import type { AgentUsageDay } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
+import type { AgentUsageDay } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording } from '../../../../packages/test-kit/src/index.ts';
 import { Cleanups } from '../agent-connection/helpers.ts';
@@ -134,7 +134,7 @@ describe('usage-report / 中转端上报的用量 / 扫到 exec 里跑的 claude
     // 前提：改过之后是 claude -p 的样子，且有几条带 usage 的 assistant 回应
     expect(entries.filter((e) => e.entrypoint !== undefined).every((e) => e.entrypoint === 'sdk-cli')).toBe(true);
     expect(assistants(entries).length).toBeGreaterThanOrEqual(2);
-    place(env, '-home-moor-work', entries);
+    place(env, '-home-deepsea-work', entries);
 
     const days = await usage(env);
     // 中转端没起过 claude 会话：这些数字只能来自扫会话记录
@@ -151,8 +151,8 @@ describe('usage-report / 中转端上报的用量 / 扫到 exec 里跑的 claude
     const dayAgo = (n: number): string => new Date(Date.now() - n * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const old = transcript('thinking', dayAgo(401));
     const recent = transcript('midturn', dayAgo(399));
-    place(env, '-home-moor-old', old);
-    place(env, '-home-moor-recent', recent);
+    place(env, '-home-deepsea-old', old);
+    place(env, '-home-deepsea-recent', recent);
 
     const days = await usage(env);
     expect(days.filter((d) => d.day === dayAgo(401))).toEqual([]);
@@ -171,7 +171,7 @@ describe('usage-report / 中转端上报的用量 / 同一条记录出现两次'
     const keys = assistants(entries).map(keyOf);
     expect(new Set(keys).size).toBeLessThan(keys.length);
     expect(naiveSum(entries).outputTokens).toBeGreaterThan(expectedSum(entries).outputTokens);
-    place(env, '-home-moor-work', entries);
+    place(env, '-home-deepsea-work', entries);
 
     const days = await usage(env);
     expect(tokensOf(dayOf(days, day, MODEL))).toEqual(expectedSum(entries));
@@ -188,8 +188,8 @@ describe('usage-report / 中转端上报的用量 / 同一条记录出现两次'
       .filter((k) => assistants(f2).map(keyOf).includes(k));
     expect(shared.length).toBeGreaterThanOrEqual(1);
     expect(sessionIdOf(f1)).not.toBe(sessionIdOf(f2));
-    place(env, '-home-moor-work', f1);
-    place(env, '-home-moor-work', f2);
+    place(env, '-home-deepsea-work', f1);
+    place(env, '-home-deepsea-work', f2);
 
     const both = await usage(env);
     const d = dayOf(both, day, MODEL);

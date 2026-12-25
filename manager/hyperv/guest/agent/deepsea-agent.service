@@ -1,25 +1,25 @@
 # 中转端服务（p3a-vm-infra design.md 决策 9；vm-image「中转端作为系统服务运行」）。
 # 挂在 cloud-init.target 下：cloud-final.service 排在 multi-user.target 之后，挂在 multi-user.target 下会成环。
 [Unit]
-Description=Moor relay agent
+Description=DeepSea relay agent
 After=cloud-final.service network-online.target
 Wants=network-online.target
-ConditionPathExists=/etc/moor/agent.json
+ConditionPathExists=/etc/deepsea/agent.json
 
 [Service]
-User=moor
-Group=moor
-WorkingDirectory=/home/moor
-Environment=HOME=/home/moor
-Environment=PATH=/home/moor/.local/bin:/usr/local/bin:/usr/bin:/bin
-# /opt/moor/agent 是指向当前版本目录 agent-<版本> 的符号链接（p3b-vm-access 决策 9），升级时换链接，这一行不变
-ExecStart=/usr/local/bin/node /opt/moor/agent/agent/src/main.ts --config /etc/moor/agent.json
+User=deepsea
+Group=deepsea
+WorkingDirectory=/home/deepsea
+Environment=HOME=/home/deepsea
+Environment=PATH=/home/deepsea/.local/bin:/usr/local/bin:/usr/bin:/bin
+# /opt/deepsea/agent 是指向当前版本目录 agent-<版本> 的符号链接（p3b-vm-access 决策 9），升级时换链接，这一行不变
+ExecStart=/usr/local/bin/node /opt/deepsea/agent/agent/src/main.ts --config /etc/deepsea/agent.json
 Restart=always
 RestartSec=5
 KillMode=control-group
-# /run/moor-agent：中转端握手成功后在这里写连上标记（connected），升级脚本据此判断新版本连上了（p3b-vm-access 决策 9）。
+# /run/deepsea-agent：中转端握手成功后在这里写连上标记（connected），升级脚本据此判断新版本连上了（p3b-vm-access 决策 9）。
 # 服务停止时删掉，标记不会留到下一次启动
-RuntimeDirectory=moor-agent
+RuntimeDirectory=deepsea-agent
 RuntimeDirectoryMode=0755
 
 [Install]

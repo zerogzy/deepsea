@@ -1,9 +1,9 @@
-// 命令行参数和连接配置（约定见 main.ts 文件头）。token 只从 MOOR_TOKEN 或 --token-file 读，不接受命令行传入。
+// 命令行参数和连接配置（约定见 main.ts 文件头）。token 只从 DEEPSEA_TOKEN 或 --token-file 读，不接受命令行传入。
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { EFFORT_LEVELS, PERMISSION_MODES } from '@moor/protocol';
-import { isUsableLocalName } from '@moor/client-core';
-import type { EffortLevel, PermissionMode } from '@moor/protocol';
+import { EFFORT_LEVELS, PERMISSION_MODES } from '@deepsea/protocol';
+import { isUsableLocalName } from '@deepsea/client-core';
+import type { EffortLevel, PermissionMode } from '@deepsea/protocol';
 
 export class UsageError extends Error {
   override name = 'UsageError';
@@ -48,14 +48,14 @@ export interface ParsedArgs {
 }
 
 export const USAGE = [
-  'usage: moor chat [--session <sid> | --resume <conversation id>] [--cwd <dir>] [--model <model>]',
+  'usage: deepsea chat [--session <sid> | --resume <conversation id>] [--cwd <dir>] [--model <model>]',
   '                 [--permission-mode <mode>] [--effort <level>] [options]',
-  '       moor exec [--stream] [options] -- <command...>',
-  '       moor sessions [options]',
-  '       moor upload [--overwrite] [options] <local file> <remote path>',
-  '       moor download [--overwrite] [options] <remote path> [<local path>]',
-  '       moor ls [options] <remote path>',
-  'options: --url <wss://host:port/client> (MOOR_URL), --ca <file> (MOOR_CA), --token-file <file> (or MOOR_TOKEN)',
+  '       deepsea exec [--stream] [options] -- <command...>',
+  '       deepsea sessions [options]',
+  '       deepsea upload [--overwrite] [options] <local file> <remote path>',
+  '       deepsea download [--overwrite] [options] <remote path> [<local path>]',
+  '       deepsea ls [options] <remote path>',
+  'options: --url <wss://host:port/client> (DEEPSEA_URL), --ca <file> (DEEPSEA_CA), --token-file <file> (or DEEPSEA_TOKEN)',
 ].join('\n');
 
 export function parseCliArgs(argv: string[]): ParsedArgs {
@@ -172,11 +172,11 @@ function readFile(file: string, role: string): string {
 export function resolveConnection(args: ParsedArgs, env: NodeJS.ProcessEnv): Connection {
   let token: string | undefined;
   if (args.tokenFile !== undefined) token = readFile(args.tokenFile, 'token').trim();
-  else if (env['MOOR_TOKEN'] !== undefined && env['MOOR_TOKEN'].trim() !== '') token = env['MOOR_TOKEN'].trim();
-  if (token === undefined || token === '') throw new UsageError('missing token (set MOOR_TOKEN or use --token-file)');
+  else if (env['DEEPSEA_TOKEN'] !== undefined && env['DEEPSEA_TOKEN'].trim() !== '') token = env['DEEPSEA_TOKEN'].trim();
+  if (token === undefined || token === '') throw new UsageError('missing token (set DEEPSEA_TOKEN or use --token-file)');
   if (/\s/.test(token)) throw new UsageError('token must be a single line without spaces');
-  const url = args.url ?? env['MOOR_URL'];
-  if (url === undefined || url === '') throw new UsageError('missing --url (or MOOR_URL)');
+  const url = args.url ?? env['DEEPSEA_URL'];
+  if (url === undefined || url === '') throw new UsageError('missing --url (or DEEPSEA_URL)');
   let u: URL;
   try {
     u = new URL(url);
@@ -184,8 +184,8 @@ export function resolveConnection(args: ParsedArgs, env: NodeJS.ProcessEnv): Con
     throw new UsageError('invalid url');
   }
   if (u.protocol !== 'wss:') throw new UsageError('url must use wss://');
-  const caFile = args.caFile ?? env['MOOR_CA'];
-  if (caFile === undefined || caFile === '') throw new UsageError('missing --ca (or MOOR_CA)');
+  const caFile = args.caFile ?? env['DEEPSEA_CA'];
+  if (caFile === undefined || caFile === '') throw new UsageError('missing --ca (or DEEPSEA_CA)');
   const ca = readFile(caFile, 'ca');
   // 空文件或截断的文件：Node 会退回系统根证书（design.md 决策 14），所以必须报错
   if (!ca.includes('-----BEGIN CERTIFICATE-----')) throw new UsageError('ca file is not a PEM certificate');

@@ -3,7 +3,7 @@
 // GET  /admin/api/client-package           → 200 ClientPackageResponse
 // POST /admin/api/client-package/build     → 202 {}，在后台生成；正在生成 409 busy；Electron 没装 409 client_build_unavailable
 //                                            （message 写明要先装依赖）；取不到地址 409 no_address
-// GET  /admin/api/client-package/download  → 200 application/zip 附件（Content-Disposition: attachment; filename="Moor-….zip"）；
+// GET  /admin/api/client-package/download  → 200 application/zip 附件（Content-Disposition: attachment; filename="DeepSea-….zip"）；
 //                                            没有包 404 not_found
 import { readFile } from 'node:fs/promises';
 import type { ClientPackageBuilder, ClientPackageStatus } from '../client-package/builder.ts';

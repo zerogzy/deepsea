@@ -22,7 +22,7 @@ afterEach(async () => {
   tm = undefined;
 });
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 const SPEC_CODE = 'AbCdEfGhIj#KlMnOpQrSt';
 
 async function setup(): Promise<{ m: TestManager; s: AdminClient; clock: FakeClock }> {

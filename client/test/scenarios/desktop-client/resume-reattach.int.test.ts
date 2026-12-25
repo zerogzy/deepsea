@@ -174,7 +174,7 @@ test('关掉应用对话不停 / 重新启动后接回：中转端没有或已�
   const other = await c.other();
   await waitSessionState(other, sid, 'gone');
 
-  const gone = 'moor-test-no-such-sid';
+  const gone = 'deepsea-test-no-such-sid';
   const b = await restartBridge(env, FAST_QUIET_MS);
   const subsBefore = c.rpcs('session.subscribe').length;
   const listBefore = c.rpcs('session.list').length;

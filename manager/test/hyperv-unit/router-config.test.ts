@@ -153,8 +153,8 @@ describe('dnsmasqConf', () => {
 
 describe('routerMacs 和 netplan', () => {
   test('MAC 固定、本地管理位为 1、单播、两张网卡不同', () => {
-    const a = routerMacs('moor-router');
-    expect(routerMacs('moor-router')).toEqual(a);
+    const a = routerMacs('deepsea-router');
+    expect(routerMacs('deepsea-router')).toEqual(a);
     expect(a.trunkMac).not.toBe(a.uplinkMac);
     for (const m of [a.trunkMac, a.uplinkMac]) {
       expect(m).toMatch(/^[0-9A-F]{12}$/);
@@ -175,17 +175,17 @@ describe('routerMacs 和 netplan', () => {
 
 describe('routerSeed', () => {
   test('ISO 里的 user-data 写入四个文件，中转端口写进 relay.env 和规则集', () => {
-    const seed = routerSeed('moor-router', { relayPort: 9443, ...routerMacs('moor-router') });
+    const seed = routerSeed('deepsea-router', { relayPort: 9443, ...routerMacs('deepsea-router') });
     const iso = readIso(seed.iso);
     expect(iso.volumeId).toBe('CIDATA');
     const ud = iso.files.find((f) => f.name === 'user-data')!.data.toString('utf8');
     expect(ud.startsWith('#cloud-config\n')).toBe(true);
     const parsed = JSON.parse(ud.slice(ud.indexOf('\n') + 1)) as { write_files: { path: string; content: string }[] };
     const files = Object.fromEntries(parsed.write_files.map((f) => [f.path, f.content]));
-    expect(Object.keys(files).sort()).toEqual(['/etc/dnsmasq.d/moor.conf', '/etc/moor-router/nftables.conf', '/etc/moor-router/relay.env', '/etc/moor-router/vlans.batch']);
-    expect(files['/etc/moor-router/relay.env']).toBe('RELAY_PORT=9443\n');
-    expect(files['/etc/moor-router/nftables.conf']).toContain('tcp dport 9443 jump relay_target');
+    expect(Object.keys(files).sort()).toEqual(['/etc/deepsea-router/nftables.conf', '/etc/deepsea-router/relay.env', '/etc/deepsea-router/vlans.batch', '/etc/dnsmasq.d/deepsea.conf']);
+    expect(files['/etc/deepsea-router/relay.env']).toBe('RELAY_PORT=9443\n');
+    expect(files['/etc/deepsea-router/nftables.conf']).toContain('tcp dport 9443 jump relay_target');
     const meta = JSON.parse(iso.files.find((f) => f.name === 'meta-data')!.data.toString('utf8')) as Record<string, string>;
-    expect(meta['local-hostname']).toBe('moor-router');
+    expect(meta['local-hostname']).toBe('deepsea-router');
   });
 });

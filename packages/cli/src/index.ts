@@ -1,2 +1,2 @@
-// Moor 命令行客户端
+// DeepSea 命令行客户端
 export {};

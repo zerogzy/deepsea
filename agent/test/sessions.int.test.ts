@@ -46,10 +46,10 @@ import {
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
-const FAKE_AGENT_TOKEN = 'moor-fake-agent-token-0000000000000000';
+const FAKE_AGENT_TOKEN = 'deepsea-fake-agent-token-0000000000000000';
 
 async function startFakeManager() {
-  const ca = await generateCa({ commonName: 'Moor Test CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test CA' });
   const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
   const server = https.createServer({ cert: cert.certPem, key: cert.keyPem });
   const wss = new WebSocketServer({ server, path: '/agent' });
@@ -361,7 +361,7 @@ async function openAndAsk(mgr: SessionManager, sent: any[]) {
 }
 
 const settledOf = (sent: any[], requestId: string) =>
-  sent.filter((e) => e.msg?.type === 'moor_request_settled' && e.msg.request_id === requestId);
+  sent.filter((e) => e.msg?.type === 'deepsea_request_settled' && e.msg.request_id === requestId);
 
 test('审批请求排在它之前的 claude 消息后面：claude 的输出整块到达时也一样', async () => {
   const procs: ReplayProcess[] = [];
@@ -414,7 +414,7 @@ test('关闭在先、回答在后：回答返回 NO_SUCH_REQUEST，只发一条 
   await closing;
   const settled = settledOf(sent, id);
   expect(settled.map((e) => e.msg.outcome)).toEqual(['cancelled']);
-  const ended = sent.find((e) => e.msg?.type === 'moor_session_state');
+  const ended = sent.find((e) => e.msg?.type === 'deepsea_session_state');
   expect(settled[0].seq).toBeLessThan(ended.seq);
   expect(mgr.list().sessions.find((s) => s.sid === sid)!.pending).toBe(0);
 });
@@ -437,11 +437,11 @@ test('日志里没有工具参数和回答内容，只有 sid、请求 ID、工�
   const id = req.msg.request_id;
   const command = String(req.msg.request.input.command);
   expect(command.length).toBeGreaterThan(0);
-  mgr.answer({ sid, requestId: id, response: { behavior: 'deny', message: 'moor-secret-marker-in-answer' } });
+  mgr.answer({ sid, requestId: id, response: { behavior: 'deny', message: 'deepsea-secret-marker-in-answer' } });
   await waitUntil(() => sent.some((e) => e.msg?.type === 'result'), 5000, 'result');
   const text = JSON.stringify(logs);
   expect(text).not.toContain(command);
-  expect(text).not.toContain('moor-secret-marker-in-answer');
+  expect(text).not.toContain('deepsea-secret-marker-in-answer');
   const lines = logs.map((l) => JSON.stringify(l)).filter((l) => l.includes(id));
   expect(lines.length).toBe(2);
   for (const l of lines) expect(l).toContain('Bash');
@@ -450,7 +450,7 @@ test('日志里没有工具参数和回答内容，只有 sid、请求 ID、工�
 // ---- 空闲回收（tasks 6.3，design.md 决策 4）----
 
 const userMessage = (content: string) => ({ type: 'user', message: { role: 'user', content } }) as never;
-const stateEvents = (sent: any[]) => sent.filter((e) => e.msg?.type === 'moor_session_state').map((e) => e.msg);
+const stateEvents = (sent: any[]) => sent.filter((e) => e.msg?.type === 'deepsea_session_state').map((e) => e.msg);
 
 test('空闲回收的读循环结束不当作 claude_exited：只出现 dormant，会话仍在、状态为 dormant', async () => {
   const seq = createReplaySpawnSequence([loadRecording('resume-1')]);
@@ -461,7 +461,7 @@ test('空闲回收的读循环结束不当作 claude_exited：只出现 dormant�
   await waitUntil(() => stateEvents(sent).length > 0, 5000, 'dormant');
   await waitUntil(() => seq.spawns[0]!.proc.exitCode !== null, 5000, 'claude exited');
   await sleep(50);
-  expect(stateEvents(sent)).toEqual([{ type: 'moor_session_state', state: 'dormant', reason: 'idle' }]);
+  expect(stateEvents(sent)).toEqual([{ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' }]);
   expect(mgr.list().sessions.find((x) => x.sid === sid)!.state).toBe('dormant');
   expect(seq.errors).toEqual([]);
 });
@@ -493,7 +493,7 @@ test('回收进行中收到消息：旧进程退出后才启动新进程，同�
   expect(seq.spawns).toHaveLength(2);
   expect(seq.spawns[1]!.args.some((a) => a.startsWith('--resume='))).toBe(true);
   expect(maxAlive).toBe(1);
-  expect(stateEvents(sent)[0]).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+  expect(stateEvents(sent)[0]).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' });
   for (const p of seq.spawns) expect(p.proc.errors).toEqual([]);
   expect(seq.errors).toEqual([]);
 });
@@ -580,7 +580,7 @@ test('功能-A2：控制指令在途时会话被空闲回收：按休眠处理�
   // 前提：确实是回收打断了它，不是延迟的回应到了
   expect(Date.now() - t0).toBeLessThan(2500);
   await waitUntil(() => stateEvents(sent).length > 0, 3000, 'dormant');
-  expect(stateEvents(sent)).toEqual([{ type: 'moor_session_state', state: 'dormant', reason: 'idle' }]);
+  expect(stateEvents(sent)).toEqual([{ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' }]);
   expect(mgr.list().sessions.find((x) => x.sid === sid)!.state).toBe('dormant');
   mgr.send({ sid, message: userMessage('again') } as never);
   await waitUntil(() => seq.spawns.length === 2, 5000, 'woken');
@@ -620,7 +620,7 @@ test('功能-A3：关闭时作废的请求，交给 claude 的 deny 带 interrup
   expect((a2[0] as any).response.response.interrupt).toBeUndefined();
 });
 
-test('安全-4：合成的审批请求超过深度上限、被换成 moor_event_omitted 时立即作废，deny 带 interrupt', async () => {
+test('安全-4：合成的审批请求超过深度上限、被换成 deepsea_event_omitted 时立即作废，deny 带 interrupt', async () => {
   const script = loadRecording('perm-deny');
   // 把录制里 can_use_tool 的 input 换成嵌套很深的对象
   let deep: unknown = 'x';
@@ -636,10 +636,10 @@ test('安全-4：合成的审批请求超过深度上限、被换成 moor_event_
   const { sid } = await mgr.open({ permissionMode: 'default' });
   await mgr.subscribe({ sid, afterSeq: 0 }, 'c1');
   mgr.send({ sid, message: userMessage('run it') } as never);
-  await waitUntil(() => sent.some((e) => e.msg?.type === 'moor_request_settled'), 5000, 'settled');
+  await waitUntil(() => sent.some((e) => e.msg?.type === 'deepsea_request_settled'), 5000, 'settled');
   expect(sent.some((e) => e.msg?.type === 'control_request')).toBe(false);
-  expect(sent.some((e) => e.msg?.type === 'moor_event_omitted')).toBe(true);
-  expect(sent.find((e) => e.msg?.type === 'moor_request_settled').msg.outcome).toBe('cancelled');
+  expect(sent.some((e) => e.msg?.type === 'deepsea_event_omitted')).toBe(true);
+  expect(sent.find((e) => e.msg?.type === 'deepsea_request_settled').msg.outcome).toBe('cancelled');
   expect(mgr.list().sessions.find((x) => x.sid === sid)!.pending).toBe(0);
   await waitUntil(() => procs[0]!.inputMessages.some((m: any) => m?.type === 'control_response'), 5000, 'answer');
   const a = procs[0]!.inputMessages.find((m: any) => m?.type === 'control_response') as any;
@@ -665,7 +665,7 @@ test('功能-A4：有过订阅者以后，不订阅的接上不重置无人值�
   expect(listed().pending).toBe(0);
   await mgr.subscribe({ sid, afterSeq: req.seq }, 'c2');
   await waitUntil(() => stateEvents(sent).length > 0, 3000, 'replayed');
-  expect(stateEvents(sent)).toEqual([{ type: 'moor_session_state', state: 'dormant', reason: 'unattended' }]);
+  expect(stateEvents(sent)).toEqual([{ type: 'deepsea_session_state', state: 'dormant', reason: 'unattended' }]);
   expect(settledOf(sent, req.msg.request_id).map((e) => e.msg.outcome)).toEqual(['cancelled']);
 });
 
@@ -683,7 +683,7 @@ test('功能-A8：空闲回收进行中关闭：不发 dormant、不唤醒，结
   });
   await waitUntil(() => closing !== undefined, 5000, 'reclaiming');
   await closing;
-  expect(stateEvents(sent)).toEqual([{ type: 'moor_session_state', state: 'ended', reason: 'closed' }]);
+  expect(stateEvents(sent)).toEqual([{ type: 'deepsea_session_state', state: 'ended', reason: 'closed' }]);
   expect(seq.spawns).toHaveLength(1);
   expect(mgr.list().sessions.find((x) => x.sid === sid)!.state).toBe('ended');
 });
@@ -784,7 +784,7 @@ test('功能-A3-2：回收途中控制指令超时（没等到回答）：按休
   expect(reclaimingAt).toBeDefined();
   expect(Date.now() - t0).toBeLessThan(1500);
   await waitUntil(() => stateEvents(sent).length > 0, 5000, 'dormant');
-  expect(stateEvents(sent)).toEqual([{ type: 'moor_session_state', state: 'dormant', reason: 'idle' }]);
+  expect(stateEvents(sent)).toEqual([{ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' }]);
   mgr.send({ sid, message: userMessage('again') } as never);
   await waitUntil(() => seq.spawns.length === 2, 5000, 'woken');
   expect(seq.spawns[1]!.args).toContain('--effort=low');
@@ -976,7 +976,7 @@ test('session.pendingRequests：会话关闭、请求作废之后返回空数组
   // 前提：关闭前列表里有这个请求
   expect((await ok(client, 'session.pendingRequests', { sid })).requests).toHaveLength(1);
   expect(await ok(client, 'session.close', { sid })).toEqual({});
-  await waitForEvent(client, sid, (e) => e.msg?.type === 'moor_request_settled' && e.msg?.outcome === 'cancelled');
+  await waitForEvent(client, sid, (e) => e.msg?.type === 'deepsea_request_settled' && e.msg?.outcome === 'cancelled');
   expect(await ok(client, 'session.pendingRequests', { sid })).toEqual({ requests: [] });
 });
 

@@ -9,7 +9,7 @@ import { makeTempDir, testShell, toPosixPath } from '../../../packages/test-kit/
 import { buildSeed, hostsCommand, seedFiles } from '../../src/hyperv/seed.ts';
 import { generateCa } from '../../src/tls.ts';
 
-const TOKEN = 'moor_at_unit-test-token';
+const TOKEN = 'deepsea_at_unit-test-token';
 let caPem = '';
 
 beforeAll(async () => {
@@ -40,16 +40,16 @@ describe('seed', () => {
     const dir = makeTempDir('seed-agent');
     for (const f of userData().write_files) writeFileSync(path.join(dir, path.posix.basename(f.path)), f.content);
     const cfg = parseAgentConfig(JSON.parse(readFileSync(path.join(dir, 'agent.json'), 'utf8')), dir);
-    expect(cfg.managerUrl).toBe('wss://moor-manager:8443/agent');
+    expect(cfg.managerUrl).toBe('wss://deepsea-manager:8443/agent');
     expect(cfg.token).toBe(TOKEN);
     expect(cfg.ca).toBe(caPem);
   });
 
   test('agent.json 和 ca.crt 属 root、0644；token 文件 defer 写入', () => {
     const files = Object.fromEntries(userData().write_files.map((f) => [f.path, f]));
-    expect(files['/etc/moor/agent.json']).toMatchObject({ owner: 'root:root', permissions: '0644' });
-    expect(files['/etc/moor/ca.crt']).toMatchObject({ owner: 'root:root', permissions: '0644' });
-    expect(files['/etc/moor/agent.token']).toMatchObject({ owner: 'moor:moor', permissions: '0600', defer: true });
+    expect(files['/etc/deepsea/agent.json']).toMatchObject({ owner: 'root:root', permissions: '0644' });
+    expect(files['/etc/deepsea/ca.crt']).toMatchObject({ owner: 'root:root', permissions: '0644' });
+    expect(files['/etc/deepsea/agent.token']).toMatchObject({ owner: 'deepsea:deepsea', permissions: '0600', defer: true });
   });
 
   test('VM 里留一份和 seed 一样的 meta-data（/var/lib/cloud/seed/nocloud/），属 root、0644，不含 token', () => {
@@ -76,18 +76,18 @@ describe('seed', () => {
 });
 
 describe('hostsCommand', () => {
-  test('在 bash 里对临时文件连跑两次，只有一行 moor-manager，其余行不动', () => {
+  test('在 bash 里对临时文件连跑两次，只有一行 deepsea-manager，其余行不动', () => {
     const dir = makeTempDir('seed-hosts');
     const hosts = path.join(dir, 'hosts');
-    writeFileSync(hosts, '127.0.0.1 localhost\n10.0.0.1 moor-manager\n10.0.0.2 moor-manager-other\n');
+    writeFileSync(hosts, '127.0.0.1 localhost\n10.0.0.1 deepsea-manager\n10.0.0.2 deepsea-manager-other\n');
     const cmd = hostsCommand('10.64.1.145', toPosixPath(hosts));
     const sh = testShell();
     execFileSync(sh.path, [...sh.args, cmd]);
     execFileSync(sh.path, [...sh.args, cmd]);
     const lines = readFileSync(hosts, 'utf8').trim().split('\n');
-    expect(lines.filter((l) => /\smoor-manager$/.test(l))).toEqual(['10.64.1.145 moor-manager']);
+    expect(lines.filter((l) => /\sdeepsea-manager$/.test(l))).toEqual(['10.64.1.145 deepsea-manager']);
     expect(lines).toContain('127.0.0.1 localhost');
-    expect(lines).toContain('10.0.0.2 moor-manager-other');
+    expect(lines).toContain('10.0.0.2 deepsea-manager-other');
   });
 
   test('拒绝不是 IPv4 的网关和带引号的路径', () => {

@@ -40,8 +40,8 @@ import { fakeAgentEnv, msgs, reply, replyError, request } from '../../fake-agent
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
-const DISCONNECTED = 'moor: disconnected, reconnecting';
-const RECONNECTED = 'moor: reconnected';
+const DISCONNECTED = 'deepsea: disconnected, reconnecting';
+const RECONNECTED = 'deepsea: reconnected';
 
 /** 第一次出现的下标（不存在时为 -1）。 */
 const lineIndex = (lines: string[], line: string): number => lines.indexOf(line);
@@ -143,7 +143,7 @@ describe('cli-client / 断线自动重连并补发 / 断线太久超出保留范
     await gw.restart(800);
     expect(emitted(proc, (m) => m.type === 'result')).toBe(true);
 
-    await cli.waitStderrLine(`moor: events lost, resuming from seq ${oldestSeq}`, 10_000);
+    await cli.waitStderrLine(`deepsea: events lost, resuming from seq ${oldestSeq}`, 10_000);
     await cli.waitStdout((s) => s.includes(END_MARK), 10_000, 'end mark after the gap');
     await sleep(300);
 
@@ -188,7 +188,7 @@ describe('cli-client / 断线自动重连并补发 / 收到事件丢失的通知
     // 事件被挤出：当前保留的最早序号是 120
     agent.send({ ch: 'ctl', type: 'subscription_lost', cid: sub.cid, sid: 's1', oldestSeq: 120 });
 
-    await cli.waitStderrLine('moor: events lost, resuming from seq 120', 10_000);
+    await cli.waitStderrLine('deepsea: events lost, resuming from seq 120', 10_000);
     const resub = await request(agent, 'session.subscribe');
     expect(resub.params).toMatchObject({ sid: 's1', afterSeq: 119 });
     reply(agent, resub, {});
@@ -217,7 +217,7 @@ describe('cli-client / 断线自动重连并补发 / 收到事件丢失的通知
     await cli.waitEndMarks(2, 10_000);
     expect(cli.stdout).toBe(turnOutput('before after') + turnOutput('second'));
     // 提示只有这一行，没有断线、重连的提示
-    expect(cli.countStderr('moor: events lost, resuming from seq 120')).toBe(1);
+    expect(cli.countStderr('deepsea: events lost, resuming from seq 120')).toBe(1);
     expect(cli.stderrLines()).not.toContain(DISCONNECTED);
 
     cli.endInput();
@@ -227,8 +227,8 @@ describe('cli-client / 断线自动重连并补发 / 收到事件丢失的通知
 
 // 以下四个场景（p1b-followups design.md 决策 2、3）同样用测试自己的连接当中转端（../../fake-agent.ts），
 // 序号、oldestSeq 和消息内容都由测试决定。缺口之后的事件从 oldestSeq 起发。
-const GAP_120 = 'moor: events lost, resuming from seq 120';
-const GAP_150 = 'moor: events lost, resuming from seq 150';
+const GAP_120 = 'deepsea: events lost, resuming from seq 120';
+const GAP_150 = 'deepsea: events lost, resuming from seq 150';
 
 describe('cli-client / 断线自动重连并补发 / 接着订阅时又超出保留范围', () => {
   test('订阅返回 STREAM_GAP（oldestSeq 120），以 afterSeq 119 接着订阅又返回 STREAM_GAP（oldestSeq 150）：再提示一次（seq 150），以 afterSeq 149 接着订阅，继续显示后续事件，不退出', async () => {
@@ -366,7 +366,7 @@ describe('cli-client / 断线自动重连并补发 / 补发从一条消息的中
 
     // 会话正在回复，最新序号 121；最早保留的是 120（这条消息的 message_start 和前面的增量已不在保留范围里）
     const list = await request(agent, 'session.list');
-    reply(agent, list, { sessions: [{ sid: 's1', state: 'running', lastSeq: 121, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0, cwd: '/home/moor-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 }] });
+    reply(agent, list, { sessions: [{ sid: 's1', state: 'running', lastSeq: 121, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0, cwd: '/home/deepsea-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 }] });
     const sub = await request(agent, 'session.subscribe');
     expect(sub.params).toMatchObject({ sid: 's1' });
     replyError(agent, sub, 'STREAM_GAP', 'events lost', { oldestSeq: 120 });
@@ -428,7 +428,7 @@ describe('cli-client / 断线自动重连并补发 / 缺口落在一条消息的
 
     // seq 3（'lo '）被挤出，最早保留的是 4
     agent.send({ ch: 'ctl', type: 'subscription_lost', cid: sub.cid, sid: 's1', oldestSeq: 4 });
-    await cli.waitStderrLine('moor: events lost, resuming from seq 4', 10_000);
+    await cli.waitStderrLine('deepsea: events lost, resuming from seq 4', 10_000);
     const resub = await request(agent, 'session.subscribe');
     expect(resub.params).toMatchObject({ sid: 's1', afterSeq: 3 });
     reply(agent, resub, {});
@@ -472,13 +472,13 @@ describe('cli-client / 断线自动重连并补发 / 中转端离线后恢复', 
 
     // 中转端离线。中转端断开时取消了全部订阅：result 只有在 CLI 重新订阅之后才能送到
     proxy!.dropAll();
-    await cli.waitStderrLine('moor: agent offline', 5000);
-    await cli.waitStderrLine('moor: agent online', 10_000);
+    await cli.waitStderrLine('deepsea: agent offline', 5000);
+    await cli.waitStderrLine('deepsea: agent online', 10_000);
     await cli.waitStdout((s) => s.includes(END_MARK), 10_000, 'end mark after agent is back');
     await sleep(300);
 
     const lines = cli.stderrLines();
-    expect(lineIndex(lines, 'moor: agent offline')).toBeLessThan(lineIndex(lines, 'moor: agent online'));
+    expect(lineIndex(lines, 'deepsea: agent offline')).toBeLessThan(lineIndex(lines, 'deepsea: agent online'));
     // 使用端和管理端之间没有断线
     expect(lines).not.toContain(DISCONNECTED);
     expect(cli.stdout).toBe(turnOutput(text!));

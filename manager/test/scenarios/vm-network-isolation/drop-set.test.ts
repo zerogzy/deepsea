@@ -135,8 +135,8 @@ function publicAddresses(n: number): string[] {
 /** 准备 installNetwork 的环境：假 Hyper-V（有 Default Switch）、vmRoot、假的路由镜像。 */
 function installEnv(tag: string) {
   const runId = getRunId();
-  const switchName = `moor-test-${runId}-sw`;
-  const routerName = `moor-test-${runId}-router`;
+  const switchName = `deepsea-test-${runId}-sw`;
+  const routerName = `deepsea-test-${runId}-router`;
   const dir = makeTempDir(tag);
   const vmRoot = path.join(dir, 'vms');
   mkdirSync(vmRoot);

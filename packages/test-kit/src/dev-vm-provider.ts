@@ -12,7 +12,7 @@
 //   await provider.releaseAll();                                                // 收尾：只结束中转端，不经管理端收回
 //
 // create：把接入凭据经 startVmAgent（ssh 的标准输入）交给 VM 里的辅助脚本，不出现在命令行和日志里；
-//   - isolated（默认）：中转端的 claudeConfigDir 是辅助脚本临时目录（/tmp/moor-test-<运行编号>-e2eagent-*）里新建的空目录，
+//   - isolated（默认）：中转端的 claudeConfigDir 是辅助脚本临时目录（/tmp/deepsea-test-<运行编号>-e2eagent-*）里新建的空目录，
 //     不碰开发 VM 原有的登录；
 //   - vm-login：不设 claudeConfigDir，中转端用开发 VM 原有的登录（对话测试用）。
 // destroy（管理端收回时调）：
@@ -23,7 +23,7 @@
 // release：只结束中转端、删临时目录，不调管理端（不发 agent.logout），vm-login 的 VM 和测试收尾用它。
 // restart 不支持（抛错）；ejectSeed 什么都不做；state 按中转端是否还在回 running / missing。
 //
-// 只结束自己启动的中转端（startVmAgent 报告的 PID），只删 /tmp/moor-test-<本次运行编号>-e2eagent-* 形状的目录。
+// 只结束自己启动的中转端（startVmAgent 报告的 PID），只删 /tmp/deepsea-test-<本次运行编号>-e2eagent-* 形状的目录。
 import type { VmCreateSpec, VmPowerState, VmProvider } from '../../../manager/src/vm/provider.ts';
 import type { TestGateway } from './gateway.ts';
 import { getRunId } from './run.ts';
@@ -54,7 +54,7 @@ export interface DevVmInstance {
   readonly agent: VmAgent;
   /** VM 里中转端的 PID。 */
   readonly pid: number;
-  /** 辅助脚本的临时目录（/tmp/moor-test-<运行编号>-e2eagent-*）。 */
+  /** 辅助脚本的临时目录（/tmp/deepsea-test-<运行编号>-e2eagent-*）。 */
   readonly dir: string;
   /** isolated 时的 claude 配置目录（在 dir 里面）；vm-login 时为 null。 */
   readonly claudeConfigDir: string | null;
@@ -94,7 +94,7 @@ export interface DevVmProviderDeps {
 
 /** 辅助脚本临时目录的形状：makeTempDir('e2e-agent') 在 VM 的 /tmp 下建的，只含 [a-z0-9/-] 和 mkdtemp 的随机后缀。 */
 export function isOwnAgentDir(dir: string, runId: string): boolean {
-  return new RegExp(`^/tmp/moor-test-${runId}-e2eagent-[A-Za-z0-9]{6}$`).test(dir);
+  return new RegExp(`^/tmp/deepsea-test-${runId}-e2eagent-[A-Za-z0-9]{6}$`).test(dir);
 }
 
 const START_TIMEOUT_MS = 120_000;

@@ -59,23 +59,23 @@
 
 ## 4. 代码、测试和配置里的名字：product-naming「旧名字的凭据和环境变量不再有效」
 
-- [ ] 4.1 先读 `docs/review-and-testing.md`「审查循环」的安全审查必查项，和 design.md 决策 9、10。
-- [ ] 4.2 派子代理写 product-naming「旧名字的凭据和环境变量不再有效」的场景测试。材料：`pnpm spec:brief rename-to-deepsea 4` 的输出。每个场景的去处：
+- [x] 4.1 先读 `docs/review-and-testing.md`「审查循环」的安全审查必查项，和 design.md 决策 9、10。
+- [x] 4.2 派子代理写 product-naming「旧名字的凭据和环境变量不再有效」的场景测试。材料：`pnpm spec:brief rename-to-deepsea 4` 的输出。每个场景的去处：
   - 「旧前缀的接入凭据」「旧前缀的登录凭据和票据」「旧名字的后台 cookie」「旧名字的后台请求头」：集成层，`manager/test/scenarios/product-naming/`；
   - 「只设了旧名字的环境变量」：集成层，`packages/cli/test/scenarios/product-naming/`；
   - 「审计按新前缀脱敏」：单元层，`manager/test/scenarios/product-naming/`；
   - 「使用端日志按新前缀脱敏，切成两段写也一样」：单元层，`client/test/scenarios/product-naming/`，切分点用循环取遍，不抽样。
   测试名写完整的字面量（不用模板拼，lessons）。这些文件要拿旧名字当输入：在例外表里按写法放行（只放行当输入用的那几种旧写法），写完先 `git add`，让 4.3 的 `apply` 能照常替换它们引用的辅助函数名。验证：测试能运行，并且失败（这时旧前缀还是合法的、新前缀还不认）。
-- [ ] 4.3 `pnpm old-name apply`（全部受管文件）。然后：
+- [x] 4.3 `pnpm old-name apply`（全部受管文件）。然后：
   - `pnpm install`（不带 `--frozen-lockfile`）重新生成 `pnpm-lock.yaml`，看 diff 只有包名的变化、没有版本变化；
   - 工作区的 `.dev\` 重新生成（`node scripts/dev-init.ts --force`，先按决策 12 确认它不动 `.dev\vm-images`）；
   - 按决策 9 逐类 grep 并处理：按前缀逐字符写的正则、写死的长度、拿旧名字造的词、有长度上限的名字、排序和比较。每一处记进 `review.md`；
   - 按决策 10 逐端核对凭据和脱敏；
   - 填例外表里"回放录制的测试"的文件列表（决策 7 的判断办法），把这些文件里和录制内容相同的字面量改回去。
   验证：`npx tsc --noEmit -p .` 通过；`pnpm old-name scan --summary` 剩下的只在文档（第 6 组）里。
-- [ ] 4.4 镜像输入通读（决策 11）：读一遍 `manager/hyperv/autoinstall`、`provision`、`guest` 下替换后的文件，确认没有要手改的，然后做 5.1（后台），不等它。验证：5.1 已经开始。
-- [ ] 4.5 跑测试，各一遍：`pnpm test:host --maxWorkers=4`、`pnpm test:ui`、`pnpm test:vm`（开发 VM 上会新建 `~/deepsea-vm/<slug>`，第一次要装依赖）。失败的逐个看：改名引起的就修；本机负载引起的超时按开头的规定处理。验证：三个命令都通过，或者剩下的失败都已单独重跑通过并记进 `review.md`；4.2 的场景测试全部通过；`client/src/main/log-redact.ts` 的分片保留规则做变异检查（去掉某一个前缀长度的保留，对应切分点的用例失败；恢复后 `git diff` 确认还原）。
-- [ ] 4.6 提交前自查：
+- [x] 4.4 镜像输入通读（决策 11）：读一遍 `manager/hyperv/autoinstall`、`provision`、`guest` 下替换后的文件，确认没有要手改的，然后做 5.1（后台），不等它。验证：5.1 已经开始。
+- [x] 4.5 跑测试，各一遍：`pnpm test:host --maxWorkers=4`、`pnpm test:ui`、`pnpm test:vm`（开发 VM 上会新建 `~/deepsea-vm/<slug>`，第一次要装依赖）。失败的逐个看：改名引起的就修；本机负载引起的超时按开头的规定处理。验证：三个命令都通过，或者剩下的失败都已单独重跑通过并记进 `review.md`；4.2 的场景测试全部通过；`client/src/main/log-redact.ts` 的分片保留规则做变异检查（去掉某一个前缀长度的保留，对应切分点的用例失败；恢复后 `git diff` 确认还原）。
+- [x] 4.6 提交前自查：
   - `pnpm old-name verify HEAD` 对工作区列出的手工改动，和准备写进提交说明的清单逐条对上；
   - 测试文件的删除行里没有被改弱的断言（`git diff` 里看）；
   - 2.2 记下的场景名、需求名，对应的测试名跟着变了；

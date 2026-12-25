@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { STREAM_WINDOW_BYTES } from '@moor/protocol';
+import { STREAM_WINDOW_BYTES } from '@deepsea/protocol';
 import { isResponse } from '../../../../manager/test/scenarios/helpers.ts';
 import { Cleanups, call } from '../session-helpers.ts';
 import { expectFsFailed, openDownload, sendFsRpc, setupFiles } from '../file-helpers.ts';

@@ -188,16 +188,16 @@ describe('admin-console / P3b 新增的设置项 / 改了 Hyper-V 的设置', ()
       const { m, s } = await setup();
       expect((await settingsOf(s)).restartRequired).toBe(false);
 
-      const res = await s.put('/admin/api/settings', { 'hyperv.uplinkSwitch': 'moor-test-uplink' });
+      const res = await s.put('/admin/api/settings', { 'hyperv.uplinkSwitch': 'deepsea-test-uplink' });
       expect(res.status, String(res.body?.error)).toBe(200);
       expect(res.body.restartRequired).toBe(true);
-      expect(res.body.settings['hyperv.uplinkSwitch']).toBe('moor-test-uplink');
+      expect(res.body.settings['hyperv.uplinkSwitch']).toBe('deepsea-test-uplink');
       expect((await settingsOf(s)).restartRequired).toBe(true);
 
       await m.restart();
       const s2 = await m.adminSession();
       const after = await settingsOf(s2);
-      expect(after.settings['hyperv.uplinkSwitch']).toBe('moor-test-uplink');
+      expect(after.settings['hyperv.uplinkSwitch']).toBe('deepsea-test-uplink');
       expect(after.restartRequired).toBe(false);
     },
     TEST_TIMEOUT_MS,
@@ -212,7 +212,7 @@ describe('admin-console / P3b 新增的设置项 / 改了 Hyper-V 的设置', ()
         ['hyperv.enabled', !before['hyperv.enabled']],
         ['hyperv.vmRoot', absDir('vms')],
         ['hyperv.imageCache', absDir('images')],
-        ['hyperv.uplinkSwitch', 'moor-test-uplink'],
+        ['hyperv.uplinkSwitch', 'deepsea-test-uplink'],
       ];
       for (const [key, value] of changes) {
         const put = await s.put('/admin/api/settings', { [key]: value });

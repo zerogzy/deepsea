@@ -13,8 +13,8 @@ import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { DAY, ep, MINUTE, REFRESH_RE } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
-const NEW_PASSWORD = 'moor-test-pass-2';
+const PASSWORD = 'deepsea-test-pass-1';
+const NEW_PASSWORD = 'deepsea-test-pass-2';
 
 let mgr: TestManager | undefined;
 afterEach(async () => {
@@ -70,7 +70,7 @@ test('sub-accounts / 子账号改密码 / 旧密码不对', async () => {
   await mgr.createSubAccount('alice', PASSWORD);
   const token = await aliceToken(mgr);
 
-  const r = await changePassword(ep(mgr), token, { oldPassword: 'moor-test-wrong-1', newPassword: NEW_PASSWORD });
+  const r = await changePassword(ep(mgr), token, { oldPassword: 'deepsea-test-wrong-1', newPassword: NEW_PASSWORD });
   expect(r).toEqual({ ok: false, status: 403, error: 'bad_credentials' });
 
   // 已有的凭据不受影响
@@ -84,7 +84,7 @@ test('sub-accounts / 子账号改密码 / 新密码太短', async () => {
   mgr = await startTestManager();
   await mgr.createSubAccount('alice', PASSWORD);
   const token = await aliceToken(mgr);
-  const short = 'moor-te'; // 7 个字符
+  const short = 'deepsea'; // 7 个字符
   expect([...short].length).toBe(7);
 
   const r = await changePassword(ep(mgr), token, { oldPassword: PASSWORD, newPassword: short });
@@ -102,11 +102,11 @@ test('sub-accounts / 子账号改密码 / 旧密码不对（计入连续失败�
   const token = await aliceToken(mgr);
 
   for (let i = 1; i <= 4; i++) {
-    const r = await changePassword(ep(mgr), token, { oldPassword: `moor-test-wrong-${i}`, newPassword: NEW_PASSWORD });
+    const r = await changePassword(ep(mgr), token, { oldPassword: `deepsea-test-wrong-${i}`, newPassword: NEW_PASSWORD });
     expect(r, `第 ${i} 次`).toEqual({ ok: false, status: 403, error: 'bad_credentials' });
   }
   expectLocked(
-    await changePassword(ep(mgr), token, { oldPassword: 'moor-test-wrong-5', newPassword: NEW_PASSWORD }),
+    await changePassword(ep(mgr), token, { oldPassword: 'deepsea-test-wrong-5', newPassword: NEW_PASSWORD }),
     '第 5 次旧密码不对',
   );
   // 锁定期间用正确的旧密码改密码也 423，密码不变

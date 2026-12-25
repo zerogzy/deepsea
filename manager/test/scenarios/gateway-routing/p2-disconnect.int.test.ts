@@ -5,16 +5,16 @@
 // 直接丢弃）、决策 6（password 成功后以 4003 断开它的所有连接）。
 //
 // "收回时"要销毁 VM，放第 9 组。
-import { WS_CLOSE_CODES } from '@moor/protocol';
+import { WS_CLOSE_CODES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { changePassword } from '../../../../packages/client-core/src/account-api.ts';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { CloseInfo, TestConnection, TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { execResult, isRequest, isResponse, mustConnectAgent, mustConnectClient, sendRpc, subWithVm, within } from '../helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
-const NEW_PASSWORD = 'moor-test-pass-2';
-const RESET_PASSWORD = 'moor-test-pass-3';
+const PASSWORD = 'deepsea-test-pass-1';
+const NEW_PASSWORD = 'deepsea-test-pass-2';
+const RESET_PASSWORD = 'deepsea-test-pass-3';
 /** 等连接关闭的期限（本机回环上的关闭握手）。 */
 const CLOSE_DEADLINE_MS = 1500;
 

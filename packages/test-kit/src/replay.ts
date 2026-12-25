@@ -358,8 +358,8 @@ export class ReplayProcess extends EventEmitter implements SpawnedProcess {
     }
     if (replace !== undefined && replace.kind === 'replace') {
       const o = parse(text) ?? {};
-      if (replace.with === 'too_large') o.moor_test_padding = 'x'.repeat(MAX_FRAME_BYTES);
-      else o.moor_test_nested = nested(MAX_JSON_DEPTH + 4);
+      if (replace.with === 'too_large') o.deepsea_test_padding = 'x'.repeat(MAX_FRAME_BYTES);
+      else o.deepsea_test_nested = nested(MAX_JSON_DEPTH + 4);
       text = JSON.stringify(o);
     }
     return text;

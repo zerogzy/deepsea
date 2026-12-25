@@ -35,13 +35,13 @@ import {
   isManagerMethod,
   isStreamMethod,
   resultFrame,
-} from '@moor/protocol';
-import type { AgentMgrRequest, ManagerMethod, ManagerParamsOf, ManagerResultOf } from '@moor/protocol';
-import type { AgentRpcRequest, AgentSessionEvent, AgentStreamFrame, AgentSubscriptionLostCtl, Method, ParamsOf, ResultOf, RpcError, RpcResponse } from '@moor/protocol';
+} from '@deepsea/protocol';
+import type { AgentMgrRequest, ManagerMethod, ManagerParamsOf, ManagerResultOf } from '@deepsea/protocol';
+import type { AgentRpcRequest, AgentSessionEvent, AgentStreamFrame, AgentSubscriptionLostCtl, Method, ParamsOf, ResultOf, RpcError, RpcResponse } from '@deepsea/protocol';
 import { WebSocket } from 'ws';
 import type { RawData } from 'ws';
-import { DEFAULT_BACKOFF, backoffDelay } from '@moor/protocol';
-import type { BackoffOptions } from '@moor/protocol';
+import { DEFAULT_BACKOFF, backoffDelay } from '@deepsea/protocol';
+import type { BackoffOptions } from '@deepsea/protocol';
 
 /** 处理方法时预料之中的失败（会话不存在、cwd 不存在等），原样回给请求方。 */
 export class RpcFailure extends Error {

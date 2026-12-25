@@ -11,7 +11,7 @@
 //
 // 接收限速在测试里调大（不是这里要测的），让数据能很快流过管理端。
 import type { Socket } from 'node:net';
-import { MAX_FRAME_BYTES } from '@moor/protocol';
+import { MAX_FRAME_BYTES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLOSE_CODES } from '../../../src/gateway.ts';
 import { startTestGateway } from '../../../../packages/test-kit/src/index.ts';

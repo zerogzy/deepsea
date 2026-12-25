@@ -1,6 +1,6 @@
 // 场景测试（Linux 专有）：cli-client / 下载文件 / 查不了本地目标
 // 依据：design.md 决策 14（连接前查本地目标时，lstat 的错误不是 ENOENT（如 ENOTDIR、EACCES）的，打印
-// "moor: cannot write local file"，以 1 退出，不连接）。审查意见 F-cli-5。
+// "deepsea: cannot write local file"，以 1 退出，不连接）。审查意见 F-cli-5。
 // Linux 专有：本地路径的上一级是普通文件时，Linux 的 lstat 得到 ENOTDIR；Windows 上得到的是 ENOENT（实测），
 // 构造不出这个前提。由 pnpm test:vm 在开发 VM 里跑。
 import { existsSync, lstatSync, writeFileSync } from 'node:fs';
@@ -37,7 +37,7 @@ describe('cli-client / 下载文件 / 查不了本地目标（审查意见 F-cli
     const exit = await cli.waitExit(15_000);
 
     expect(exit.code, cli.describe()).toBe(1);
-    expect(cli.stderrLines()).toContain('moor: cannot write local file');
+    expect(cli.stderrLines()).toContain('deepsea: cannot write local file');
     expect(cli.stderr).not.toContain('FS_FAILED');
     expect(names(local)).toEqual(['plain']);
   }, 20_000);

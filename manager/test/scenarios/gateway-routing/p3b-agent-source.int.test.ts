@@ -212,7 +212,7 @@ test(
     const root = makeTempDir('agentsrc-init');
     const dir = path.join(root, 'data');
     mkdirSync(dir);
-    await initDataDir({ dataDir: dir, username: 'admin', password: 'moor-test-admin-1', skipAcl: true });
+    await initDataDir({ dataDir: dir, username: 'admin', password: 'deepsea-test-admin-1', skipAcl: true });
     const store = openStore(path.join(dir, DB_FILE));
     onTestFinished(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
     try {

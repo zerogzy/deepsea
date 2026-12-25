@@ -1,7 +1,7 @@
 // hyperv-provider 场景测试共用的小工具（不是测试文件）。只依赖测试脚手架、P3a 的假 Hyper-V 和独立写的 ISO 读取器，
 // 不依赖 manager/src/vm/hyperv-provider.ts 的实现。
 //
-// 依据：openspec/changes/p3b-vm-access/specs/hyperv-provider/spec.md；design.md 决策 2（VM 名 moor-<vmId>、
+// 依据：openspec/changes/p3b-vm-access/specs/hyperv-provider/spec.md；design.md 决策 2（VM 名 deepsea-<vmId>、
 // providerData {v:1, name, vlan}、VLAN 号现查 list-switch-vlans、建 VM 的参数、期限靠 runner）、决策 16（假的 Hyper-V）。
 //
 // 管理端在 startTestManager({hyperv: {runner}}) 下自己装 Hyper-V 的实现；基础设施用 infra 注入（就绪、agent 镜像是
@@ -14,11 +14,11 @@ import type { AdminClient, AdminHttpResponse, FakeHyperV, FakeHyperVCall, TestMa
 import type { Clock } from '../../../src/clock.ts';
 import { readIso } from '../vm-provisioning/iso-reader.ts';
 
-/** VM 名前缀、Moor 交换机（决策 2 的默认名字）。 */
-export const VM_PREFIX = 'moor-';
-export const SWITCH = 'moor-sw';
+/** VM 名前缀、DeepSea 交换机（决策 2 的默认名字）。 */
+export const VM_PREFIX = 'deepsea-';
+export const SWITCH = 'deepsea-sw';
 export const VM_ID_RE = /^vm-[0-9a-f]{12}$/;
-export const AGENT_TOKEN_RE = /^moor_at_[A-Za-z0-9_-]{43}$/;
+export const AGENT_TOKEN_RE = /^deepsea_at_[A-Za-z0-9_-]{43}$/;
 
 /** 假镜像的虚拟大小（validateCreateVmParams 要求磁盘不小于它）。 */
 const IMAGE_VIRTUAL_BYTES = 10 * 1024 ** 3;
@@ -49,12 +49,12 @@ export interface HvEnvOptions {
   clock?: Clock;
 }
 
-/** 起测试管理端（管理端自己装 Hyper-V 的实现，runner 是假的），建好 moor-sw，登录一次后台。 */
+/** 起测试管理端（管理端自己装 Hyper-V 的实现，runner 是假的），建好 deepsea-sw，登录一次后台。 */
 export async function startHvEnv(opts: HvEnvOptions = {}): Promise<HvEnv> {
   const imgDir = makeTempDir('hvimage');
   try {
     const image = path.join(imgDir, 'agent-0123456789abcdef.vhdx');
-    writeFileSync(image, 'moor-test fake agent image, not a real vhdx\n');
+    writeFileSync(image, 'deepsea-test fake agent image, not a real vhdx\n');
     const hv = createFakeHyperV();
     hv.addSwitch(SWITCH, 'Private');
     const m = await startTestManager({
@@ -184,11 +184,11 @@ export function readSeed(seedPath: unknown): SeedView {
     expect(hits[0]!.encoding ?? 'text/plain', `${p} 的 encoding`).toBe('text/plain');
     return hits[0]!.content ?? '';
   };
-  const agentJson = JSON.parse(file('/etc/moor/agent.json')) as { managerUrl?: unknown };
+  const agentJson = JSON.parse(file('/etc/deepsea/agent.json')) as { managerUrl?: unknown };
   return {
-    token: file('/etc/moor/agent.token').trim(),
+    token: file('/etc/deepsea/agent.token').trim(),
     managerUrl: String(agentJson.managerUrl),
-    caPem: file('/etc/moor/ca.crt'),
+    caPem: file('/etc/deepsea/ca.crt'),
     allText: [...byName.values()].join('\n'),
   };
 }

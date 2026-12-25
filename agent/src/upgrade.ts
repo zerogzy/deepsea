@@ -13,13 +13,13 @@ import { createHash } from 'node:crypto';
 import type { Hash } from 'node:crypto';
 import { closeSync, openSync, readdirSync, renameSync, rmSync, writeSync } from 'node:fs';
 import path from 'node:path';
-import { rpcError } from '@moor/protocol';
-import type { UpgradeBeginParams, UpgradeChunkParams, UpgradeFailReason } from '@moor/protocol';
+import { rpcError } from '@deepsea/protocol';
+import type { UpgradeBeginParams, UpgradeChunkParams, UpgradeFailReason } from '@deepsea/protocol';
 import { RpcFailure } from './connection.ts';
 import type { AgentLogger } from './connection.ts';
 
 export interface UpgradeOptions {
-  /** 暂存目录（镜像里是 /var/lib/moor/upgrade，moor 可写）。 */
+  /** 暂存目录（镜像里是 /var/lib/deepsea/upgrade，deepsea 可写）。 */
   stagingDir: string;
   /** 交给升级脚本：脚本起来了就返回；起不来时抛错。 */
   apply(tarPath: string, version: string): Promise<void>;
@@ -170,19 +170,19 @@ export class UpgradeReceiver {
 }
 
 /** 镜像里的升级脚本和暂存目录（决策 9）。 */
-export const UPGRADE_SCRIPT = '/usr/local/sbin/moor-agent-upgrade';
-export const UPGRADE_STAGING_DIR = '/var/lib/moor/upgrade';
+export const UPGRADE_SCRIPT = '/usr/local/sbin/deepsea-agent-upgrade';
+export const UPGRADE_STAGING_DIR = '/var/lib/deepsea/upgrade';
 /** 等 systemd-run 把升级脚本起来的期限。 */
 export const UPGRADE_START_TIMEOUT_MS = 30_000;
 
 /**
- * 生产用的 apply：`sudo -n systemd-run --unit=moor-agent-upgrade --collect <脚本> <tar> <版本>`，让脚本跑在中转端的控制组之外
+ * 生产用的 apply：`sudo -n systemd-run --unit=deepsea-agent-upgrade --collect <脚本> <tar> <版本>`，让脚本跑在中转端的控制组之外
  * （重启服务时不会被一起结束）。systemd-run 不带 --wait，单元起来就返回；以 0 退出算成功，否则抛错（不带命令的输出）。
  */
 export function systemdRunApply(script: string = UPGRADE_SCRIPT): UpgradeOptions['apply'] {
   return (tarPath, version) =>
     new Promise<void>((resolve, reject) => {
-      const child = spawn('sudo', ['-n', 'systemd-run', '--unit=moor-agent-upgrade', '--collect', script, tarPath, version], {
+      const child = spawn('sudo', ['-n', 'systemd-run', '--unit=deepsea-agent-upgrade', '--collect', script, tarPath, version], {
         stdio: 'ignore',
       });
       const timer = setTimeout(() => child.kill('SIGKILL'), UPGRADE_START_TIMEOUT_MS);

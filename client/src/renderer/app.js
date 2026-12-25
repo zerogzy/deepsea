@@ -455,7 +455,7 @@ function renderItem(s) {
   const it = el('div', 'item' + (s.id === currentId ? ' active' : ''));
   it.dataset.testid = 'conversation-item';
   it.dataset.conversationId = s.id;
-  it.dataset.sid = s.moorSid || ''; // 中转端的会话 sid（还没开会话时为空）
+  it.dataset.sid = s.deepseaSid || ''; // 中转端的会话 sid（还没开会话时为空）
   it.draggable = true;
   it.title = s.title;
   const pend = typeof pendingOf === 'function' && pendingOf(s);
@@ -702,7 +702,7 @@ async function deleteSession(sid) {
   const ok = await confirmModal('删除对话', running ? `「${s.title}」还在回复。要先停止、再删除吗？删除后无法恢复（VM 上的会话记录保留，可以从历史对话里找回）。` : `确定删除「${s.title}」吗？删除后无法恢复（VM 上的会话记录保留，可以从历史对话里找回）。`, running ? '停止并删除' : '删除', 'conversation-delete-confirm');
   if (!ok) return;
   // 中转端还有这个对话的会话：关掉它（在回复的也随之停下）。VM 上的会话记录不删
-  if (s.moorSid) api.closeRun({ sessionId: sid, sid: s.moorSid }).then((r) => { if (r && !r.ok) toast(`对话已删除，但没能关掉 VM 上的会话：${r.message}`, 5000); });
+  if (s.deepseaSid) api.closeRun({ sessionId: sid, sid: s.deepseaSid }).then((r) => { if (r && !r.ok) toast(`对话已删除，但没能关掉 VM 上的会话：${r.message}`, 5000); });
   if (running) {
     // 同时就强制收尾：连接死了、卡住的对话也一样能删
     forceEndRun(sid, { stopped: true });
@@ -1320,8 +1320,8 @@ async function rewindTo(sid, index, opts = {}) {
   // 回退后要从分叉点重新开会话（p1c 审查意见 R1）：先关掉原来的会话、让主进程忘掉这个对话的绑定，
   // 否则下一条消息仍发进原会话（claude 看到的还是完整的旧上下文）。主进程不管关没关成都先忘掉绑定，
   // 所以没连上、关不掉时照样回退，旧会话留在 VM 上等空闲回收（第 2 轮 F5）
-  if (s.moorSid) {
-    const r = await api.closeRun({ sessionId: s.id, sid: s.moorSid });
+  if (s.deepseaSid) {
+    const r = await api.closeRun({ sessionId: s.id, sid: s.deepseaSid });
     if (!r || !r.ok) console.warn('回退时没能关掉原来的会话：', (r && r.message) || '');
   }
   const suffix = `（${opts.text == null ? '回退前' : '编辑前'} ${stampNow()}）`;
@@ -1329,13 +1329,13 @@ async function rewindTo(sid, index, opts = {}) {
   const backup = { ...clone(s), id: uid(), title: `${s.title}${suffix}`, claudeId: s.claudeId || s.id, pendingFork: s.pendingFork || null, updatedAt: Date.now() - 1, pinned: false, history: { kind: opts.text == null ? 'rewind' : 'edit', at: Date.now() } };
   delete backup.order;
   // 备份不和原对话共用会话：以后继续它时按 claude 的对话 ID 接上
-  delete backup.moorSid;
+  delete backup.deepseaSid;
   delete backup.lastSeq;
   data.sessions.push(backup);
   const prev = s.messages[index - 1];
   s.messages = s.messages.slice(0, index);
   s.usage = null;
-  s.moorSid = null;
+  s.deepseaSid = null;
   s.lastSeq = 0;
   if (prev && prev.anchor) {
     s.pendingFork = { from: prev.anchorSid || s.claudeId || s.id, at: prev.anchor };
@@ -2100,7 +2100,7 @@ function syncRunModelUi(s) {
 }
 // 对话已经开了会话：切换发给中转端（下一次调用模型起生效）。失败时恢复成原来的设置并明说
 function pushControl(s, call, revert, what) {
-  if (!s || !s.moorSid) return;
+  if (!s || !s.deepseaSid) return;
   call().then((r) => {
     if (r && r.ok) return;
     revert();
@@ -2123,7 +2123,7 @@ function setModel(id, sid) {
   else { data.settings.model = id; newChatOpts.model = ''; renderNewChatOpts(); }
   save();
   renderModel();
-  if (s && s.moorSid) {
+  if (s && s.deepseaSid) {
     pushControl(s, () => api.setRunModel({ sessionId: s.id, model: id }), () => { if (s.model === id) s.model = prev; }, '模型');
     if (live[s.id]) { live[s.id].model = id; live[s.id].modelStale = false; }
   } else if (s) syncRunModelUi(s);
@@ -2138,7 +2138,7 @@ function setEffort(id, quiet, sid) {
   else { data.settings.effort = id; newChatOpts.effort = null; renderNewChatOpts(); }
   save();
   renderModel();
-  if (s && s.moorSid) {
+  if (s && s.deepseaSid) {
     pushControl(s, () => api.setRunEffort({ sessionId: s.id, effort: id }), () => { if (s.effort === id) s.effort = prev; }, '思考强度');
     if (live[s.id]) live[s.id].effort = id;
   } else if (s) syncRunModelUi(s);
@@ -2435,7 +2435,7 @@ async function sendMessage(payload) {
   if (typeof s.appendPrompt !== 'string') { s.appendPrompt = String(data.settings.appendPrompt || ''); save(s.id); }
   const r = await api.run({
     sessionId: s.id,
-    moorSid: s.moorSid || null,
+    deepseaSid: s.deepseaSid || null,
     lastSeq: s.lastSeq || 0,
     claudeId: s.claudeId || s.id,
     isNew: !s.started && !s.pendingFork,
@@ -2495,7 +2495,7 @@ function onRunEventInner({ sessionId, ev, seq }) {
   if (typeof seq === 'number' && seq > (s.lastSeq || 0)) { s.lastSeq = seq; markDirty(sessionId); }
   // 开了会话：记下中转端的会话 sid
   if (ev.type === 'bound') {
-    if (s.moorSid !== ev.sid) { s.moorSid = ev.sid; s.lastSeq = 0; }
+    if (s.deepseaSid !== ev.sid) { s.deepseaSid = ev.sid; s.lastSeq = 0; }
     save(s.id);
     if (sessionId === currentId) renderSidebar();
     return;
@@ -3217,7 +3217,7 @@ async function openSettings(tab) {
   const s = data.settings;
   const body = el('div');
   body.innerHTML = `
-    <div class="st-about"><div><b>Moor</b><span id="st-ver"></span></div></div>
+    <div class="st-about"><div><b>DeepSea</b><span id="st-ver"></span></div></div>
     <div class="st-row"><div class="st-rt"><b>登录密码</b><span>改密码后，别的电脑上的登录会失效，要用新密码重新登录</span></div>
       <button class="btn" id="st-password" data-testid="password-open">改密码</button></div>
     <div class="st-row"><div class="st-rt"><b>关闭窗口后在后台继续运行</b><span>点窗口的关闭按钮只是收起来，回复和后台任务照常进行；${api.platform === 'darwin' ? '点程序坞图标打开，⌘Q 退出' : '点屏幕右下角托盘里的图标打开，右键托盘图标退出'}。关掉后，点关闭就直接退出软件</span></div><label class="st-sw"><input type="checkbox" id="st-closebg" ${s.closeToBg === false ? '' : 'checked'} /></label></div>
@@ -3433,14 +3433,14 @@ async function rebuildFromTranscript(s, claudeSessionId) {
 // 连上之后接回本机记着会话的对话（p1c design.md 决策 5「启动和接回」）：补上关闭期间的输出，还在进行的一轮接着显示，
 // 待回答的请求显示卡片。中转端已经没有的会话清掉 sid，下次发消息重新开
 async function resumeRuns() {
-  const list = data.sessions.filter((s) => s.moorSid && !live[s.id]);
+  const list = data.sessions.filter((s) => s.deepseaSid && !live[s.id]);
   if (!list.length) return;
-  const r = await api.resumeRuns(list.map((s) => ({ sessionId: s.id, sid: s.moorSid, lastSeq: s.lastSeq || 0, perm: typeof side !== 'undefined' ? side.permOf(s) : 'auto' })));
+  const r = await api.resumeRuns(list.map((s) => ({ sessionId: s.id, sid: s.deepseaSid, lastSeq: s.lastSeq || 0, perm: typeof side !== 'undefined' ? side.permOf(s) : 'auto' })));
   if (!r || !r.ok) { if (r && r.message) toast(`接回对话失败：${r.message}`, 5000); return; }
   const cleared = new Set(r.cleared || []);
   for (const s of data.sessions) {
-    if (!s.moorSid || !cleared.has(s.moorSid)) continue;
-    s.moorSid = null;
+    if (!s.deepseaSid || !cleared.has(s.deepseaSid)) continue;
+    s.deepseaSid = null;
     s.lastSeq = 0;
     save(s.id);
   }

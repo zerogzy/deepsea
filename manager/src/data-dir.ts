@@ -1,14 +1,14 @@
 // 数据目录：init 和 serve 启动时的证书检查（p2-manager design.md 决策 2，规格 admin-console「初始化数据目录」
 // 「中转端入口的证书」）。
 //
-// 目录里的文件：moor.db（及 -wal、-shm）、ca.crt、ca.key、agent-entry.crt、agent-entry.key、client-entry.crt、
+// 目录里的文件：deepsea.db（及 -wal、-shm）、ca.crt、ca.key、agent-entry.crt、agent-entry.key、client-entry.crt、
 // client-entry.key、audit/。私钥属于凭据（CLAUDE.md「凭据」）：写完 chmod 0600，不进日志和错误信息。
 //
 // init 的顺序：
-//   1. 目录里已有 moor.db 就抛 InitError（退出码 2），不建也不改任何文件；
+//   1. 目录里已有 deepsea.db 就抛 InitError（退出码 2），不建也不改任何文件；
 //   2. 校验用户名和密码，不合规抛 InitError（退出码 2），这时还没写任何文件；
 //   3. 生成 CA 和两张入口证书，写数据库（默认设置、第一个管理员）。每个文件先写成同目录的临时文件再 rename，
-//      moor.db 最后 rename；中途失败删掉这次写的全部文件（含临时文件），再把错误抛出；
+//      deepsea.db 最后 rename；中途失败删掉这次写的全部文件（含临时文件），再把错误抛出；
 //   4. 私钥 chmod 0600；Windows 上用 icacls 把目录权限收到当前用户（参数数组，不经 shell），skipAcl 只跳过这一步。
 import { spawn } from 'node:child_process';
 import { randomBytes, X509Certificate } from 'node:crypto';
@@ -22,7 +22,7 @@ import { openStore } from './store/index.ts';
 import { generateCa, issueServerCert } from './tls.ts';
 import type { CertAndKey } from './tls.ts';
 
-export const DB_FILE = 'moor.db';
+export const DB_FILE = 'deepsea.db';
 export const CA_CERT_FILE = 'ca.crt';
 export const CA_KEY_FILE = 'ca.key';
 export const AGENT_ENTRY_CERT_FILE = 'agent-entry.crt';
@@ -131,7 +131,7 @@ export async function initDataDir(options: InitOptions): Promise<void> {
     }
     // 4. CA 和两张入口证书
     const notBefore = new Date(now() - NOT_BEFORE_SLACK_MS);
-    const ca = await generateCa({ commonName: 'Moor CA', validDays: CA_VALID_DAYS, notBefore });
+    const ca = await generateCa({ commonName: 'DeepSea CA', validDays: CA_VALID_DAYS, notBefore });
     const agent = await issueServerCert(ca, agentEntryHostnames(settings), { validDays: ENTRY_CERT_VALID_DAYS, notBefore });
     const client = await issueServerCert(ca, clientEntryHostnames(settings), { validDays: ENTRY_CERT_VALID_DAYS, notBefore });
     const files: Array<[string, string, boolean]> = [

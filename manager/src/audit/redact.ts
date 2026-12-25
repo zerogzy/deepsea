@@ -1,7 +1,7 @@
 // 凭据打码（p2-manager design.md 决策 11；规格 audit-log「凭据打码」）。
 //
 // 两条格式规则，依次替换：
-//   moor_(at|rt|tk|as)_ 加 43 个 base64url 字符 → [已打码:moor]
+//   deepsea_(at|rt|tk|as)_ 加 43 个 base64url 字符 → [已打码:deepsea]
 //   sk-ant-<3 到 8 个小写字母><2 位数字>-<20 个以上 base64url 字符> → [已打码:claude]
 //     （sk-ant-oat01-、sk-ant-ort01-、sk-ant-api03-、sk-ant-admin01- 等）
 // 管理端手里没有大多数凭据的原文（只存哈希），审计只能按格式打码。日志模块对每个字符串字段过同样的规则，作第二道防线。
@@ -10,27 +10,27 @@
 // [无法解析，已省略]。确定是 JSON 的只按 JSON 值处理，不再交给文本规则（lessons「确定是 JSON 的字符串……」）——
 // 但其余字符串值照样经过 redactDeep（写入时对整条记录做），所以 command 里的凭据格式仍会被打码。
 
-export const MOOR_TOKEN_PATTERN = /moor_(?:at|rt|tk|as)_[A-Za-z0-9_-]{43}/g;
+export const DEEPSEA_TOKEN_PATTERN = /deepsea_(?:at|rt|tk|as)_[A-Za-z0-9_-]{43}/g;
 export const CLAUDE_TOKEN_PATTERN = /sk-ant-[a-z]{3,8}[0-9]{2}-[A-Za-z0-9_-]{20,}/g;
 
-export const MOOR_MASK = '[已打码:moor]';
+export const DEEPSEA_MASK = '[已打码:deepsea]';
 export const CLAUDE_MASK = '[已打码:claude]';
 export const VALUE_MASK = '[已打码]';
 export const UNPARSABLE_MASK = '[无法解析，已省略]';
 
 /** 一段文本按两条规则打码。 */
 export function redactText(text: string): string {
-  if (!text.includes('moor_') && !text.includes('sk-ant-')) return text;
-  return text.replace(MOOR_TOKEN_PATTERN, MOOR_MASK).replace(CLAUDE_TOKEN_PATTERN, CLAUDE_MASK);
+  if (!text.includes('deepsea_') && !text.includes('sk-ant-')) return text;
+  return text.replace(DEEPSEA_TOKEN_PATTERN, DEEPSEA_MASK).replace(CLAUDE_TOKEN_PATTERN, CLAUDE_MASK);
 }
 
 /**
- * 截断后的文本末尾是凭据的开头部分（`moor_` 或 `sk-ant-` 起、一直到末尾都是凭据里能出现的字符）时，把这段换成
+ * 截断后的文本末尾是凭据的开头部分（`deepsea_` 或 `sk-ant-` 起、一直到末尾都是凭据里能出现的字符）时，把这段换成
  * 打码标记：半截凭据不再匹配上面的格式规则，不换就会原样留下（第 1 轮审查 B10）。只在确实截断过的文本上调。
  */
 export function redactTruncatedTail(text: string): string {
-  if (!text.includes('moor_') && !text.includes('sk-ant-')) return text;
-  return text.replace(/moor_[A-Za-z0-9_-]*$/, MOOR_MASK).replace(/sk-ant-[A-Za-z0-9_-]*$/, CLAUDE_MASK);
+  if (!text.includes('deepsea_') && !text.includes('sk-ant-')) return text;
+  return text.replace(/deepsea_[A-Za-z0-9_-]*$/, DEEPSEA_MASK).replace(/sk-ant-[A-Za-z0-9_-]*$/, CLAUDE_MASK);
 }
 
 /**

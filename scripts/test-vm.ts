@@ -3,10 +3,10 @@
 // 把工作区里的文件（已跟踪的和新增未忽略的）用 tar 打包，经 ssh 传到开发 VM（别名 moor-dev，见 docs/dev-vm.md），
 // 在 VM 里按需装依赖，再跑 `pnpm test:linux`。VM 里执行的部分见 scripts/lib/test-vm-remote.sh。
 //
-// VM 目录（p1b-followups design.md 决策 4）：每个 worktree 用自己的 ~/moor-vm/<slug>，代码在 work/ 下，
+// VM 目录（p1b-followups design.md 决策 4）：每个 worktree 用自己的 ~/deepsea-vm/<slug>，代码在 work/ 下，
 // 锁和依赖标记也在这个目录里，所以不同 worktree 可以同时跑，同一个 worktree 同时跑两次时后一次以 75 退出。
 // <slug> 由 worktree 的目录名和绝对路径的哈希组成（scripts/lib/vm-sync.ts 的 vmSlug），开始时打印出来。
-// 端到端测试用 ~/moor-e2e（packages/test-kit/src/vm.ts），和这里分开。
+// 端到端测试用 ~/deepsea-e2e（packages/test-kit/src/vm.ts），和这里分开。
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';

@@ -1,6 +1,6 @@
 // 单元测试：管理端用量（p2-manager 任务 14.4，design.md 决策 14）——result 记账、上报的轮询和存储、报表合并、接口参数。
 import path from 'node:path';
-import type { AgentUsageDay } from '@moor/protocol';
+import type { AgentUsageDay } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createFakeClock, FAKE_CLOCK_START, makeTempDir } from '../../packages/test-kit/src/index.ts';
 import type { FakeClock } from '../../packages/test-kit/src/index.ts';
@@ -20,7 +20,7 @@ afterEach(() => {
 const DAY = new Date(FAKE_CLOCK_START).toISOString().slice(0, 10);
 
 function setup() {
-  const file = path.join(makeTempDir('usage-unit'), 'moor.db');
+  const file = path.join(makeTempDir('usage-unit'), 'deepsea.db');
   const store = openStore(file);
   opened.push(store);
   const clock: FakeClock = createFakeClock();

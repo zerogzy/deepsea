@@ -37,19 +37,19 @@ autoinstall:
     - cloud-guest-utils
     - cloud-init
   updates: security
-  # 不用 identity：用户 moor 在 late-commands 里建，密码锁定。user-data 给装好的系统一份最小的 cloud-init 配置。
+  # 不用 identity：用户 deepsea 在 late-commands 里建，密码锁定。user-data 给装好的系统一份最小的 cloud-init 配置。
   user-data:
     disable_root: true
   late-commands:
-    - curtin in-target -- useradd --create-home --shell /bin/bash --user-group moor
-    - curtin in-target -- passwd --lock moor
-    - printf 'moor ALL=(ALL) NOPASSWD:ALL\n' > /target/etc/sudoers.d/90-moor
-    - chmod 0440 /target/etc/sudoers.d/90-moor
-    - curtin in-target -- visudo -c -f /etc/sudoers.d/90-moor
+    - curtin in-target -- useradd --create-home --shell /bin/bash --user-group deepsea
+    - curtin in-target -- passwd --lock deepsea
+    - printf 'deepsea ALL=(ALL) NOPASSWD:ALL\n' > /target/etc/sudoers.d/90-deepsea
+    - chmod 0440 /target/etc/sudoers.d/90-deepsea
+    - curtin in-target -- visudo -c -f /etc/sudoers.d/90-deepsea
     # 安装器留下的 cloud-init 配置和网络配置都删掉：之后每次开机只按 seed（NoCloud）配置
     - rm -f /target/etc/cloud/cloud.cfg.d/99-installer.cfg /target/etc/cloud/cloud.cfg.d/90-installer-network.cfg /target/etc/cloud/cloud.cfg.d/subiquity-disable-cloudinit-networking.cfg
     - rm -f /target/etc/netplan/*.yaml
     # 整行用 YAML 双引号括起来：里面的 `: ` 不能被当成映射。`\\n` 在 YAML 里是反斜杠加 n，交给 printf 换行
-    - "printf 'datasource_list: [ NoCloud, None ]\\nusers: []\\ndisable_root: true\\nssh_pwauth: false\\n' > /target/etc/cloud/cloud.cfg.d/99-moor.cfg"
-    - echo 'MOOR-BUILD stage1-late' > /dev/ttyS0
+    - "printf 'datasource_list: [ NoCloud, None ]\\nusers: []\\ndisable_root: true\\nssh_pwauth: false\\n' > /target/etc/cloud/cloud.cfg.d/99-deepsea.cfg"
+    - echo 'DEEPSEA-BUILD stage1-late' > /dev/ttyS0
   shutdown: poweroff

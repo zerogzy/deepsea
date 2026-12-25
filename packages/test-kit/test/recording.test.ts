@@ -35,7 +35,7 @@ function startRecorded(dir: string): { child: ChildProcess; file: Promise<string
   const child = createRecordingSpawn({ dir, onFinished })({
     command: process.execPath,
     args: ['-e', FAKE_CLAUDE],
-    env: { ...process.env, MOOR_FAKE_SECRET_ENV: 'should-not-be-recorded' },
+    env: { ...process.env, DEEPSEA_FAKE_SECRET_ENV: 'should-not-be-recorded' },
     signal: new AbortController().signal,
   });
   return { child: trackChild(child), file };

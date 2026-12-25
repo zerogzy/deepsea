@@ -1,12 +1,12 @@
 // upload-allowlist.ts 的单元测试（p1c tasks 13.2、13.0 的 S1）。
-// 用真实的临时目录（moor-test- 前缀）；目录链接用 junction（Windows 上不要管理员权限，Linux 上就是普通符号链接）。
+// 用真实的临时目录（deepsea-test- 前缀）；目录链接用 junction（Windows 上不要管理员权限，Linux 上就是普通符号链接）。
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync, lstatSync } from 'node:fs';
 import { canonicalTmpdir } from '../../packages/test-kit/src/index.ts';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { UploadAllowlist } from '../src/main/upload-allowlist.ts';
 
-const root = mkdtempSync(path.join(canonicalTmpdir(), 'moor-test-allow-'));
+const root = mkdtempSync(path.join(canonicalTmpdir(), 'deepsea-test-allow-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 function file(rel: string, text = 'x'): string {
@@ -24,8 +24,8 @@ function countingLstat(): { calls: string[]; lstat: (p: string) => { isSymbolicL
 
 describe('UploadAllowlist', () => {
   it('没登记过的路径被拒绝，而且没有碰文件系统', () => {
-    const secret = file('secret/moor-secret.txt');
-    const picked = file('picked/moor-up.txt');
+    const secret = file('secret/deepsea-secret.txt');
+    const picked = file('picked/deepsea-up.txt');
     const c = countingLstat();
     const a = new UploadAllowlist({ lstat: c.lstat });
     a.allow(picked);
@@ -34,12 +34,12 @@ describe('UploadAllowlist', () => {
   });
 
   it('登记过的文件可以上传，返回 resolve 后的路径', () => {
-    const picked = file('picked2/moor-up.txt');
+    const picked = file('picked2/deepsea-up.txt');
     const a = new UploadAllowlist();
     a.allow(picked);
     expect(a.check(picked)).toBe(path.resolve(picked));
     // 写法不同（多余的 . 段）但解析后相同
-    expect(a.check(path.join(path.dirname(picked), '.', 'moor-up.txt'))).toBe(path.resolve(picked));
+    expect(a.check(path.join(path.dirname(picked), '.', 'deepsea-up.txt'))).toBe(path.resolve(picked));
   });
 
   it('登记过的文件夹下的文件可以上传', () => {
@@ -55,14 +55,14 @@ describe('UploadAllowlist', () => {
     const dir = path.join(root, 'withlink');
     mkdirSync(dir, { recursive: true });
     const outside = path.join(root, 'outside');
-    file('outside/moor-secret.txt');
+    file('outside/deepsea-secret.txt');
     const link = path.join(dir, 'link');
     symlinkSync(outside, link, 'junction');
     // 前提：这个链接确实被看成符号链接
     expect(lstatSync(link).isSymbolicLink()).toBe(true);
     const a = new UploadAllowlist();
     a.allow(dir);
-    expect(a.check(path.join(link, 'moor-secret.txt'))).toBeNull();
+    expect(a.check(path.join(link, 'deepsea-secret.txt'))).toBeNull();
     expect(a.check(link)).toBeNull();
   });
 
@@ -82,7 +82,7 @@ describe('UploadAllowlist', () => {
   it('带 .. 解析到登记的文件夹外面的被拒绝', () => {
     const dir = path.join(root, 'inside');
     mkdirSync(dir, { recursive: true });
-    const secret = file('moor-secret2.txt');
+    const secret = file('deepsea-secret2.txt');
     const a = new UploadAllowlist();
     a.allow(dir);
     expect(a.check(path.join(dir, '..', path.basename(secret)))).toBeNull();
@@ -101,7 +101,7 @@ describe('UploadAllowlist', () => {
 
   it('名字以 .. 开头的子项仍在文件夹里', () => {
     const dir = path.join(root, 'dots');
-    const inner = file('dots/..moor.txt');
+    const inner = file('dots/..deepsea.txt');
     const a = new UploadAllowlist();
     a.allow(dir);
     expect(a.check(inner)).toBe(path.resolve(inner));
@@ -120,15 +120,15 @@ describe('UploadAllowlist', () => {
 
   it('Windows 路径不分大小写', () => {
     const a = new UploadAllowlist({ pathImpl: path.win32, lstat: () => ({ isSymbolicLink: () => false }) });
-    a.allow('C:\\Users\\Moor\\Picked');
-    expect(a.check('c:\\users\\moor\\picked\\a.txt')).toBe('c:\\users\\moor\\picked\\a.txt');
-    expect(a.check('C:\\USERS\\MOOR\\PICKED')).toBe('C:\\USERS\\MOOR\\PICKED');
-    expect(a.check('C:\\Users\\Moor\\PickedX\\a.txt')).toBeNull();
+    a.allow('C:\\Users\\DeepSea\\Picked');
+    expect(a.check('c:\\users\\deepsea\\picked\\a.txt')).toBe('c:\\users\\deepsea\\picked\\a.txt');
+    expect(a.check('C:\\USERS\\DEEPSEA\\PICKED')).toBe('C:\\USERS\\DEEPSEA\\PICKED');
+    expect(a.check('C:\\Users\\DeepSea\\PickedX\\a.txt')).toBeNull();
   });
 
   it('文件夹下的路径读不到（lstat 出错）时拒绝', () => {
     const a = new UploadAllowlist({ pathImpl: path.posix, lstat: () => { throw new Error('ENOENT'); } });
-    a.allow('/moor/picked');
-    expect(a.check('/moor/picked/missing.txt')).toBeNull();
+    a.allow('/deepsea/picked');
+    expect(a.check('/deepsea/picked/missing.txt')).toBeNull();
   });
 });

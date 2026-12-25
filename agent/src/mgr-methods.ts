@@ -10,8 +10,8 @@
 // - agent.health：交给 HealthMonitor（health.ts，决策 13），各项各自有期限，拿不到的填 null，整体不报错。
 // - agent.usage：交给 UsageScanner（usage/scan.ts，决策 14），读不了的文件跳过，整体不报错。
 // - agent.upgrade.begin / chunk / commit / abort：交给 UpgradeReceiver（upgrade.ts，p3b-vm-access 决策 9）；参数协议层已校验。
-import { rpcError } from '@moor/protocol';
-import type { AgentHealth, AgentUsageDay, UpgradeBeginParams, UpgradeChunkParams } from '@moor/protocol';
+import { rpcError } from '@deepsea/protocol';
+import type { AgentHealth, AgentUsageDay, UpgradeBeginParams, UpgradeChunkParams } from '@deepsea/protocol';
 import { runClaudeCli } from './claude-cli.ts';
 import type { CliProcess, SpawnClaudeCli } from './claude-cli.ts';
 import { RpcFailure } from './connection.ts';

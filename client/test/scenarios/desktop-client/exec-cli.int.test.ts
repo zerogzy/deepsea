@@ -8,7 +8,7 @@
 // - 直接调 exec-claude.ts 的函数（接口见 exec-api.ts），ExecRemote 用 new AgentRemote({ client }) 构造，不启动 Electron；
 // - 中转端收到的 exec、exec.stream 参数看 RPC 记录；假 claude 的参数和 stdin 看 claude-calls.jsonl；
 // - 需要"对话进行过一轮"的（旁问、/context）先用桥接跑一轮 single，取 bound 里的 claude 对话 ID；
-// - 模型列表的初始化响应用录下的那份，邮箱换成 moor-account@example.invalid（exec-fixtures.ts 的 useAccountFixtures）；
+// - 模型列表的初始化响应用录下的那份，邮箱换成 deepsea-account@example.invalid（exec-fixtures.ts 的 useAccountFixtures）；
 //   过滤脚本在宿主机的 python 上跑，先确认沙箱里 python 的 ~ 在沙箱里（assertSandboxPython）。
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
@@ -89,8 +89,8 @@ test('自动起标题 / 第一轮结束后起标题：exec 跑一次 claude -p -
   const api = await execClaude();
   const calls = callsFrom(env.be.claudeCalls);
   const rpcs = rpcsFrom();
-  const user = 'moor-title-user 帮我写一个读取 CSV 文件的 Python 脚本';
-  const reply = 'moor-title-reply 好的，可以用 csv 模块逐行读取。';
+  const user = 'deepsea-title-user 帮我写一个读取 CSV 文件的 Python 脚本';
+  const reply = 'deepsea-title-reply 好的，可以用 csv 模块逐行读取。';
 
   const title = await api.genTitle(remote(), { wd: env.be.sandbox.home, user, reply });
   expect(title).toBe(want);
@@ -101,12 +101,12 @@ test('自动起标题 / 第一轮结束后起标题：exec 跑一次 claude -p -
   expect(cs[0]!.code).toBe(0);
   expect(cs[0]!.args).toContain('-p');
   expect(cs[0]!.args).toContain('--no-session-persistence');
-  expect(cs[0]!.args.join('\n')).not.toContain('moor-title-user');
+  expect(cs[0]!.args.join('\n')).not.toContain('deepsea-title-user');
   expect(cs[0]!.stdin).toContain(user);
   // 发给中转端的 exec：命令行里没有用户原文，stdin 里有
   const execs = rpcs('exec');
   expect(execs.length).toBe(1);
-  expect(String(execs[0]!.params.command)).not.toContain('moor-title-user');
+  expect(String(execs[0]!.params.command)).not.toContain('deepsea-title-user');
   expect(String(execs[0]!.params.stdin)).toContain(user);
 });
 
@@ -127,7 +127,7 @@ test('旁问 / 旁问：exec.stream 跑 claude，从当前对话分叉、不保�
   const sends = c.rpcs('session.send').length;
   const calls = callsFrom(env.be.claudeCalls);
   const rpcs = rpcsFrom();
-  const question = 'moor-side-question';
+  const question = 'deepsea-side-question';
 
   const events: BtwEvent[] = [];
   const handle = await api.startBtw(remote(), { wd: env.be.sandbox.home, claudeId, started: true, question, model: 'haiku' }, (e) => events.push(e));
@@ -171,7 +171,7 @@ test('旁问 / 旁问：对话还没开始时不带 --resume 和 --fork-session�
   expect(unstartedArgs).not.toContain('--resume');
   const api = await execClaude();
   const calls = callsFrom(env.be.claudeCalls);
-  const question = 'moor-side-question-unstarted';
+  const question = 'deepsea-side-question-unstarted';
   const events: BtwEvent[] = [];
   const handle = await api.startBtw(remote(), { wd: env.be.sandbox.home, claudeId: randomUUID(), started: false, question, model: 'haiku' }, (e) => events.push(e));
   await expect.poll(() => (events.some((e) => e.type === 'closed') ? 'ok' : `还没收到 closed：${JSON.stringify(events)}`), { timeout: BRIDGE_WAIT_MS, interval: 20 }).toBe('ok');
@@ -192,24 +192,24 @@ test('旁问 / 旁问：对话还没开始时不带 --resume 和 --fork-session�
 
 // ---------- 本轮改过的文件 ----------
 
-test('本轮改过的文件 / 一轮里新建了文件：列出 since 之后在工作目录里新建的 moor-new.txt，不列之前的文件', async () => {
+test('本轮改过的文件 / 一轮里新建了文件：列出 since 之后在工作目录里新建的 deepsea-new.txt，不列之前的文件', async () => {
   const api = await execClaude();
-  const wd = path.join(env.be.sandbox.home, 'moor-changed');
+  const wd = path.join(env.be.sandbox.home, 'deepsea-changed');
   mkdirSync(wd, { recursive: true });
   // 一轮开始之前就有的文件：修改时间在两小时前
-  const old = path.join(wd, 'moor-old.txt');
+  const old = path.join(wd, 'deepsea-old.txt');
   writeFileSync(old, 'old');
   const twoHoursAgo = Date.now() / 1000 - 7200;
   utimesSync(old, twoHoursAgo, twoHoursAgo);
   const since = Math.floor(Date.now() / 1000) - 1;
   // 一轮进行中新建的文件
-  const body = 'moor new file\n';
-  writeFileSync(path.join(wd, 'moor-new.txt'), body);
+  const body = 'deepsea new file\n';
+  writeFileSync(path.join(wd, 'deepsea-new.txt'), body);
 
   const files = await api.changedFiles(remote(), wd, since);
-  expect(files.map((f) => f.rel)).toEqual(['moor-new.txt']);
+  expect(files.map((f) => f.rel)).toEqual(['deepsea-new.txt']);
   expect(files[0]!.size).toBe(Buffer.byteLength(body));
-  expect(path.posix.basename(files[0]!.path.replace(/\\/g, '/'))).toBe('moor-new.txt');
+  expect(path.posix.basename(files[0]!.path.replace(/\\/g, '/'))).toBe('deepsea-new.txt');
 });
 
 // ---------- 上下文用量和明细 ----------
@@ -255,7 +255,7 @@ test('不显示 Claude 账号信息和额度 / 模型列表：列出 claude 返�
   expect(readFileSync(path.join(dir, 'models.jsonl'), 'utf8')).toContain(ACCOUNT_EMAIL);
   // 前提：沙箱里的 claude 不经过滤直接跑时，输出里确实有这个邮箱
   const fx = cliFixture('models');
-  const raw = runInSandbox(env.be.sandbox, `claude ${fx.args.map(shQuote).join(' ')}`, `${JSON.stringify({ type: 'control_request', request_id: 'moor-test', request: { subtype: 'initialize' } })}\n`);
+  const raw = runInSandbox(env.be.sandbox, `claude ${fx.args.map(shQuote).join(' ')}`, `${JSON.stringify({ type: 'control_request', request_id: 'deepsea-test', request: { subtype: 'initialize' } })}\n`);
   expect(raw.status).toBe(0);
   expect(raw.stdout).toContain(ACCOUNT_EMAIL);
   const api = await execClaude();

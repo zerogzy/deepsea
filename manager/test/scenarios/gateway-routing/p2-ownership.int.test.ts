@@ -4,13 +4,13 @@
 //
 // "转发前发现分配关系不在了"用 tm.dropOwnerInMemory 模拟"分配关系改了、断开的通知还没执行"：它只改内存、不触发断开。
 // 配置文件模式下的"两台中转端各绑一个客户端""客户端在帧里伪造路由字段"在 routing.int.test.ts，这里不动。
-import { WS_CLOSE_CODES } from '@moor/protocol';
+import { WS_CLOSE_CODES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { execResult, isRequest, isResponse, isRpc, mustConnectAgent, mustConnectClient, sendRpc, subWithVm, within } from '../helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 /** 等连接关闭的期限（本机回环上的关闭握手）。 */
 const CLOSE_DEADLINE_MS = 1500;
 
@@ -111,7 +111,7 @@ describe('gateway-routing / 客户端只能访问绑定的中转端 / 转发前�
     const A = await mustConnectAgent(tm, a.agentToken);
     const alice = await mustConnectClient(tm, await tm.loginTicket('alice', PASSWORD));
 
-    sendRpc(alice, 'up', 'fs.upload', { streamId: 1, path: '/tmp/moor-test-upload' });
+    sendRpc(alice, 'up', 'fs.upload', { streamId: 1, path: '/tmp/deepsea-test-upload' });
     const open = await A.next((f) => isRequest(f) && (f as { method?: string }).method === 'fs.upload');
     A.send({ ch: 'rpc', id: open.id, result: {} });
     expect((await alice.next(isResponse('up'))).error).toBeUndefined();

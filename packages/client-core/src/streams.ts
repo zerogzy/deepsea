@@ -1,6 +1,6 @@
 // 使用端的流（规格 stream-channel 使用端的部分，p1b-files-and-streams design.md 决策 2、3、4、11）。
 //
-// MoorClient 的 execStream、download、upload 建在这里的 StreamTable 上，client.ts 负责收发帧和连接状态：
+// DeepSeaClient 的 execStream、download、upload 建在这里的 StreamTable 上，client.ts 负责收发帧和连接状态：
 // - 收到的合格流帧交给 handleFrame；连接断开时调 disconnected()；客户端关闭时调 closed()。
 // - 发帧走 transport.send（二进制消息，不带 cid）；打开流用 transport.call 发打开的 RPC。
 //
@@ -40,8 +40,8 @@ import {
   parseStreamEnd,
   parseStreamEndPayload,
   parseStreamErrorPayload,
-} from '@moor/protocol';
-import type { Method, ParamsOf, ResultOf, StreamFrame } from '@moor/protocol';
+} from '@deepsea/protocol';
+import type { Method, ParamsOf, ResultOf, StreamFrame } from '@deepsea/protocol';
 import { ClientError, RpcCallError } from './client.ts';
 
 export interface ExecStreamParams {

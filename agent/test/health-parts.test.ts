@@ -3,7 +3,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { MAX_CONNECTOR_NAME_LENGTH, MAX_CONNECTORS } from '@moor/protocol';
+import { MAX_CONNECTOR_NAME_LENGTH, MAX_CONNECTORS } from '@deepsea/protocol';
 import { createCliReplay, loadCliRecording, makeTempDir } from '../../packages/test-kit/src/index.ts';
 import { buildChildEnv, CONNECTOR_SWITCH, resolveClaudeConfigDir, withoutConnectorSwitch } from '../src/child-env.ts';
 import { parseConnectors } from '../src/connectors.ts';
@@ -11,7 +11,7 @@ import { HealthMonitor, parseAuthStatus, parseMeminfo } from '../src/health.ts';
 import { checkQuota, mapWindow, QUOTA_URL } from '../src/quota.ts';
 import type { QuotaFetch } from '../src/quota.ts';
 
-const FAKE_TOKEN = 'moor-test-oauth-token';
+const FAKE_TOKEN = 'deepsea-test-oauth-token';
 
 function configDirWith(content: string | undefined): string {
   const dir = makeTempDir('claude-config');
@@ -20,7 +20,7 @@ function configDirWith(content: string | undefined): string {
   return dir;
 }
 
-const goodCreds = JSON.stringify({ claudeAiOauth: { accessToken: FAKE_TOKEN, refreshToken: 'moor-test-refresh' } });
+const goodCreds = JSON.stringify({ claudeAiOauth: { accessToken: FAKE_TOKEN, refreshToken: 'deepsea-test-refresh' } });
 
 const respond =
   (status: number, body: unknown): QuotaFetch =>
@@ -31,12 +31,12 @@ describe('parseConnectors', () => {
     const out = [
       'Checking MCP server health...',
       '',
-      'claude.ai Moor Test Docs: https://example.invalid/mcp - ✔ Connected',
-      'plugin:moor-test:hex: https://example.invalid - ! Needs authentication',
+      'claude.ai DeepSea Test Docs: https://example.invalid/mcp - ✔ Connected',
+      'plugin:deepsea-test:hex: https://example.invalid - ! Needs authentication',
       'claude.ai Gmail: https://example.invalid/gmail - ✔ Connected',
       'local-thing: node server.js - ✗ Failed to connect',
     ].join('\n');
-    expect(parseConnectors(out)).toEqual(['claude.ai Moor Test Docs', 'claude.ai Gmail']);
+    expect(parseConnectors(out)).toEqual(['claude.ai DeepSea Test Docs', 'claude.ai Gmail']);
   });
 
   it('名字里有冒号时截到第一个冒号', () => {
@@ -160,13 +160,13 @@ describe('mapWindow', () => {
 });
 
 describe('parseAuthStatus', () => {
-  const loggedIn = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'moor-test@example.invalid', orgId: 'org', orgName: 'Org', subscriptionType: 'max', planTier: 'max_5x', loginExpiresAt: '2027-01-19T08:12:23.706Z' });
+  const loggedIn = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', email: 'deepsea-test@example.invalid', orgId: 'org', orgName: 'Org', subscriptionType: 'max', planTier: 'max_5x', loginExpiresAt: '2027-01-19T08:12:23.706Z' });
 
   it('退出码 0：取各项', () => {
     expect(parseAuthStatus(loggedIn, 0)).toEqual({
       loggedIn: true,
       authMethod: 'claude.ai',
-      email: 'moor-test@example.invalid',
+      email: 'deepsea-test@example.invalid',
       orgId: 'org',
       orgName: 'Org',
       subscriptionType: 'max',

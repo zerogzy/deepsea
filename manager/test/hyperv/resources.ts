@@ -1,11 +1,11 @@
 // 端到端测试的资源命名、残留清理、收尾和锁（p3a-vm-infra design.md 决策 10「资源命名和清理」）。
 //
-// - 命名：测试建的 VM、交换机都叫 `moor-test-<运行编号>-<标签>`；VM 根目录是 makeTempDir('hyperv') 建的临时目录。
-// - 残留清理：列出 `moor-test-` 开头的 VM 和交换机，解析出运行编号；这个运行编号还有 pid 文件里进程活着的临时目录就跳过，
-//   否则强制关机、删除。用户建的共用交换机 `moor-test-shared-sw` 永远不选。选哪些的逻辑是纯函数 selectStale。
+// - 命名：测试建的 VM、交换机都叫 `deepsea-test-<运行编号>-<标签>`；VM 根目录是 makeTempDir('hyperv') 建的临时目录。
+// - 残留清理：列出 `deepsea-test-` 开头的 VM 和交换机，解析出运行编号；这个运行编号还有 pid 文件里进程活着的临时目录就跳过，
+//   否则强制关机、删除。用户建的共用交换机 `deepsea-test-shared-sw` 永远不选。选哪些的逻辑是纯函数 selectStale。
 //   VM 目录在临时目录里，由 test-kit 的临时目录清理负责。
 // - 收尾：删本次运行的全部 VM 和交换机（共用交换机除外）。镜像缓存不删。
-// - 锁：固定路径 `<canonicalTmpdir()>/moor-test-hyperv-lock`，mkdirSync（不带 recursive）建成功就算拿到，往里写 pid 文件
+// - 锁：固定路径 `<canonicalTmpdir()>/deepsea-test-hyperv-lock`，mkdirSync（不带 recursive）建成功就算拿到，往里写 pid 文件
 //   （格式同 test-kit）。EEXIST 时读 pid：进程还在（或 pid 文件还没写好、不到 60 秒）就等，有期限；进程不在了（或一直没有 pid 文件）
 //   就经次级锁 `<锁>.break` 打破旧锁再试。
 //   判断逻辑是纯函数 decideLock。
@@ -15,11 +15,11 @@ import { canonicalTmpdir, getRunId, getRunPid, isProcessAlive, PID_FILE } from '
 import { checkRule, RULES } from '../../src/hyperv/validate.ts';
 import type { OpRunner } from '../../src/hyperv/vms.ts';
 
-export const TEST_PREFIX = 'moor-test-';
+export const TEST_PREFIX = 'deepsea-test-';
 /** 用户以管理员身份建的共用交换机（tasks「会停下来找用户的情况」），残留清理和收尾都不删它。 */
-export const SHARED_SWITCH = 'moor-test-shared-sw';
-export const LOCK_DIR_NAME = 'moor-test-hyperv-lock';
-const RUN_ID_IN_NAME = /^moor-test-([a-z0-9]{6,32})-(.+)$/;
+export const SHARED_SWITCH = 'deepsea-test-shared-sw';
+export const LOCK_DIR_NAME = 'deepsea-test-hyperv-lock';
+const RUN_ID_IN_NAME = /^deepsea-test-([a-z0-9]{6,32})-(.+)$/;
 
 /** 本次运行的资源名。不符合 VM 名规则（例如标签太长）时抛错。 */
 export function resourceName(label: string, runId: string = getRunId()): string {
@@ -28,7 +28,7 @@ export function resourceName(label: string, runId: string = getRunId()): string 
   return name;
 }
 
-/** 从资源名里解析运行编号；不是 `moor-test-<运行编号>-<标签>` 的返回 undefined。 */
+/** 从资源名里解析运行编号；不是 `deepsea-test-<运行编号>-<标签>` 的返回 undefined。 */
 export function runIdOf(name: string): string | undefined {
   return RUN_ID_IN_NAME.exec(name)?.[1];
 }
@@ -40,8 +40,8 @@ export interface HyperVResource {
 
 /**
  * 选出要删的残留资源（纯函数）：
- * - 不带 `moor-test-` 前缀的不选；
- * - 共用交换机 `moor-test-shared-sw` 不选；
+ * - 不带 `deepsea-test-` 前缀的不选；
+ * - 共用交换机 `deepsea-test-shared-sw` 不选；
  * - 名字里解析不出运行编号的不选（不是本项目测试建的，不碰）；
  * - 运行编号在 liveRunIds 里（还有进程活着）的不选；
  * - 其余都选。VM 排在交换机前面（先删接在交换机上的 VM）。
@@ -74,7 +74,7 @@ function readPid(file: string): number | undefined {
   return /^[0-9]+$/.test(raw) && Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
 }
 
-/** 还有活着的进程的运行编号：扫临时目录下 `moor-test-<运行编号>-…` 的目录，读 pid 文件。 */
+/** 还有活着的进程的运行编号：扫临时目录下 `deepsea-test-<运行编号>-…` 的目录，读 pid 文件。 */
 export function liveRunIds(tmp: string = canonicalTmpdir(), isAlive: (pid: number) => boolean = isProcessAlive): Set<string> {
   const ids = new Set<string>();
   let names: string[];
@@ -100,7 +100,7 @@ async function listResources(run: OpRunner): Promise<HyperVResource[]> {
 
 /**
  * 逐个删：一个删不掉不影响后面的，最后把所有错误一起抛出（AggregateError）。
- * 名字不合 VM 名规则的（比如有人手建的 `moor-test-abc123-My VM`）runner 会以 bad_param 拒绝，跳过并记一行日志，
+ * 名字不合 VM 名规则的（比如有人手建的 `deepsea-test-abc123-My VM`）runner 会以 bad_param 拒绝，跳过并记一行日志，
  * 免得残留清理每次都卡在它上面。
  */
 async function removeAll(run: OpRunner, picked: readonly HyperVResource[], log: (line: string) => void): Promise<void> {
@@ -122,7 +122,7 @@ async function removeAll(run: OpRunner, picked: readonly HyperVResource[], log: 
   if (errors.length > 0) throw new AggregateError(errors, `${errors.length} of ${picked.length} hyper-v test resources could not be removed`);
 }
 
-/** 残留清理：删掉运行编号已经没有活进程的 `moor-test-` VM 和交换机。返回删了哪些。 */
+/** 残留清理：删掉运行编号已经没有活进程的 `deepsea-test-` VM 和交换机。返回删了哪些。 */
 export async function cleanupStaleResources(run: OpRunner, log: (line: string) => void = () => {}): Promise<HyperVResource[]> {
   const picked = selectStale(await listResources(run), liveRunIds());
   await removeAll(run, picked, log);

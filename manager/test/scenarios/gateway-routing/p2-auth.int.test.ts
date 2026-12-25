@@ -6,7 +6,7 @@
 // 配置文件模式下的同名场景在 auth.int.test.ts，这里不动它们。"已销毁的 VM 的凭据"要销毁 VM，放第 9 组。
 // 凭据都是测试管理端现生成的，或形状对、但不存在的假凭据。
 import https from 'node:https';
-import { WS_CLOSE_CODES } from '@moor/protocol';
+import { WS_CLOSE_CODES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { ConnectResult, TestConnection, TestManager } from '../../../../packages/test-kit/src/index.ts';
@@ -21,10 +21,10 @@ import {
   subWithVm,
 } from '../helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 // 形状和真凭据一样、但管理端没有签发过的假凭据
-const WRONG_AGENT_TOKEN = `moor_at_${'A'.repeat(43)}`;
-const WRONG_TICKET = `moor_tk_${'A'.repeat(43)}`;
+const WRONG_AGENT_TOKEN = `deepsea_at_${'A'.repeat(43)}`;
+const WRONG_TICKET = `deepsea_tk_${'A'.repeat(43)}`;
 
 let tm: TestManager | undefined;
 /** 直接用 openTestConnection 开的连接（不经 tm，tm.stop 不会断开它们）。 */

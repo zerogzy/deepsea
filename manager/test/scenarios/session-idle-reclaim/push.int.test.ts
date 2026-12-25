@@ -10,13 +10,13 @@
 // 测试自己读 agent.setReclaim、自己回，能精确看到参数和次数；
 // "连上时下发"另有一个用真实中转端（startTestAgent）的用例：中转端自己配置的空闲时长很长，后台设置很短，
 // 会话照后台设置的时长休眠，说明中转端收到并采用了下发的值。
-import { RESERVED_CID } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording, startTestAgent, startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { AdminClient, ConnectOptions, ReceivedFrame, TestAgent, TestConnection, TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { createVmAs, isRequest, isResponse, mustConnectAgent, mustConnectClient, sendRpc, subWithVmAs, waitLogCount } from '../helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 /** 规格的默认等待上限（24 小时）。 */
 const DEFAULT_UNATTENDED_MS = 86_400_000;
 /** 断言"没有再下发"时观察的时长。 */
@@ -133,8 +133,8 @@ describe('session-idle-reclaim / 回收时长可以配置 / 连上时下发', ()
     ).toEqual({});
 
     const isEv = (f: ReceivedFrame): boolean => typeof f === 'object' && f !== null && !Buffer.isBuffer(f) && f.ch === 'session' && f.sid === sid;
-    const dormantFrame = await alice.next((f) => isEv(f) && f.msg?.type === 'moor_session_state' && f.msg?.state === 'dormant', 5000);
-    expect(dormantFrame.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+    const dormantFrame = await alice.next((f) => isEv(f) && f.msg?.type === 'deepsea_session_state' && f.msg?.state === 'dormant', 5000);
+    expect(dormantFrame.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' });
     const idx = alice.frames.indexOf(dormantFrame);
     const before = alice.frames.slice(0, idx).filter(isEv);
     // 前提：第一轮结束了，结束前没有休眠过

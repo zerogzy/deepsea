@@ -21,7 +21,7 @@ test('init 写出的三个私钥是 0600（带 skipAcl 也一样）；证书不�
   // umask 再宽也不影响：写完会 chmod
   const old = process.umask(0o000);
   try {
-    await initDataDir({ dataDir: dir, username: 'admin', password: 'moor-test-linux-pass', skipAcl: true });
+    await initDataDir({ dataDir: dir, username: 'admin', password: 'deepsea-test-linux-pass', skipAcl: true });
   } finally {
     process.umask(old);
   }
@@ -31,10 +31,10 @@ test('init 写出的三个私钥是 0600（带 skipAcl 也一样）；证书不�
 
 test('serve 重签证书时写的新私钥也是 0600', async () => {
   const dir = path.join(makeTempDir('keys'), 'data');
-  await initDataDir({ dataDir: dir, username: 'admin', password: 'moor-test-linux-pass', skipAcl: true });
+  await initDataDir({ dataDir: dir, username: 'admin', password: 'deepsea-test-linux-pass', skipAcl: true });
   const old = process.umask(0o000);
   try {
-    const r = await ensureEntryCerts(dir, resolveSettings({ 'clientEntry.hostnames': ['moor.example.invalid'] }));
+    const r = await ensureEntryCerts(dir, resolveSettings({ 'clientEntry.hostnames': ['deepsea.example.invalid'] }));
     expect(r.reissued).toEqual([CLIENT_ENTRY_CERT_FILE]);
   } finally {
     process.umask(old);

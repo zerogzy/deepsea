@@ -1,5 +1,5 @@
 // Linux 层：镜像里的 bash 脚本（manager/hyperv/provision、guest，design.md 决策 7、8）。
-// 所有脚本过 `bash -n`；moor-router-up 在 PATH 最前面放假的 ip、nft、sysctl 跑，只记录调用，不碰真实网络。
+// 所有脚本过 `bash -n`；deepsea-router-up 在 PATH 最前面放假的 ip、nft、sysctl 跑，只记录调用，不碰真实网络。
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -39,7 +39,7 @@ describe('cloud-config 是合法的 YAML', () => {
     return JSON.parse(r.stdout) as unknown;
   };
 
-  test('autoinstall：late-commands 每项都是字符串，写 99-moor.cfg 的那条展开后是真正的换行转义', () => {
+  test('autoinstall：late-commands 每项都是字符串，写 99-deepsea.cfg 的那条展开后是真正的换行转义', () => {
     const d = load('autoinstall/user-data') as { autoinstall: Record<string, unknown> };
     const ai = d.autoinstall;
     expect(ai.version).toBe(1);
@@ -47,16 +47,16 @@ describe('cloud-config 是合法的 YAML', () => {
     expect((ai.ssh as Record<string, unknown>)['install-server']).toBe(false);
     const late = ai['late-commands'] as unknown[];
     for (const c of late) expect(typeof c).toBe('string');
-    const cfg = late.find((c) => (c as string).includes('99-moor.cfg')) as string;
+    const cfg = late.find((c) => (c as string).includes('99-deepsea.cfg')) as string;
     expect(cfg).toBe(
-      "printf 'datasource_list: [ NoCloud, None ]\\nusers: []\\ndisable_root: true\\nssh_pwauth: false\\n' > /target/etc/cloud/cloud.cfg.d/99-moor.cfg",
+      "printf 'datasource_list: [ NoCloud, None ]\\nusers: []\\ndisable_root: true\\nssh_pwauth: false\\n' > /target/etc/cloud/cloud.cfg.d/99-deepsea.cfg",
     );
     // 交给 shell 跑一遍，看写出来的内容（写到临时文件：spawnSync 的 stdout 是 socket，打不开 /dev/stdout）
-    const out = path.join(makeTempDir('autoinstall-cfg'), '99-moor.cfg');
-    const r = spawnSync('bash', ['-c', cfg.replace('/target/etc/cloud/cloud.cfg.d/99-moor.cfg', out)], { encoding: 'utf8' });
+    const out = path.join(makeTempDir('autoinstall-cfg'), '99-deepsea.cfg');
+    const r = spawnSync('bash', ['-c', cfg.replace('/target/etc/cloud/cloud.cfg.d/99-deepsea.cfg', out)], { encoding: 'utf8' });
     expect(r.status, r.stderr).toBe(0);
     expect(readFileSync(out, 'utf8')).toBe('datasource_list: [ NoCloud, None ]\nusers: []\ndisable_root: true\nssh_pwauth: false\n');
-    expect(late.at(-1)).toBe("echo 'MOOR-BUILD stage1-late' > /dev/ttyS0");
+    expect(late.at(-1)).toBe("echo 'DEEPSEA-BUILD stage1-late' > /dev/ttyS0");
   });
 
   for (const kind of ['agent', 'router']) {
@@ -64,7 +64,7 @@ describe('cloud-config 是合法的 YAML', () => {
       const d = load(`provision/${kind}/user-data`) as { runcmd: string[][] };
       expect(d.runcmd).toHaveLength(1);
       expect(d.runcmd[0]![0]).toBe('bash');
-      expect(d.runcmd[0]![2]).toContain('mount -o ro /dev/disk/by-label/CIDATA /mnt/moor-seed && exec bash /mnt/moor-seed/provision.sh');
+      expect(d.runcmd[0]![2]).toContain('mount -o ro /dev/disk/by-label/CIDATA /mnt/deepsea-seed && exec bash /mnt/deepsea-seed/provision.sh');
     });
   }
 });
@@ -95,7 +95,7 @@ describe('buildTar 的产物 GNU tar 能解', () => {
   });
 });
 
-describe('moor-router-up', () => {
+describe('deepsea-router-up', () => {
   const UP = path.join(HYPERV_DIR, 'guest', 'router', 'deepsea-router-up');
 
   /**
@@ -134,7 +134,7 @@ describe('moor-router-up', () => {
     return {
       dir,
       log,
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, MOOR_ROUTER_DIR: conf, MOOR_ROUTER_GATEWAY: path.join(bin, 'gateway') },
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, DEEPSEA_ROUTER_DIR: conf, DEEPSEA_ROUTER_GATEWAY: path.join(bin, 'gateway') },
     };
   }
 

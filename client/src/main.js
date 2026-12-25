@@ -51,7 +51,7 @@ const DEV = !app.isPackaged;
 const SELFTEST = DEV ? process.env.CR_SELFTEST : null;
 // 离屏自测：不在 Dock 上放图标（批量跑测试时满屏跳）
 if (SELFTEST && process.platform === 'darwin' && app.dock) app.dock.hide();
-// 数据目录（决策 13）：MOOR_USERDATA 或 <appData>/Moor，计算在 main/user-data.ts
+// 数据目录（决策 13）：DEEPSEA_USERDATA 或 <appData>/DeepSea，计算在 main/user-data.ts
 app.setPath('userData', require('./main/user-data.ts').userDataDir(process.env, app.getPath('appData')));
 // 主进程里没人接住的异常：Electron 默认弹一个「Uncaught Exception」框。
 // SSH 库在连接已经关掉、压缩器已释放之后，某条通道的数据流才结束、还想再发一个「关闭通道」小包，
@@ -94,9 +94,9 @@ function ensureTray() {
   if (process.platform === 'darwin' || tray) return;
   const { Tray, nativeImage } = require('electron');
   tray = new Tray(nativeImage.createFromPath(APP_ICON).resize({ width: 16, height: 16 }));
-  tray.setToolTip('Moor');
+  tray.setToolTip('DeepSea');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '打开 Moor', click: () => showMain() },
+    { label: '打开 DeepSea', click: () => showMain() },
     { type: 'separator' },
     { label: '退出', click: () => { quitting = true; app.quit(); } },
   ]));
@@ -108,7 +108,7 @@ ipcMain.on('app:close-to-bg', (_e, on) => {
   else if (tray) { tray.destroy(); tray = null; }
 });
 // Windows 的系统通知和任务栏按这个标识认软件（p1c design.md 决策 13）；它只设进程属性，不写注册表
-if (process.platform === 'win32') app.setAppUserModelId('io.moor.client');
+if (process.platform === 'win32') app.setAppUserModelId('io.deepsea.client');
 
 const DEFAULT_PROMPT = [
   '你正在通过一个图形界面的聊天客户端为用户服务，用户很可能不懂编程，也看不到命令行。',
@@ -215,7 +215,7 @@ function createWindow() {
     minWidth: 760,
     minHeight: 500,
     backgroundColor: windowBg(),
-    title: 'Moor',
+    title: 'DeepSea',
     icon: APP_ICON,
     autoHideMenuBar: true,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
@@ -267,7 +267,7 @@ function createWindow() {
     const tip = path.join(app.getPath('userData'), 'bg-tip-shown');
     if (process.platform !== 'darwin' && !fs.existsSync(tip) && Notification.isSupported()) {
       try { fs.writeFileSync(tip, '1'); } catch (_) {}
-      new Notification({ title: 'Moor 还在后台运行', body: '回复和后台任务会继续。点屏幕右下角托盘里的图标打开，右键可以退出。' }).show();
+      new Notification({ title: 'DeepSea 还在后台运行', body: '回复和后台任务会继续。点屏幕右下角托盘里的图标打开，右键可以退出。' }).show();
     }
   });
   // 主窗口关了，快速输入的小窗口也一起关掉：不然它（平时只是藏起来）会让软件以为还有窗口开着、不退出，主窗口再也打不开
@@ -309,7 +309,7 @@ const SKILL_RE = /^[A-Za-z0-9:_.-]{1,80}$/;
 // ---------- 对话：经中转端的会话（session-bridge.ts，p1c design.md 决策 5） ----------
 const MODEL_RE = /^[a-z0-9.\-\[\]]+$/i;
 const EFFORT_RE = /^[a-z]{2,10}$/;
-const MOOR_SID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const DEEPSEA_SID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 // 进行中的一轮：认领本轮产出的文件要用开始时 VM 上的时间、工作目录、工具调用和返回里出现过的文件名。
 // 这个窗口发起的一轮在 runClaude 里记；claude 自己开的一轮、重开应用接回的一轮在桥接发 turn 时记（p1c 审查意见 M7）。
 // 接回的一轮开始时间取的是接回那一刻：应用关着期间这一轮改过的文件不在列表里（审查第 2 轮 F3，已知限制，待用户决定）
@@ -360,17 +360,17 @@ const bridge = new SessionBridge({
     }
   },
 });
-const connected = () => !!(moorConn && moorConn.client && moorConn.view().state === 'connected');
+const connected = () => !!(deepseaConn && deepseaConn.client && deepseaConn.view().state === 'connected');
 function offlineError() {
   const e = new Error('没连上 VM，消息没有发出去：等连上后再发');
   e.offline = true;
   return e;
 }
 // 发一条消息：没有可用的会话先开会话（新对话带所选设置；接上带 resume；分叉带 resume 和 forkAt），再发
-// sessionId 是本地对话 id（事件按它分发）；claudeId 是 VM 上 claude 的对话 ID；moorSid / lastSeq 是本机记下的中转端会话和收到的最后序号
+// sessionId 是本地对话 id（事件按它分发）；claudeId 是 VM 上 claude 的对话 ID；deepseaSid / lastSeq 是本机记下的中转端会话和收到的最后序号
 // caps = { mcpOff: [名称], skillsOff: [名称] }：这个对话里关掉的 MCP 和 Skill
 // appendPrompt：开对话时记下的额外说明（附加说明只对新对话生效）；升级前建的对话没记，用设置里现在的
-async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effort, caps, appendPrompt, cwd, plan, perm, subagentModel, moorSid, lastSeq }) {
+async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effort, caps, appendPrompt, cwd, plan, perm, subagentModel, deepseaSid, lastSeq }) {
   if (!connected()) throw offlineError();
   const conn = remote;
   const wd = validCwd(cwd, conn) || (await workdirAbs(conn));
@@ -387,7 +387,7 @@ async function runClaude({ sessionId, claudeId, isNew, fork, prompt, model, effo
     return await bridge.run({
       sessionId,
       prompt: String(prompt),
-      moorSid: MOOR_SID_RE.test(moorSid || '') ? moorSid : null,
+      deepseaSid: DEEPSEA_SID_RE.test(deepseaSid || '') ? deepseaSid : null,
       lastSeq: Number.isSafeInteger(lastSeq) && lastSeq >= 0 ? lastSeq : undefined,
       resume: isNew ? null : cid,
       fork: fork && UUID_RE.test(fork.from) && UUID_RE.test(fork.at) ? { from: fork.from, at: fork.at } : null,
@@ -767,7 +767,7 @@ const UI_PERMS = new Set(['auto', 'manual', 'bypass']);
 ipcMain.handle('claude:resume', wrap(async (list) => {
   if (!connected()) throw offlineError();
   const convs = (Array.isArray(list) ? list : [])
-    .filter((c) => c && SESS_ID_RE.test(c.sessionId) && MOOR_SID_RE.test(c.sid || ''))
+    .filter((c) => c && SESS_ID_RE.test(c.sessionId) && DEEPSEA_SID_RE.test(c.sid || ''))
     .map((c) => ({ sessionId: c.sessionId, sid: c.sid, lastSeq: Number.isSafeInteger(c.lastSeq) && c.lastSeq >= 0 ? c.lastSeq : 0, perm: UI_PERMS.has(c.perm) ? c.perm : 'auto' }));
   if (!convs.length) return { cleared: [] };
   return await bridge.resume(convs);
@@ -776,7 +776,7 @@ ipcMain.handle('claude:resume', wrap(async (list) => {
 // 不管能不能连上 VM，都先让桥接忘掉这个对话的绑定：回退、删除之后下一条消息不会再发进原会话（p1c 审查第 2 轮 F5）
 ipcMain.handle('claude:close', wrap(async ({ sessionId, sid } = {}) => {
   if (!SESS_ID_RE.test(sessionId || '')) throw new Error('对话编号不合法');
-  const target = bridge.forget(sessionId) ?? (MOOR_SID_RE.test(sid || '') ? sid : null);
+  const target = bridge.forget(sessionId) ?? (DEEPSEA_SID_RE.test(sid || '') ? sid : null);
   // 正在进行的一轮的记录也丢掉：回退后对话编号不变，下一轮不能沿用旧的开始时间和文件名（审查第 3 轮 G4）
   turns.delete(sessionId);
   if (!connected()) throw offlineError();
@@ -853,7 +853,7 @@ ipcMain.handle('app:thumb', async (_e, p) => {
 });
 // 粘贴 / 拖进来的内容没有本地路径（截图、网页或聊天软件里的图片）：先存成临时文件，再按普通文件上传
 // 存下的文件登记进上传白名单（13.0 的 S3：名字含 ..、/、\ 时也只写在临时目录里，见 main/files.ts）
-const pasteDir = () => path.join(app.getPath('temp'), 'moor-paste');
+const pasteDir = () => path.join(app.getPath('temp'), 'deepsea-paste');
 ipcMain.handle('app:saveTemp', wrap(async ({ name, data } = {}) => {
   const r = await localFiles.saveTemp(pasteDir(), name, data);
   if (uploadAllowlist.allow(r.path) === null) throw new Error('临时文件路径不合法');
@@ -1025,7 +1025,7 @@ function notifyFallback(kind, sid) {
 }
 ipcMain.on('notify:system', (_e, { title, body, sid, kind }) => {
   if (!Notification.isSupported()) { notifyFallback(kind, sid); return; }
-  const n = new Notification({ title: String(title || 'Moor').slice(0, 120), body: String(body || '').slice(0, 300) });
+  const n = new Notification({ title: String(title || 'DeepSea').slice(0, 120), body: String(body || '').slice(0, 300) });
   shownNotifs.add(n);
   const drop = () => shownNotifs.delete(n);
   n.on('click', () => {
@@ -1080,43 +1080,43 @@ ipcMain.handle('win:restore', () => {
 // 日志脱敏层，不回传界面、不写日志。
 const { createAuthStore } = require('./main/auth-store.ts');
 const { ConnectionManager } = require('./main/connection.ts');
-// 安装包自带的连接信息（p3b-vm-access 决策 11）：打包后读 resources/moor-connection.json，没打包时只认 MOOR_CONNECTION_FILE
+// 安装包自带的连接信息（p3b-vm-access 决策 11）：打包后读 resources/deepsea-connection.json，没打包时只认 DEEPSEA_CONNECTION_FILE
 const { connectionFilePath, loadBundledConnection } = require('./main/bundled-connection.ts');
 /** 密码参数的长度上限：再长的不是正常输入，不送去管理端。 */
 const MAX_PASSWORD_CHARS = 1024;
-let moorConn = null;
+let deepseaConn = null;
 function windowTitle() {
-  const v = moorConn ? moorConn.view() : null;
-  return v && v.phase === 'main' && v.vmName ? `Moor - ${v.vmName}` : 'Moor';
+  const v = deepseaConn ? deepseaConn.view() : null;
+  return v && v.phase === 'main' && v.vmName ? `DeepSea - ${v.vmName}` : 'DeepSea';
 }
 function passwordArg(s) {
   return typeof s === 'string' ? s.slice(0, MAX_PASSWORD_CHARS) : '';
 }
-function moorConnection() {
-  if (moorConn) return moorConn;
+function deepseaConnection() {
+  if (deepseaConn) return deepseaConn;
   const store = createAuthStore({ dir: app.getPath('userData'), safeStorage });
-  moorConn = new ConnectionManager({
+  deepseaConn = new ConnectionManager({
     store,
     addSecret: (s) => logRedactor.addSecret(s),
     removeSecret: (s) => logRedactor.removeSecret(s),
     clientVersion: app.getVersion(),
     bundled: loadBundledConnection(connectionFilePath({ packaged: app.isPackaged, resourcesPath: process.resourcesPath, env: process.env })),
   });
-  moorConn.on('change', (view) => {
+  deepseaConn.on('change', (view) => {
     send('auth:changed', view);
     if (win && !win.isDestroyed()) win.setTitle(windowTitle());
   });
-  moorConn.on('client', (client) => {
+  deepseaConn.on('client', (client) => {
     remote.setClient(client);
     bridge.setClient(client);
   });
-  moorConn.start();
-  return moorConn;
+  deepseaConn.start();
+  return deepseaConn;
 }
-ipcMain.handle('auth:view', () => moorConnection().view());
+ipcMain.handle('auth:view', () => deepseaConnection().view());
 ipcMain.handle('auth:pickCa', async () => {
   // 带连接文件（或它损坏）时没有改 CA 的入口：不开对话框
-  const v = moorConnection().view();
+  const v = deepseaConnection().view();
   if (v.bundled || v.phase === 'broken') return { ok: false, message: '安装包自带 CA 证书，不能更换' };
   const r = await dialog.showOpenDialog(win, {
     title: '选择 CA 证书',
@@ -1125,13 +1125,13 @@ ipcMain.handle('auth:pickCa', async () => {
   });
   if (r.canceled || !r.filePaths[0]) return { ok: false, canceled: true };
   // 只把文件里的 CERTIFICATE 块交给 setCa（规格「手选的 CA 文件只保存证书」）
-  return moorConnection().setCaFile(r.filePaths[0]);
+  return deepseaConnection().setCaFile(r.filePaths[0]);
 });
-ipcMain.handle('auth:clearCa', () => { moorConnection().clearCa(); return { ok: true }; });
+ipcMain.handle('auth:clearCa', () => { deepseaConnection().clearCa(); return { ok: true }; });
 ipcMain.handle('auth:login', async (_e, url, username, password) => {
   const p = passwordArg(password);
   if (p) logRedactor.addSecret(p); // 登录失败的密码同样不进日志
-  return moorConnection().login(String(url || '').trim(), String(username || '').trim(), p);
+  return deepseaConnection().login(String(url || '').trim(), String(username || '').trim(), p);
 });
 ipcMain.handle('auth:changePassword', async (_e, oldPassword, newPassword, confirm) => {
   // 新密码和确认不截断：截断后再比较，只差在上限之后的两次输入会被当成一样（第 1 轮审查 D4）；
@@ -1139,11 +1139,11 @@ ipcMain.handle('auth:changePassword', async (_e, oldPassword, newPassword, confi
   const [n, c] = [newPassword, confirm].map((s) => (typeof s === 'string' ? s : ''));
   const o = passwordArg(oldPassword);
   for (const s of [o, n, c]) if (s && s.length <= MAX_PASSWORD_CHARS) logRedactor.addSecret(s);
-  return moorConnection().changePassword(o, n, c);
+  return deepseaConnection().changePassword(o, n, c);
 });
-ipcMain.handle('auth:retry', async () => { await moorConnection().retry(); return { ok: true }; });
-ipcMain.handle('auth:logout', async () => { await moorConnection().logout(); return { ok: true }; });
-app.on('will-quit', () => { if (moorConn) void moorConn.close(); });
+ipcMain.handle('auth:retry', async () => { await deepseaConnection().retry(); return { ok: true }; });
+ipcMain.handle('auth:logout', async () => { await deepseaConnection().logout(); return { ok: true }; });
+app.on('will-quit', () => { if (deepseaConn) void deepseaConn.close(); });
 
 app.whenReady().then(() => {
   // macOS 需要应用菜单，否则 ⌘C/⌘V 等快捷键不可用
@@ -1152,7 +1152,7 @@ app.whenReady().then(() => {
       {
         label: app.name,
         submenu: [
-          { role: 'about', label: '关于 Moor' },
+          { role: 'about', label: '关于 DeepSea' },
           { type: 'separator' },
           { label: '设置…', accelerator: 'Cmd+,', click: () => send('menu:settings') },
           { type: 'separator' },

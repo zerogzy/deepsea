@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileS
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { FS_LIST_MAX_ENTRIES } from '@moor/protocol';
+import { FS_LIST_MAX_ENTRIES } from '@deepsea/protocol';
 import { Cleanups } from '../session-helpers.ts';
 import { fsFails, fsOk, makeTestDir, setupFiles } from '../file-helpers.ts';
 

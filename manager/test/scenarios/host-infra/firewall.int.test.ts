@@ -37,7 +37,7 @@ describe('host-infra / 防火墙只检查不修改', () => {
         mode: 'succeed',
         firewallCheck: async (port) => {
           ports.push(port);
-          return { state: 'blocked', command: `New-NetFirewallRule -DisplayName "moor-test" -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${port}` };
+          return { state: 'blocked', command: `New-NetFirewallRule -DisplayName "deepsea-test" -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${port}` };
         },
       });
       const { m, s, hv } = env;

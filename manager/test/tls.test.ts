@@ -8,7 +8,7 @@ import type { CertAndKey } from '../src/tls.ts';
 
 let ca: CertAndKey;
 let server: CertAndKey;
-const HOSTS = ['localhost', '127.0.0.1', 'moor-host.mshome.net'];
+const HOSTS = ['localhost', '127.0.0.1', 'deepsea-host.mshome.net'];
 
 beforeAll(async () => {
   ca = await generateCa();
@@ -53,7 +53,7 @@ describe('证书内容', () => {
     expect(c.verify(caCert.publicKey)).toBe(true);
     expect(c.checkIssued(caCert)).toBe(true);
     expect(c.checkHost('localhost')).toBe('localhost');
-    expect(c.checkHost('moor-host.mshome.net')).toBe('moor-host.mshome.net');
+    expect(c.checkHost('deepsea-host.mshome.net')).toBe('deepsea-host.mshome.net');
     expect(c.checkIP('127.0.0.1')).toBe('127.0.0.1');
     expect(c.checkHost('other.example')).toBeUndefined();
     expect(c.subjectAltName).toContain('IP Address:127.0.0.1');
@@ -86,7 +86,7 @@ describe('Node 的 TLS 校验', () => {
   test('信任这个 CA 时，按 SAN 里的域名和 IP 都能连上', async () => {
     const port = await listen(server);
     expect(await connect(port, { ca: ca.certPem, servername: 'localhost' })).toBe('ok');
-    expect(await connect(port, { ca: ca.certPem, servername: 'moor-host.mshome.net' })).toBe('ok');
+    expect(await connect(port, { ca: ca.certPem, servername: 'deepsea-host.mshome.net' })).toBe('ok');
     // 按 IP 连、不带 servername 时 Node 用 IP 对 SAN 做校验
     expect(await connect(port, { ca: ca.certPem })).toBe('ok');
   });

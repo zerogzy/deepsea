@@ -1,6 +1,6 @@
 // CLI 测试用的假中转端（不是测试文件）：test-kit 网关 + connectAgent，测试自己读请求、回响应、推事件。
-import { rpcError } from '@moor/protocol';
-import type { ErrorCode } from '@moor/protocol';
+import { rpcError } from '@deepsea/protocol';
+import type { ErrorCode } from '@deepsea/protocol';
 import { startTestGateway } from '../../test-kit/src/index.ts';
 import type { ReceivedFrame, TestConnection } from '../../test-kit/src/index.ts';
 import { CLIENT, cliEnv, writeCaFile } from './scenarios/cli-client/helpers.ts';
@@ -20,7 +20,7 @@ export async function fakeAgentEnv(cleanups: Cleanups): Promise<FakeAgentEnv> {
   return {
     agent,
     args: ['--url', `${gw.url}/client`, '--ca', writeCaFile(gw.ca)],
-    env: cliEnv({ MOOR_TOKEN: gw.clientToken(CLIENT) }),
+    env: cliEnv({ DEEPSEA_TOKEN: gw.clientToken(CLIENT) }),
   };
 }
 
@@ -33,7 +33,7 @@ export function reply(agent: TestConnection, req: ReceivedFrame, result: unknown
   agent.send({ ch: 'rpc', id: req.id, result });
 }
 
-/** 回错误响应（形状见 @moor/protocol 的 RpcResponse、RpcError）；data 为 undefined 时不带 data 字段。 */
+/** 回错误响应（形状见 @deepsea/protocol 的 RpcResponse、RpcError）；data 为 undefined 时不带 data 字段。 */
 export function replyError(agent: TestConnection, req: ReceivedFrame, code: ErrorCode, message: string, data?: unknown): void {
   agent.send({ ch: 'rpc', id: req.id, error: rpcError(code, message, data) });
 }
@@ -52,7 +52,7 @@ export const msgs = {
  */
 export async function attach(agent: TestConnection, sid: string, state: 'idle' | 'running', lastSeq = 0): Promise<(msg: object) => void> {
   const list = await request(agent, 'session.list');
-  reply(agent, list, { sessions: [{ sid, state, lastSeq, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0, cwd: '/home/moor-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 }] });
+  reply(agent, list, { sessions: [{ sid, state, lastSeq, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0, cwd: '/home/deepsea-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 }] });
   const sub = await request(agent, 'session.subscribe');
   reply(agent, sub, {});
   let seq = 0;

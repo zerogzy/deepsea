@@ -6,7 +6,7 @@
 // - 后端用 bridgeEnv（startUiBackend）：网关、进程内中转端，中转端的家目录是沙箱；测试里中转端跑在宿主机上，
 //   VM 上的路径就是沙箱里的宿主机路径；
 // - 单个文件的下载直接用 AgentRemote.download；粘贴的临时文件、下载文件夹用 files.ts 的函数（接口见 files-api.ts）；
-// - 本地目录 L 都在测试自己的临时目录（moor-test- 前缀）里，断言 L 所在的目录前后一样。
+// - 本地目录 L 都在测试自己的临时目录（deepsea-test- 前缀）里，断言 L 所在的目录前后一样。
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
@@ -57,12 +57,12 @@ function inside(root: string, p: string): boolean {
 
 test('上传文件 / 粘贴的内容存成临时文件：名字含 ..、/、\\ 时写出的文件仍在本次的临时目录里（13.0 的 S3）', async () => {
   const api = await filesApi();
-  const names = ['moor-paste.png', '..', '.', '', '../moor-escape.txt', '..\\moor-escape.txt', 'a/../../moor-escape.txt', 'moor-sub/moor-x.txt', 'moor-sub\\moor-x.txt', '/moor-abs.txt', 'C:\\moor-abs.txt'];
+  const names = ['deepsea-paste.png', '..', '.', '', '../deepsea-escape.txt', '..\\deepsea-escape.txt', 'a/../../deepsea-escape.txt', 'deepsea-sub/deepsea-x.txt', 'deepsea-sub\\deepsea-x.txt', '/deepsea-abs.txt', 'C:\\deepsea-abs.txt'];
   for (const [i, name] of names.entries()) {
     const parent = makeTempDir('pasteparent');
-    const root = path.join(parent, 'moor-paste-root');
+    const root = path.join(parent, 'deepsea-paste-root');
     mkdirSync(root);
-    const data = Buffer.from(`moor-paste-content-${i}`);
+    const data = Buffer.from(`deepsea-paste-content-${i}`);
 
     const r = await api.saveTemp(root, name, new Uint8Array(data));
 
@@ -79,10 +79,10 @@ test('上传文件 / 粘贴的内容存成临时文件：名字含 ..、/、\\ �
 
 test('下载文件 / 文件名在本机不能用：VM 上的 con.txt、a:b.txt、a\\b.txt 下载时提示要改名，本地没有写出文件（13.0 的 S5）', async () => {
   const home = env.be.sandbox.home;
-  const dir = path.join(home, 'moor-dl-names');
+  const dir = path.join(home, 'deepsea-dl-names');
   // a\b.txt：宿主机上的中转端把 \ 当分隔符，在 a/b.txt 放一个文件，证明失败不是因为文件不存在
   mkdirSync(path.join(dir, 'a'), { recursive: true });
-  writeFileSync(path.join(dir, 'a', 'b.txt'), 'moor-download-content');
+  writeFileSync(path.join(dir, 'a', 'b.txt'), 'deepsea-download-content');
   const names = ['con.txt', 'a:b.txt', 'a\\b.txt'];
   for (const n of names) expect(isUsableLocalName(n), n).toBe(false);
   const parent = makeTempDir('dlnames');
@@ -93,7 +93,7 @@ test('下载文件 / 文件名在本机不能用：VM 上的 con.txt、a:b.txt�
 
   for (const n of names) {
     // 只把沙箱目录换成正斜杠，文件名原样（a\b.txt 里的 \ 是名字的一部分）
-    const err = await failure(remote().download(`${vmPath(dir)}/${n}`, path.join(L, 'moor-saved.txt')), `下载 ${n}`);
+    const err = await failure(remote().download(`${vmPath(dir)}/${n}`, path.join(L, 'deepsea-saved.txt')), `下载 ${n}`);
     expect(err).toBeInstanceOf(UnusableLocalNameError);
     expect(err.message).toContain('改名');
   }
@@ -104,34 +104,34 @@ test('下载文件 / 文件名在本机不能用：VM 上的 con.txt、a:b.txt�
 
 test('下载文件 / 下载文件夹：VM 上文件夹本身的名字在本机不能用（..\\x）时提示要改名，一个文件也不写，L 外面没有新文件（13.0 的 S5）', async () => {
   const home = env.be.sandbox.home;
-  mkdirSync(path.join(home, 'moor-dl-src'), { recursive: true });
-  const x = path.join(home, 'moor-x');
+  mkdirSync(path.join(home, 'deepsea-dl-src'), { recursive: true });
+  const x = path.join(home, 'deepsea-x');
   mkdirSync(x, { recursive: true });
-  writeFileSync(path.join(x, 'a.txt'), 'moor-download-dir-content');
+  writeFileSync(path.join(x, 'a.txt'), 'deepsea-download-dir-content');
   const parent = makeTempDir('dldir');
   const L = path.join(parent, 'L');
   mkdirSync(L);
-  // VM 上叫 ..\moor-x 的文件夹：宿主机上的中转端把 \ 当分隔符，列出的就是 moor-x 里的文件
-  const bad = `${vmPath(home, 'moor-dl-src')}/..\\moor-x`;
-  expect(path.posix.basename(bad)).toBe('..\\moor-x');
-  expect(isUsableLocalName('..\\moor-x')).toBe(false);
+  // VM 上叫 ..\deepsea-x 的文件夹：宿主机上的中转端把 \ 当分隔符，列出的就是 deepsea-x 里的文件
+  const bad = `${vmPath(home, 'deepsea-dl-src')}/..\\deepsea-x`;
+  expect(path.posix.basename(bad)).toBe('..\\deepsea-x');
+  expect(isUsableLocalName('..\\deepsea-x')).toBe(false);
   // 前提：VM 那边能列出它里面的文件（失败不是因为文件夹不存在）
   expect((await remote().walk(bad)).map((e) => e.rel)).toEqual(['a.txt']);
   const api = await filesApi();
 
   // 前提：正常名字的文件夹能下载（函数本身是好的）
   const ok = await api.downloadDirInto(remote(), vmPath(x), L);
-  expect(path.resolve(ok.localPath)).toBe(path.resolve(L, 'moor-x'));
-  expect(readFileSync(path.join(L, 'moor-x', 'a.txt'), 'utf8')).toBe('moor-download-dir-content');
+  expect(path.resolve(ok.localPath)).toBe(path.resolve(L, 'deepsea-x'));
+  expect(readFileSync(path.join(L, 'deepsea-x', 'a.txt'), 'utf8')).toBe('deepsea-download-dir-content');
   expect(ok.files).toBe(1);
   const before = snapshot(parent);
   const rpcs = rpcsFrom();
 
-  const err = await failure(api.downloadDirInto(remote(), bad, L), '下载文件夹 ..\\moor-x');
+  const err = await failure(api.downloadDirInto(remote(), bad, L), '下载文件夹 ..\\deepsea-x');
 
   expect(err).toBeInstanceOf(UnusableLocalNameError);
   expect(err.message).toContain('改名');
   expect(snapshot(parent)).toEqual(before);
-  expect(existsSync(path.join(parent, 'moor-x'))).toBe(false);
+  expect(existsSync(path.join(parent, 'deepsea-x'))).toBe(false);
   expect(rpcs('fs.download')).toEqual([]);
 });

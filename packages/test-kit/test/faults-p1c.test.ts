@@ -21,7 +21,7 @@ function run(script: ReplayScript, writes: string[]): Promise<ReplayProcess> {
     const line =
       w === 'user'
         ? { type: 'user', message: { role: 'user', content: 'x' }, parent_tool_use_id: null }
-        : { type: 'control_request', request_id: `moor-req-${i}`, request: { subtype: w } };
+        : { type: 'control_request', request_id: `deepsea-req-${i}`, request: { subtype: w } };
     p.stdin.write(`${JSON.stringify(line)}\n`);
   });
   p.stdin.end();
@@ -34,13 +34,13 @@ describe('stop-task-rejected', () => {
   test('第一个 stop_task 回拒绝，第二个、第三个照录制回成功', async () => {
     const p = await run(loadFaultScript('stop-task-rejected'), ['initialize', 'user', 'interrupt', 'stop_task', 'stop_task', 'user', 'stop_task']);
     expect(p.errors).toEqual([]);
-    const responses = parsed(p).filter((m) => m.type === 'control_response' && ['moor-req-3', 'moor-req-4', 'moor-req-6'].includes(m.response.request_id));
+    const responses = parsed(p).filter((m) => m.type === 'control_response' && ['deepsea-req-3', 'deepsea-req-4', 'deepsea-req-6'].includes(m.response.request_id));
     expect(responses.map((m) => [m.response.request_id, m.response.subtype])).toEqual([
-      ['moor-req-3', 'error'],
-      ['moor-req-4', 'success'],
-      ['moor-req-6', 'success'],
+      ['deepsea-req-3', 'error'],
+      ['deepsea-req-4', 'success'],
+      ['deepsea-req-6', 'success'],
     ]);
-    expect(responses[0]!.response).toEqual({ subtype: 'error', request_id: 'moor-req-3', error: 'Task btza68k3r could not be stopped', error_code: 'rejected' });
+    expect(responses[0]!.response).toEqual({ subtype: 'error', request_id: 'deepsea-req-3', error: 'Task btza68k3r could not be stopped', error_code: 'rejected' });
   });
 });
 

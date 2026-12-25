@@ -11,7 +11,7 @@ afterEach(async () => {
   gw = undefined;
 });
 
-const WRONG_TOKEN = 'moor-wrong-token-zyxwvutsrqponmlkjihgfedcba9876543210';
+const WRONG_TOKEN = 'deepsea-wrong-token-zyxwvutsrqponmlkjihgfedcba9876543210';
 
 test('gateway-routing / 日志不记录凭据 / 鉴权失败的日志', async () => {
   gw = await startTestGateway({ agents: ['agent-a', 'agent-b'] });

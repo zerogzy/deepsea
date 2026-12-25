@@ -101,6 +101,22 @@ export function wideToken(text: string, index: number): string {
   return text.slice(s, e);
 }
 
+/**
+ * 录制文本里有没有作为一个完整写法出现的 token：前面不接宽写法的字符，后面不接窄写法的字符。
+ * 后面允许接 . / ~，测试里取录制路径的前一段（录制 `/tmp/OLD-spike-abc/x`，测试写 `/tmp/OLD-spike-abc`）照样认；
+ * 只是子串不算：录制里有 `OLD-test-query`，不放行测试里的 `OLD-test`。
+ */
+function containsAsToken(haystack: string, token: string): boolean {
+  let i = haystack.indexOf(token);
+  while (i !== -1) {
+    const before = i === 0 ? '' : haystack[i - 1]!;
+    const after = haystack[i + token.length] ?? '';
+    if ((before === '' || !WIDE.test(before)) && (after === '' || !NARROW.test(after))) return true;
+    i = haystack.indexOf(token, i + 1);
+  }
+  return false;
+}
+
 /** 文本里旧名字（不分大小写）每一处的起点。 */
 export function findMatches(text: string): number[] {
   const lower = text.toLowerCase();
@@ -147,7 +163,7 @@ export function isAllowed(file: string, text: string, index: number, ctx: Except
       case 'recorded':
         if (r.paths.includes(file)) {
           const token = wideToken(text, index);
-          if (ctx.recordingTexts.some((t) => t.includes(token))) return true;
+          if (ctx.recordingTexts.some((t) => containsAsToken(t, token))) return true;
         }
         break;
       default:
@@ -445,8 +461,10 @@ export type VerifyItem =
 /** 核对一个文件：旧内容按规则（带例外）替换后是否等于新内容。 */
 export function verifyContent(file: string, oldBuf: Buffer, newBuf: Buffer, ctx: ExceptionContext): VerifyItem | null {
   const oldText = decodeText(oldBuf);
-  const newText = decodeText(newBuf);
-  if (oldText === null || newText === null) return oldBuf.equals(newBuf) ? null : { kind: 'binary', path: file };
+  const decoded = decodeText(newBuf);
+  if (oldText === null || decoded === null) return oldBuf.equals(newBuf) ? null : { kind: 'binary', path: file };
+  // .gitattributes 里 eol=crlf 的文件（*.ps1 等）仓库里存 LF、工作区检出成 CRLF：提交里没有 \r 时，工作区的 CRLF 按 LF 比
+  const newText = !oldText.includes('\r') && decoded.includes('\r\n') ? decoded.replaceAll('\r\n', '\n') : decoded;
   const expected = applyToText(file, oldText, ctx);
   if (expected === newText) return null;
   return { kind: 'lines', path: file, mismatches: diffLines(expected.split('\n'), newText.split('\n')) };

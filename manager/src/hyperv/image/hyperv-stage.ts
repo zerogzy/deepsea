@@ -2,12 +2,12 @@
 //
 // 1. runner 的 createBuildVm：第二代 VM 接 Default Switch，工作盘 `<workDir>\disk.vhdx`（第一阶段新建空盘，
 //    第二阶段以 parentDisk 为父盘的差分盘），依次挂上 dvds，从第一张 DVD 启动；COM1 接命名管道
-//    `\\.\pipe\moor-build-<VM 名>`。然后 startVm。
+//    `\\.\pipe\deepsea-build-<VM 名>`。然后 startVm。
 // 2. 连上串口管道（Hyper-V 在 VM 运行时才建管道，连不上就重试），全部输出追加到 serialLog，
-//    带 `MOOR-BUILD ` 前缀的行（去掉前缀）收进 markers。
+//    带 `DEEPSEA-BUILD ` 前缀的行（去掉前缀）收进 markers。
 // 3. answerAutoinstall 时：开机 ANSWER_DELAY_MS 后（避开 grub：grub 里按 e 会进编辑），每 ANSWER_INTERVAL_MS
 //    经 typeText 输入 `yes` 加回车，直到看到 doneMarker；ANSWER_WINDOW_MS 内没看到就失败。
-// 4. 看到 doneMarker 后等 VM 关机（getVmState 的 state 为 "Off"）；串口出现 `MOOR-BUILD failed ...` 立即失败。
+// 4. 看到 doneMarker 后等 VM 关机（getVmState 的 state 为 "Off"）；串口出现 `DEEPSEA-BUILD failed ...` 立即失败。
 //    串口断开时查状态：还在运行（重启）就重新连，每次最多连 RECONNECT_MS，连不上再查状态；
 //    已经关机（Off、OffCritical）、又没看到 doneMarker 就立即失败，不等到期限。
 // 5. convertVhd 把工作盘合成独立的动态盘写到 outputDisk。
@@ -33,7 +33,7 @@ export const ANSWER_TEXT = 'yes\r';
 export const POLL_MS = 5_000;
 /** 串口断开后每次重连的期限：连不上就再查一次 VM 状态。 */
 export const RECONNECT_MS = 30_000;
-const PREFIX = 'MOOR-BUILD ';
+const PREFIX = 'DEEPSEA-BUILD ';
 
 export interface HyperVStageOptions {
   runner?: OpRunner;
@@ -69,7 +69,7 @@ export async function connectPipe(pipePath: string, deadline: number): Promise<R
 }
 
 export function serialPipeName(vmName: string): string {
-  return `moor-build-${vmName}`;
+  return `deepsea-build-${vmName}`;
 }
 
 /** 收串口：按行切分（\n 或 \r），带前缀的行收进 markers，原文追加到日志。 */

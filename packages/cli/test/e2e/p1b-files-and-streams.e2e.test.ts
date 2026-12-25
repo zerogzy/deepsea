@@ -9,8 +9,8 @@
 // 拓扑：和 p0-acceptance.e2e.test.ts 相同。宿主机上跑测试网关（startTestGateway，假凭据）和 CLI 子进程；开发 VM 里跑
 // 真实中转端（startVmAgent，经 ssh 反向隧道连网关）。文件和流都经 CLI，不走原始协议连接。
 //
-// 临时文件：本地的放在 makeTempDir 建的 moor-test-<运行编号>-e2efiles-* 目录；远端的放在 VM 的
-// /tmp/moor-test-<运行编号>-e2efiles-<随机> 目录（vmExec 建）。收尾都删掉，远端的 50 MiB 文件随目录一起删。
+// 临时文件：本地的放在 makeTempDir 建的 deepsea-test-<运行编号>-e2efiles-* 目录；远端的放在 VM 的
+// /tmp/deepsea-test-<运行编号>-e2efiles-<随机> 目录（vmExec 建）。收尾都删掉，远端的 50 MiB 文件随目录一起删。
 //
 // 计时：上传、下载各自从启动 CLI 到它退出的毫秒数（含 CLI 启动和连网关），以 E2E-TIMING 开头的行打到 console.log。
 //
@@ -29,10 +29,10 @@ const FILE_SIZE = 50 * MIB;
 const TRANSFER_TIMEOUT = 300_000;
 
 /**
- * 远端临时目录（VM 上，绝对路径，moor-test- 前缀）。运行编号只含小写字母和数字（RUN_ID_PATTERN），
+ * 远端临时目录（VM 上，绝对路径，deepsea-test- 前缀）。运行编号只含小写字母和数字（RUN_ID_PATTERN），
  * 整个路径只含 [a-z0-9/-]，可以直接放进 vmExec 的命令。
  */
-const REMOTE_DIR = `/tmp/moor-test-${getRunId()}-e2efiles-${randomUUID().slice(0, 8)}`;
+const REMOTE_DIR = `/tmp/deepsea-test-${getRunId()}-e2efiles-${randomUUID().slice(0, 8)}`;
 const REMOTE_FILE = `${REMOTE_DIR}/big.bin`;
 
 /**
@@ -129,7 +129,7 @@ describe('P1b 端到端：上传下载、ls、exec --stream', () => {
     cleanups.add(() => agent.stop());
     const caFile = writeCaFile(gw.ca);
     connArgs = ['--url', `${gw.url}/client`, '--ca', caFile];
-    env = cliEnv({ MOOR_TOKEN: gw.clientToken(CLIENT) });
+    env = cliEnv({ DEEPSEA_TOKEN: gw.clientToken(CLIENT) });
 
     localDir = makeTempDir('e2efiles');
     cleanups.add(() => rmSync(localDir, { recursive: true, force: true, maxRetries: 3 }));
@@ -148,8 +148,8 @@ describe('P1b 端到端：上传下载、ls、exec --stream', () => {
     expect(exit, cli.describe()).toEqual({ code: 0, signal: null });
     const entries = parseLs(cli.stdout);
     expect(entries.length).toBeGreaterThanOrEqual(1);
-    // 家目录里一定有端到端测试的同步目录 ~/moor-e2e（E2E_VM_WORK 的上一级），是目录
-    expect(entries.find((e) => e.name === 'moor-e2e'), cli.describe()).toMatchObject({ type: 'd' });
+    // 家目录里一定有端到端测试的同步目录 ~/deepsea-e2e（E2E_VM_WORK 的上一级），是目录
+    expect(entries.find((e) => e.name === 'deepsea-e2e'), cli.describe()).toMatchObject({ type: 'd' });
     // 名字都是 UTF-8、条目远不到 10000 个，不应有截断和省略的提示
     expect(cli.stderr, cli.describe()).toBe('');
   }, 120_000);

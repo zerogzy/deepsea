@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 function open(): Store {
-  const s = openStore(path.join(makeTempDir('reconcile'), 'moor.db'));
+  const s = openStore(path.join(makeTempDir('reconcile'), 'deepsea.db'));
   opened.push(s);
   return s;
 }
@@ -26,7 +26,7 @@ function open(): Store {
 /** 在库里放一台已建好的 VM（有 providerData）。 */
 function addVm(store: Store, id: string): void {
   store.vms.insert({ id, name: id, cpuCount: 2, memoryMib: 4096, diskGib: 32, state: 'ready', agentTokenHash: `hash-${id}`, createdAt: 1 });
-  store.vms.update(id, { providerData: { v: 1, name: `moor-${id}`, vlan: 2 } });
+  store.vms.update(id, { providerData: { v: 1, name: `deepsea-${id}`, vlan: 2 } });
 }
 
 interface Gate<T> {
@@ -115,8 +115,8 @@ describe('hyperv-provider / 和 Hyper-V 对不上时只告警：核对期间库�
     sa.release('running');
     await list.reached;
     list.release([
-      { name: 'moor-vm-aaaaaaaaaaaa', vmId: 'vm-aaaaaaaaaaaa' },
-      { name: 'moor-vm-bbbbbbbbbbbb', vmId: 'vm-bbbbbbbbbbbb' },
+      { name: 'deepsea-vm-aaaaaaaaaaaa', vmId: 'vm-aaaaaaaaaaaa' },
+      { name: 'deepsea-vm-bbbbbbbbbbbb', vmId: 'vm-bbbbbbbbbbbb' },
     ]);
     await t;
     expect(kinds(store, 'vm_orphan'), '新建的 VM 不是孤儿').toEqual([]);
@@ -160,7 +160,7 @@ describe('hyperv-provider / 和 Hyper-V 对不上时只告警：核对期间库�
     await list.reached;
     // 列表还没回来时库里插了新记录，Hyper-V 上也建出来了，列表里有它
     addVm(store, 'vm-bbbbbbbbbbbb');
-    list.release([{ name: 'moor-vm-bbbbbbbbbbbb', vmId: 'vm-bbbbbbbbbbbb' }]);
+    list.release([{ name: 'deepsea-vm-bbbbbbbbbbbb', vmId: 'vm-bbbbbbbbbbbb' }]);
     await t;
     expect(kinds(store, 'vm_orphan'), '新建的 VM 不是孤儿').toEqual([]);
   });
@@ -175,7 +175,7 @@ describe('hyperv-provider / 和 Hyper-V 对不上时只告警：核对期间库�
     await list.reached;
     // 列表是在它被删之前取的，回来时库里已经是 destroyed
     store.vms.update('vm-aaaaaaaaaaaa', { state: 'destroyed', destroyedAt: 2, providerData: null });
-    list.release([{ name: 'moor-vm-aaaaaaaaaaaa', vmId: 'vm-aaaaaaaaaaaa' }]);
+    list.release([{ name: 'deepsea-vm-aaaaaaaaaaaa', vmId: 'vm-aaaaaaaaaaaa' }]);
     await t;
     expect(kinds(store, 'vm_orphan'), '刚销毁的 VM 不是孤儿').toEqual([]);
   });
@@ -184,7 +184,7 @@ describe('hyperv-provider / 和 Hyper-V 对不上时只告警：核对期间库�
     const { store, ctl, tick } = setup();
     addVm(store, 'vm-aaaaaaaaaaaa');
     ctl.state('vm-aaaaaaaaaaaa').release('missing');
-    ctl.list().release([{ name: 'moor-vm-ffffffffffff', vmId: 'vm-ffffffffffff' }]);
+    ctl.list().release([{ name: 'deepsea-vm-ffffffffffff', vmId: 'vm-ffffffffffff' }]);
     await tick();
     expect(kinds(store, 'vm_missing')).toHaveLength(1);
     expect(kinds(store, 'vm_orphan')).toHaveLength(1);

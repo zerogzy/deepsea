@@ -62,7 +62,7 @@ describe('假 claude 命令行', () => {
 
   test('控制请求的回应换成实际收到的 request_id', () => {
     const sb = prepareSandbox(makeTempDir('uisandbox'));
-    const req = JSON.stringify({ type: 'control_request', request_id: 'moor-req-7', request: { subtype: 'initialize' } });
+    const req = JSON.stringify({ type: 'control_request', request_id: 'deepsea-req-7', request: { subtype: 'initialize' } });
     const r = runInSandbox(
       sb,
       'claude -p --no-session-persistence --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio',
@@ -71,7 +71,7 @@ describe('假 claude 命令行', () => {
     expect(r.status).toBe(0);
     const res = JSON.parse(r.stdout.trim()) as { type: string; response: { request_id: string; response: { models: unknown[] } } };
     expect(res.type).toBe('control_response');
-    expect(res.response.request_id).toBe('moor-req-7');
+    expect(res.response.request_id).toBe('deepsea-req-7');
     expect(res.response.response.models.length).toBeGreaterThan(0);
   });
 

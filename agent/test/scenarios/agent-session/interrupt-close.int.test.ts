@@ -13,7 +13,7 @@ import {
   fails,
   getSession,
   isDelta,
-  isMoor,
+  isDeepSea,
   isResult,
   listSessions,
   listed,
@@ -55,7 +55,7 @@ describe('agent-session / 中断当前轮次 / 回复进行中中断', () => {
     await send(client, sid, 'again');
     await waitForResults(client, sid, 2);
     expect(events(client, sid).filter(isResult)[1]!.msg.subtype).toBe('success');
-    expect(events(client, sid).some(isMoor)).toBe(false);
+    expect(events(client, sid).some(isDeepSea)).toBe(false);
     expectConsecutive(events(client, sid), 1);
     expect(agent.claudes).toHaveLength(1);
     expect(seq.spawns).toHaveLength(1);
@@ -109,14 +109,14 @@ describe('agent-session / 关闭会话 / 关闭后再发消息', () => {
     expect(exited(agent.claudes[0]!)).toBe(true);
 
     // 事件流追加一条结束事件，序号接着之前的
-    const ended = await waitForEvent(client, sid, isMoor);
-    expect(ended).toEqual({ seq: lastBefore + 1, msg: { type: 'moor_session_state', state: 'ended', reason: 'closed' } });
+    const ended = await waitForEvent(client, sid, isDeepSea);
+    expect(ended).toEqual({ seq: lastBefore + 1, msg: { type: 'deepsea_session_state', state: 'ended', reason: 'closed' } });
 
     // 中断同样返回 SESSION_ENDED；再关一次回成功；列表里是已结束
     await fails(client, 'session.interrupt', { sid }, 'SESSION_ENDED');
     expect(await ok(client, 'session.close', { sid })).toEqual({});
     expect(await getSession(client, sid)).toEqual(listed(sid, 'ended', lastBefore + 1));
-    expect(events(client, sid).filter(isMoor)).toHaveLength(1);
+    expect(events(client, sid).filter(isDeepSea)).toHaveLength(1);
     expectNoReplayErrors(agent);
   });
 
@@ -129,8 +129,8 @@ describe('agent-session / 关闭会话 / 关闭后再发消息', () => {
     // claude 在开会话时启动（接口：session.open 启动一次 query()）
     expect(agent.claudes).toHaveLength(1);
     expect(exited(agent.claudes[0]!)).toBe(true);
-    const ended = await waitForEvent(client, sid, isMoor);
-    expect(ended.msg).toEqual({ type: 'moor_session_state', state: 'ended', reason: 'closed' });
+    const ended = await waitForEvent(client, sid, isDeepSea);
+    expect(ended.msg).toEqual({ type: 'deepsea_session_state', state: 'ended', reason: 'closed' });
   });
 });
 
@@ -144,8 +144,8 @@ describe('agent-session / claude 进程意外退出时会话结束 / claude 进�
     await subscribe(client, b, 0);
 
     await send(client, a, 'ping');
-    const ended = await waitForEvent(client, a, isMoor);
-    expect(ended.msg).toEqual({ type: 'moor_session_state', state: 'ended', reason: expect.any(String) });
+    const ended = await waitForEvent(client, a, isDeepSea);
+    expect(ended.msg).toEqual({ type: 'deepsea_session_state', state: 'ended', reason: expect.any(String) });
     expect(ended.msg.reason).toBe('claude_exited');
     // 崩溃发生在回复过程中：之前已经有流式增量，没有 result；结束事件是最后一条，序号连续
     const evA = events(client, a);
@@ -163,7 +163,7 @@ describe('agent-session / claude 进程意外退出时会话结束 / claude 进�
     await send(client, b, 'ping');
     await waitForResults(client, b, 1);
     expect(events(client, b).filter(isResult)[0]!.msg.subtype).toBe('success');
-    expect(events(client, b).some(isMoor)).toBe(false);
+    expect(events(client, b).some(isDeepSea)).toBe(false);
     expect(agent.claudes[1]!.errors).toEqual([]);
 
     const listed = await listSessions(client);

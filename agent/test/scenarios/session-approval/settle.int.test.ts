@@ -1,6 +1,6 @@
 // 场景测试：session-approval / 每个请求只结束一次、请求结束时通知所有订阅者、日志不记录请求的内容
 // 依据：openspec/changes/p1a-session-interaction/specs/session-approval/spec.md；design.md 决策 6、11；
-// 接口 @moor/protocol 的 RequestSettledEvent、SessionStateEvent。
+// 接口 @deepsea/protocol 的 RequestSettledEvent、SessionStateEvent。
 // 「请求结束时通知所有订阅者」里"会话因无人值守被回收"的作废要等休眠实现，在第 6 组测。
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording } from '../../../../packages/test-kit/src/index.ts';
@@ -11,7 +11,7 @@ import {
   answersGiven,
   events,
   expectNoReplayErrors,
-  isMoor,
+  isDeepSea,
   isResult,
   isSettled,
   ok,
@@ -31,7 +31,7 @@ const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
 const COMMAND = 'mkdir moor-perm-dir && echo moor-perm-ok';
-const isEnded = (e: Ev): boolean => e.msg?.type === 'moor_session_state' && e.msg?.state === 'ended';
+const isEnded = (e: Ev): boolean => e.msg?.type === 'deepsea_session_state' && e.msg?.state === 'ended';
 
 describe('session-approval / 每个请求只结束一次 / 两个使用端先后回答', () => {
   test('先到的回答返回 {}，后到的返回 NO_SUCH_REQUEST；claude 只收到一次回答，即先到的那个', async () => {
@@ -69,7 +69,7 @@ describe('session-approval / 每个请求只结束一次 / 两个使用端先后
 });
 
 describe('session-approval / 请求结束时通知所有订阅者 / 回答后通知', () => {
-  test('两个使用端订阅同一个会话，一个回答了请求：两个都收到这个请求的 moor_request_settled（answered），恰好一条', async () => {
+  test('两个使用端订阅同一个会话，一个回答了请求：两个都收到这个请求的 deepsea_request_settled（answered），恰好一条', async () => {
     const { gw, agent, client: c1 } = await setup(cleanups, { claude: loadRecording('perm-allow') });
     const c2 = await gw.connectClient(CLIENT);
     const sid = await openSession(c1, { permissionMode: 'default' });
@@ -82,7 +82,7 @@ describe('session-approval / 请求结束时通知所有订阅者 / 回答后通
     expect(events(c1, sid).some(isSettled(requestId))).toBe(false);
 
     expect((await answer(c2, sid, requestId, { behavior: 'allow' })).result).toEqual({});
-    const expected = { type: 'moor_request_settled', request_id: requestId, outcome: 'answered' };
+    const expected = { type: 'deepsea_request_settled', request_id: requestId, outcome: 'answered' };
     const s1 = await waitForEvent(c1, sid, isSettled(requestId));
     const s2 = await waitForEvent(c2, sid, isSettled(requestId));
     expect(s1.msg).toEqual(expected);
@@ -111,7 +111,7 @@ describe('session-approval / 请求结束时通知所有订阅者 / 中断时作
     expect(interrupted).toEqual({});
 
     const settled = await waitForEvent(client, sid, isSettled(requestId));
-    expect(settled.msg).toEqual({ type: 'moor_request_settled', request_id: requestId, outcome: 'cancelled' });
+    expect(settled.msg).toEqual({ type: 'deepsea_request_settled', request_id: requestId, outcome: 'cancelled' });
     expect(settled.seq).toBeGreaterThan(req.seq);
     await waitForResults(client, sid, 1);
     expect(events(client, sid).filter(isResult)).toHaveLength(1);
@@ -140,12 +140,12 @@ describe('session-approval / 请求结束时通知所有订阅者 / 关闭时作
 
     expect(await ok(client, 'session.close', { sid })).toEqual({});
     const ended = await waitForEvent(client, sid, isEnded);
-    expect(ended.msg).toEqual({ type: 'moor_session_state', state: 'ended', reason: 'closed' });
+    expect(ended.msg).toEqual({ type: 'deepsea_session_state', state: 'ended', reason: 'closed' });
 
     const evs = events(client, sid);
     const settled = evs.filter(isSettled(requestId));
     expect(settled).toHaveLength(1);
-    expect(settled[0]!.msg).toEqual({ type: 'moor_request_settled', request_id: requestId, outcome: 'cancelled' });
+    expect(settled[0]!.msg).toEqual({ type: 'deepsea_request_settled', request_id: requestId, outcome: 'cancelled' });
     expect(settled[0]!.seq).toBeGreaterThan(req.seq);
     expect(settled[0]!.seq).toBeLessThan(ended.seq);
     // 结束事件之后没有别的事件
@@ -165,20 +165,20 @@ describe('session-approval / 请求结束时通知所有订阅者 / claude 进�
 
     agent.claudes[0]!.kill('SIGKILL');
     const ended = await waitForEvent(client, sid, isEnded);
-    expect(ended.msg).toEqual({ type: 'moor_session_state', state: 'ended', reason: 'claude_exited' });
+    expect(ended.msg).toEqual({ type: 'deepsea_session_state', state: 'ended', reason: 'claude_exited' });
 
     const evs = events(client, sid);
     const settled = evs.filter(isSettled(requestId));
     expect(settled).toHaveLength(1);
-    expect(settled[0]!.msg).toEqual({ type: 'moor_request_settled', request_id: requestId, outcome: 'cancelled' });
+    expect(settled[0]!.msg).toEqual({ type: 'deepsea_request_settled', request_id: requestId, outcome: 'cancelled' });
     expect(settled[0]!.seq).toBeGreaterThan(req.seq);
     expect(settled[0]!.seq).toBeLessThan(ended.seq);
-    expect(evs.filter(isMoor).filter((e) => !isSettled()(e))).toEqual([ended]);
+    expect(evs.filter(isDeepSea).filter((e) => !isSettled()(e))).toEqual([ended]);
   });
 });
 
 describe('session-approval / 日志不记录请求的内容 / 审批请求的日志', () => {
-  test('Bash 请求以含 moor-secret-marker 的 message 拒绝：日志里没有命令原文和标记，有请求 ID 和工具名 Bash', async () => {
+  test('Bash 请求以含 deepsea-secret-marker 的 message 拒绝：日志里没有命令原文和标记，有请求 ID 和工具名 Bash', async () => {
     const { agent, client } = await setup(cleanups, { claude: loadRecording('perm-deny') });
     const sid = await openSession(client, { permissionMode: 'default' });
     await subscribe(client, sid, 0);
@@ -188,19 +188,19 @@ describe('session-approval / 日志不记录请求的内容 / 审批请求的日
     // 前提：请求里确实带着这条命令
     expect(req.msg.request.input.command).toBe(COMMAND);
 
-    const res = await answer(client, sid, requestId, { behavior: 'deny', message: 'denied by user moor-secret-marker' });
+    const res = await answer(client, sid, requestId, { behavior: 'deny', message: 'denied by user deepsea-secret-marker' });
     expect(res.result).toEqual({});
     await waitForResults(client, sid, 1);
     // 前提：带标记的 message 确实交给了 claude（否则日志里没有它不能说明什么）
     const proc = agent.claudes[0]!;
     await waitForAnswers(proc, 1);
-    expect(answersGiven(proc)[0]!.response.message).toBe('denied by user moor-secret-marker');
+    expect(answersGiven(proc)[0]!.response.message).toBe('denied by user deepsea-secret-marker');
     expect(await ok(client, 'session.close', { sid })).toEqual({});
     await waitForEvent(client, sid, isEnded);
 
     const all = JSON.stringify(agent.logs);
     expect(all).not.toContain(COMMAND);
-    expect(all).not.toContain('moor-secret-marker');
+    expect(all).not.toContain('deepsea-secret-marker');
     // 日志里有这个请求的记录，带工具名
     const mentioning = agent.logs.filter((l) => JSON.stringify(l).includes(requestId));
     expect(mentioning.length).toBeGreaterThan(0);

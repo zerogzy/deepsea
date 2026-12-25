@@ -2,23 +2,23 @@
 // 切模型、停止、退出后重开接回、从一条回复分叉、继续一个历史对话。
 // 依据：openspec/changes/p1c-desktop-client/specs/desktop-client（各需求的场景，界面层的场景测试在
 // client/test/scenarios/desktop-client/*.ui.test.ts 用回放测过一遍，这里换成真实的中转端和 claude 各走一遍）；
-// 接口：client/test/ui/ids.ts（只按它找元素）、client/test/ui-kit（launchMoor）、packages/test-kit/src/vm.ts（开发 VM 拓扑）。
+// 接口：client/test/ui/ids.ts（只按它找元素）、client/test/ui-kit（launchDeepSea）、packages/test-kit/src/vm.ts（开发 VM 拓扑）。
 //
 // 只能在 Windows 宿主机上跑：和其他端到端测试一样，宿主机上跑测试网关并经 ssh 连开发 VM；另外这里要用 Playwright 启动
-// Electron（client/test/ui-kit/launch.ts，和界面层一样只在 Windows 上用）。端到端层只在 MOOR_E2E=1 时收集
+// Electron（client/test/ui-kit/launch.ts，和界面层一样只在 Windows 上用）。端到端层只在 DEEPSEA_E2E=1 时收集
 // （scripts/lib/test-layers.ts），本文件在 client/ 下，按 *.e2e.test.ts 收进端到端层。
 //
 // 拓扑：宿主机上跑测试管理端（startTestManager，假凭据，recordRpcs 记下转发给中转端的请求；p2-manager tasks.md 18.3 起
-// 照 ui-kit 改用测试管理端）和应用（launchMoor，经测试 CA 连使用端入口的 /client）；开发 VM 里跑真实中转端和真实 claude
+// 照 ui-kit 改用测试管理端）和应用（launchDeepSea，经测试 CA 连使用端入口的 /client）；开发 VM 里跑真实中转端和真实 claude
 // （startVmAgent，以 vm-a 的接入凭据连中转端入口）。登录页填子账号的用户名和密码（假凭据），vm-a 用 markReady 跳过授权。
 // 测试另开一条原始协议连接（tm.connectClient，用同一个子账号换的票据）：订阅应用开的会话看事件（result、assistant 的模型），
 // 查 session.list；「继续一个历史对话」用它先在 VM 上造一个对话。
 //
-// 应用的选择框、保存框在主进程里替换（launchMoor 的 stubs、files-ui-helpers.ts 的 setDialogs），不弹系统对话框。
-// 应用的数据目录是本次运行的临时目录（moor-test- 前缀），「退出后重开接回」用同一个目录再启动一次。
+// 应用的选择框、保存框在主进程里替换（launchDeepSea 的 stubs、files-ui-helpers.ts 的 setDialogs），不弹系统对话框。
+// 应用的数据目录是本次运行的临时目录（deepsea-test- 前缀），「退出后重开接回」用同一个目录再启动一次。
 //
-// VM 上的工作目录：/tmp/moor-test-<运行编号>-e2edesk-<随机>/ 下的 d（大部分对话）、h（历史对话），由 beforeAll 用 vmExec 建，
-// 收尾删除；claude 为它们写的会话记录（<配置目录>/projects/-tmp-moor-test-<运行编号>-e2edesk-<随机>-*）一并删除。
+// VM 上的工作目录：/tmp/deepsea-test-<运行编号>-e2edesk-<随机>/ 下的 d（大部分对话）、h（历史对话），由 beforeAll 用 vmExec 建，
+// 收尾删除；claude 为它们写的会话记录（<配置目录>/projects/-tmp-deepsea-test-<运行编号>-e2edesk-<随机>-*）一并删除。
 //
 // 额度：全部用 haiku，只有切模型之后那一条用 sonnet。开 8 个对话、发 12 条消息：收到回复 1、Bash 1、上传 1、切模型 2、
 // 停止 1（中途停掉）、接回 1、分叉的原对话 2 和分叉出的 1、历史对话造数据 1 和继续 1。
@@ -34,8 +34,8 @@ import type { Locator, Page } from 'playwright';
 import { getRunId, makeTempDir, startTestManager, startVmAgent, syncToVm, vmExec } from '../../../packages/test-kit/src/index.ts';
 import type { ReceivedFrame, TestConnection, TestManager, VmAgent } from '../../../packages/test-kit/src/index.ts';
 import { call, Cleanups, ok, userMessage, waitUntil, writeCaFile } from '../../../packages/cli/test/scenarios/cli-client/helpers.ts';
-import { launchMoor } from '../ui-kit/index.ts';
-import type { MoorApp } from '../ui-kit/index.ts';
+import { launchDeepSea } from '../ui-kit/index.ts';
+import type { DeepSeaApp } from '../ui-kit/index.ts';
 import { ATTRS, byAttr, CONNECTION_STATE_TEXT, hidden, ids, newChat, send, UI_WAIT_MS, visible } from '../scenarios/desktop-client/chat-helpers.ts';
 import { sentText, setDialogs } from '../scenarios/desktop-client/files-ui-helpers.ts';
 
@@ -53,10 +53,10 @@ const CONNECT_TIMEOUT = 30_000;
 const MODEL = 'haiku';
 
 /** 子账号（假凭据，只对本次的测试管理端有效）。 */
-const USERNAME = 'moor-test-alice';
-const PASSWORD = 'moor-test-pass-e2e';
+const USERNAME = 'deepsea-test-alice';
+const PASSWORD = 'deepsea-test-pass-e2e';
 
-const REMOTE = `/tmp/moor-test-${getRunId()}-e2edesk-${randomUUID().slice(0, 8)}`;
+const REMOTE = `/tmp/deepsea-test-${getRunId()}-e2edesk-${randomUUID().slice(0, 8)}`;
 const DIR_D = `${REMOTE}/d`;
 const DIR_H = `${REMOTE}/h`;
 /** Bash 那一项让 claude 建的目录（同 P1a：用会改文件系统的命令，default 模式下一定要先批准）。 */
@@ -65,11 +65,11 @@ const TRANSCRIPT_PREFIX = REMOTE.replace(/[^A-Za-z0-9]/g, '-');
 
 const pyWait = (n: number): string => `python3 -c "import time; time.sleep(${n})"`;
 const PROMPT_PONG = 'Reply with exactly the word: pong. Do not use any tools.';
-const PROMPT_BASH = `Use the Bash tool to run exactly this one command: mkdir -p ${BASH_DIR} && echo moor-e2e-bash — call Bash only once and do not use any other tool. After it finishes reply with just: OK`;
+const PROMPT_BASH = `Use the Bash tool to run exactly this one command: mkdir -p ${BASH_DIR} && echo deepsea-e2e-bash — call Bash only once and do not use any other tool. After it finishes reply with just: OK`;
 const PROMPT_UPLOADED = 'I attached a file. Do not read it and do not use any tools. Reply with exactly the word: ok';
 const PROMPT_OK = 'Reply with exactly the word: ok. Do not use any tools.';
 const PROMPT_STOP = `Use the Bash tool to run exactly this command in the foreground (not in the background): ${pyWait(120)} — then reply with just: done`;
-const BACK_WORD = 'moorback';
+const BACK_WORD = 'deepseaback';
 /**
  * 接回那一项前台等待的秒数：要长过「看到调用 → 关掉应用 → 查状态」（关应用要等主进程退出和两个输出流结束，几秒），
  * 关掉后这一轮一定还在进行。
@@ -162,7 +162,7 @@ describe('P1c 端到端：桌面应用', () => {
   /** 应用的数据目录：重开时用同一个。 */
   let userData: string;
   /** 当前开着的应用（重开后换成新的）。 */
-  let moor: MoorApp | undefined;
+  let deepsea: DeepSeaApp | undefined;
   /** 应用不能用了（登录失败、重开失败）：之后的用例直接失败。 */
   let appBroken: string | undefined;
   /** 原始连接已经订阅了的会话。 */
@@ -195,7 +195,7 @@ describe('P1c 端到端：桌面应用', () => {
     });
     caPath = writeCaFile(tm.ca);
     userData = makeTempDir('e2edeskdata');
-    cleanups.add(async () => void (await moor?.close().catch(() => {})));
+    cleanups.add(async () => void (await deepsea?.close().catch(() => {})));
 
     const mk = await vmExec(`mkdir -m 700 -- ${REMOTE} && mkdir -- ${DIR_D} ${DIR_H}`);
     expect(mk.code, mk.stderr).toBe(0);
@@ -204,10 +204,10 @@ describe('P1c 端到端：桌面应用', () => {
   afterAll(() => cleanups.run(), 120_000);
 
   /** 一项：应用不能用了时直接失败；自己失败时不影响别的项（各自新建对话）。 */
-  const step = (fn: (w: Page, app: MoorApp) => Promise<void>) => async (): Promise<void> => {
+  const step = (fn: (w: Page, app: DeepSeaApp) => Promise<void>) => async (): Promise<void> => {
     expect(appBroken, `the app is not usable (${appBroken}), skipping`).toBeUndefined();
-    expect(moor, 'the app was not launched').toBeDefined();
-    await fn(moor!.window, moor!);
+    expect(deepsea, 'the app was not launched').toBeDefined();
+    await fn(deepsea!.window, deepsea!);
   };
 
   const mark = (): number => tm.rpcs.length;
@@ -245,7 +245,7 @@ describe('P1c 端到端：桌面应用', () => {
   }
 
   /** 在登录页填地址、子账号的用户名和密码，选 CA（选择框换成了 caPath），登录，等到"已连接"。 */
-  async function login(app: MoorApp): Promise<void> {
+  async function login(app: DeepSeaApp): Promise<void> {
     const w = app.window;
     await visible(w.getByTestId(ids.login.page), CONNECT_TIMEOUT);
     await w.getByTestId(ids.login.url).fill(tm.clientUrl, { timeout: UI_WAIT_MS });
@@ -263,8 +263,8 @@ describe('P1c 端到端：桌面应用', () => {
     onTestFailed(() => {
       appBroken ??= 'login';
     });
-    moor = await launchMoor({ userData, stubs: { openDialog: [caPath] } });
-    await login(moor);
+    deepsea = await launchDeepSea({ userData, stubs: { openDialog: [caPath] } });
+    await login(deepsea);
   }, 300_000);
 
   // desktop-client：发消息、流式显示回复、一轮结束
@@ -305,21 +305,21 @@ describe('P1c 端到端：桌面应用', () => {
   // desktop-client：上传文件（选择文件上传）、下载文件（下载一个文件）
   test('上传和下载一个文件：上传的文件出现在 VM 的 <工作目录>/uploads/ 下、内容相同；VM 上的文件下载到本机、内容相同', step(async (w, app) => {
     // 上传
-    const upContent = `moor-e2e-up-${randomBytes(8).toString('hex')}`;
-    const local = path.join(makeTempDir('e2edeskup'), 'moor-e2e-up.txt');
+    const upContent = `deepsea-e2e-up-${randomBytes(8).toString('hex')}`;
+    const local = path.join(makeTempDir('e2edeskup'), 'deepsea-e2e-up.txt');
     writeFileSync(local, upContent);
     await setDialogs(app, { open: [local] });
     const from = mark();
     await newChat(w, { cwd: DIR_D, model: MODEL, permissionMode: 'bypassPermissions', planMode: false });
     await w.getByTestId(ids.composer.attach).click({ timeout: UI_WAIT_MS });
     await w.getByTestId(ids.composer.attachFile).click({ timeout: UI_WAIT_MS });
-    await visible(byAttr(w, ids.composer.attachment, ATTRS.name, 'moor-e2e-up.txt'));
+    await visible(byAttr(w, ids.composer.attachment, ATTRS.name, 'deepsea-e2e-up.txt'));
     await send(w, PROMPT_UPLOADED);
     const sent = await waitRpcFrom(from, 'session.send', () => true, 'session.send with the upload');
     expect(rpcsFrom(from, 'fs.upload').length).toBe(1);
-    // 消息里附的是上传后在 VM 上的路径：<D>/uploads/<当天>/moor-e2e-up.txt。DIR_D 只含 [a-z0-9/-]，放进正则不用转义；
+    // 消息里附的是上传后在 VM 上的路径：<D>/uploads/<当天>/deepsea-e2e-up.txt。DIR_D 只含 [a-z0-9/-]，放进正则不用转义；
     // 匹配到的路径也只含这些字符，可以直接放进 vmExec 的命令
-    const m = new RegExp(`${DIR_D}/uploads/[0-9A-Za-z_-]+/moor-e2e-up\\.txt`).exec(sentText(sent));
+    const m = new RegExp(`${DIR_D}/uploads/[0-9A-Za-z_-]+/deepsea-e2e-up\\.txt`).exec(sentText(sent));
     expect(m, `upload path in the message: ${sentText(sent)}`).not.toBeNull();
     const remote = m![0];
     const cat = await vmExec(`cat -- ${remote}`);
@@ -330,17 +330,17 @@ describe('P1c 端到端：桌面应用', () => {
     await waitTurns(w, 1);
 
     // 下载
-    const downContent = `moor-e2e-down-${randomBytes(8).toString('hex')}`;
-    const wr = await vmExec(`printf %s '${downContent}' > ${DIR_D}/moor-e2e-down.txt`);
+    const downContent = `deepsea-e2e-down-${randomBytes(8).toString('hex')}`;
+    const wr = await vmExec(`printf %s '${downContent}' > ${DIR_D}/deepsea-e2e-down.txt`);
     expect(wr.code, wr.stderr).toBe(0);
-    const saved = path.join(makeTempDir('e2edeskdown'), 'moor-e2e-down.txt');
+    const saved = path.join(makeTempDir('e2edeskdown'), 'deepsea-e2e-down.txt');
     await setDialogs(app, { save: saved });
     const fromDown = mark();
     await newChat(w, { cwd: DIR_D });
     await w.getByTestId(ids.files.panelOpen).click({ timeout: UI_WAIT_MS });
     const panel = w.getByTestId(ids.files.panel);
     await visible(panel, SHOW_TIMEOUT);
-    const item = byAttr(panel, ids.files.item, ATTRS.name, 'moor-e2e-down.txt').first();
+    const item = byAttr(panel, ids.files.item, ATTRS.name, 'deepsea-e2e-down.txt').first();
     await visible(item, SHOW_TIMEOUT);
     await item.hover({ timeout: UI_WAIT_MS });
     await item.getByTestId(ids.files.download).click({ timeout: UI_WAIT_MS });
@@ -419,7 +419,7 @@ describe('P1c 端到端：桌面应用', () => {
     onTestFailed(() => {
       appBroken ??= 'relaunch';
     });
-    moor = undefined;
+    deepsea = undefined;
     await app.close();
     // 关掉应用时这一轮还在进行：还没有 result，会话仍是 running（否则测的不是「回复中退出」）
     expect(eventsOf(raw, sid).some((e) => e.seq > fg.seq && isResult(e.msg)), 'the turn ended before the app finished closing').toBe(false);
@@ -432,8 +432,8 @@ describe('P1c 端到端：桌面应用', () => {
     expect(await listed(sid)).toMatchObject({ state: 'idle' });
     const fromRelaunch = mark();
 
-    moor = await launchMoor({ userData });
-    const w2 = moor.window;
+    deepsea = await launchDeepSea({ userData });
+    const w2 = deepsea.window;
     // 保存的登录信息自动连接，不显示登录页
     await visible(w2.getByTestId(ids.main.shell), CONNECT_TIMEOUT);
     await visible(w2.getByTestId(ids.main.connectionStatus).getByText(CONNECTION_STATE_TEXT.connected, { exact: true }), CONNECT_TIMEOUT);

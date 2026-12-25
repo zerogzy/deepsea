@@ -16,7 +16,7 @@ afterEach(async () => {
 describe('VM 根目录建不出来', () => {
   test('管理端照常启动，新建 VM 回 503 no_provider，后台能把 hyperv.vmRoot 改回来', async () => {
     const work = makeTempDir('vmroot-bad');
-    const file = path.join(work, 'moor-test-not-a-dir');
+    const file = path.join(work, 'deepsea-test-not-a-dir');
     writeFileSync(file, 'x');
     const hv = createFakeHyperV();
     tm = await startTestManager({
@@ -24,7 +24,7 @@ describe('VM 根目录建不出来', () => {
       settings: { 'hyperv.vmRoot': path.join(file, 'vms') },
     });
     const s = await tm.adminSession();
-    const res = await s.post('/admin/api/vms', { name: 'moor-test-a', cpuCount: 2, memoryMiB: 4096, diskGiB: 64 });
+    const res = await s.post('/admin/api/vms', { name: 'deepsea-test-a', cpuCount: 2, memoryMiB: 4096, diskGiB: 64 });
     expect(res.status).toBe(503);
     expect(res.body).toMatchObject({ error: 'no_provider' });
     const put = await s.put('/admin/api/settings', { 'hyperv.vmRoot': '' });

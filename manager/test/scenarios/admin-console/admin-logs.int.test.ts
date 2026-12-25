@@ -1,6 +1,6 @@
 // 场景测试：admin-console / 后台凭据不进日志
 // 依据：openspec/changes/p2-manager/specs/admin-console/spec.md「后台凭据不进日志」，design.md 决策 4、7，
-// tasks.md 5.1 的安全项（moor_as_、管理员密码、私钥不进日志和错误响应）。
+// tasks.md 5.1 的安全项（deepsea_as_、管理员密码、私钥不进日志和错误响应）。
 //
 // 用子进程跑真正的 init 和 serve（和 init.int.test.ts 一样），日志就是它们的 stdout 和 stderr。
 // 经 HTTP 登录（先输错一次）、加一个管理员、改一次自己的密码，结束 serve 后在全部输出里找。
@@ -25,10 +25,10 @@ const REQUEST_DEADLINE_MS = 5_000;
 const TEST_TIMEOUT_MS = 3 * CHILD_DEADLINE_MS + 5 * REQUEST_DEADLINE_MS + 5_000;
 
 const ADMIN = 'admin';
-const PASSWORD = 'moor-test-logs-admin-1';
-const NEW_PASSWORD = 'moor-test-logs-admin-2';
-const WRONG_PASSWORD = 'moor-test-logs-wrong';
-const OPS = { username: 'ops', password: 'moor-test-logs-ops-1' };
+const PASSWORD = 'deepsea-test-logs-admin-1';
+const NEW_PASSWORD = 'deepsea-test-logs-admin-2';
+const WRONG_PASSWORD = 'deepsea-test-logs-wrong';
+const OPS = { username: 'ops', password: 'deepsea-test-logs-ops-1' };
 
 function emptyDataDir(label: string): string {
   const dir = path.join(makeTempDir(label), 'data');
@@ -134,7 +134,7 @@ interface Res {
   text: string;
 }
 
-/** 向后台发一个改数据的请求：带合格的 Host、Origin 和 X-Moor-Admin。 */
+/** 向后台发一个改数据的请求：带合格的 Host、Origin 和 X-DeepSea-Admin。 */
 function post(port: number, urlPath: string, body: unknown, cookie?: string): Promise<Res> {
   const payload = JSON.stringify(body);
   return new Promise((resolve, reject) => {
@@ -148,7 +148,7 @@ function post(port: number, urlPath: string, body: unknown, cookie?: string): Pr
         headers: {
           host: `127.0.0.1:${port}`,
           origin: `http://127.0.0.1:${port}`,
-          'x-moor-admin': '1',
+          'x-deepsea-admin': '1',
           'content-type': 'application/json',
           'content-length': Buffer.byteLength(payload),
           ...(cookie !== undefined ? { cookie } : {}),
@@ -173,10 +173,10 @@ function post(port: number, urlPath: string, body: unknown, cookie?: string): Pr
   });
 }
 
-/** 登录成功时的会话 cookie（`moor_admin=<凭据>`）。 */
+/** 登录成功时的会话 cookie（`deepsea_admin=<凭据>`）。 */
 function sessionCookie(res: Res): string {
   const list = [res.headers['set-cookie'] ?? []].flat();
-  const c = list.find((x) => x.startsWith('moor_admin='));
+  const c = list.find((x) => x.startsWith('deepsea_admin='));
   expect(c, `Set-Cookie: ${JSON.stringify(list)}`).toBeDefined();
   return c!.split(';')[0]!;
 }
@@ -215,7 +215,7 @@ test(
       const ok = await post(port, '/admin/api/login', { username: ADMIN, password: PASSWORD });
       expect(ok.status).toBe(200);
       const cookie = sessionCookie(ok);
-      tokens.push(cookie.slice('moor_admin='.length));
+      tokens.push(cookie.slice('deepsea_admin='.length));
       responses.push(ok.text);
 
       const added = await post(port, '/admin/api/admins', OPS, cookie);
@@ -228,7 +228,7 @@ test(
       // 新密码能登录（再产生一个会话凭据，也不能进日志）
       const again = await post(port, '/admin/api/login', { username: ADMIN, password: NEW_PASSWORD });
       expect(again.status).toBe(200);
-      tokens.push(sessionCookie(again).slice('moor_admin='.length));
+      tokens.push(sessionCookie(again).slice('deepsea_admin='.length));
     } finally {
       await stopChild(serve.child);
     }
@@ -236,8 +236,8 @@ test(
     const logs = init.output + serve.output();
     // 确认日志确实收到了（listening 之外还有内容时才有意义；至少有 listening）
     expect(findListening(serve.output())).toBeDefined();
-    for (const needle of [PASSWORD, NEW_PASSWORD, WRONG_PASSWORD, OPS.password, 'moor_as_', 'PRIVATE KEY', ...tokens]) {
-      expect(logs, `日志里出现了 ${needle.startsWith('moor_as_') ? 'moor_as_…' : needle}`).not.toContain(needle);
+    for (const needle of [PASSWORD, NEW_PASSWORD, WRONG_PASSWORD, OPS.password, 'deepsea_as_', 'PRIVATE KEY', ...tokens]) {
+      expect(logs, `日志里出现了 ${needle.startsWith('deepsea_as_') ? 'deepsea_as_…' : needle}`).not.toContain(needle);
     }
     // 错误响应和成功响应都不回显密码
     for (const text of responses) {

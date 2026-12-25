@@ -42,13 +42,13 @@ describe('vm-health / 检测 claude.ai 连接器 / 接了一个连接器（管�
     expect(vm.connectors).toBeNull();
     expect(await connectorAlerts(s)).toEqual([]);
 
-    vm = await pollOnce(clock, A, s, vmId, withConnectors(['claude.ai Moor Test Docs']));
-    expect(vm.connectors).toEqual(['claude.ai Moor Test Docs']);
+    vm = await pollOnce(clock, A, s, vmId, withConnectors(['claude.ai DeepSea Test Docs']));
+    expect(vm.connectors).toEqual(['claude.ai DeepSea Test Docs']);
     // 列表接口里也一样
     const list = await s.get('/admin/api/vms');
     expect(list.status).toBe(200);
     const listed = (list.body.vms as any[]).find((v) => v.id === vmId);
-    expect(listed?.connectors).toEqual(['claude.ai Moor Test Docs']);
+    expect(listed?.connectors).toEqual(['claude.ai DeepSea Test Docs']);
     const alerts = await connectorAlerts(s);
     expect(alerts).toHaveLength(1);
     expect(alerts[0]).toMatchObject({ kind: 'connectors', vmId, vmName: 'vm-a', message: CONNECTORS_MESSAGE, resolvedAt: null });
@@ -61,15 +61,15 @@ describe('vm-health / 检测 claude.ai 连接器 / 接了一个连接器（管�
     m.markReady(vmId);
     const A = await rawAgentNoHealth(m, vmId, agentToken);
 
-    await pollOnce(clock, A, s, vmId, withConnectors(['claude.ai Moor Test Docs']));
+    await pollOnce(clock, A, s, vmId, withConnectors(['claude.ai DeepSea Test Docs']));
     expect(await connectorAlerts(s)).toHaveLength(1);
 
-    let vm = await pollOnce(clock, A, s, vmId, withConnectors(['claude.ai Moor Test Docs']));
-    expect(vm.connectors).toEqual(['claude.ai Moor Test Docs']);
+    let vm = await pollOnce(clock, A, s, vmId, withConnectors(['claude.ai DeepSea Test Docs']));
+    expect(vm.connectors).toEqual(['claude.ai DeepSea Test Docs']);
     expect(await connectorAlerts(s)).toHaveLength(1);
 
-    vm = await pollOnce(clock, A, s, vmId, withConnectors(['claude.ai Moor Test Docs', 'claude.ai Gmail']));
-    expect(vm.connectors).toEqual(['claude.ai Moor Test Docs', 'claude.ai Gmail']);
+    vm = await pollOnce(clock, A, s, vmId, withConnectors(['claude.ai DeepSea Test Docs', 'claude.ai Gmail']));
+    expect(vm.connectors).toEqual(['claude.ai DeepSea Test Docs', 'claude.ai Gmail']);
     const alerts = await connectorAlerts(s);
     expect(alerts).toHaveLength(2);
     expect(alerts[0].message).toBe(CONNECTORS_MESSAGE);

@@ -11,8 +11,8 @@ import path from 'node:path';
 import { expect } from 'vitest';
 import type { Page } from 'playwright';
 import { AUTH_FILE } from '../../../src/main/auth-store.ts';
-import { launchMoor, startUiBackend } from '../../ui-kit/index.ts';
-import type { LaunchOptions, MoorApp, UiBackend, UiBackendOptions } from '../../ui-kit/index.ts';
+import { launchDeepSea, startUiBackend } from '../../ui-kit/index.ts';
+import type { LaunchOptions, DeepSeaApp, UiBackend, UiBackendOptions } from '../../ui-kit/index.ts';
 import { CONNECTION_STATE_TEXT, expectConnectionState, expectText, ids, recording, UI_WAIT_MS, visible } from './chat-helpers.ts';
 import { openSettings } from './files-ui-helpers.ts';
 
@@ -39,18 +39,18 @@ export const SETTLE_MS = 1_500;
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-export async function expectConnected(moor: MoorApp): Promise<void> {
-  await visible(moor.window.getByTestId(ids.main.shell));
-  await expectConnectionState(moor.window, CONNECTION_STATE_TEXT.connected);
+export async function expectConnected(deepsea: DeepSeaApp): Promise<void> {
+  await visible(deepsea.window.getByTestId(ids.main.shell));
+  await expectConnectionState(deepsea.window, CONNECTION_STATE_TEXT.connected);
 }
 
-export async function expectLoginError(moor: MoorApp, text: string): Promise<void> {
-  await expectText(moor.window.getByTestId(ids.login.error), (t) => t.includes(text), `登录页应提示"${text}"`);
+export async function expectLoginError(deepsea: DeepSeaApp, text: string): Promise<void> {
+  await expectText(deepsea.window.getByTestId(ids.login.error), (t) => t.includes(text), `登录页应提示"${text}"`);
 }
 
 /** 停在登录页：登录页可见，主界面不存在，对话列表和输入框不显示。 */
-export async function expectOnLoginPage(moor: MoorApp): Promise<void> {
-  const w = moor.window;
+export async function expectOnLoginPage(deepsea: DeepSeaApp): Promise<void> {
+  const w = deepsea.window;
   await visible(w.getByTestId(ids.login.page));
   expect(await w.getByTestId(ids.main.shell).count(), '登录页上不应有主界面').toBe(0);
   expect(await w.getByTestId(ids.conversations.list).isVisible(), '登录页上不应显示对话列表').toBe(false);
@@ -66,8 +66,8 @@ export interface LoginInput {
 }
 
 /** 在登录页填好并点登录（不等结果）。 */
-export async function submitLogin(moor: MoorApp, input: LoginInput): Promise<void> {
-  const w = moor.window;
+export async function submitLogin(deepsea: DeepSeaApp, input: LoginInput): Promise<void> {
+  const w = deepsea.window;
   await visible(w.getByTestId(ids.login.page));
   await w.getByTestId(ids.login.url).fill(input.url, { timeout: UI_WAIT_MS });
   await w.getByTestId(ids.login.username).fill(input.username, { timeout: UI_WAIT_MS });
@@ -81,14 +81,14 @@ export async function submitLogin(moor: MoorApp, input: LoginInput): Promise<voi
 }
 
 /** 用 be 的地址、子账号和 CA 登录（不等结果）。 */
-export function submitBackendLogin(moor: MoorApp, be: UiBackend, override: Partial<LoginInput> = {}): Promise<void> {
-  return submitLogin(moor, { url: be.url, username: be.username, password: be.password, caPath: be.caPath, ...override });
+export function submitBackendLogin(deepsea: DeepSeaApp, be: UiBackend, override: Partial<LoginInput> = {}): Promise<void> {
+  return submitLogin(deepsea, { url: be.url, username: be.username, password: be.password, caPath: be.caPath, ...override });
 }
 
 /** 用正确的地址、子账号和 CA 登录，等到主界面显示"已连接"。 */
-export async function loginOk(moor: MoorApp, be: UiBackend): Promise<void> {
-  await submitBackendLogin(moor, be);
-  await expectConnected(moor);
+export async function loginOk(deepsea: DeepSeaApp, be: UiBackend): Promise<void> {
+  await submitBackendLogin(deepsea, be);
+  await expectConnected(deepsea);
 }
 
 /** 输入框里的值（登录页预先填好的地址、用户名，密码框是否为空）。 */
@@ -104,13 +104,13 @@ export function savedAuth(userData: string): Record<string, unknown> | null {
 }
 
 /** 在应用主进程里用 safeStorage 解开 auth.json 里保存的记住登录的凭据（应用要还开着，或换一个同一数据目录的应用）。 */
-export async function savedRefreshToken(moor: MoorApp): Promise<string> {
-  const saved = savedAuth(moor.userData);
+export async function savedRefreshToken(deepsea: DeepSeaApp): Promise<string> {
+  const saved = savedAuth(deepsea.userData);
   expect(saved, `数据目录下应有 ${AUTH_FILE}`).not.toBeNull();
   const enc = saved!.refreshEnc;
   expect(typeof enc === 'string' && enc !== '', `${AUTH_FILE} 里应有加密保存的凭据 refreshEnc`).toBe(true);
-  const token = await moor.app.evaluate(({ safeStorage }, e) => safeStorage.decryptString(Buffer.from(e, 'base64')), enc as string);
-  expect(token, '解开的应是管理端发的记住登录的凭据').toMatch(/^moor_rt_/);
+  const token = await deepsea.app.evaluate(({ safeStorage }, e) => safeStorage.decryptString(Buffer.from(e, 'base64')), enc as string);
+  expect(token, '解开的应是管理端发的记住登录的凭据').toMatch(/^deepsea_rt_/);
   return token;
 }
 
@@ -142,8 +142,8 @@ export async function changePasswordInUi(w: Page, oldPassword: string, newPasswo
 }
 
 /** 主窗口的标题（主进程里读 BrowserWindow.getTitle）。 */
-export function windowTitle(moor: MoorApp): Promise<string> {
-  return moor.app.evaluate(({ BrowserWindow }) => {
+export function windowTitle(deepsea: DeepSeaApp): Promise<string> {
+  return deepsea.app.evaluate(({ BrowserWindow }) => {
     const wins = BrowserWindow.getAllWindows();
     if (wins.length !== 1) throw new Error(`expected exactly 1 window, got ${wins.length}`);
     return wins[0]!.getTitle();
@@ -153,21 +153,21 @@ export function windowTitle(moor: MoorApp): Promise<string> {
 export interface ScenarioCtx {
   be: UiBackend;
   /** 启动应用；上一个还开着时报错。 */
-  launch(o?: LaunchOptions): Promise<MoorApp>;
+  launch(o?: LaunchOptions): Promise<DeepSeaApp>;
   /** 关掉应用（之后 finally 不再关）。 */
-  close(m: MoorApp): Promise<void>;
+  close(m: DeepSeaApp): Promise<void>;
 }
 
 /** 每个用例的后端和应用：finally 里先关应用（若还开着）再关后端。backend 是 startUiBackend 的其他选项。 */
 export async function scenario(body: (ctx: ScenarioCtx) => Promise<void>, backend: Omit<UiBackendOptions, 'claude'> = {}): Promise<void> {
   const be = await startUiBackend({ ...backend, claude: recording('single') });
-  let open: MoorApp | undefined;
+  let open: DeepSeaApp | undefined;
   try {
     await body({
       be,
       async launch(o) {
         if (open !== undefined) throw new Error('上一个应用还没关');
-        open = await launchMoor(o);
+        open = await launchDeepSea(o);
         return open;
       },
       async close(m) {

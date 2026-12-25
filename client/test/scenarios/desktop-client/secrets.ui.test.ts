@@ -9,26 +9,26 @@
 //   3. 对话一轮、添加 MCP、改一次密码、退出应用，然后扫描数据目录、error.log 和应用的全部输出；
 //   4. 在同一个数据目录重启（第二次启动），不登录、等自动连接，主进程往 stdout/stderr 写带保存的凭据的文字。
 // 第 1、2、4 个用例守住主进程的脱敏层接线：stdout/stderr 的 write 和 error.log 都经过脱敏层，登录时（错密码也）登记密码。
-// 凭据有 moor_rt_ 的格式规则兜底，第 2、4 个用例分不出是精确登记还是格式规则替换的，只守住"凭据不出现"。
+// 凭据有 deepsea_rt_ 的格式规则兜底，第 2、4 个用例分不出是精确登记还是格式规则替换的，只守住"凭据不出现"。
 // 只看界面行为的第 3 个用例守不住这条接线（应用本来就不往日志里写这些）。
 // 耗时超过界面层 10 秒的预算：一次启动里要走完登录失败、登录、一轮对话、添加 MCP 和改密码。
 //
 // 造数据：
-// - 后端用 startUiBackend（子账号的密码是规格里的 moor-test-pass-plain），claude 用回放 single；沙箱的 bin/claude 换成
+// - 后端用 startUiBackend（子账号的密码是规格里的 deepsea-test-pass-plain），claude 用回放 single；沙箱的 bin/claude 换成
 //   useCapsFixtures 的（mcp add-json 之后改沙箱里 claude 的配置）；
 // - 错的密码是假凭据 WRONG_PASSWORD（规格外，T1：错密码也是凭据，登录失败的文字也要走脱敏层）；新密码是 NEW_PASSWORD；
 // - 记住登录的凭据：测试在应用主进程里用 safeStorage 解开 auth.json 保存的那份（login-helpers.ts 的 savedRefreshToken）；
-// - MCP 的 env 值是 caps-fixtures 的 MCP_SECRET（moor-mcp-secret），env 名 ENV_NAME（API_KEY）；
-// - "应用的日志"：数据目录下的 error.log（主进程写的）和主进程的 stdout/stderr（launchMoor 的 output()）；
+// - MCP 的 env 值是 caps-fixtures 的 MCP_SECRET（deepsea-mcp-secret），env 名 ENV_NAME（API_KEY）；
+// - "应用的日志"：数据目录下的 error.log（主进程写的）和主进程的 stdout/stderr（launchDeepSea 的 output()）；
 //   数据目录整个递归扫描，error.log 也在里面；按 UTF-8 和 UTF-16LE 两种编码找（filesContaining）；
-// - 主进程里写的文字前后带本用例独有的标记（moor-test-...-before/after）：输出里有标记，说明确实捕获到了这一行（前提）；
+// - 主进程里写的文字前后带本用例独有的标记（deepsea-test-...-before/after）：输出里有标记，说明确实捕获到了这一行（前提）；
 // - uncaughtException 的文字以 "write after end" 开头：main.js 的 BENIGN_ERR 认它是收尾小错，只记 error.log、不弹错误框
 //   （stubs 让错误框直接退出应用）。
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { assertSandboxPython, launchMoor, loginMoor, startUiBackend } from '../../ui-kit/index.ts';
-import type { MoorApp, UiBackend } from '../../ui-kit/index.ts';
+import { assertSandboxPython, launchDeepSea, loginDeepSea, startUiBackend } from '../../ui-kit/index.ts';
+import type { DeepSeaApp, UiBackend } from '../../ui-kit/index.ts';
 import { ENV_NAME, MCP_NAME, MCP_SECRET, useCapsFixtures } from './caps-fixtures.ts';
 import { ATTRS, byAttr, CONNECTION_STATE_TEXT, expectConnectionState, expectToast, filesContaining, ids, listFiles, newChat, recording, send, UI_WAIT_MS, userInputText, visible, waitTurnEnd } from './chat-helpers.ts';
 import { callsFrom } from './exec-fixtures.ts';
@@ -36,38 +36,38 @@ import { closeSettings, openSettings } from './files-ui-helpers.ts';
 import { changePasswordInUi, expectLoginError, savedAuth, savedRefreshToken, SPEC_TEXT, submitBackendLogin, waitDisconnectedWith } from './login-helpers.ts';
 
 /** 规格里登录用的密码。 */
-const PLAIN_PASSWORD = 'moor-test-pass-plain';
-const WRONG_PASSWORD = 'moor-test-pass-wrong';
-const NEW_PASSWORD = 'moor-test-pass-new2';
+const PLAIN_PASSWORD = 'deepsea-test-pass-plain';
+const WRONG_PASSWORD = 'deepsea-test-pass-wrong';
+const NEW_PASSWORD = 'deepsea-test-pass-new2';
 /** 脱敏层替换成的文字（tasks 15.0 定的接口）。 */
 const REDACTED = '[REDACTED]';
 /** 记住登录的凭据、连接票据的前缀：数据目录和日志里一个都不能有。 */
-const SECRET_PREFIXES = ['moor_rt_', 'moor_tk_'];
+const SECRET_PREFIXES = ['deepsea_rt_', 'deepsea_tk_'];
 
 const script = recording('single');
 let be: UiBackend | undefined;
-let moor: MoorApp | undefined;
+let deepsea: DeepSeaApp | undefined;
 /** 关掉之后的应用（第 3 个用例关掉，扫描用）。 */
-let closed: MoorApp | undefined;
+let closed: DeepSeaApp | undefined;
 
 beforeAll(async () => {
   be = await startUiBackend({ claude: script, password: PLAIN_PASSWORD });
   assertSandboxPython(be.sandbox);
   useCapsFixtures(be.sandbox);
-  moor = await launchMoor({ stubs: { openDialog: [be.caPath] } });
+  deepsea = await launchDeepSea({ stubs: { openDialog: [be.caPath] } });
 });
 
 afterAll(async () => {
   try {
-    await moor?.close();
+    await deepsea?.close();
   } finally {
     await be?.close();
   }
 });
 
-function started(): { be: UiBackend; moor: MoorApp } {
-  if (be === undefined || moor === undefined) throw new Error('应用没有启动，或者已经关掉');
-  return { be, moor };
+function started(): { be: UiBackend; deepsea: DeepSeaApp } {
+  if (be === undefined || deepsea === undefined) throw new Error('应用没有启动，或者已经关掉');
+  return { be, deepsea };
 }
 
 /** 字节里有没有 needle（UTF-8 或 UTF-16LE）。 */
@@ -80,7 +80,7 @@ function bytesContain(bytes: Buffer, needle: string): boolean {
  * 每行前后带 `<tag>-<位置>-before`、`-after` 标记。等三行的标记都出现在应用的输出里，断言：
  * 每行都是"标记 [REDACTED] 标记"，输出里没有 secret，也没有被切开的前半截。
  */
-async function writeSecretLines(app: MoorApp, secret: string, tag: string): Promise<void> {
+async function writeSecretLines(app: DeepSeaApp, secret: string, tag: string): Promise<void> {
   // 切在靠后的地方：前半截够长，不会碰巧出现在标记或别的输出里
   const cut = secret.length - 4;
   expect(cut).toBeGreaterThan(8);
@@ -124,42 +124,42 @@ async function writeSecretLines(app: MoorApp, secret: string, tag: string): Prom
 }
 
 test('凭据不进日志和数据文件 / 登录失败的密码写进主进程输出时被替换', async () => {
-  const { be: backend, moor: app } = started();
+  const { be: backend, deepsea: app } = started();
   // 错的密码登录失败一次（管理端确实拒绝了它）
   await submitBackendLogin(app, backend, { password: WRONG_PASSWORD });
   await expectLoginError(app, SPEC_TEXT.badPassword);
-  await writeSecretLines(app, WRONG_PASSWORD, 'moor-test-wrong');
+  await writeSecretLines(app, WRONG_PASSWORD, 'deepsea-test-wrong');
 });
 
 test('凭据不进日志和数据文件 / 登录后密码和凭据写进主进程输出和 error.log 时被替换', async () => {
-  const { be: backend, moor: app } = started();
-  await loginMoor(app, backend);
+  const { be: backend, deepsea: app } = started();
+  await loginDeepSea(app, backend);
   await expectConnectionState(app.window, CONNECTION_STATE_TEXT.connected);
   const refresh = await savedRefreshToken(app);
-  await writeSecretLines(app, PLAIN_PASSWORD, 'moor-test-pass');
-  await writeSecretLines(app, refresh, 'moor-test-refresh');
+  await writeSecretLines(app, PLAIN_PASSWORD, 'deepsea-test-pass');
+  await writeSecretLines(app, refresh, 'deepsea-test-refresh');
 
   // error.log：主进程收到一个带密码和凭据的 uncaughtException（BENIGN 的文字，只记日志）
-  const message = `write after end moor-test-errlog-before ${PLAIN_PASSWORD} moor-test-errlog-middle ${refresh} moor-test-errlog-after`;
+  const message = `write after end deepsea-test-errlog-before ${PLAIN_PASSWORD} deepsea-test-errlog-middle ${refresh} deepsea-test-errlog-after`;
   await app.app.evaluate((_electron, m) => {
     (process.emit as (event: string, ...args: unknown[]) => boolean)('uncaughtException', new Error(m));
   }, message);
   const errorLog = path.join(app.userData, 'error.log');
   // 前提：这一条确实写进了 error.log
   await expect
-    .poll(() => (existsSync(errorLog) && readFileSync(errorLog, 'utf8').includes('moor-test-errlog-after') ? 'ok' : 'error.log 里还没有这一条'), { timeout: UI_WAIT_MS })
+    .poll(() => (existsSync(errorLog) && readFileSync(errorLog, 'utf8').includes('deepsea-test-errlog-after') ? 'ok' : 'error.log 里还没有这一条'), { timeout: UI_WAIT_MS })
     .toBe('ok');
   const log = readFileSync(errorLog);
-  expect(log.toString('utf8')).toContain(`moor-test-errlog-before ${REDACTED} moor-test-errlog-middle ${REDACTED} moor-test-errlog-after`);
+  expect(log.toString('utf8')).toContain(`deepsea-test-errlog-before ${REDACTED} deepsea-test-errlog-middle ${REDACTED} deepsea-test-errlog-after`);
   expect(bytesContain(log, PLAIN_PASSWORD), 'error.log 里有密码原文').toBe(false);
   expect(bytesContain(log, refresh), 'error.log 里有凭据原文').toBe(false);
 });
 
 test('凭据不进日志和数据文件 / 登录并添加 MCP 后', async () => {
-  const { be: backend, moor: app } = started();
+  const { be: backend, deepsea: app } = started();
   const w = app.window;
   const calls = callsFrom(backend.claudeCalls);
-  // 前两个用例已经登录失败一次、用 moor-test-pass-plain 登录
+  // 前两个用例已经登录失败一次、用 deepsea-test-pass-plain 登录
   await expectConnectionState(w, CONNECTION_STATE_TEXT.connected);
 
   // 对话一轮
@@ -167,7 +167,7 @@ test('凭据不进日志和数据文件 / 登录并添加 MCP 后', async () => 
   await send(w, userInputText(script));
   await waitTurnEnd(w);
 
-  // 添加 env 为 API_KEY=moor-mcp-secret 的 MCP 服务器
+  // 添加 env 为 API_KEY=deepsea-mcp-secret 的 MCP 服务器
   await openSettings(w, 'mcp');
   await w.getByTestId(ids.settings.mcpAdd).click({ timeout: UI_WAIT_MS });
   await w.getByTestId(ids.settings.mcpAddName).fill(MCP_NAME, { timeout: UI_WAIT_MS });
@@ -188,7 +188,7 @@ test('凭据不进日志和数据文件 / 登录并添加 MCP 后', async () => 
   await expectConnectionState(w, CONNECTION_STATE_TEXT.connected);
 
   // 退出应用（文件落盘、不被占用；stdout/stderr 收完）
-  moor = undefined;
+  deepsea = undefined;
   closed = app;
   await app.close();
 
@@ -213,20 +213,20 @@ test('凭据不进日志和数据文件 / 登录并添加 MCP 后', async () => 
 test('凭据不进日志和数据文件 / 重启后自动连接，保存的凭据写进主进程输出时被替换', async () => {
   const backend = be;
   if (backend === undefined) throw new Error('后端没有启动');
-  if (closed === undefined || moor !== undefined) throw new Error('上一个用例没有关掉应用');
+  if (closed === undefined || deepsea !== undefined) throw new Error('上一个用例没有关掉应用');
   const userData = closed.userData;
   // 前提：上一次已经登录成功，凭据加密保存在 auth.json 里
   const saved = savedAuth(userData);
   expect(typeof saved?.refreshEnc === 'string' && saved.refreshEnc !== '', 'auth.json 里没有保存的凭据').toBe(true);
 
   // 同一个数据目录重启：不登录，等自动连接（判定同 login.ui「重启后自动连接」）
-  const app = await launchMoor({ userData, stubs: { openDialog: [backend.caPath] } });
-  moor = app;
+  const app = await launchDeepSea({ userData, stubs: { openDialog: [backend.caPath] } });
+  deepsea = app;
   await visible(app.window.getByTestId(ids.main.shell));
   await expectConnectionState(app.window, CONNECTION_STATE_TEXT.connected);
   expect(await app.window.getByTestId(ids.login.page).count()).toBe(0);
 
   // 这个进程里没有登录过（没走 auth:login）：保存的凭据是自动连接时读出来的
   const refresh = await savedRefreshToken(app);
-  await writeSecretLines(app, refresh, 'moor-test-relaunch');
+  await writeSecretLines(app, refresh, 'deepsea-test-relaunch');
 });

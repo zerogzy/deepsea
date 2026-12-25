@@ -21,14 +21,14 @@ describe('密码和用户名', () => {
   });
 
   test('哈希的格式；对的密码通过，错的、格式不对、参数被改过的不通过', async () => {
-    const h = await hashPassword('moor-test-pass-1');
+    const h = await hashPassword('deepsea-test-pass-1');
     expect(h).toMatch(/^scrypt\$15\$8\$1\$[A-Za-z0-9_-]{22}\$[A-Za-z0-9_-]{43}$/);
-    expect(await hashPassword('moor-test-pass-1')).not.toBe(h);
-    expect(await verifyPassword(h, 'moor-test-pass-1')).toBe(true);
-    expect(await verifyPassword(h, 'moor-test-pass-2')).toBe(false);
-    expect(await verifyPassword('not a hash', 'moor-test-pass-1')).toBe(false);
-    expect(await verifyPassword(h.replace('scrypt$15$', 'scrypt$20$'), 'moor-test-pass-1')).toBe(false);
-    expect(await verifyPassword(DUMMY_PASSWORD_HASH, 'moor-test-pass-1')).toBe(false);
+    expect(await hashPassword('deepsea-test-pass-1')).not.toBe(h);
+    expect(await verifyPassword(h, 'deepsea-test-pass-1')).toBe(true);
+    expect(await verifyPassword(h, 'deepsea-test-pass-2')).toBe(false);
+    expect(await verifyPassword('not a hash', 'deepsea-test-pass-1')).toBe(false);
+    expect(await verifyPassword(h.replace('scrypt$15$', 'scrypt$20$'), 'deepsea-test-pass-1')).toBe(false);
+    expect(await verifyPassword(DUMMY_PASSWORD_HASH, 'deepsea-test-pass-1')).toBe(false);
   });
 });
 
@@ -61,9 +61,9 @@ describe('设置项', () => {
     ['clientEntry.host', 'example.invalid', false],
     ['clientEntry.port', 0, true],
     ['clientEntry.port', -1, false],
-    ['agentEntry.extraHostnames', ['moor.example.invalid', '10.0.0.1'], true],
+    ['agentEntry.extraHostnames', ['deepsea.example.invalid', '10.0.0.1'], true],
     ['agentEntry.extraHostnames', ['-bad.example'], false],
-    ['agentEntry.extraHostnames', 'moor.example.invalid', false],
+    ['agentEntry.extraHostnames', 'deepsea.example.invalid', false],
     ['reclaim.unattendedMs', 0, true],
     ['reclaim.unattendedMs', 2 ** 31, false],
     ['limits.client.bytesBurst', 1024, false],
@@ -72,9 +72,9 @@ describe('设置项', () => {
     expect(isValidSetting(key, value)).toBe(ok);
   });
 
-  test('证书的主机名：中转端入口固定带 moor-manager，使用端入口固定带 localhost 和 127.0.0.1，去重', () => {
-    const s = resolveSettings({ 'agentEntry.extraHostnames': ['MOOR-MANAGER', 'x.example.invalid'], 'clientEntry.hostnames': ['localhost', 'y.example.invalid'] });
-    expect(agentEntryHostnames(s)).toEqual(['moor-manager', 'x.example.invalid']);
+  test('证书的主机名：中转端入口固定带 deepsea-manager，使用端入口固定带 localhost 和 127.0.0.1，去重', () => {
+    const s = resolveSettings({ 'agentEntry.extraHostnames': ['DEEPSEA-MANAGER', 'x.example.invalid'], 'clientEntry.hostnames': ['localhost', 'y.example.invalid'] });
+    expect(agentEntryHostnames(s)).toEqual(['deepsea-manager', 'x.example.invalid']);
     expect(clientEntryHostnames(s)).toEqual(['localhost', 'y.example.invalid', '127.0.0.1']);
   });
 });

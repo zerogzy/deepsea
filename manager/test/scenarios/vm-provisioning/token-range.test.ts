@@ -22,7 +22,7 @@ import { generateToken } from '../../../src/tokens.ts';
 
 const GiB = 1024 * 1024 * 1024;
 const IMAGE_SIZE_BYTES = 10 * GiB;
-const SWITCH = 'moor-test-sw';
+const SWITCH = 'deepsea-test-sw';
 
 let caPem = '';
 beforeAll(async () => {
@@ -54,14 +54,14 @@ beforeEach(() => {
 
 function validParams(overrides: Partial<CreateVmParams> = {}): CreateVmParams {
   return {
-    name: 'moor-test-vm',
+    name: 'deepsea-test-vm',
     cpus: 2,
     memoryMiB: 2048,
     diskGiB: 40,
     vlan: 100,
-    managerUrl: 'wss://moor-manager:8443/agent',
+    managerUrl: 'wss://deepsea-manager:8443/agent',
     caPem,
-    token: 'moor_at_validtoken0123456789',
+    token: 'deepsea_at_validtoken0123456789',
     switchName: SWITCH,
     baseImage,
     vmRoot,
@@ -90,23 +90,23 @@ function visibleTexts(err: HyperVParamError): string[] {
 const OUT_OF_RANGE: Array<{ label: string; token: string; parts: string[] }> = [
   {
     label: 'U+0085（NEL）',
-    token: 'moor_at_TKMARKNELONE\u0085TKMARKNELTWO',
-    parts: ['moor_at_TKMARKNELONE', 'TKMARKNELTWO', '\u0085'],
+    token: 'deepsea_at_TKMARKNELONE\u0085TKMARKNELTWO',
+    parts: ['deepsea_at_TKMARKNELONE', 'TKMARKNELTWO', '\u0085'],
   },
   {
     label: '冒号',
-    token: 'moor_at_TKMARKCOLONONE:TKMARKCOLONTWO',
-    parts: ['moor_at_TKMARKCOLONONE', 'TKMARKCOLONTWO'],
+    token: 'deepsea_at_TKMARKCOLONONE:TKMARKCOLONTWO',
+    parts: ['deepsea_at_TKMARKCOLONONE', 'TKMARKCOLONTWO'],
   },
   {
     label: '井号',
-    token: 'moor_at_TKMARKHASHONE#TKMARKHASHTWO',
-    parts: ['moor_at_TKMARKHASHONE', 'TKMARKHASHTWO'],
+    token: 'deepsea_at_TKMARKHASHONE#TKMARKHASHTWO',
+    parts: ['deepsea_at_TKMARKHASHONE', 'TKMARKHASHTWO'],
   },
   {
     label: '中文',
-    token: 'moor_at_TKMARKCJKONE凭据片段TKMARKCJKTWO',
-    parts: ['moor_at_TKMARKCJKONE', '凭据片段', 'TKMARKCJKTWO'],
+    token: 'deepsea_at_TKMARKCJKONE凭据片段TKMARKCJKTWO',
+    parts: ['deepsea_at_TKMARKCJKONE', '凭据片段', 'TKMARKCJKTWO'],
   },
 ];
 
@@ -142,12 +142,12 @@ describe('vm-provisioning / 建 VM 的参数先校验 / token 里有范围之外
   });
 });
 
-/** `moor_at_` 加 43 个 base64url 字符，含 `-` 和 `_`。 */
-const ISSUED_STYLE_TOKEN = `moor_at_${'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde'}`;
+/** `deepsea_at_` 加 43 个 base64url 字符，含 `-` 和 `_`。 */
+const ISSUED_STYLE_TOKEN = `deepsea_at_${'AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde'}`;
 
 describe('vm-provisioning / 建 VM 的参数先校验 / 管理端签发的接入凭据合规', () => {
-  test('moor_at_ 加 43 个 base64url 字符（含 - 和 _）的 token 参数校验通过', () => {
-    const suffix = ISSUED_STYLE_TOKEN.slice('moor_at_'.length);
+  test('deepsea_at_ 加 43 个 base64url 字符（含 - 和 _）的 token 参数校验通过', () => {
+    const suffix = ISSUED_STYLE_TOKEN.slice('deepsea_at_'.length);
     expect(suffix).toHaveLength(43);
     expect(suffix).toMatch(/^[A-Za-z0-9_-]+$/);
     expect(suffix).toContain('-');
@@ -157,8 +157,8 @@ describe('vm-provisioning / 建 VM 的参数先校验 / 管理端签发的接入
 
   test('管理端 generateToken 签发的接入凭据参数校验通过', () => {
     for (let i = 0; i < 50; i++) {
-      const token = `moor_at_${generateToken()}`;
-      expect(token.length - 'moor_at_'.length).toBe(43);
+      const token = `deepsea_at_${generateToken()}`;
+      expect(token.length - 'deepsea_at_'.length).toBe(43);
       expect(() => validateCreateVmParams(validParams({ token }), { imageVirtualSizeBytes })).not.toThrow();
     }
   });
@@ -167,7 +167,7 @@ describe('vm-provisioning / 建 VM 的参数先校验 / 管理端签发的接入
     const hv: FakeHyperV = createFakeHyperV();
     hv.addSwitch(SWITCH, 'Private');
     await createVm(validParams({ token: ISSUED_STYLE_TOKEN }), { runner: hv.runner, imageVirtualSizeBytes });
-    expect(hv.vm('moor-test-vm')).toBeDefined();
+    expect(hv.vm('deepsea-test-vm')).toBeDefined();
   });
 });
 

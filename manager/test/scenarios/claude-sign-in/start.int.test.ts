@@ -10,7 +10,7 @@
 //
 // 中转端有两种：真实的 startTestAgent（claude 命令行回放录制 auth-login-rejected 等），用来看 claude 进程的参数、环境和
 // "第一次启动的进程被结束"；原始连接（tm.connectAgent），测试自己读 agent.signIn.*、自己回，用来交回不合格的链接、一直不回。
-import { RESERVED_CID } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createCliReplay, createFakeClock } from '../../../../packages/test-kit/src/index.ts';
 import { cliSequence, procEnded, RECORDED_LINK, rejectedScript, SECOND_LINK, secondLinkScript } from '../../../../agent/test/scenarios/claude-sign-in/derived-recordings.ts';
@@ -132,13 +132,13 @@ describe('claude-sign-in / 识别授权链接 / 中转端交回不合格的链�
 
   // tasks 11.1 第 3 项：管理端独立再查，多查用户名密码、非默认端口、主机名大小写和后缀
   const BAD_LINKS: Array<[string, string]> = [
-    ['主机名是后缀', 'https://claude.ai.example.invalid/oauth/authorize?moor-test-query'],
-    ['带用户名密码', 'https://moor-test:pw@claude.ai/oauth/authorize?moor-test-query'],
-    ['非默认端口', 'https://claude.ai:8443/oauth/authorize?moor-test-query'],
-    ['主机名大写', 'https://CLAUDE.AI/oauth/authorize?moor-test-query'],
-    ['http', 'http://claude.ai/oauth/authorize?moor-test-query'],
-    ['路径不对', 'https://claude.ai/oauth/token?moor-test-query'],
-    ['回调地址是本机', 'https://claude.com/cai/oauth/authorize?moor-test-query&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback'],
+    ['主机名是后缀', 'https://claude.ai.example.invalid/oauth/authorize?deepsea-test-query'],
+    ['带用户名密码', 'https://deepsea-test:pw@claude.ai/oauth/authorize?deepsea-test-query'],
+    ['非默认端口', 'https://claude.ai:8443/oauth/authorize?deepsea-test-query'],
+    ['主机名大写', 'https://CLAUDE.AI/oauth/authorize?deepsea-test-query'],
+    ['http', 'http://claude.ai/oauth/authorize?deepsea-test-query'],
+    ['路径不对', 'https://claude.ai/oauth/token?deepsea-test-query'],
+    ['回调地址是本机', 'https://claude.com/cai/oauth/authorize?deepsea-test-query&redirect_uri=http%3A%2F%2Flocalhost%3A54545%2Fcallback'],
   ];
 
   test('中转端交回的其他不合格链接（后缀、用户名密码、端口、大小写、协议、路径、本机回调）都回 502 bad_link、不显示，各发一次 cancel', async () => {
@@ -149,7 +149,7 @@ describe('claude-sign-in / 识别授权链接 / 中转端交回不合格的链�
       await answerStart(A, bad);
       const res = await resP;
       expectApiError(res, 502, 'bad_link', label);
-      expect(res.text.includes('moor-test-query'), `${label}：响应里有链接`).toBe(false);
+      expect(res.text.includes('deepsea-test-query'), `${label}：响应里有链接`).toBe(false);
       const c = await A.next(isMethod('agent.signIn.cancel'));
       expect(c.cid, label).toBe(RESERVED_CID);
       A.send({ ch: 'rpc', id: c.id, result: {} });
@@ -162,7 +162,7 @@ describe('claude-sign-in / 识别授权链接 / 中转端交回不合格的链�
 describe('claude-sign-in / 重新授权时的提醒 / 已分配的 VM 重新授权', () => {
   test('对 assigned 的 VM 开始授权：返回的结果里 warning 为 assigned_vm', async () => {
     const { m, s } = await h.setup();
-    const { vmId, agentToken } = await subWithVmAs(m, s, 'alice', 'moor-test-pass-1', 'vm-a');
+    const { vmId, agentToken } = await subWithVmAs(m, s, 'alice', 'deepsea-test-pass-1', 'vm-a');
     const A = await rawAgentFor(m, vmId, agentToken);
     expect(await stateOf(s, vmId)).toBe('assigned');
     const body = await startWithRaw(s, vmId, A, RECORDED_LINK);

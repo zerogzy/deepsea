@@ -13,7 +13,7 @@ export interface VlanAddresses {
   prefixLength: 30;
   /** `<network>/30`。 */
   subnet: string;
-  /** 网关，也是 DNS 和 moor-manager。 */
+  /** 网关，也是 DNS 和 deepsea-manager。 */
   gateway: string;
   /** VM 的地址。 */
   vm: string;

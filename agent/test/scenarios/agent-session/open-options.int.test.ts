@@ -2,7 +2,7 @@
 // 依据：openspec/changes/p1c-desktop-client/specs/agent-session/spec.md 的这四条需求；
 // design.md 决策 6「参数校验」「SessionSettings」「startRun 每次都传」、决策 7（session.open 的新参数）、
 // 决策 14（录制 thinking；回放能拿到启动参数 ReplayProcess.args 和 SDK 写入的每一行 inputs）。
-// 接口：@moor/protocol 的 MethodSpec['session.open']（appendSystemPrompt、disabledSkills、disabledMcpServers）、
+// 接口：@deepsea/protocol 的 MethodSpec['session.open']（appendSystemPrompt、disabledSkills、disabledMcpServers）、
 // MAX_APPEND_SYSTEM_PROMPT_BYTES、MAX_DISABLED_ENTRIES、MAX_DISABLED_NAME_LENGTH。
 //
 // 启动参数的写法按录制 meta 行里的真实参数（thinking.jsonl 等）和 SDK 0.3.330 的 sdk.mjs 核对过：
@@ -16,7 +16,7 @@
 // 参数校验的细节（边界值、规范化）在 packages/protocol/test/scenarios/agent-session/open-params.test.ts；
 // 这里只按场景断言中转端返回 BAD_REQUEST、不启动 claude 进程。
 import { afterEach, describe, expect, test } from 'vitest';
-import { MAX_APPEND_SYSTEM_PROMPT_BYTES, MAX_DISABLED_ENTRIES, MAX_DISABLED_NAME_LENGTH } from '@moor/protocol';
+import { MAX_APPEND_SYSTEM_PROMPT_BYTES, MAX_DISABLED_ENTRIES, MAX_DISABLED_NAME_LENGTH } from '@deepsea/protocol';
 import { argValue, createReplaySpawnSequence, loadRecording, makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 import type { ReplayProcess, ReplaySpawnSequence, TestConnection } from '../../../../packages/test-kit/src/index.ts';
 import {

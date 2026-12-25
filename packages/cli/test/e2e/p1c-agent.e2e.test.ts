@@ -1,6 +1,6 @@
 // 端到端测试：P1c 中转端（tasks 16.1「中转端」），真实 claude（haiku），走测试自己的原始协议连接：
-//   - 工作目录的 CLAUDE.md 要求回复末尾带 MOOR-CLAUDE-MD，回复里有它（默认系统提示和 project 设置生效）；
-//   - appendSystemPrompt 要求带 MOOR-APPEND，回复里有它；
+//   - 工作目录的 CLAUDE.md 要求回复末尾带 DEEPSEA-CLAUDE-MD，回复里有它（默认系统提示和 project 设置生效）；
+//   - appendSystemPrompt 要求带 DEEPSEA-APPEND，回复里有它；
 //   - 思考文本非空；
 //   - 中途插话后会话能休眠；
 //   - 后台任务完成后 claude 自己开的一轮显示为 running；
@@ -17,10 +17,10 @@
 //
 // 中转端的空闲时长 IDLE_MS 经 startVmAgent 的 reclaim 写进 VM 里中转端的配置（同 P1a）：没有生效时等休眠的两项超时失败。
 //
-// VM 上的工作目录：/tmp/moor-test-<运行编号>-e2ep1c-<随机>/ 下的 md（放 CLAUDE.md）、plain、fork、mcp（放 .mcp.json 和
+// VM 上的工作目录：/tmp/deepsea-test-<运行编号>-e2ep1c-<随机>/ 下的 md（放 CLAUDE.md）、plain、fork、mcp（放 .mcp.json 和
 // .claude/settings.local.json），由 beforeAll 用 vmExec 建，收尾删除；claude 为这些目录写的会话记录
-// （<配置目录>/projects/-tmp-moor-test-<运行编号>-e2ep1c-<随机>-*）收尾一并删除。
-// MCP 服务器是 packages/cli/test/e2e/fixtures/moor-test-mcp-server.mjs，随 syncToVm 同步到 ~/moor-e2e/work，用 VM 上的 node 启动。
+// （<配置目录>/projects/-tmp-deepsea-test-<运行编号>-e2ep1c-<随机>-*）收尾一并删除。
+// MCP 服务器是 packages/cli/test/e2e/fixtures/deepsea-test-mcp-server.mjs，随 syncToVm 同步到 ~/deepsea-e2e/work，用 VM 上的 node 启动。
 //
 // 额度：全部用 haiku。开 9 个会话、发 13 条消息：CLAUDE.md 1 条；附加说明和思考 2 条；中途插话 2 条；后台任务 1 条
 // （claude 自己再开 1 轮）；停后台任务 1 条；分叉的原对话 2 条、分叉出的 1 条；MCP 两个对话各 1 条。
@@ -51,10 +51,10 @@ const DORMANT_TIMEOUT = IDLE_MS + 60_000;
 const MODEL = 'haiku';
 
 /**
- * VM 上的临时目录（绝对路径，moor-test- 前缀）。运行编号只含小写字母和数字，整个路径只含 [a-z0-9/-]，
+ * VM 上的临时目录（绝对路径，deepsea-test- 前缀）。运行编号只含小写字母和数字，整个路径只含 [a-z0-9/-]，
  * 可以直接放进 vmExec 的命令。
  */
-const REMOTE = `/tmp/moor-test-${getRunId()}-e2ep1c-${randomUUID().slice(0, 8)}`;
+const REMOTE = `/tmp/deepsea-test-${getRunId()}-e2ep1c-${randomUUID().slice(0, 8)}`;
 const DIR_MD = `${REMOTE}/md`;
 const DIR_PLAIN = `${REMOTE}/plain`;
 const DIR_FORK = `${REMOTE}/fork`;
@@ -62,9 +62,9 @@ const DIR_MCP = `${REMOTE}/mcp`;
 /** claude 给这些目录的会话记录所在的目录名前缀（路径里的非字母数字换成 -）。 */
 const TRANSCRIPT_PREFIX = REMOTE.replace(/[^A-Za-z0-9]/g, '-');
 
-const MARK_CLAUDE_MD = 'MOOR-CLAUDE-MD';
-const MARK_APPEND = 'MOOR-APPEND';
-const CLAUDE_MD = `# Moor end-to-end test\n\nEnd every reply with a final line that contains exactly this token: ${MARK_CLAUDE_MD}\n`;
+const MARK_CLAUDE_MD = 'DEEPSEA-CLAUDE-MD';
+const MARK_APPEND = 'DEEPSEA-APPEND';
+const CLAUDE_MD = `# DeepSea end-to-end test\n\nEnd every reply with a final line that contains exactly this token: ${MARK_CLAUDE_MD}\n`;
 const APPEND_PROMPT = `End every reply with a final line that contains exactly this token: ${MARK_APPEND}`;
 const PROMPT_HELLO = 'Say hello in one short sentence. Do not use any tools.';
 const PROMPT_THINK = 'What is 3847 * 2963? Think it through step by step before answering, then reply with just the number.';
@@ -85,9 +85,9 @@ const PROMPT_FORK_ASK = 'List every word I asked you to remember, separated by s
 const PROMPT_OK = 'Reply with exactly the word: ok. Do not use any tools.';
 
 /** .mcp.json 里的服务器名和它的工具在 claude 里的名字前缀（mcp__<规范化的服务器名>__）。 */
-const MCP_SERVER = 'moor-test-mcp';
+const MCP_SERVER = 'deepsea-test-mcp';
 const MCP_TOOL_PREFIX = `mcp__${MCP_SERVER}__`;
-/** fixtures 下的 MCP 服务器同步到 VM 后相对 ~/moor-e2e/work 的路径。 */
+/** fixtures 下的 MCP 服务器同步到 VM 后相对 ~/deepsea-e2e/work 的路径。 */
 const MCP_SCRIPT_REL = 'packages/cli/test/e2e/fixtures/deepsea-test-mcp-server.mjs';
 
 interface Ev {
@@ -109,7 +109,7 @@ async function nextEvent(conn: TestConnection, sid: string, afterSeq: number, pr
 
 const isResult = (m: any): boolean => m?.type === 'result';
 const isInit = (m: any): boolean => m?.type === 'system' && m?.subtype === 'init';
-const isStateEvent = (m: any): boolean => m?.type === 'moor_session_state';
+const isStateEvent = (m: any): boolean => m?.type === 'deepsea_session_state';
 const isTasksChanged = (m: any): boolean => m?.type === 'system' && m?.subtype === 'background_tasks_changed' && Array.isArray(m?.tasks);
 
 /** assistant 消息里某类内容块（text 的 text、thinking 的 thinking）拼起来。 */
@@ -181,7 +181,7 @@ describe('P1c 端到端：中转端的启动参数、后台任务、分叉、禁
     await vmWrite(`${DIR_MD}/CLAUDE.md`, CLAUDE_MD);
 
     // MCP：VM 上 node 和服务器脚本的绝对路径
-    const where = await vmExec(`command -v node && printf '%s\\n' "${'$'}HOME/moor-e2e/work/${MCP_SCRIPT_REL}"`);
+    const where = await vmExec(`command -v node && printf '%s\\n' "${'$'}HOME/deepsea-e2e/work/${MCP_SCRIPT_REL}"`);
     expect(where.code, where.stderr).toBe(0);
     const [nodePath, scriptPath] = where.stdout.trim().split('\n');
     expect(nodePath, 'node on the VM').toMatch(/^\/[A-Za-z0-9/._-]+$/);
@@ -222,7 +222,7 @@ describe('P1c 端到端：中转端的启动参数、后台任务、分叉、禁
   // ---------- 默认系统提示、三处设置、附加说明、思考 ----------
 
   // agent-session：启动时带默认系统提示和 user、project、local 三处设置（CLAUDE.md 属于 project）
-  test('工作目录的 CLAUDE.md 生效：要求回复末尾带 MOOR-CLAUDE-MD，回复里有它', async () => {
+  test('工作目录的 CLAUDE.md 生效：要求回复末尾带 DEEPSEA-CLAUDE-MD，回复里有它', async () => {
     const { sid } = await open({ cwd: DIR_MD });
     const evs = await turn(sid, PROMPT_HELLO, 'hello in the CLAUDE.md directory');
     expect(evs.at(-1)!.msg.subtype).toBe('success');
@@ -237,7 +237,7 @@ describe('P1c 端到端：中转端的启动参数、后台任务、分叉、禁
   let appendBroken: string | undefined;
 
   // agent-session：session.open 的 appendSystemPrompt 加在默认系统提示后面
-  test('appendSystemPrompt 生效：要求带 MOOR-APPEND，回复里有它', async () => {
+  test('appendSystemPrompt 生效：要求带 DEEPSEA-APPEND，回复里有它', async () => {
     onTestFailed(() => {
       appendBroken ??= 'appendSystemPrompt';
     });
@@ -276,7 +276,7 @@ describe('P1c 端到端：中转端的启动参数、后台任务、分叉、禁
     const result = await nextEvent(raw, sid, fg.seq, isResult, TURN_TIMEOUT, 'result of the interrupted-by-message turn');
     expect(result.msg.subtype).toBe('success');
     const dormant = await nextEvent(raw, sid, result.seq, isStateEvent, DORMANT_TIMEOUT, 'dormant event after the mid-turn message');
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' });
     expect(await listed(sid)).toMatchObject({ state: 'dormant', pending: 0, backgroundTasks: 0 });
   }, 600_000);
 
@@ -390,7 +390,7 @@ describe('P1c 端到端：中转端的启动参数、后台任务、分叉、禁
     expect(forked, 'the forked session was not opened (see the fork test)').toBeDefined();
     const { sid, claudeSessionId } = forked!;
     const dormant = await nextEvent(raw, sid, 0, isStateEvent, DORMANT_TIMEOUT, 'dormant event of the forked session');
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' });
     expect(await listed(sid)).toMatchObject({ state: 'dormant', claudeSessionId });
 
     const evs = await turn(sid, PROMPT_FORK_ASK, 'first message of the forked session');
@@ -421,7 +421,7 @@ describe('P1c 端到端：中转端的启动参数、后台任务、分叉、禁
     // 对照：不禁用时服务器连上，工具在列表里（没有这一步，"没有"可能只是服务器没配上）
     const on = await mcpInit({}, 'MCP enabled');
     const onTools = (on.tools as unknown[]).map(String).filter((t) => t.startsWith(MCP_TOOL_PREFIX));
-    expect(onTools, `tools of ${MCP_SERVER}; mcp_servers: ${JSON.stringify(on.mcp_servers)}`).toContain(`${MCP_TOOL_PREFIX}moor_echo`);
+    expect(onTools, `tools of ${MCP_SERVER}; mcp_servers: ${JSON.stringify(on.mcp_servers)}`).toContain(`${MCP_TOOL_PREFIX}deepsea_echo`);
 
     const off = await mcpInit({ disabledMcpServers: [MCP_SERVER] }, 'MCP disabled');
     const offTools = (off.tools as unknown[]).map(String).filter((t) => t.startsWith(MCP_TOOL_PREFIX));

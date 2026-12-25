@@ -103,11 +103,11 @@ describe('session-idle-reclaim / 只在等回答时的等待上限 / 没人订�
     // 事后从头订阅：这个请求的 settled（cancelled）在前，dormant / unattended 在后，各恰好一条
     await subscribe(watcher, sid, 0);
     const dormant = await waitForEvent(watcher, sid, isDormant());
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'unattended' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'unattended' });
     const evs = events(watcher, sid);
     const settled = evs.filter(isSettled(requestId));
     expect(settled).toHaveLength(1);
-    expect(settled[0]!.msg).toEqual({ type: 'moor_request_settled', request_id: requestId, outcome: 'cancelled' });
+    expect(settled[0]!.msg).toEqual({ type: 'deepsea_request_settled', request_id: requestId, outcome: 'cancelled' });
     expect(settled[0]!.seq).toBeGreaterThan(req.seq);
     expect(settled[0]!.seq).toBeLessThan(dormant.seq);
     expect(evs.filter(isDormant())).toHaveLength(1);
@@ -191,14 +191,14 @@ describe('session-idle-reclaim / 只在等回答时的等待上限 / 离开时�
     expect(Date.now()).toBeGreaterThanOrEqual(leftAt + U);
     await subscribe(watcher, sid, 0);
     const dormant = await waitForEvent(watcher, sid, isDormant());
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'unattended' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'unattended' });
     const evs = events(watcher, sid);
     const reqs = evs.filter(isControlRequest);
     expect(reqs).toHaveLength(1);
     const requestId = reqs[0]!.msg.request_id as string;
     const settled = evs.filter(isSettled(requestId));
     expect(settled).toHaveLength(1);
-    expect(settled[0]!.msg).toEqual({ type: 'moor_request_settled', request_id: requestId, outcome: 'cancelled' });
+    expect(settled[0]!.msg).toEqual({ type: 'deepsea_request_settled', request_id: requestId, outcome: 'cancelled' });
     expect(settled[0]!.seq).toBeLessThan(dormant.seq);
     expect((await answer(watcher, sid, requestId, { behavior: 'allow' })).error?.code).toBe('NO_SUCH_REQUEST');
     for (const g of answersGiven(seq.spawns[0]!.proc)) expect(g.response.behavior).toBe('deny');

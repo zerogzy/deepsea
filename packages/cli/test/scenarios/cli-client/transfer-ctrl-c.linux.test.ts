@@ -1,7 +1,7 @@
 // 场景测试（Linux 专有）：cli-client / 上传文件 / 上传中按 Ctrl+C，cli-client / 下载文件 / 下载中按 Ctrl+C
 // 来源：这个测试来自 P1b 审查意见 F-cli-2。
 // 实现依据：p1b-files-and-streams design.md 决策 14（upload、download 在 SIGINT 时取消流、等终止帧（最多 5 秒），download 删掉本地的临时文件，
-// 以 130 退出）、决策 6（上传在失败、取消时关闭文件、删除远端临时文件 .<目标名>.moor-<随机>.part）、决策 3（额度窗口）。
+// 以 130 退出）、决策 6（上传在失败、取消时关闭文件、删除远端临时文件 .<目标名>.deepsea-<随机>.part）、决策 3（额度窗口）。
 // Linux 专有：要向 CLI 发真实的 SIGINT（Windows 上 child.kill('SIGINT') 直接结束进程）。由 pnpm test:vm 在开发 VM 里跑。
 //
 // 让传输停在中途：中转端经 fs-helpers.ts 的 GateProxy 连管理端，卡住中转端到管理端的方向。
@@ -11,7 +11,7 @@
 // 卡住的只是中转端到管理端的方向，CLI 发出的 CANCEL 照常到达中转端；中转端回的终止帧被卡住，CLI 最多等 5 秒。
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { STREAM_WINDOW_BYTES } from '@moor/protocol';
+import { STREAM_WINDOW_BYTES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording, startTestAgent, startTestGateway } from '../../../../test-kit/src/index.ts';
 import { MiB, names, remotePath, startGateProxy, workDir, writeRandomFile } from './fs-helpers.ts';
@@ -32,7 +32,7 @@ async function gatedEnv(remote: string): Promise<{ proxy: GateProxy; connArgs: s
   return {
     proxy,
     connArgs: ['--url', `${gw.url}/client`, '--ca', writeCaFile(gw.ca)],
-    env: cliEnv({ MOOR_TOKEN: gw.clientToken(CLIENT) }),
+    env: cliEnv({ DEEPSEA_TOKEN: gw.clientToken(CLIENT) }),
   };
 }
 
@@ -78,7 +78,7 @@ describe('cli-client / 上传文件 / 上传中按 Ctrl+C', () => {
     const src = path.join(local, 'big.bin');
     writeRandomFile(src, size);
     const target = path.join(remote, 'big.bin');
-    const isPart = (n: string): boolean => /^\.big\.bin\.moor-[0-9a-f]{8}\.part$/.test(n);
+    const isPart = (n: string): boolean => /^\.big\.bin\.deepsea-[0-9a-f]{8}\.part$/.test(n);
     const partSize = (): number | undefined => {
       const part = readdirSync(remote).find(isPart);
       return part === undefined ? undefined : statSync(path.join(remote, part)).size;

@@ -1,6 +1,6 @@
 // 场景测试：cli-client / 上传文件
-// 依据：specs/cli-client/spec.md「上传文件」；design.md 决策 14（moor upload [--overwrite] [连接选项] <本地文件> <远端路径>；
-// 本地文件读不出来时打印 "moor: cannot read local file"，以 1 退出；成功时不输出；FS 错误打印 "moor: FS_FAILED (<reason>)"）、
+// 依据：specs/cli-client/spec.md「上传文件」；design.md 决策 14（deepsea upload [--overwrite] [连接选项] <本地文件> <远端路径>；
+// 本地文件读不出来时打印 "deepsea: cannot read local file"，以 1 退出；成功时不输出；FS 错误打印 "deepsea: FS_FAILED (<reason>)"）、
 // 决策 6（上传先写临时文件再放到目标）、决策 11。
 // 测试中转端跑在测试进程里，远端文件放在测试自己的临时目录，见 fs-helpers.ts。
 import { existsSync, readFileSync } from 'node:fs';
@@ -52,7 +52,7 @@ describe('cli-client / 上传文件 / 远端已存在', () => {
     const exit = await cli.waitExit(15_000);
 
     expect(exit.code, cli.describe()).toBe(1);
-    expect(cli.stderrLines()).toContain('moor: FS_FAILED (exists)');
+    expect(cli.stderrLines()).toContain('deepsea: FS_FAILED (exists)');
     expect(readFileSync(target).equals(old)).toBe(true);
     expect(names(remote)).toEqual(['exists.txt']);
   }, 20_000);
@@ -86,7 +86,7 @@ describe('cli-client / 上传文件 / 本地文件不存在', () => {
     const exit = await cli.waitExit(15_000);
 
     expect(exit.code, cli.describe()).toBe(1);
-    expect(cli.stderrLines()).toContain('moor: cannot read local file');
+    expect(cli.stderrLines()).toContain('deepsea: cannot read local file');
     expect(existsSync(target)).toBe(false);
     expect(names(remote)).toEqual([]);
   }, 20_000);

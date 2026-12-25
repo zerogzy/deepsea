@@ -4,7 +4,7 @@
 // 造数据：
 // - 两个用例各自启动后端和应用（系统通知成功还是失败由启动时的 stubs.notificationFails 定），finally 里先关应用再关后端；
 // - stubs 替换 Notification.prototype.show：不真的弹出，记下标题和正文（Notification.show），成功时发 show、失败时发 failed；
-//   BrowserWindow.flashFrame 记下参数（BrowserWindow.flashFrame）；都在 moor.stubCalls() 里；
+//   BrowserWindow.flashFrame 记下参数（BrowserWindow.flashFrame）；都在 deepsea.stubCalls() 里；
 // - "窗口不在前台"：主进程里开一个测试自己的小窗口抢走焦点（不用最小化，原因见 sendToBackground），并断言前提：
 //   主窗口 isFocused() 为 false、页面里 document.hasFocus() 为 false。
 //   Playwright 默认打开 Chromium 的焦点模拟（document.hasFocus() 总是 true），这里先用 CDP 关掉，页面看到的是真实的焦点；
@@ -21,8 +21,8 @@
 import { expect, test } from 'vitest';
 import type { Page } from 'playwright';
 import type { ReplayScript } from '../../../../packages/test-kit/src/index.ts';
-import { launchMoor, loginMoor, startUiBackend } from '../../ui-kit/index.ts';
-import type { MoorApp, StubCall } from '../../ui-kit/index.ts';
+import { launchDeepSea, loginDeepSea, startUiBackend } from '../../ui-kit/index.ts';
+import type { DeepSeaApp, StubCall } from '../../ui-kit/index.ts';
 import {
   ATTRS,
   byAttr,
@@ -45,17 +45,17 @@ import {
   waitTurnEnd,
 } from './chat-helpers.ts';
 import type { Json, RpcSource, TrackedReplay } from './chat-helpers.ts';
-import type { MoorClient } from '../../../../packages/client-core/src/index.ts';
+import type { DeepSeaClient } from '../../../../packages/client-core/src/index.ts';
 
 /** 应用内提示的规格原文。 */
 const WAITING_TEXT = '有一个请求在等你回答';
 
 interface NotifyCtx {
-  moor: MoorApp;
+  deepsea: DeepSeaApp;
   w: Page;
   replay: TrackedReplay;
   rpcs: RpcSource;
-  other(): Promise<MoorClient>;
+  other(): Promise<DeepSeaClient>;
 }
 
 /**
@@ -65,17 +65,17 @@ interface NotifyCtx {
 async function notifyScenario(scripts: ReplayScript[], notificationFails: boolean, release: () => void, body: (ctx: NotifyCtx) => Promise<void>): Promise<void> {
   const replay = trackedReplay(scripts);
   const be = await startUiBackend({ claude: replay.seq });
-  let moor: MoorApp | undefined;
-  let otherClient: MoorClient | undefined;
+  let deepsea: DeepSeaApp | undefined;
+  let otherClient: DeepSeaClient | undefined;
   try {
-    moor = await launchMoor({ stubs: { openDialog: [be.caPath], notificationFails } });
-    const app = moor;
-    await loginMoor(app, be);
+    deepsea = await launchDeepSea({ stubs: { openDialog: [be.caPath], notificationFails } });
+    const app = deepsea;
+    await loginDeepSea(app, be);
     // 关掉 Playwright 的焦点模拟：页面里的 document.hasFocus() 反映窗口真实的焦点
     const cdp = await app.app.context().newCDPSession(app.window);
     await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
     await body({
-      moor: app,
+      deepsea: app,
       w: app.window,
       replay,
       rpcs: (method) => be.manager.rpcs.filter((r) => method === undefined || r.method === method).map((r) => ({ method: r.method, params: (r.params ?? {}) as Json })),
@@ -88,7 +88,7 @@ async function notifyScenario(scripts: ReplayScript[], notificationFails: boolea
   } finally {
     release();
     try {
-      await moor?.close();
+      await deepsea?.close();
     } finally {
       await be.close();
     }
@@ -100,13 +100,13 @@ async function notifyScenario(scripts: ReplayScript[], notificationFails: boolea
  * 页面里 document.hasFocus() 为 false。
  * 不用最小化：Windows 上最小化后 isFocused() 仍是 true（实测），主进程据此判断时会以为窗口还在前台。
  */
-async function sendToBackground(moor: MoorApp, w: Page): Promise<void> {
-  await moor.app.evaluate(({ BrowserWindow }) => {
-    const thief = new BrowserWindow({ width: 320, height: 240, show: true, title: 'moor-test-focus' });
-    (globalThis as { __moorTestFocusWindow?: unknown }).__moorTestFocusWindow = thief;
+async function sendToBackground(deepsea: DeepSeaApp, w: Page): Promise<void> {
+  await deepsea.app.evaluate(({ BrowserWindow }) => {
+    const thief = new BrowserWindow({ width: 320, height: 240, show: true, title: 'deepsea-test-focus' });
+    (globalThis as { __deepseaTestFocusWindow?: unknown }).__deepseaTestFocusWindow = thief;
     thief.focus();
   });
-  const win = await moor.app.browserWindow(w);
+  const win = await deepsea.app.browserWindow(w);
   await expect
     .poll(
       async () => {
@@ -120,13 +120,13 @@ async function sendToBackground(moor: MoorApp, w: Page): Promise<void> {
 }
 
 /** 关掉测试的小窗口，主窗口获得焦点，断言它回到了前台。 */
-async function bringToForeground(moor: MoorApp, w: Page): Promise<void> {
-  await moor.app.evaluate(() => {
-    const g = globalThis as { __moorTestFocusWindow?: { isDestroyed(): boolean; destroy(): void } };
-    if (g.__moorTestFocusWindow !== undefined && !g.__moorTestFocusWindow.isDestroyed()) g.__moorTestFocusWindow.destroy();
-    g.__moorTestFocusWindow = undefined;
+async function bringToForeground(deepsea: DeepSeaApp, w: Page): Promise<void> {
+  await deepsea.app.evaluate(() => {
+    const g = globalThis as { __deepseaTestFocusWindow?: { isDestroyed(): boolean; destroy(): void } };
+    if (g.__deepseaTestFocusWindow !== undefined && !g.__deepseaTestFocusWindow.isDestroyed()) g.__deepseaTestFocusWindow.destroy();
+    g.__deepseaTestFocusWindow = undefined;
   });
-  const win = await moor.app.browserWindow(w);
+  const win = await deepsea.app.browserWindow(w);
   await win.evaluate((bw) => {
     bw.show();
     bw.focus();
@@ -153,14 +153,14 @@ declare const document: { hasFocus(): boolean };
 test('通知 / 窗口不在前台时一轮结束', async () => {
   const gate = holdGate();
   const script = recording('single', (s) => [{ kind: 'hold', beforeLine: lineOf(s, isResult), until: gate.until }]);
-  await notifyScenario([script], false, gate.release, async ({ moor, w, replay, rpcs }) => {
+  await notifyScenario([script], false, gate.release, async ({ deepsea, w, replay, rpcs }) => {
     await newChat(w);
     await send(w, userInputText(script));
     const sid = await sessionSid(rpcs);
     // 回放停在 result 之前：把窗口放到后台，前提都成立后再放行
-    await sendToBackground(moor, w);
+    await sendToBackground(deepsea, w);
     expect(replay.emitted.some((e) => isResult(e.obj)), '前提：窗口放到后台之前 result 不应吐出（hold 生效）').toBe(false);
-    const from = (await moor.stubCalls()).length;
+    const from = (await deepsea.stubCalls()).length;
     gate.release();
     await waitEmitted(replay, isResult, ' result');
 
@@ -169,7 +169,7 @@ test('通知 / 窗口不在前台时一轮结束', async () => {
     await expect
       .poll(
         async () => {
-          const shown = callsNamed((await moor.stubCalls()).slice(from), 'Notification.show');
+          const shown = callsNamed((await deepsea.stubCalls()).slice(from), 'Notification.show');
           if (shown.length === 0) return '还没有发出系统通知';
           const title = ((await item.getByTestId(ids.conversations.title).first().textContent({ timeout: 1_000 })) ?? '').trim();
           const sent = (shown[0]!.args[0] as { title?: string }).title;
@@ -179,7 +179,7 @@ test('通知 / 窗口不在前台时一轮结束', async () => {
       )
       .toBe('ok');
 
-    await bringToForeground(moor, w);
+    await bringToForeground(deepsea, w);
     await waitTurnEnd(w);
   });
 });
@@ -189,14 +189,14 @@ test('通知 / 系统通知发不出来', async () => {
   const gate = holdGate();
   const script = recording('perm-allow', (s) => [{ kind: 'hold', beforeLine: lineOf(s, isPermRequest), until: gate.until }]);
   await notifyScenario([script], true, gate.release, async (ctx) => {
-    const { moor, w, replay, rpcs } = ctx;
+    const { deepsea, w, replay, rpcs } = ctx;
     await newChat(w, { permissionMode: 'default', planMode: false });
     await send(w, userInputText(script));
     const sid = await sessionSid(rpcs);
     // 回放停在审批请求之前：把窗口放到后台，前提都成立后再放行
-    await sendToBackground(moor, w);
+    await sendToBackground(deepsea, w);
     expect(replay.emitted.some((e) => isPermRequest(e.obj)), '前提：窗口放到后台之前审批请求不应吐出（hold 生效）').toBe(false);
-    const from = (await moor.stubCalls()).length;
+    const from = (await deepsea.stubCalls()).length;
     gate.release();
     await waitEmitted(replay, isPermRequest, '审批请求');
     const [published] = await pendingRequests(await ctx.other(), sid);
@@ -206,7 +206,7 @@ test('通知 / 系统通知发不出来', async () => {
     await expect
       .poll(
         async () => {
-          const calls = (await moor.stubCalls()).slice(from);
+          const calls = (await deepsea.stubCalls()).slice(from);
           const tried = callsNamed(calls, 'Notification.show').length > 0;
           const flashing = callsNamed(calls, 'BrowserWindow.flashFrame').some((c) => c.args[0] === true);
           return tried && flashing ? 'ok' : `系统通知 ${tried ? '已试过' : '没试过'}，flashFrame(true) ${flashing ? '已调用' : '没调用'}：${JSON.stringify(calls)}`;
@@ -216,7 +216,7 @@ test('通知 / 系统通知发不出来', async () => {
       .toBe('ok');
 
     // 窗口回到前台后，应用内显示"有一个请求在等你回答"
-    await bringToForeground(moor, w);
+    await bringToForeground(deepsea, w);
     await expectToast(w, WAITING_TEXT, `应用内应提示"${WAITING_TEXT}"`);
 
     // 收尾：允许这一步，让这一轮照录制结束

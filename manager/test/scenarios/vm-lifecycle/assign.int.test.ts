@@ -14,7 +14,7 @@ import type { AdminClient, TestManager } from '../../../../packages/test-kit/src
 import { ep } from '../sub-accounts/helpers.ts';
 import { expectError, getVm, ISO_RE, MISSING_VM_ID } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 let mgr: TestManager | undefined;
 afterEach(async () => {

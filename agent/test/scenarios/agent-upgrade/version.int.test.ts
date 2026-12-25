@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AgentHealth } from '@moor/protocol';
+import type { AgentHealth } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createCliReplay, loadCliRecording, makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 import type { TestAgentOptions } from '../../../../packages/test-kit/src/index.ts';

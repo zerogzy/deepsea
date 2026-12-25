@@ -3,7 +3,7 @@
 // 停止后台任务（停止一个后台任务、任务不存在）。
 // 依据：openspec/changes/p1a-session-interaction/specs/session-control/spec.md；design.md 决策 7（交给 SDK 的方法、
 // 错误映射、message 是固定文字）、决策 8（参数）、决策 11（录制、故障脚本、时长只断言下限）。
-// 接口：@moor/protocol 的 session.setModel / setEffort / setPermissionMode / stopTask、ControlFailedData；
+// 接口：@deepsea/protocol 的 session.setModel / setEffort / setPermissionMode / stopTask、ControlFailedData；
 // AgentOptions.controlTimeoutMs（TestAgent 透传）。
 //
 // 录制和回放的顺序（packages/test-kit/recordings/README.md「SDK 依次写入」）：
@@ -11,7 +11,7 @@
 //   回放按顺序比对控制请求的 subtype，所以测 setEffort 之前要先 setModel，测 setPermissionMode 之前要先 setModel、setEffort。
 //   回放不比控制请求的参数，测试里给的参数（如 effort high）可以和录制的不同，断言 SDK 实际写入的参数。
 // - controls-reject：initialize → user → set_model（被拒绝）→ user。
-// - background-stop：initialize → user → stop_task（不存在的 moor-no-such-task）→ stop_task（真的那个）。
+// - background-stop：initialize → user → stop_task（不存在的 deepsea-no-such-task）→ stop_task（真的那个）。
 // - 故障脚本 control-rejected、control-delayed 基于 controls，写入顺序和它相同。
 // 测试结束时没走完录制的，关闭中转端时结束 stdin，回放按录制的退出码退出，不算回放错误。
 import { afterEach, describe, expect, test } from 'vitest';
@@ -25,7 +25,7 @@ import {
   fails,
   getSession,
   isBackgroundTasks,
-  isMoor,
+  isDeepSea,
   isResult,
   isTaskNotification,
   ok,
@@ -55,12 +55,12 @@ describe('session-control / 控制指令的结果和错误 / claude 拒绝', () 
     const sid = await openSession(client);
     await firstTurn(client, sid);
 
-    const error = await controlFails(client, 'session.setModel', { sid, model: 'moor-no-such-model' }, 'rejected');
+    const error = await controlFails(client, 'session.setModel', { sid, model: 'deepsea-no-such-model' }, 'rejected');
     // 前提：确实交给了 claude
-    expect(controlRequestsGiven(agent.claudes[0]!, 'set_model').map((r) => r.model)).toEqual(['moor-no-such-model']);
-    // message 是固定文字：录制里 claude 回的是 "Model 'moor-no-such-model' not found"
+    expect(controlRequestsGiven(agent.claudes[0]!, 'set_model').map((r) => r.model)).toEqual(['deepsea-no-such-model']);
+    // message 是固定文字：录制里 claude 回的是 "Model 'deepsea-no-such-model' not found"
     expect(typeof error.message).toBe('string');
-    expect(error.message).not.toContain('moor-no-such-model');
+    expect(error.message).not.toContain('deepsea-no-such-model');
     expect(error.message).not.toContain('not found');
 
     // 会话仍可用
@@ -117,7 +117,7 @@ describe('session-control / 控制指令的结果和错误 / 会话已结束', (
     const sid = await openSession(client);
     await firstTurn(client, sid, 'ping');
     expect(await ok(client, 'session.close', { sid })).toEqual({});
-    await waitForEvent(client, sid, isMoor);
+    await waitForEvent(client, sid, isDeepSea);
 
     await fails(client, 'session.setModel', { sid, model: 'sonnet' }, 'SESSION_ENDED');
     expect(controlRequestsGiven(agent.claudes[0]!, 'set_model')).toEqual([]);
@@ -129,7 +129,7 @@ describe('session-control / 控制指令的结果和错误 / 会话已结束', (
 describe('session-control / 控制指令的结果和错误 / 会话不存在', () => {
   test('对一个不存在的 sid 调用 session.setPermissionMode：返回 NO_SUCH_SESSION，不启动 claude 进程', async () => {
     const { agent, client } = await setup(cleanups, { claude: loadRecording('single') });
-    await fails(client, 'session.setPermissionMode', { sid: 'moor-test-no-such-session', mode: 'acceptEdits' }, 'NO_SUCH_SESSION');
+    await fails(client, 'session.setPermissionMode', { sid: 'deepsea-test-no-such-session', mode: 'acceptEdits' }, 'NO_SUCH_SESSION');
     expect(agent.claudes).toHaveLength(0);
   });
 });
@@ -212,11 +212,11 @@ describe('session-control / 停止后台任务 / 停止一个后台任务', () =
     const sid = await openSession(client, { permissionMode: 'bypassPermissions' });
     const taskId = await runBackgroundTask(client, sid);
     // 录制顺序：先停了一个不存在的任务 ID（见「任务不存在」），再停真的那个
-    expect(await ok(client, 'session.stopTask', { sid, taskId: 'moor-no-such-task' })).toEqual({});
+    expect(await ok(client, 'session.stopTask', { sid, taskId: 'deepsea-no-such-task' })).toEqual({});
 
     const from = client.frames.length;
     expect(await ok(client, 'session.stopTask', { sid, taskId })).toEqual({});
-    expect(controlRequestsGiven(agent.claudes[0]!, 'stop_task').map((r) => r.task_id)).toEqual(['moor-no-such-task', taskId]);
+    expect(controlRequestsGiven(agent.claudes[0]!, 'stop_task').map((r) => r.task_id)).toEqual(['deepsea-no-such-task', taskId]);
     const notification = await waitForEvent(client, sid, isTaskNotification(taskId), { from });
     expect(notification.msg.status).toBe('stopped');
     expectNoReplayErrors(agent);
@@ -229,8 +229,8 @@ describe('session-control / 停止后台任务 / 任务不存在', () => {
     const sid = await openSession(client, { permissionMode: 'bypassPermissions' });
     const taskId = await runBackgroundTask(client, sid);
 
-    expect(await ok(client, 'session.stopTask', { sid, taskId: 'moor-no-such-task' })).toEqual({});
-    expect(controlRequestsGiven(agent.claudes[0]!, 'stop_task').map((r) => r.task_id)).toEqual(['moor-no-such-task']);
+    expect(await ok(client, 'session.stopTask', { sid, taskId: 'deepsea-no-such-task' })).toEqual({});
+    expect(controlRequestsGiven(agent.claudes[0]!, 'stop_task').map((r) => r.task_id)).toEqual(['deepsea-no-such-task']);
     await sleep(300);
     expect(events(client, sid).some(isTaskNotification())).toBe(false);
 

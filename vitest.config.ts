@@ -17,9 +17,9 @@ const projects: TestProjectInlineConfiguration[] = testLayers({ platform: proces
   }),
 );
 
-/** 同时跑的测试文件数的上限：默认 6；MOOR_MAX_WORKERS 是 1 到 6 的整数时用它（别的值忽略，不让它把上限抬高）。 */
+/** 同时跑的测试文件数的上限：默认 6；DEEPSEA_MAX_WORKERS 是 1 到 6 的整数时用它（别的值忽略，不让它把上限抬高）。 */
 function maxWorkersCap(): number {
-  const n = Number(process.env.MOOR_MAX_WORKERS);
+  const n = Number(process.env.DEEPSEA_MAX_WORKERS);
   return Number.isInteger(n) && n >= 1 && n <= 6 ? n : 6;
 }
 
@@ -34,7 +34,7 @@ export default defineConfig({
     // CPU 却没有满（推测是并发起进程变慢，具体是调度、杀毒扫描还是别的没有查明）。限到 6 个全部通过，
     // 总耗时没有变长（p1c 16.3 实测：90 到 110 秒，原来 93 到 200 秒）。6 是按这台宿主机取的上限；
     // 核数少的机器（开发 VM）保持 vitest 原来的默认值，写死的数字不会按 CPU 数往下压，所以取两者中小的。
-    // 环境变量 MOOR_MAX_WORKERS 能把上限再压低（只压不抬，仍取小的）：CI 的 host job 设成 2（p3b-vm-access 加了测试后，
+    // 环境变量 DEEPSEA_MAX_WORKERS 能把上限再压低（只压不抬，仍取小的）：CI 的 host job 设成 2（p3b-vm-access 加了测试后，
     // 4 核 runner 上 3 个文件并发时 host (1) 两次运行挂了 4 个不同的计时敏感用例，见 docs/ci.md）
     maxWorkers: Math.min(maxWorkersCap(), Math.max(1, availableParallelism() - 1)),
     projects,

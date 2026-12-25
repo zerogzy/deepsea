@@ -1,7 +1,7 @@
 // agent-exec 场景测试共用的小工具。只用 exec.ts、connection.ts 的接口定义和 test-kit。
 import { expect } from 'vitest';
-import type { ExecResult, ParamsOf } from '@moor/protocol';
-import { MAX_ID_LENGTH } from '@moor/protocol';
+import type { ExecResult, ParamsOf } from '@deepsea/protocol';
+import { MAX_ID_LENGTH } from '@deepsea/protocol';
 import { RpcFailure } from '../../../src/connection.ts';
 import { runExec } from '../../../src/exec.ts';
 import type { ExecOptions } from '../../../src/exec.ts';

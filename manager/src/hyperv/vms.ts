@@ -147,7 +147,7 @@ export async function cleanupFailedCreate(
 }
 
 /**
- * 按名字（区分大小写，和模块的 Find-MoorVm 一样）在 listVms 的结果里找 VM，返回它的目录（Get-VM 的 Path）。
+ * 按名字（区分大小写，和模块的 Find-DeepSeaVm 一样）在 listVms 的结果里找 VM，返回它的目录（Get-VM 的 Path）。
  * listVms 只读 Get-VM 的名字、状态和路径，不碰盘：盘文件不在的 VM 也查得到（审查 R2-S-2）。
  * 没有返回 undefined；不止一台以 HyperVOpError（exists）失败；结果形状不对以 hyperv 失败，不当成不存在。
  */
@@ -347,7 +347,7 @@ export interface InstallNetworkParams {
   routerImage: string;
   /** VM 根目录，路由 VM 的文件放在 `<vmRoot>\<routerName>\`。 */
   vmRoot: string;
-  /** 管理端的中转端口：VM 连 moor-manager 的这个端口，转到宿主机的同一端口。 */
+  /** 管理端的中转端口：VM 连 deepsea-manager 的这个端口，转到宿主机的同一端口。 */
   relayPort: number;
   /**
    * 宿主机的公网 IPv4 地址（p3b-vm-access design.md 决策 5），写进路由 VM 的丢弃集合。每项是点分十进制的 IPv4，最多 64 个；

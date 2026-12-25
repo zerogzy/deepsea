@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'vitest';
 import { createFakeProvider, FakeProviderError } from '../src/fake-provider.ts';
 
-const SPEC = { vmId: 'vm-000000000001', cpuCount: 2, memoryMiB: 4096, diskGiB: 40, agentToken: 'moor_at_fake-token-for-tests' };
+const SPEC = { vmId: 'vm-000000000001', cpuCount: 2, memoryMiB: 4096, diskGiB: 40, agentToken: 'deepsea_at_fake-token-for-tests' };
 
 describe('createFakeProvider', () => {
   test('记下调用和截下的 agentToken；providerData 原样传回时记下', async () => {

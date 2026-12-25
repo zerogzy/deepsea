@@ -17,7 +17,7 @@ const NAME = 'vm-test-1';
 const VLAN = 100;
 const RELAY_PORT = 8443;
 /** 假的接入 token，只用于测试。 */
-const TOKEN = 'moor_at_FAKE-token_for_test';
+const TOKEN = 'deepsea_at_FAKE-token_for_test';
 
 const GATEWAY = '10.64.1.145';
 const VM_CIDR = '10.64.1.146/30';
@@ -100,32 +100,32 @@ describe('vm-provisioning / seed 的内容 / 生成的 seed', () => {
     expect(Array.isArray(ud)).toBe(false);
   });
 
-  test('agent.json：managerUrl、claudePath，ca 和 tokenFile 指向 /etc/moor 下的文件', () => {
+  test('agent.json：managerUrl、claudePath，ca 和 tokenFile 指向 /etc/deepsea 下的文件', () => {
     const files = writeFiles(parseUserData(seed.userData));
-    const agentJson = JSON.parse(decodeContent(findFile(files, '/etc/moor/agent.json'))) as Record<string, unknown>;
-    expect(agentJson['managerUrl']).toBe('wss://moor-manager:8443/agent');
-    expect(agentJson['claudePath']).toBe('/home/moor/.local/bin/claude');
+    const agentJson = JSON.parse(decodeContent(findFile(files, '/etc/deepsea/agent.json'))) as Record<string, unknown>;
+    expect(agentJson['managerUrl']).toBe('wss://deepsea-manager:8443/agent');
+    expect(agentJson['claudePath']).toBe('/home/deepsea/.local/bin/claude');
     expect(typeof agentJson['ca']).toBe('string');
     expect(typeof agentJson['tokenFile']).toBe('string');
-    // 路径相对 /etc/moor（design 决策 5）；写成绝对路径也按同一规则解析。
-    expect(path.posix.resolve('/etc/moor', agentJson['ca'] as string)).toBe('/etc/moor/ca.crt');
-    expect(path.posix.resolve('/etc/moor', agentJson['tokenFile'] as string)).toBe('/etc/moor/agent.token');
+    // 路径相对 /etc/deepsea（design 决策 5）；写成绝对路径也按同一规则解析。
+    expect(path.posix.resolve('/etc/deepsea', agentJson['ca'] as string)).toBe('/etc/deepsea/ca.crt');
+    expect(path.posix.resolve('/etc/deepsea', agentJson['tokenFile'] as string)).toBe('/etc/deepsea/agent.token');
   });
 
   test('ca.crt 的内容等于 CA PEM', () => {
     const files = writeFiles(parseUserData(seed.userData));
-    expect(decodeContent(findFile(files, '/etc/moor/ca.crt'))).toBe(caPem);
+    expect(decodeContent(findFile(files, '/etc/deepsea/ca.crt'))).toBe(caPem);
   });
 
-  test('agent.token：内容是 token，属主 moor:moor，权限 0600', () => {
+  test('agent.token：内容是 token，属主 deepsea:deepsea，权限 0600', () => {
     const files = writeFiles(parseUserData(seed.userData));
-    const tok = findFile(files, '/etc/moor/agent.token');
+    const tok = findFile(files, '/etc/deepsea/agent.token');
     expect(decodeContent(tok).trim()).toBe(TOKEN);
-    expect(tok.owner).toBe('moor:moor');
+    expect(tok.owner).toBe('deepsea:deepsea');
     expect(tok.permissions).toBe('0600');
   });
 
-  test('hosts：bootcmd 把 moor-manager 指到 VLAN 100 的网关，manage_etc_hosts 为 false', () => {
+  test('hosts：bootcmd 把 deepsea-manager 指到 VLAN 100 的网关，manage_etc_hosts 为 false', () => {
     const ud = parseUserData(seed.userData);
     expect(ud['manage_etc_hosts']).toBe(false);
     const bootcmd = ud['bootcmd'];
@@ -135,7 +135,7 @@ describe('vm-provisioning / seed 的内容 / 生成的 seed', () => {
       if (Array.isArray(c) && c.every((x) => typeof x === 'string')) return (c as string[]).join(' ');
       throw new Error(`bootcmd 的项既不是字符串也不是字符串数组：${JSON.stringify(c)}`);
     });
-    expect(cmds.some((c) => c.includes(GATEWAY) && c.includes('moor-manager'))).toBe(true);
+    expect(cmds.some((c) => c.includes(GATEWAY) && c.includes('deepsea-manager'))).toBe(true);
   });
 
   test('network-config：v2，唯一网卡的地址、默认网关、DNS 按 VLAN 100 算出', () => {
@@ -180,7 +180,7 @@ describe('vm-provisioning / seed 的内容 / 生成的 seed', () => {
 
     const ud = parseUserData(seed.userData);
     const files = writeFiles(ud);
-    const rest = files.filter((f) => f.path !== '/etc/moor/agent.token');
+    const rest = files.filter((f) => f.path !== '/etc/deepsea/agent.token');
     expect(rest).toHaveLength(files.length - 1);
     // 其余各项解码后也不含 token（防止编码过的内容藏着 token）。
     for (const f of rest) expect(decodeContent(f), f.path).not.toContain(TOKEN);

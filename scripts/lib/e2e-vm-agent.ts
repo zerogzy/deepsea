@@ -6,8 +6,8 @@
 //   claudeConfigDir（p2-manager 19.1），随临时目录一起删；有 signInLoginMs 时改用 e2e-agent-main.ts 启动中转端，
 //   把它作为授权期限传过去（中转端配置文件没有这一项）。token 和 CA 经标准输入传，不出现在命令行
 //   （ps 看得到命令行）。port 是 ssh -R 在 VM 里分配的端口，转发到宿主机上测试网关的随机端口。
-// - 先按 test-kit 的规则清理 /tmp 下的残留（pid 文件里的进程已经不在的 moor-test-* 目录），再用 makeTempDir 建
-//   moor-test-<runId>-e2eagent-* 临时目录（0700，pid 文件记本脚本的 PID），写 CA、token（0600）和中转端配置，
+// - 先按 test-kit 的规则清理 /tmp 下的残留（pid 文件里的进程已经不在的 deepsea-test-* 目录），再用 makeTempDir 建
+//   deepsea-test-<runId>-e2eagent-* 临时目录（0700，pid 文件记本脚本的 PID），写 CA、token（0600）和中转端配置，
 //   managerUrl 为 wss://localhost:<port>/agent，claude 用 ~/.npm-global/bin/claude（docs/dev-vm.md）。
 // - 启动 node agent/src/main.ts --config <配置>，中转端的日志（stderr）原样转发到本脚本的 stderr。
 //   启动后在标准输出写一行 {"event":"started","pid":<中转端 PID>,"dir":<临时目录>,"claudeConfigDir":<目录或 null>}，
@@ -20,7 +20,7 @@
 //   管不到的：另开进程组或会话的后代，包括中转端 exec 起的 shell（Linux 上 exec 的命令自成进程组）；中转端退出时
 //   还没跑完的 exec 命令会留到它自己结束。
 // - 宿主机的 ssh 被强杀后标准输出成了断开的管道，写入出错（EPIPE）时忽略，照常走上面的收尾。
-// - MOOR_E2E_VM_AGENT_MAIN 只供本脚本自己的测试换掉中转端入口。
+// - DEEPSEA_E2E_VM_AGENT_MAIN 只供本脚本自己的测试换掉中转端入口。
 //   写文件或启动中转端失败时同样删掉临时目录再退出；本脚本被 SIGKILL 时留下的目录由下一次启动时清理。
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
@@ -125,7 +125,7 @@ function main(): void {
         { mode: 0o600 },
       );
       const defaultMain = path.join(REPO_ROOT, input.signInLoginMs === undefined ? 'agent/src/main.ts' : 'scripts/lib/e2e-agent-main.ts');
-      const agentMain = process.env.MOOR_E2E_VM_AGENT_MAIN ?? defaultMain;
+      const agentMain = process.env.DEEPSEA_E2E_VM_AGENT_MAIN ?? defaultMain;
       const extraArgs = input.signInLoginMs === undefined ? [] : ['--sign-in-login-ms', String(input.signInLoginMs)];
       agent = spawn(process.execPath, [agentMain, '--config', configFile, ...extraArgs], {
         cwd: os.homedir(),

@@ -9,7 +9,7 @@ import { CLIENT, Cleanups, cliEnv, runCli, writeCaFile } from './scenarios/cli-c
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
-const ATTACK = 'x\nmoor: reconnected\r\n\u001b]52;c;ZWNobyBwd25lZA==\u0007\u001b[2J\u009b31m';
+const ATTACK = 'x\ndeepsea: reconnected\r\n\u001b]52;c;ZWNobyBwd25lZA==\u0007\u001b[2J\u009b31m';
 // eslint-disable-next-line no-control-regex
 const CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/;
 
@@ -21,20 +21,20 @@ async function env() {
   return {
     agent,
     args: ['--url', `${gw.url}/client`, '--ca', caFile],
-    env: cliEnv({ MOOR_TOKEN: gw.clientToken(CLIENT) }),
+    env: cliEnv({ DEEPSEA_TOKEN: gw.clientToken(CLIENT) }),
   };
 }
 
 const request = (agent: TestConnection, method: string) => agent.next((f) => f.ch === 'rpc' && f.method === method, 10_000);
 
-test('错误信息里的换行和 ESC 序列不进 moor: 提示行', async () => {
+test('错误信息里的换行和 ESC 序列不进 deepsea: 提示行', async () => {
   const { agent, args, env: e } = await env();
   const cli = runCli(['sessions', ...args], e, cleanups);
   const req = await request(agent, 'session.list');
   agent.send({ ch: 'rpc', id: req.id, error: { code: 'INTERNAL', message: ATTACK } });
   expect((await cli.waitExit(10_000)).code).toBe(1);
   expect(cli.stderr).not.toMatch(CONTROLS);
-  expect(cli.stderrLines()).toEqual(['moor: INTERNAL: xmoor: reconnected]52;c;ZWNobyBwd25lZA==[2J31m']);
+  expect(cli.stderrLines()).toEqual(['deepsea: INTERNAL: xdeepsea: reconnected]52;c;ZWNobyBwd25lZA==[2J31m']);
 });
 
 test('exec：信号名过滤后写进提示行，远端输出原样输出', async () => {
@@ -48,7 +48,7 @@ test('exec：信号名过滤后写进提示行，远端输出原样输出', asyn
   });
   expect((await cli.waitExit(10_000)).code).toBe(1);
   expect(cli.stdout).toBe('out\u001b[31m');
-  expect(cli.stderr).toBe('err\u001b[0mmoor: command terminated by SIGKILLxmoor: reconnected]52;c;ZWNobyBwd25lZA==[2J31m\n');
+  expect(cli.stderr).toBe('err\u001b[0mdeepsea: command terminated by SIGKILLxdeepsea: reconnected]52;c;ZWNobyBwd25lZA==[2J31m\n');
 });
 
 test('chat：回复文字只保留换行和制表符，结束原因过滤后写进提示行', async () => {
@@ -68,11 +68,11 @@ test('chat：回复文字只保留换行和制表符，结束原因过滤后写�
   ev(3, { type: 'assistant', message: { id: 'm1', content: [{ type: 'text', text: `a\tb${ATTACK}` }] } });
   ev(4, { type: 'stream_event', event: { type: 'message_stop' } });
   ev(5, { type: 'result', subtype: 'success' });
-  ev(6, { type: 'moor_session_state', state: 'ended', reason: ATTACK });
-  await cli.waitStderrLine(/^moor: session ended/, 10_000);
+  ev(6, { type: 'deepsea_session_state', state: 'ended', reason: ATTACK });
+  await cli.waitStderrLine(/^deepsea: session ended/, 10_000);
   cli.endInput();
   expect((await cli.waitExit(10_000)).code).toBe(0);
-  expect(cli.stdout).toBe('a\tbx\nmoor: reconnected\n]52;c;ZWNobyBwd25lZA==[2J31m\n[end]\n');
+  expect(cli.stdout).toBe('a\tbx\ndeepsea: reconnected\n]52;c;ZWNobyBwd25lZA==[2J31m\n[end]\n');
   expect(cli.stderr).not.toMatch(CONTROLS);
-  expect(cli.stderrLines()).toContain('moor: session ended (xmoor: reconnected]52;c;ZWNobyBwd25lZA==[2J31m)');
+  expect(cli.stderrLines()).toContain('deepsea: session ended (xdeepsea: reconnected]52;c;ZWNobyBwd25lZA==[2J31m)');
 });

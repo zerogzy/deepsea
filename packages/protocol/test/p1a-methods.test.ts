@@ -207,7 +207,7 @@ describe('结果', () => {
   });
 
   it('session.list 的每项带 claudeSessionId、pending，状态可以是 dormant', () => {
-    const item = { sid: 's', state: 'dormant', lastSeq: 3, claudeSessionId: UUID, pending: 1, cwd: '/home/moor-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 };
+    const item = { sid: 's', state: 'dormant', lastSeq: 3, claudeSessionId: UUID, pending: 1, cwd: '/home/deepsea-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 };
     expect(parseResult('session.list', { sessions: [item] })).toEqual({ ok: true, result: { sessions: [item] } });
     expect(parseResult('session.list', { sessions: [{ ...item, state: 'sleeping' }] }).ok).toBe(false);
     expect(parseResult('session.list', { sessions: [{ ...item, pending: -1 }] }).ok).toBe(false);

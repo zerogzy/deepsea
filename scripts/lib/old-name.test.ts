@@ -121,6 +121,16 @@ describe('例外的四种放行方式', () => {
     );
   });
 
+  test('录制里只是子串的写法不放行：录制里有 moor-test-query、xmoor-bash-ok，测试里的 moor-test、moor-bash-ok 照报', () => {
+    const rules: ExceptionRule[] = [{ kind: 'recorded', paths: ['t.test.ts'], reason: 'r' }];
+    const c = ctx(rules, ['{"line":"https://claude.ai/oauth/authorize?moor-test-query","out":"xmoor-bash-ok"}']);
+    const text = "const a = 'moor-test';\nconst b = 'moor-bash-ok';\nconst q = 'moor-test-query';";
+    expect(scanText('t.test.ts', text, c).map((f) => [f.line, f.token])).toEqual([
+      [1, 'moor-test'],
+      [2, 'moor-bash-ok'],
+    ]);
+  });
+
   test('按写法放行：只放行列出的写法', () => {
     const c = ctx([{ kind: 'tokens', paths: ['m/t.test.ts'], tokens: ['moor_at_', 'X-Moor-Admin'], reason: 'r' }]);
     expect(scanText('m/t.test.ts', "'moor_at_' + 'X-Moor-Admin'", c)).toEqual([]);
@@ -195,6 +205,13 @@ describe('选文件', () => {
 describe('verify', () => {
   test('纯机械替换：没有手工改动', () => {
     expect(verifyContent('a.ts', Buffer.from('MOOR_X\nmoor\n'), Buffer.from('DEEPSEA_X\ndeepsea\n'), NO_EXCEPTIONS)).toBeNull();
+  });
+
+  test('工作区按 eol=crlf 检出：提交里是 LF、工作区是 CRLF，只差换行符的不算手工改动；多改的字照报', () => {
+    expect(verifyContent('a.ps1', Buffer.from('# moor\nx\n'), Buffer.from('# deepsea\r\nx\r\n'), NO_EXCEPTIONS)).toBeNull();
+    expect(verifyContent('a.ps1', Buffer.from('# moor\nx\n'), Buffer.from('# deepsea\r\ny\r\n'), NO_EXCEPTIONS)).not.toBeNull();
+    // 提交里本来就有 \r 的不做换算：CRLF 改成 LF 也是改动
+    expect(verifyContent('a.ps1', Buffer.from('# moor\r\n'), Buffer.from('# deepsea\n'), NO_EXCEPTIONS)).not.toBeNull();
   });
 
   test('多改了一个字：报出那一行', () => {

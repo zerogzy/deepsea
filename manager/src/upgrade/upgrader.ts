@@ -14,8 +14,8 @@
 // - 立即升级：不看会话，排到队首；409 agent_offline / up_to_date / upgrade_in_progress / unsupported，升级功能关闭时
 //   upgrade_unavailable（503）。
 import { createHash } from 'node:crypto';
-import { MANAGER_METHOD_TIMEOUT_MS, parseUpgradeFailedData } from '@moor/protocol';
-import type { AgentHealth, LastUpgrade } from '@moor/protocol';
+import { MANAGER_METHOD_TIMEOUT_MS, parseUpgradeFailedData } from '@deepsea/protocol';
+import type { AgentHealth, LastUpgrade } from '@deepsea/protocol';
 import type { AgentUpgradePackage } from '../app.ts';
 import type { AuditSink } from '../audit/index.ts';
 import type { Clock, TimerHandle } from '../clock.ts';

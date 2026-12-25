@@ -28,17 +28,17 @@ test('第二个使用端经中转端 exec 调到沙箱里的假 claude，RPC 记
   expect(be.manager.rpcs).toContainEqual({ agentId: be.vmId, method: 'exec', params: { command: 'claude --version; cd ~ && (pwd -W 2>/dev/null || pwd)' } });
 });
 
-test('ticketFn 每次调用换一张新票据（moor_tk_，彼此不同）；分到的 VM 是 vm-a', async () => {
+test('ticketFn 每次调用换一张新票据（deepsea_tk_，彼此不同）；分到的 VM 是 vm-a', async () => {
   be = await startUiBackend({ claude: loadRecording('single') });
   const fn = be.ticketFn();
   const a = await fn();
   const b = await fn();
-  expect(a).toMatch(/^moor_tk_/);
-  expect(b).toMatch(/^moor_tk_/);
+  expect(a).toMatch(/^deepsea_tk_/);
+  expect(b).toMatch(/^deepsea_tk_/);
   expect(a).not.toBe(b);
   const refresh = await be.manager.login(be.username, be.password);
   expect(be.manager.store.vms.get(be.vmId!)?.name).toBe('vm-a');
-  expect(refresh).toMatch(/^moor_rt_/);
+  expect(refresh).toMatch(/^deepsea_rt_/);
 });
 
 test('withVm: false：子账号没有 VM，ticketFn 以 TokenError no_vm 失败；assignReadyVm 之后能连上并经中转端调用', async () => {

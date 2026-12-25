@@ -39,9 +39,9 @@ export interface OpenAdminUiOptions {
 
 /** CSP 违规的监听：页面脚本运行前注入（Playwright 的 init script 不受页面 CSP 限制）。 */
 const CSP_LISTENER = `
-  window.__moorCspViolations = [];
+  window.__deepseaCspViolations = [];
   document.addEventListener('securitypolicyviolation', (e) => {
-    window.__moorCspViolations.push(e.violatedDirective + ' ' + (e.blockedURI || 'inline'));
+    window.__deepseaCspViolations.push(e.violatedDirective + ' ' + (e.blockedURI || 'inline'));
   });
 `;
 
@@ -86,7 +86,7 @@ export async function openAdminUi(options: OpenAdminUiOptions = {}): Promise<Adm
       async close() {
         let violations: string[] = [];
         try {
-          if (!page.isClosed()) violations = await page.evaluate(() => (globalThis as { __moorCspViolations?: string[] }).__moorCspViolations ?? []);
+          if (!page.isClosed()) violations = await page.evaluate(() => (globalThis as { __deepseaCspViolations?: string[] }).__deepseaCspViolations ?? []);
         } catch {
           // 页面已经不在，没法再读
         }

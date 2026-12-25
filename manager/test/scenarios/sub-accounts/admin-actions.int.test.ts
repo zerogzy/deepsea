@@ -15,8 +15,8 @@ import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { AdminClient, TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { ep } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
-const RESET_PASSWORD = 'moor-test-pass-3';
+const PASSWORD = 'deepsea-test-pass-1';
+const RESET_PASSWORD = 'deepsea-test-pass-3';
 
 let mgr: TestManager | undefined;
 afterEach(async () => {
@@ -99,7 +99,7 @@ test('sub-accounts / 管理员停用、启用、重置密码和删除子账号 /
 test('sub-accounts / 管理员停用、启用、重置密码和删除子账号 / 重置密码（新密码太短回 400 weak_password）', async () => {
   const { m, s, id } = await setup();
   const old = await aliceToken(m);
-  const short = 'moor-te'; // 7 个字符
+  const short = 'deepsea'; // 7 个字符
 
   const res = await s.post(`/admin/api/sub-accounts/${id}/reset-password`, { password: short });
   expect(res.status).toBe(400);

@@ -1,4 +1,4 @@
-// buildOnce（p1c design.md 决策 14）：每次测试运行只打包一次使用端，产物放在 moor-test-<运行编号>-uiapp 临时目录。
+// buildOnce（p1c design.md 决策 14）：每次测试运行只打包一次使用端，产物放在 deepsea-test-<运行编号>-uiapp 临时目录。
 //
 // 目录结构和 client/ 一样，应用照常按 __dirname 找文件：
 //   out/main.js、out/preload.js   esbuild 的产物（bundle.mts）
@@ -14,14 +14,14 @@ import { canonicalTmpdir, getRunId, makeTempDir } from '../../../packages/test-k
 export { CLIENT_ROOT };
 
 /** 测试应用的 productName：和正式版的不同，免得 Electron 按名字找到正式版的目录。 */
-export const TEST_PRODUCT_NAME = 'Moor UI Test';
+export const TEST_PRODUCT_NAME = 'DeepSea UI Test';
 
 let built: string | undefined;
 
 /** 打包一次，返回应用目录（传给 Electron 的路径）。 */
 export async function buildOnce(): Promise<string> {
   if (built !== undefined && existsSync(path.join(built, 'out', 'main.js'))) return built;
-  const target = path.join(canonicalTmpdir(), `moor-test-${getRunId()}-uiapp`);
+  const target = path.join(canonicalTmpdir(), `deepsea-test-${getRunId()}-uiapp`);
   if (!existsSync(path.join(target, 'package.json'))) {
     const staging = makeTempDir('uiappstaging');
     await bundleClient(path.join(staging, 'out'));
@@ -29,7 +29,7 @@ export async function buildOnce(): Promise<string> {
     const pkg = JSON.parse(readFileSync(path.join(CLIENT_ROOT, 'package.json'), 'utf8')) as { version: string };
     writeFileSync(
       path.join(staging, 'package.json'),
-      JSON.stringify({ name: 'moor-ui-test', productName: TEST_PRODUCT_NAME, version: pkg.version, main: 'out/main.js' }, null, 2),
+      JSON.stringify({ name: 'deepsea-ui-test', productName: TEST_PRODUCT_NAME, version: pkg.version, main: 'out/main.js' }, null, 2),
     );
     try {
       renameSync(staging, target);

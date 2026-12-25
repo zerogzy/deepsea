@@ -19,7 +19,7 @@ export interface CertAndKey {
 }
 
 export interface CaOptions {
-  /** CA 的通用名，默认 "Moor Dev CA"。 */
+  /** CA 的通用名，默认 "DeepSea Dev CA"。 */
   commonName?: string;
   /** 有效天数，默认 3650。 */
   validDays?: number;
@@ -71,7 +71,7 @@ export async function generateCa(options: CaOptions = {}): Promise<CertAndKey> {
   const cert = await x509.X509CertificateGenerator.createSelfSigned(
     {
       serialNumber: randomSerial(),
-      name: [{ CN: [options.commonName ?? 'Moor Dev CA'] }],
+      name: [{ CN: [options.commonName ?? 'DeepSea Dev CA'] }],
       notBefore,
       notAfter: new Date(notBefore.getTime() + (options.validDays ?? 3650) * DAY_MS),
       keys,

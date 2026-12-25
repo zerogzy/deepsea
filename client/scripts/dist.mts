@@ -3,7 +3,7 @@
 // 先打包主进程和 preload（同 build），再跑 electron-builder --win zip --x64；
 // --out 给出时产物放进这个目录（覆盖 package.json 里的 directories.output），不给时放在 client/dist；
 // --connection 给出时先校验连接文件（bundled-connection.ts 的 parseConnectionFile），不合规就以非 0 退出、不打包；
-// 合规时把读到的原文写进临时目录，作为 resources/moor-connection.json 打进包（打进去的就是校验过的那份），打完删掉临时目录。
+// 合规时把读到的原文写进临时目录，作为 resources/deepsea-connection.json 打进包（打进去的就是校验过的那份），打完删掉临时目录。
 // 参数解析和交给 electron-builder 的参数在 dist-args.mts。
 // 出错时设 process.exitCode 后返回（lessons：不在模块加载阶段调 process.exit；等子进程用 exit 事件）。
 import { spawn } from 'node:child_process';
@@ -51,7 +51,7 @@ async function main(): Promise<void> {
   try {
     let staged: string | null = null;
     if (connection !== null) {
-      stageDir = mkdtempSync(path.join(os.tmpdir(), 'moor-dist-'));
+      stageDir = mkdtempSync(path.join(os.tmpdir(), 'deepsea-dist-'));
       staged = path.join(stageDir, CONNECTION_FILE_NAME);
       writeFileSync(staged, connection);
     }

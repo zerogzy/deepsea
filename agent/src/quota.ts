@@ -11,7 +11,7 @@
 //   其他状态码、不是 JSON、缺窗口 → bad_response。
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { QuotaError, QuotaWindow } from '@moor/protocol';
+import type { QuotaError, QuotaWindow } from '@deepsea/protocol';
 
 export const QUOTA_URL = 'https://api.anthropic.com/api/oauth/usage';
 /** 额度请求的期限。 */

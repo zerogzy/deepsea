@@ -35,10 +35,10 @@ describe('audit-log / 记录完整消息 / 一轮对话', () => {
     const ctx = await subOnline(m, s, 'alice', 'vm-a');
     await openSession(ctx, 's1');
 
-    const init = { type: 'system', subtype: 'init', cwd: '/home/moor', session_id: UUID_1, tools: ['Bash'], model: 'claude-haiku-5-5' };
+    const init = { type: 'system', subtype: 'init', cwd: '/home/deepsea', session_id: UUID_1, tools: ['Bash'], model: 'claude-haiku-5-5' };
     const toolUse = {
       type: 'assistant',
-      message: { id: 'msg_1', type: 'message', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'ls /home/moor' } }] },
+      message: { id: 'msg_1', type: 'message', role: 'assistant', content: [{ type: 'tool_use', id: 'toolu_1', name: 'Bash', input: { command: 'ls /home/deepsea' } }] },
       session_id: UUID_1,
     };
     const toolResult = {
@@ -86,7 +86,7 @@ describe('audit-log / 记录完整消息 / 一轮对话', () => {
     };
     const { sid } = await rpc('o1', 'session.open', { permissionMode: 'bypassPermissions' });
     await rpc('sub1', 'session.subscribe', { sid, afterSeq: 0 });
-    await rpc('send1', 'session.send', { sid, message: userMessage('Use the Bash tool to run: echo moor-bash-ok — then reply with its output only.') });
+    await rpc('send1', 'session.send', { sid, message: userMessage('Use the Bash tool to run: echo deepsea-bash-ok — then reply with its output only.') });
 
     const isEv = (f: ReceivedFrame): boolean => typeof f === 'object' && f !== null && !Buffer.isBuffer(f) && f.ch === 'session' && f.sid === sid;
     const resultFrame = await c.next((f) => isEv(f) && f.msg?.type === 'result', REPLAY_TURN_MS);
@@ -107,7 +107,7 @@ describe('audit-log / 记录完整消息 / 一轮对话', () => {
 });
 
 describe('audit-log / 记录完整消息 / 审批请求', () => {
-  test('中转端发出 control_request（can_use_tool），之后又发出它的 moor_request_settled：两条都记在审计里', async () => {
+  test('中转端发出 control_request（can_use_tool），之后又发出它的 deepsea_request_settled：两条都记在审计里', async () => {
     const m = (tm = await startTestManager());
     const s = await m.adminSession();
     const ctx = await subOnline(m, s, 'alice', 'vm-a');
@@ -115,9 +115,9 @@ describe('audit-log / 记录完整消息 / 审批请求', () => {
     const request = {
       type: 'control_request',
       request_id: 'req-perm-1',
-      request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'mkdir moor-perm-dir' }, tool_use_id: 'toolu_9' },
+      request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'mkdir deepsea-perm-dir' }, tool_use_id: 'toolu_9' },
     };
-    const settled = { type: 'moor_request_settled', request_id: 'req-perm-1', outcome: 'answered' };
+    const settled = { type: 'deepsea_request_settled', request_id: 'req-perm-1', outcome: 'answered' };
     mgrEvent(ctx.A, 's1', 1, request);
     mgrEvent(ctx.A, 's1', 2, settled);
 

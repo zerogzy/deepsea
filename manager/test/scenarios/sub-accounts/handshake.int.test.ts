@@ -6,7 +6,7 @@
 //
 // HTTP 接口的部分（返回码、凭据作废、登录结果）已经在 ticket-api、password、admin-actions 里测过，这里不重复。
 // "删除"要先销毁 VM，放第 9 组。
-import { WS_CLOSE_CODES } from '@moor/protocol';
+import { WS_CLOSE_CODES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { changePassword, login, logout, ticket } from '../../../../packages/client-core/src/account-api.ts';
 import { createFakeClock, startTestManager } from '../../../../packages/test-kit/src/index.ts';
@@ -24,9 +24,9 @@ import {
 } from '../helpers.ts';
 import { ep } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
-const NEW_PASSWORD = 'moor-test-pass-2';
-const RESET_PASSWORD = 'moor-test-pass-3';
+const PASSWORD = 'deepsea-test-pass-1';
+const NEW_PASSWORD = 'deepsea-test-pass-2';
+const RESET_PASSWORD = 'deepsea-test-pass-3';
 /** 等连接关闭的期限（本机回环上的关闭握手）。 */
 const CLOSE_DEADLINE_MS = 1500;
 
@@ -135,7 +135,7 @@ describe('sub-accounts / 子账号改密码', () => {
     const refresh = await mgr.login('alice', PASSWORD);
     const c = await mustConnectClient(mgr, await mgr.ticket(refresh));
 
-    const r = await changePassword(ep(mgr), refresh, { oldPassword: 'moor-test-wrong-1', newPassword: NEW_PASSWORD });
+    const r = await changePassword(ep(mgr), refresh, { oldPassword: 'deepsea-test-wrong-1', newPassword: NEW_PASSWORD });
     expect(r).toMatchObject({ ok: false, status: 403, error: 'bad_credentials' });
     await c.expectNoFrame(() => false, 300);
     expect(c.isOpen).toBe(true);
@@ -243,7 +243,7 @@ describe('sub-accounts / 登录凭据不进日志', () => {
     // 前提：这期间确实写了连接相关的日志
     expect(written).toContain('client_connected');
     expect(written).toContain('auth_failed');
-    for (const needle of [PASSWORD, NEW_PASSWORD, 'moor_rt_', 'moor_tk_']) expect(written, needle).not.toContain(needle);
-    for (const secret of [refresh, changed.refreshToken, t, t2]) expect(written).not.toContain(secret.slice(8));
+    for (const needle of [PASSWORD, NEW_PASSWORD, 'deepsea_rt_', 'deepsea_tk_']) expect(written, needle).not.toContain(needle);
+    for (const secret of [refresh, changed.refreshToken, t, t2]) expect(written).not.toContain(secret.slice('deepsea_rt_'.length));
   });
 });

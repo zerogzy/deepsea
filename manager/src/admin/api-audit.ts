@@ -7,7 +7,7 @@
 // GET /admin/api/audit/session?vmId&sid
 //   一个会话的消息、缺口和指令，按时间排列。回 {records}。
 // 参数格式不对回 400 bad_request（不回显收到的值）。读不出的一行显示为 {corrupt: true, id, at}。
-import { ID_PATTERN, MAX_ID_LENGTH } from '@moor/protocol';
+import { ID_PATTERN, MAX_ID_LENGTH } from '@deepsea/protocol';
 import type { AuditQuery } from '../audit/query.ts';
 import { AUDIT_QUERY_MAX_LIMIT } from '../audit/query.ts';
 import { AUDIT_CATEGORIES } from '../audit/types.ts';

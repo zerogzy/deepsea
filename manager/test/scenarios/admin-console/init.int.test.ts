@@ -27,7 +27,7 @@ const REQUEST_DEADLINE_MS = 5_000;
 const TEST_TIMEOUT_MS = 3 * CHILD_DEADLINE_MS + 2 * REQUEST_DEADLINE_MS + 5_000;
 
 const ADMIN = 'admin';
-const PASSWORD = 'moor-test-admin-1';
+const PASSWORD = 'deepsea-test-admin-1';
 
 /** 新建一个空的数据目录（makeTempDir 的目录里有 pid 文件，所以在它下面再建一层）。 */
 function emptyDataDir(label: string): string {
@@ -160,7 +160,7 @@ function listeningAdminPort(output: string): number {
   throw new Error(`listening 日志里没有后台端口：${output}`);
 }
 
-/** 经 HTTP 登录后台：带合格的 Host、Origin 和 X-Moor-Admin。 */
+/** 经 HTTP 登录后台：带合格的 Host、Origin 和 X-DeepSea-Admin。 */
 function postLogin(port: number, username: string, password: string): Promise<{ status: number; headers: IncomingHttpHeaders; text: string }> {
   const payload = JSON.stringify({ username, password });
   return new Promise((resolve, reject) => {
@@ -174,7 +174,7 @@ function postLogin(port: number, username: string, password: string): Promise<{ 
         headers: {
           host: `127.0.0.1:${port}`,
           origin: `http://127.0.0.1:${port}`,
-          'x-moor-admin': '1',
+          'x-deepsea-admin': '1',
           'content-type': 'application/json',
           'content-length': Buffer.byteLength(payload),
         },
@@ -215,7 +215,7 @@ test(
     const files = readdirSync(dir);
     for (const f of [DB_FILE, CA_CERT_FILE, AGENT_ENTRY_CERT_FILE, CLIENT_ENTRY_CERT_FILE]) expect(files).toContain(f);
 
-    // 密码原文不进数据目录（含 moor.db-wal 之类）和 init 的输出；私钥不进输出
+    // 密码原文不进数据目录（含 deepsea.db-wal 之类）和 init 的输出；私钥不进输出
     expect(filesContaining(dir, PASSWORD)).toEqual([]);
     expect(r.stdout + r.stderr).not.toContain(PASSWORD);
     expect(r.stdout + r.stderr).not.toContain('PRIVATE KEY');
@@ -240,8 +240,8 @@ test(
       const port = listeningAdminPort(serve.output());
       const ok = await postLogin(port, ADMIN, PASSWORD);
       expect(ok.status, ok.text).toBe(200);
-      expect([ok.headers['set-cookie'] ?? []].flat().some((c) => c.startsWith('moor_admin='))).toBe(true);
-      const wrong = await postLogin(port, ADMIN, 'moor-test-admin-2');
+      expect([ok.headers['set-cookie'] ?? []].flat().some((c) => c.startsWith('deepsea_admin='))).toBe(true);
+      const wrong = await postLogin(port, ADMIN, 'deepsea-test-admin-2');
       expect(wrong.status).toBe(401);
       expect(wrong.headers['set-cookie']).toBeUndefined();
     } finally {
@@ -257,7 +257,7 @@ test(
       expect(admin).toBeDefined();
       expect(admin!.passwordHash.startsWith('scrypt$15$8$1$')).toBe(true);
       expect(await verifyPassword(admin!.passwordHash, PASSWORD)).toBe(true);
-      expect(await verifyPassword(admin!.passwordHash, 'moor-test-admin-2')).toBe(false);
+      expect(await verifyPassword(admin!.passwordHash, 'deepsea-test-admin-2')).toBe(false);
     } finally {
       after.close();
     }
@@ -295,11 +295,13 @@ test(
   async () => {
     // 对照：同样的命令给 8 个字符的密码能初始化，确认下面的退出码 2 是因为密码，不是因为命令本身不对
     const control = emptyDataDir('initok');
-    const ok = await runInit(control, `${ADMIN}\nmoor-tes\n`);
+    const boundary = 'deepsea1';
+    expect([...boundary]).toHaveLength(8);
+    const ok = await runInit(control, `${ADMIN}\n${boundary}\n`);
     expect(ok.code, `stdout: ${ok.stdout}\nstderr: ${ok.stderr}`).toBe(0);
 
     const dir = emptyDataDir('initshort');
-    const short = 'moor-te';
+    const short = 'deepsea';
     expect([...short]).toHaveLength(7);
     const r = await runInit(dir, `${ADMIN}\n${short}\n`);
     expect(r.code).toBe(2);

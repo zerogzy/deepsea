@@ -5,7 +5,7 @@
 //
 // - --out：产物放进这个目录（覆盖 package.json 里的 directories.output），不给时放在 client/dist；
 // - --connection：连接文件。dist.mts 先读它、用 bundled-connection.ts 的 parseConnectionFile 校验，不合规就以非 0 退出，
-//   不打包；合规时把读到的原文写进临时目录，作为 extraResources 打进包，位置是 resources/moor-connection.json；
+//   不打包；合规时把读到的原文写进临时目录，作为 extraResources 打进包，位置是 resources/deepsea-connection.json；
 //   不给时包里没有这个文件；
 // - 每个参数最多给一次；别的参数、缺值、值以 -- 开头一律报错。
 import path from 'node:path';
@@ -40,7 +40,7 @@ const USAGE = '用法：node client/scripts/dist.mts [--out <目录>] [--connect
 
 /**
  * 交给 electron-builder CLI 的参数：--win zip --x64 --projectDir <clientDir>；有 out 时加产物目录；
- * stagedConnection（已校验、写进临时目录的连接文件，绝对路径）不为 null 时加 extraResources，打进 resources/moor-connection.json。
+ * stagedConnection（已校验、写进临时目录的连接文件，绝对路径）不为 null 时加 extraResources，打进 resources/deepsea-connection.json。
  */
 export function builderArgs(clientDir: string, opts: DistOptions, stagedConnection: string | null): string[] {
   const args = ['--win', 'zip', '--x64', '--projectDir', clientDir];

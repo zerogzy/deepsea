@@ -36,7 +36,7 @@ class FakeDirectory implements Directory {
   }
 }
 
-const ca = await generateCa({ commonName: 'Moor Test CA' });
+const ca = await generateCa({ commonName: 'DeepSea Test CA' });
 const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
 
 let gw: Gateway | undefined;

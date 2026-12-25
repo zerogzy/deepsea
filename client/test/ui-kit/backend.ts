@@ -2,7 +2,7 @@
 // claude 用回放。
 //
 //   const be = await startUiBackend({ claude: createReplaySpawnSequence([loadRecording('single')]) });
-//   const app = await launchMoor();
+//   const app = await launchDeepSea();
 //   // 在登录页填 be.url、be.username、be.password，CA 选 be.caPath
 //   be.appLink.blackhole(); be.appLink.restore();   // 断开、恢复应用到管理端使用端入口的连接
 //   be.agentLink.blackhole(); be.agentLink.dropAll(); // 断开中转端到管理端的连接（中转端和它的会话都不停）
@@ -23,7 +23,7 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { accountApi, AccountApiError, createClient, TokenError } from '../../../packages/client-core/src/index.ts';
-import type { MoorClient } from '../../../packages/client-core/src/index.ts';
+import type { DeepSeaClient } from '../../../packages/client-core/src/index.ts';
 import { createReplaySpawn, makeTempDir, startTcpProxy, startTestAgent, startTestManager } from '../../../packages/test-kit/src/index.ts';
 import type { ReplaySpawnSequence, TcpProxy, TestAgent, TestAgentOptions, TestManager } from '../../../packages/test-kit/src/index.ts';
 import type { Clock } from '../../../manager/src/clock.ts';
@@ -41,9 +41,9 @@ export interface UiBackendOptions extends Omit<TestAgentOptions, 'agentId' | 'vi
   managerClock?: Clock;
 }
 
-export const DEFAULT_USERNAME = 'moor-test-alice';
-export const DEFAULT_PASSWORD = 'moor-test-pass-1';
-/** 默认分给子账号的 VM 的显示名（窗口标题 "Moor - vm-a"）。 */
+export const DEFAULT_USERNAME = 'deepsea-test-alice';
+export const DEFAULT_PASSWORD = 'deepsea-test-pass-1';
+/** 默认分给子账号的 VM 的显示名（窗口标题 "DeepSea - vm-a"）。 */
 export const DEFAULT_VM_NAME = 'vm-a';
 
 /** assignReadyVm 的结果。 */
@@ -99,7 +99,7 @@ export interface UiBackend {
    */
   useClaude(claude: TestAgentOptions['claude']): void;
   /** 用 client-core 以同一个子账号直连管理端，等到连上。close() 时一并关闭。 */
-  connectOtherClient(): Promise<MoorClient>;
+  connectOtherClient(): Promise<DeepSeaClient>;
   close(): Promise<void>;
 }
 
@@ -109,11 +109,11 @@ export async function startUiBackend(options: UiBackendOptions): Promise<UiBacke
   const agents: TestAgent[] = [];
   let appLink: TcpProxy | undefined;
   let agentLinkOpened: TcpProxy | undefined;
-  const others: MoorClient[] = [];
+  const others: DeepSeaClient[] = [];
   try {
     const subAccountId = await manager.createSubAccount(username, password);
     const sandbox = prepareSandbox(makeTempDir('uisandbox'));
-    const caPath = path.join(manager.dir, 'moor-test-ca.pem');
+    const caPath = path.join(manager.dir, 'deepsea-test-ca.pem');
     writeFileSync(caPath, manager.ca);
     const link = await startTcpProxy(manager.app.clientEntry.port);
     appLink = link;

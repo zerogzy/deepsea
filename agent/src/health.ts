@@ -14,8 +14,8 @@
 // 日志只记结果的类别（连接器个数、额度失败原因），不记账号信息和 token。
 import { readFile, statfs } from 'node:fs/promises';
 import os from 'node:os';
-import { MAX_HEALTH_TEXT_LENGTH } from '@moor/protocol';
-import type { AgentHealth, HealthAuth, QuotaError, QuotaWindow } from '@moor/protocol';
+import { MAX_HEALTH_TEXT_LENGTH } from '@deepsea/protocol';
+import type { AgentHealth, HealthAuth, QuotaError, QuotaWindow } from '@deepsea/protocol';
 import { runClaudeCli } from './claude-cli.ts';
 import type { CliProcess, SpawnClaudeCli } from './claude-cli.ts';
 import type { ChildEnv } from './child-env.ts';

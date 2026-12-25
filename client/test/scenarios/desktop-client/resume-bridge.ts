@@ -10,7 +10,7 @@
 //   旧桥接调 dispose 模拟应用退出。
 import { expect, onTestFinished } from 'vitest';
 import { createClient } from '../../../../packages/client-core/src/index.ts';
-import type { MoorClient } from '../../../../packages/client-core/src/index.ts';
+import type { DeepSeaClient } from '../../../../packages/client-core/src/index.ts';
 import type { SessionInfo, SessionState } from '../../../../packages/protocol/src/index.ts';
 import { SessionBridge } from '../../../src/main/session-bridge.ts';
 import type { UiPermMode } from '../../../src/main/session-bridge.ts';
@@ -46,13 +46,13 @@ export function lastSeqOf(c: BridgeCase): number {
 }
 
 /** session.list 里这个会话的一项；没有时为 undefined。 */
-export async function sessionInfo(client: MoorClient, sid: string): Promise<SessionInfo | undefined> {
+export async function sessionInfo(client: DeepSeaClient, sid: string): Promise<SessionInfo | undefined> {
   const { sessions } = await client.call('session.list', {});
   return sessions.find((s) => s.sid === sid);
 }
 
 /** 等 session.list 里这个会话到某个状态；state 为 'gone' 时等它不在列表里或已结束。 */
-export async function waitSessionState(client: MoorClient, sid: string, state: SessionState | 'gone', timeoutMs = BRIDGE_WAIT_MS): Promise<void> {
+export async function waitSessionState(client: DeepSeaClient, sid: string, state: SessionState | 'gone', timeoutMs = BRIDGE_WAIT_MS): Promise<void> {
   await expect
     .poll(
       async () => {
@@ -67,7 +67,7 @@ export async function waitSessionState(client: MoorClient, sid: string, state: S
 
 /** "重启后"的桥接：自己的连接和输出。 */
 export interface RestartedBridge {
-  readonly client: MoorClient;
+  readonly client: DeepSeaClient;
   readonly bridge: SessionBridge;
   readonly api: ResumeApi;
   /** 这个桥接发出的全部输出。 */

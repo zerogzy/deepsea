@@ -105,7 +105,7 @@ describe('redactRecording', () => {
 describe('Redactor.text', () => {
   test('普通单词、路径、短 ID 和纯数字不被当成 token', () => {
     const r = new Redactor();
-    const s = 'claude-agent-sdk-user-message-queue /home/moor/moor-vm/work req_1 1234567890123456789012345';
+    const s = 'claude-agent-sdk-user-message-queue /home/deepsea/deepsea-vm/work req_1 1234567890123456789012345';
     expect(r.text(s)).toBe(s);
   });
 });
@@ -352,7 +352,7 @@ describe('按键名和格式识别的秘密（第 2 组第 1 轮审查）', () =
   });
 
   test('普通路径和 URL 不被当成 base64', () => {
-    expect(findSecrets('/home/moor/.claude/projects/-tmp-x/memory/ https://docs.example.org/a/b/c')).toEqual([]);
+    expect(findSecrets('/home/deepsea/.claude/projects/-tmp-x/memory/ https://docs.example.org/a/b/c')).toEqual([]);
   });
 });
 
@@ -388,7 +388,7 @@ describe('标准 base64 整串替换（第 2 组第 2 轮审查）', () => {
 
   test('路径和 URL 里的 / 不会让它们被当成 base64', () => {
     const r = new Redactor();
-    for (const p of ['/home/moor/moor-vm/work/node_modules/.pnpm', 'docs/a/b/c', '/run/user/1000/cc-socks/10404.sock', 'a+b/c']) {
+    for (const p of ['/home/deepsea/deepsea-vm/work/node_modules/.pnpm', 'docs/a/b/c', '/run/user/1000/cc-socks/10404.sock', 'a+b/c']) {
       expect(r.text(p)).toBe(p);
     }
   });
@@ -396,7 +396,7 @@ describe('标准 base64 整串替换（第 2 组第 2 轮审查）', () => {
   test('findSecrets 报出紧挨着占位符的残片（替换不完整时的兜底）', () => {
     expect(findSecrets('Y7Gipm4TgvvG0K+REDACTED_1+3PdFFxeTEYg=').length).toBeGreaterThan(0);
     // 路径里挨着占位符的单词不算。
-    expect(findSecrets('/home/moor/.claude/projects/REDACTED_1/memory/')).toEqual([]);
+    expect(findSecrets('/home/deepsea/.claude/projects/REDACTED_1/memory/')).toEqual([]);
   });
 });
 
@@ -561,9 +561,9 @@ describe('第一层：按账号的真实值精确替换（决策 15，第 2 组�
   test('短值、显示名不进第一层：撞上协议字段、模型名、路径时不改坏它们（第 2 组第 4 轮功能-2）', () => {
     const vals = loadAccountValues(
       JSON.stringify({ oauthAccount: { emailAddress: EMAIL, displayName: 'user', fullName: 'Max Haiku' } }),
-      JSON.stringify({ claudeAiOauth: { accessToken: ACCESS, tokenType: 'moor' } }),
+      JSON.stringify({ claudeAiOauth: { accessToken: ACCESS, tokenType: 'deepsea' } }),
     );
-    const line = { type: 'user', message: { role: 'user', model: 'claude-haiku-5-5', max: 1 }, cwd: '/home/moor/x moor-bash-ok' };
+    const line = { type: 'user', message: { role: 'user', model: 'claude-haiku-5-5', max: 1 }, cwd: '/home/deepsea/x deepsea-bash-ok' };
     const out = redactRecording(rec('out', line), vals);
     expect(JSON.parse(JSON.parse(out.trim()).line as string)).toEqual(line);
   });

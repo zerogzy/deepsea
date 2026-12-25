@@ -5,7 +5,7 @@
 // 做法：真实网关；使用端打开下载后不读 Readable（不补额度），模拟中转端发合计超过 512 KiB 的 DATA。
 // 流没有结束，管理端还登记着它，所以使用端的 CANCEL 能经网关到达中转端。
 import { afterEach, describe, expect, test } from 'vitest';
-import { STREAM_WINDOW_BYTES, streamEndFrame } from '@moor/protocol';
+import { STREAM_WINDOW_BYTES, streamEndFrame } from '@deepsea/protocol';
 import { ClientError } from '../../../src/client.ts';
 import {
   agentSendData,
@@ -25,7 +25,7 @@ afterEach(runCleanups);
 describe('stream-channel / 超出额度只结束这一个流 / 中转端超出额度', () => {
   test('没补过额度却收到超过 512 KiB 的数据：对这个流发 CANCEL，result 以 bad_response 失败，连接保持', async () => {
     const env = await startGatewayEnv();
-    const { handle, streamId, cid, result } = await openDownload(env, '/tmp/moor-test-dl-overrun', STREAM_WINDOW_BYTES + 1);
+    const { handle, streamId, cid, result } = await openDownload(env, '/tmp/deepsea-test-dl-overrun', STREAM_WINDOW_BYTES + 1);
     ignoreErrors(handle.data); // 不读，所以不补额度
 
     agentSendData(env.agent, cid, streamId, pattern(STREAM_WINDOW_BYTES + 1, 5));
@@ -47,9 +47,9 @@ describe('stream-channel / 超出额度只结束这一个流 / 中转端超出�
 
   test('同一连接上的另一个下载不受影响', async () => {
     const env = await startGatewayEnv();
-    const bad = await openDownload(env, '/tmp/moor-test-dl-overrun-a', STREAM_WINDOW_BYTES + 1);
+    const bad = await openDownload(env, '/tmp/deepsea-test-dl-overrun-a', STREAM_WINDOW_BYTES + 1);
     ignoreErrors(bad.handle.data);
-    const good = await openDownload(env, '/tmp/moor-test-dl-overrun-b', 5);
+    const good = await openDownload(env, '/tmp/deepsea-test-dl-overrun-b', 5);
     expect(good.streamId).not.toBe(bad.streamId);
     const got = collect(good.handle.data);
 

@@ -2,12 +2,12 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { rpcError, streamEndFrame, streamErrorFrame } from '@moor/protocol';
-import type { Method, StreamFrame } from '@moor/protocol';
+import { rpcError, streamEndFrame, streamErrorFrame } from '@deepsea/protocol';
+import type { Method, StreamFrame } from '@deepsea/protocol';
 import { createFakeClock, makeTempDir } from '../../packages/test-kit/src/index.ts';
 import type { LeakHit } from '../src/audit/leak-detect.ts';
 import { AuditRecorder, Capture, captureText } from '../src/audit/recorder.ts';
-import { CLAUDE_MASK, MOOR_MASK, UNPARSABLE_MASK, VALUE_MASK } from '../src/audit/redact.ts';
+import { CLAUDE_MASK, DEEPSEA_MASK, UNPARSABLE_MASK, VALUE_MASK } from '../src/audit/redact.ts';
 import { AUDIT_CAPTURE_BYTES } from '../src/audit/types.ts';
 import type { AuditBody, AuditEntry } from '../src/audit/types.ts';
 import { createLogger } from '../src/log.ts';
@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 function setup() {
-  const store = openStore(path.join(makeTempDir('audit-rec'), 'moor.db'));
+  const store = openStore(path.join(makeTempDir('audit-rec'), 'deepsea.db'));
   stores.push(store);
   const alice = store.subAccounts.insert({ username: 'alice', passwordHash: 'h', disabled: false, createdAt: 1 });
   store.vms.insert({ id: VM, name: 'vm-a', cpuCount: 1, memoryMib: 1024, diskGib: 16, state: 'ready', agentTokenHash: null, createdAt: 1 });
@@ -92,7 +92,7 @@ describe('Capture', () => {
 
   // 第 1 轮审查 B10
   test.each([
-    ['moor_ 凭据', `moor_tk_${'Q'.repeat(43)}`, MOOR_MASK, 'moor_'.length],
+    ['deepsea_ 凭据', `deepsea_tk_${'Q'.repeat(43)}`, DEEPSEA_MASK, 'deepsea_'.length],
     ['sk-ant- 凭据', TOKEN, CLAUDE_MASK, 'sk-ant-'.length],
   ])('截断点落在%s中间的每个位置：前缀完整以后这一段换成打码标记，不留半截', (_n, token, mask, prefix) => {
     for (let cut = 1; cut < token.length; cut++) {
@@ -107,8 +107,8 @@ describe('Capture', () => {
   });
 
   test('没截断时末尾像凭据开头的照原样；截断但末尾不是凭据开头的不动', () => {
-    expect(captureText('see moor_tk_abc').text).toBe('see moor_tk_abc');
-    const s = `${'x'.repeat(AUDIT_CAPTURE_BYTES - 12)}moor_tk_ab y${'z'.repeat(10)}`;
+    expect(captureText('see deepsea_tk_abc').text).toBe('see deepsea_tk_abc');
+    const s = `${'x'.repeat(AUDIT_CAPTURE_BYTES - 15)}deepsea_tk_ab y${'z'.repeat(10)}`;
     expect(captureText(s).text).toBe(s.slice(0, AUDIT_CAPTURE_BYTES));
   });
 
@@ -297,11 +297,11 @@ describe('exec.stream', () => {
   test('mcp add-json 的 stdin 按 JSON 打码；超过 256 KiB 被截断的整段省略；字节数和 SHA-256 按原文；不是 mcp add-json 的原样', () => {
     const t = setup();
     const cmd = 'claude mcp add-json -s user -- m1 -';
-    const small = '{"command":"x","env":{"K":"moor-mcp-secret"}}';
+    const small = '{"command":"x","env":{"K":"deepsea-mcp-secret"}}';
     t.req('exec.stream', { streamId: 1, command: cmd, stdin: small.slice(0, 5) });
     t.frame('c1', 'up', data(1, small.slice(5)));
     t.frame('c1', 'down', streamEndFrame(1, { exitCode: 0, signal: null, timedOut: false }));
-    const big = `{"command":"x","env":{"K":"moor-mcp-secret"},"pad":"${'a'.repeat(AUDIT_CAPTURE_BYTES)}"}`;
+    const big = `{"command":"x","env":{"K":"deepsea-mcp-secret"},"pad":"${'a'.repeat(AUDIT_CAPTURE_BYTES)}"}`;
     t.req('exec.stream', { streamId: 2, command: cmd });
     t.frame('c1', 'up', data(2, big));
     t.frame('c1', 'down', streamEndFrame(2, { exitCode: 0, signal: null, timedOut: false }));

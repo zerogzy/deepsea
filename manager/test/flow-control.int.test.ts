@@ -4,7 +4,7 @@
 // 8 个下载流各送满一个额度（512 KiB）的同时，中转端回一条接近帧上限（16 MiB）的 exec 响应。
 // 使用端照常读。连接不断开；一条 16 MiB 的响应交给 ws 时积压就超过 8 MiB，所以可以发 client_flow，
 // 但积压降下来后要发 paused: false，会话事件随后照常送达（用户决定，见 tasks.md 5.2）。
-import { EXEC_MAX_OUTPUT_BYTES, MAX_FRAME_BYTES, MAX_STREAMS_PER_CONNECTION, STREAM_MAX_DATA_BYTES, STREAM_WINDOW_BYTES } from '@moor/protocol';
+import { EXEC_MAX_OUTPUT_BYTES, MAX_FRAME_BYTES, MAX_STREAMS_PER_CONNECTION, STREAM_MAX_DATA_BYTES, STREAM_WINDOW_BYTES } from '@deepsea/protocol';
 import { afterEach, expect, test } from 'vitest';
 import { WebSocket } from 'ws';
 import { CLIENT_FLOW_PAUSE_BYTES } from '../src/gateway.ts';
@@ -28,7 +28,7 @@ test('合法的最大突发：8 个流各送满额度，同时回一条近 16 Mi
 
   // 打开 8 个下载流
   for (let id = 1; id <= MAX_STREAMS_PER_CONNECTION; id++) {
-    sendRpc(client, `open-${id}`, 'fs.download', { streamId: id, path: `/tmp/moor-test-${id}` });
+    sendRpc(client, `open-${id}`, 'fs.download', { streamId: id, path: `/tmp/deepsea-test-${id}` });
     const req = await agent.next((f) => isRequest(f) && f.method === 'fs.download' && f.params?.streamId === id);
     agent.send({ ch: 'rpc', id: req.id, result: { size: STREAM_WINDOW_BYTES, mtimeMs: 0 } });
     expect((await client.next(isResponse(`open-${id}`))).error).toBeUndefined();

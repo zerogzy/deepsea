@@ -7,8 +7,8 @@ import {
   parseStreamErrorPayload,
   streamEndFrame,
   streamErrorFrame,
-} from '@moor/protocol';
-import type { StreamFrame } from '@moor/protocol';
+} from '@deepsea/protocol';
+import type { StreamFrame } from '@deepsea/protocol';
 import { describe, expect, test } from 'vitest';
 import { createLogger } from '../src/log.ts';
 import { CLOSE_REPLACED, CLOSE_TOO_LARGE, Router } from '../src/router.ts';
@@ -414,7 +414,7 @@ describe('改写后超过转发上限（design.md 决策 7）', () => {
 });
 
 describe('未预料的异常（wire-protocol / 内部错误不泄露细节）', () => {
-  const SECRET_PATH = '/home/moor/.claude/.credentials.json';
+  const SECRET_PATH = '/home/deepsea/.claude/.credentials.json';
 
   function boom(): Error {
     const err = new Error(`ENOENT: open '${SECRET_PATH}' token=FAKE-TOKEN-XYZ`);

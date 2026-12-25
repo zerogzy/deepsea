@@ -1,8 +1,8 @@
 // 场景测试：cli-client / 下载文件
-// 依据：specs/cli-client/spec.md「下载文件」；design.md 决策 14（moor download [--overwrite] [连接选项] <远端路径> [<本地路径>]；
-// 远端名字过不了 isUsableLocalName 时打印 "moor: remote name cannot be used as a local file name; give a local path"，以 2 退出；
-// 本地已存在且没有 --overwrite 时打印 "moor: local file exists (use --overwrite)"，以 1 退出；先写到目标所在目录的
-// .<名字>.moor-<随机>.part，END 到了再改名，失败时删除；FS 错误打印 "moor: FS_FAILED (<reason>)"）、决策 4（中转端离线时
+// 依据：specs/cli-client/spec.md「下载文件」；design.md 决策 14（deepsea download [--overwrite] [连接选项] <远端路径> [<本地路径>]；
+// 远端名字过不了 isUsableLocalName 时打印 "deepsea: remote name cannot be used as a local file name; give a local path"，以 2 退出；
+// 本地已存在且没有 --overwrite 时打印 "deepsea: local file exists (use --overwrite)"，以 1 退出；先写到目标所在目录的
+// .<名字>.deepsea-<随机>.part，END 到了再改名，失败时删除；FS 错误打印 "deepsea: FS_FAILED (<reason>)"）、决策 4（中转端离线时
 // 管理端对每个流给使用端发 ERROR AGENT_OFFLINE）、决策 11、12。
 // 测试中转端跑在测试进程里，远端文件放在测试自己的临时目录，见 fs-helpers.ts。
 //
@@ -69,7 +69,7 @@ describe('cli-client / 下载文件 / 远端名字不能用作本地文件名', 
     const exit = await cli.waitExit(15_000);
 
     expect(exit.code, cli.describe()).toBe(2);
-    expect(cli.stderrLines()).toContain('moor: remote name cannot be used as a local file name; give a local path');
+    expect(cli.stderrLines()).toContain('deepsea: remote name cannot be used as a local file name; give a local path');
     expect(names(local)).toEqual([]);
   }, 20_000);
 });
@@ -86,7 +86,7 @@ describe('cli-client / 下载文件 / 本地已存在', () => {
     const exit = await cli.waitExit(15_000);
 
     expect(exit.code, cli.describe()).toBe(1);
-    expect(cli.stderrLines()).toContain('moor: local file exists (use --overwrite)');
+    expect(cli.stderrLines()).toContain('deepsea: local file exists (use --overwrite)');
     expect(readFileSync(target).equals(old)).toBe(true);
     expect(names(local)).toEqual(['l.bin']);
   }, 20_000);
@@ -102,7 +102,7 @@ describe('cli-client / 下载文件 / 远端不存在', () => {
     const exit = await cli.waitExit(15_000);
 
     expect(exit.code, cli.describe()).toBe(1);
-    expect(cli.stderrLines()).toContain('moor: FS_FAILED (not_found)');
+    expect(cli.stderrLines()).toContain('deepsea: FS_FAILED (not_found)');
     expect(names(local)).toEqual([]);
   }, 20_000);
 });
@@ -119,7 +119,7 @@ describe('cli-client / 下载文件 / 下载中途失败', () => {
     cleanups.add(() => agent.close());
     await agent.waitConnected();
     const connArgs = ['--url', `${gw.url}/client`, '--ca', writeCaFile(gw.ca)];
-    const e = cliEnv({ MOOR_TOKEN: gw.clientToken(CLIENT) });
+    const e = cliEnv({ DEEPSEA_TOKEN: gw.clientToken(CLIENT) });
 
     const size = 8 * MiB;
     const src = path.join(remote, 'big.bin');
@@ -154,14 +154,14 @@ describe('cli-client / 下载文件 / 下载中途失败', () => {
 });
 
 describe('cli-client / 下载文件 / 远端名字很长（审查意见 F-cli-1）', () => {
-  // 决策 14：本地临时文件名 .<名字>.moor-<随机>.part 按 UTF-8 不超过 255 字节，名字太长时只取开头一段。
-  // 250 字节的名字本身合法，但不截短的话临时文件名有 250 + 20 字节，超过 255 建不出来。
+  // 决策 14：本地临时文件名 .<名字>.deepsea-<随机>.part 按 UTF-8 不超过 255 字节，名字太长时只取开头一段。
+  // 250 字节的名字本身合法，但不截短的话临时文件名有 250 + 23 字节，超过 255 建不出来。
   test('F-cli-1：远端文件名是 250 字节的 ASCII 名字，download 不给本地路径，下载成功，本地目录里只有这个文件', async () => {
     const { connArgs, env: e, remote, local } = await env();
     const name = `${'n'.repeat(246)}.bin`;
     // 前提：名字正好 250 字节，不加截短的临时文件名会超过 255 字节
     expect(Buffer.byteLength(name)).toBe(250);
-    expect(Buffer.byteLength(`.${name}.moor-00000000.part`)).toBeGreaterThan(255);
+    expect(Buffer.byteLength(`.${name}.deepsea-00000000.part`)).toBeGreaterThan(255);
     const src = path.join(remote, name);
     const data = writeRandomFile(src, 200_000);
 
@@ -176,7 +176,7 @@ describe('cli-client / 下载文件 / 远端名字很长（审查意见 F-cli-1�
 
 describe('cli-client / 下载文件 / 下载期间本地目标被建出来', () => {
   // 决策 14：不加 --overwrite 时 link 到目标再删临时文件，目标在下载期间被建出来时 link 得到 EEXIST，
-  // 打印 "moor: local file exists (use --overwrite)"，以 1 退出，不覆盖。
+  // 打印 "deepsea: local file exists (use --overwrite)"，以 1 退出，不覆盖。
   // 做法同「下载中途失败」：代理卡住中转端到管理端方向，让下载停在中途；建出目标后放行，让下载走完。
   test('下载不覆盖时目标在下载期间被建出来：退出码 1，提示 local file exists，本地目标内容没被改，没有临时文件', async () => {
     const remote = workDir('cli-down-remote');
@@ -189,7 +189,7 @@ describe('cli-client / 下载文件 / 下载期间本地目标被建出来', () 
     cleanups.add(() => agent.close());
     await agent.waitConnected();
     const connArgs = ['--url', `${gw.url}/client`, '--ca', writeCaFile(gw.ca)];
-    const e = cliEnv({ MOOR_TOKEN: gw.clientToken(CLIENT) });
+    const e = cliEnv({ DEEPSEA_TOKEN: gw.clientToken(CLIENT) });
 
     const size = 8 * MiB;
     const src = path.join(remote, 'big.bin');
@@ -217,7 +217,7 @@ describe('cli-client / 下载文件 / 下载期间本地目标被建出来', () 
     const exit = await cli.waitExit(30_000);
 
     expect(exit.code, cli.describe()).toBe(1);
-    expect(cli.stderrLines()).toContain('moor: local file exists (use --overwrite)');
+    expect(cli.stderrLines()).toContain('deepsea: local file exists (use --overwrite)');
     expect(readFileSync(target).equals(old)).toBe(true);
     expect(readFileSync(target).equals(data)).toBe(false);
     expect(names(local)).toEqual(['big.bin']);

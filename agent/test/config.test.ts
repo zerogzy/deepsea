@@ -72,9 +72,9 @@ describe('parseAgentConfig', () => {
     expect(parseAgentConfig(base(), dir).claudeConfigDir).toBeUndefined();
     const abs = path.join(dir, 'claude-config');
     expect(parseAgentConfig({ ...base(), claudeConfigDir: abs }, dir).claudeConfigDir).toBe(path.normalize(abs));
-    const e = err(() => parseAgentConfig({ ...base(), claudeConfigDir: 'rel-moor-dir' }, dir));
+    const e = err(() => parseAgentConfig({ ...base(), claudeConfigDir: 'rel-deepsea-dir' }, dir));
     expect(e.message).toContain('claudeConfigDir');
-    expect(e.message).not.toContain('rel-moor-dir');
+    expect(e.message).not.toContain('rel-deepsea-dir');
     expect(err(() => parseAgentConfig({ ...base(), claudeConfigDir: '' }, dir)).message).toContain('claudeConfigDir');
   });
 

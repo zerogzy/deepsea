@@ -1,5 +1,5 @@
 // 场景测试：cli-client / 流式执行命令
-// 依据：specs/cli-client/spec.md「流式执行命令」；design.md 决策 14（moor exec --stream [连接选项] -- <命令...>；远端输出原样
+// 依据：specs/cli-client/spec.md「流式执行命令」；design.md 决策 14（deepsea exec --stream [连接选项] -- <命令...>；远端输出原样
 // 写到本地的标准输出和标准错误；退出码规则和 exec 相同）、决策 5、11。
 // 测试中转端的 shell 是 test-kit 的 testShell()（宿主机上是 Git Bash，Linux 上是 /bin/bash）。
 // 「按 Ctrl+C」在 exec-stream.linux.test.ts：要向 CLI 发真实的 SIGINT，并按 PID 查远端的 sleep。
@@ -56,7 +56,7 @@ describe('cli-client / 流式执行命令 / 退出码和标准错误', () => {
 });
 
 describe('cli-client / 流式执行命令 / 本地标准输出被关掉（审查意见 F-cli-6）', () => {
-  // 例如 moor exec --stream -- ... | head -1：读的一端关掉后，CLI 写标准输出得到 EPIPE。
+  // 例如 deepsea exec --stream -- ... | head -1：读的一端关掉后，CLI 写标准输出得到 EPIPE。
   // 期望：CLI 不抛出未处理的异常（不打印 Node 的堆栈），以 1 退出，取消流，远端命令被结束。
   // 远端命令是带次数上限的循环，每次把计数写进文件；CLI 退出后计数不再增长、停在上限之前，说明远端命令被结束了。
   // 宿主机上能做：关掉管道读的一端后 Windows 上写入同样得到 EPIPE；循环在 bash 自身里跑，bash 被结束循环就停。

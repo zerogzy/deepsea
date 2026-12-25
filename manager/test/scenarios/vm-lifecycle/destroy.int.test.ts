@@ -16,7 +16,7 @@
 // "退出登录超时"有一个用录制 auth-logout-hang（命令行一直不退出）的用例和一个原始连接一直不回的用例，管理端都用假时钟走 30 秒。
 //
 // 每个用例只登录一次后台（每次登录一个 scrypt），用 helpers 里的 *As 版本，和用例里要用的会话是同一个。
-import { RESERVED_CID, WS_CLOSE_CODES } from '@moor/protocol';
+import { RESERVED_CID, WS_CLOSE_CODES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { login, ticket } from '../../../../packages/client-core/src/account-api.ts';
 import {
@@ -55,7 +55,7 @@ import { ep } from '../sub-accounts/helpers.ts';
 import { call as auditCall, queryAudit, waitAudit } from '../audit-log/helpers.ts';
 import { expectError, fakeOf, getVm, ISO_RE } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 /** 等连接关闭的期限（本机回环上的关闭握手）。 */
 const CLOSE_DEADLINE_MS = 1500;
 /** 中转端不在线时，收回请求应当很快回来（不等 30 秒）；假时钟不走，等了就永远回不来。 */

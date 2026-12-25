@@ -1,7 +1,7 @@
 // 用量扫描打开会话记录时依赖 Linux 的部分（只在 Linux 上跑，pnpm test:vm；第 1 轮审查 C7）：
 // 列目录和打开之间，文件可能被换成命名管道或符号链接。readTranscript 打开时不跟符号链接、不等命名管道的写入方，
 // 打开后对文件描述符 fstat，不是普通文件就跳过。
-// 做法：在 moor-test- 临时目录里直接造命名管道（mkfifo）和指向普通文件的符号链接，交给 readTranscript。
+// 做法：在 deepsea-test- 临时目录里直接造命名管道（mkfifo）和指向普通文件的符号链接，交给 readTranscript。
 import { execFileSync } from 'node:child_process';
 import { rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';

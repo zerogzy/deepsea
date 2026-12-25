@@ -1,4 +1,4 @@
-# Creates the Private virtual switch for Moor VMs, nothing else (p3a-vm-infra design.md Risks, item 1).
+# Creates the Private virtual switch for DeepSea VMs, nothing else (p3a-vm-infra design.md Risks, item 1).
 #
 # Run this once from an elevated PowerShell when the normal network install reports that the current user
 # may not create virtual switches:
@@ -6,7 +6,7 @@
 # The default name is the one the end-to-end tests use. The network install then reuses the existing switch.
 # It does not change host adapters, IP settings or NAT: a Private switch has no host adapter.
 # This file is ASCII only: Windows PowerShell 5.1 reads BOM-less files in the ANSI code page.
-param([string]$SwitchName = 'moor-test-shared-sw')
+param([string]$SwitchName = 'deepsea-test-shared-sw')
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 3

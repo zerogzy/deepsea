@@ -9,7 +9,7 @@
 // "读取的字节数合计不超过一份额度"的算法同 rate-limit.int.test.ts：t0 时一份额度的桶里至多"最大积累量"，之后每秒最多补
 // "每秒补充量"。两条连接合计发出 total 时，最后一帧最早在 t0 + (total − 最大积累量) / 补充量 被处理，对应的响应不会更早到。
 // 每条连接各有一份额度时，两条各自都没超过积累量，响应几乎立即回来。
-import { MAX_FRAME_BYTES } from '@moor/protocol';
+import { MAX_FRAME_BYTES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { TestConnection, TestManager } from '../../../../packages/test-kit/src/index.ts';
@@ -25,7 +25,7 @@ import {
   waitLogCount,
 } from '../helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 const MiB = 1024 * 1024;
 // 计时断言的容差：只吸收计时器和时钟取整的误差，不放宽上限本身
 const TIMER_SLACK_MS = 30;

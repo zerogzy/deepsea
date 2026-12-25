@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { MAX_ID_LENGTH, decodeAtAgent, decodeFromClient, parseParams } from '../../../src/index.ts';
 import type { DecodeResult, Method, RawMessage } from '../../../src/index.ts';
 
-const SID = 'moor-test-sid';
+const SID = 'deepsea-test-sid';
 
 function text(obj: unknown): RawMessage {
   return { data: JSON.stringify(obj), binary: false };

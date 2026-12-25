@@ -7,7 +7,7 @@
 // 造数据：
 // - 共用一套后端和一个已登录的应用（sharedChat），每个用例新建对话，工作目录是沙箱里新建的目录
 //   （测试里中转端跑在宿主机上，VM 上的路径就是沙箱里的宿主机路径）；
-// - 本地文件都在测试自己的临时目录（moor-test- 前缀）里；
+// - 本地文件都在测试自己的临时目录（deepsea-test- 前缀）里；
 // - "当天日期"按本地时区和 UTC 都认（规格没写时区），断言只有其中一个目录里出现了文件；
 // - 「请求上传没选过的文件」放在最后：实现不对时它会在输入框里留下附件，放前面会影响后面的用例。
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -25,7 +25,7 @@ const chat = sharedChat();
 let dirs = 0;
 /** 沙箱里新建一个工作目录。 */
 function workDir(home: string, name: string): string {
-  const d = path.join(home, `moor-test-${name}-${++dirs}`);
+  const d = path.join(home, `deepsea-test-${name}-${++dirs}`);
   mkdirSync(d, { recursive: true });
   return d;
 }
@@ -60,20 +60,20 @@ async function firstSentText(rpcs: RpcSource): Promise<string> {
 
 test('上传文件 / 选择文件上传', async () => {
   const script = recording('single');
-  await chat([script], async ({ be, moor, rpcs, w }) => {
-    const local = path.join(makeTempDir('upload'), 'moor-up.txt');
-    writeFileSync(local, 'moor-upload-content');
+  await chat([script], async ({ be, deepsea, rpcs, w }) => {
+    const local = path.join(makeTempDir('upload'), 'deepsea-up.txt');
+    writeFileSync(local, 'deepsea-upload-content');
     const cwd = workDir(be.sandbox.home, 'upload');
-    await setDialogs(moor, { open: [local] });
+    await setDialogs(deepsea, { open: [local] });
     await newChat(w, { cwd });
     await attachFile(w);
-    await visible(byAttr(w, ids.composer.attachment, ATTRS.name, 'moor-up.txt'));
+    await visible(byAttr(w, ids.composer.attachment, ATTRS.name, 'deepsea-up.txt'));
     await send(w, userInputText(script));
 
     const text = await firstSentText(rpcs);
-    const day = await uploadedDay(cwd, 'moor-up.txt');
-    const remote = path.join(cwd, 'uploads', day, 'moor-up.txt');
-    expect(readFileSync(remote, 'utf8')).toBe('moor-upload-content');
+    const day = await uploadedDay(cwd, 'deepsea-up.txt');
+    const remote = path.join(cwd, 'uploads', day, 'deepsea-up.txt');
+    expect(readFileSync(remote, 'utf8')).toBe('deepsea-upload-content');
     // 中转端收到的消息里有这个路径
     expect(normPath(text)).toContain(normPath(remote));
     expect(rpcs('fs.upload').length).toBe(1);
@@ -83,19 +83,19 @@ test('上传文件 / 选择文件上传', async () => {
 
 test('上传文件 / 同名文件已存在', async () => {
   const script = recording('single');
-  await chat([script], async ({ be, moor, rpcs, w }) => {
-    const local = path.join(makeTempDir('upload'), 'moor-up.txt');
-    writeFileSync(local, 'moor-upload-content');
+  await chat([script], async ({ be, deepsea, rpcs, w }) => {
+    const local = path.join(makeTempDir('upload'), 'deepsea-up.txt');
+    writeFileSync(local, 'deepsea-upload-content');
     const cwd = workDir(be.sandbox.home, 'upload-same');
-    // VM 上当天的上传目录里已经有 moor-up.txt（两种日期算法的目录都放）
+    // VM 上当天的上传目录里已经有 deepsea-up.txt（两种日期算法的目录都放）
     for (const d of todayCandidates()) {
       mkdirSync(path.join(cwd, 'uploads', d), { recursive: true });
-      writeFileSync(path.join(cwd, 'uploads', d, 'moor-up.txt'), 'moor-existing-content');
+      writeFileSync(path.join(cwd, 'uploads', d, 'deepsea-up.txt'), 'deepsea-existing-content');
     }
-    await setDialogs(moor, { open: [local] });
+    await setDialogs(deepsea, { open: [local] });
     await newChat(w, { cwd });
     await attachFile(w);
-    await visible(byAttr(w, ids.composer.attachment, ATTRS.name, 'moor-up.txt'));
+    await visible(byAttr(w, ids.composer.attachment, ATTRS.name, 'deepsea-up.txt'));
     await send(w, userInputText(script));
 
     const text = await firstSentText(rpcs);
@@ -107,7 +107,7 @@ test('上传文件 / 同名文件已存在', async () => {
           for (const d of todayCandidates()) {
             const dir = path.join(cwd, 'uploads', d);
             for (const n of readdirSync(dir)) {
-              if (n !== 'moor-up.txt' && readFileSync(path.join(dir, n), 'utf8') === 'moor-upload-content') found = { day: d, name: n };
+              if (n !== 'deepsea-up.txt' && readFileSync(path.join(dir, n), 'utf8') === 'deepsea-upload-content') found = { day: d, name: n };
             }
           }
           return found !== undefined ? 'ok' : '上传目录里还没有新名字的文件';
@@ -116,10 +116,10 @@ test('上传文件 / 同名文件已存在', async () => {
       )
       .toBe('ok');
     // 已有的文件内容不变
-    for (const d of todayCandidates()) expect(readFileSync(path.join(cwd, 'uploads', d, 'moor-up.txt'), 'utf8')).toBe('moor-existing-content');
+    for (const d of todayCandidates()) expect(readFileSync(path.join(cwd, 'uploads', d, 'deepsea-up.txt'), 'utf8')).toBe('deepsea-existing-content');
     // 消息里附的是新名字的路径，不是已有文件的
     expect(normPath(text)).toContain(normPath(path.join(cwd, 'uploads', found!.day, found!.name)));
-    expect(normPath(text)).not.toContain(normPath(path.join(cwd, 'uploads', found!.day, 'moor-up.txt')));
+    expect(normPath(text)).not.toContain(normPath(path.join(cwd, 'uploads', found!.day, 'deepsea-up.txt')));
     await waitTurnEnd(w);
   });
 });
@@ -128,25 +128,25 @@ test('上传文件 / 拖放文件夹', async () => {
   const script = recording('single');
   await chat([script], async ({ be, rpcs, w }) => {
     // 本地文件夹：两个文件和一个子目录
-    const folder = path.join(makeTempDir('drop'), 'moor-drop');
-    mkdirSync(path.join(folder, 'moor-sub'), { recursive: true });
-    writeFileSync(path.join(folder, 'moor-a.txt'), 'moor-drop-a');
-    writeFileSync(path.join(folder, 'moor-b.txt'), 'moor-drop-b');
+    const folder = path.join(makeTempDir('drop'), 'deepsea-drop');
+    mkdirSync(path.join(folder, 'deepsea-sub'), { recursive: true });
+    writeFileSync(path.join(folder, 'deepsea-a.txt'), 'deepsea-drop-a');
+    writeFileSync(path.join(folder, 'deepsea-b.txt'), 'deepsea-drop-b');
     const cwd = workDir(be.sandbox.home, 'drop');
     await newChat(w, { cwd });
     await dropFiles(w, [folder]);
-    await visible(byAttr(w, ids.composer.attachment, ATTRS.name, 'moor-drop'));
+    await visible(byAttr(w, ids.composer.attachment, ATTRS.name, 'deepsea-drop'));
     await send(w, userInputText(script));
 
     const text = await firstSentText(rpcs);
-    const day = await uploadedDay(cwd, 'moor-drop');
-    const remote = path.join(cwd, 'uploads', day, 'moor-drop');
-    await expect.poll(() => (existsSync(path.join(remote, 'moor-b.txt')) ? 'ok' : '还没传完'), { timeout: UI_WAIT_MS }).toBe('ok');
+    const day = await uploadedDay(cwd, 'deepsea-drop');
+    const remote = path.join(cwd, 'uploads', day, 'deepsea-drop');
+    await expect.poll(() => (existsSync(path.join(remote, 'deepsea-b.txt')) ? 'ok' : '还没传完'), { timeout: UI_WAIT_MS }).toBe('ok');
     // 同样的结构：两个文件内容相同，子目录也在
-    expect(readFileSync(path.join(remote, 'moor-a.txt'), 'utf8')).toBe('moor-drop-a');
-    expect(readFileSync(path.join(remote, 'moor-b.txt'), 'utf8')).toBe('moor-drop-b');
-    expect(statSync(path.join(remote, 'moor-sub')).isDirectory()).toBe(true);
-    expect(readdirSync(remote).sort()).toEqual(['moor-a.txt', 'moor-b.txt', 'moor-sub']);
+    expect(readFileSync(path.join(remote, 'deepsea-a.txt'), 'utf8')).toBe('deepsea-drop-a');
+    expect(readFileSync(path.join(remote, 'deepsea-b.txt'), 'utf8')).toBe('deepsea-drop-b');
+    expect(statSync(path.join(remote, 'deepsea-sub')).isDirectory()).toBe(true);
+    expect(readdirSync(remote).sort()).toEqual(['deepsea-a.txt', 'deepsea-b.txt', 'deepsea-sub']);
     expect(normPath(text)).toContain(normPath(remote));
     await waitTurnEnd(w);
   });
@@ -155,23 +155,23 @@ test('上传文件 / 拖放文件夹', async () => {
 // ---------- 下载文件 ----------
 
 test('下载文件 / 下载一个文件', async () => {
-  await chat([recording('single')], async ({ be, moor, rpcs, w }) => {
+  await chat([recording('single')], async ({ be, deepsea, rpcs, w }) => {
     const cwd = workDir(be.sandbox.home, 'download');
-    writeFileSync(path.join(cwd, 'moor-down.txt'), 'moor-download-content');
+    writeFileSync(path.join(cwd, 'deepsea-down.txt'), 'deepsea-download-content');
     const L = makeTempDir('downloadto');
-    const saved = path.join(L, 'moor-down.txt');
-    await setDialogs(moor, { save: saved });
+    const saved = path.join(L, 'deepsea-down.txt');
+    await setDialogs(deepsea, { save: saved });
     await newChat(w, { cwd });
     await w.getByTestId(ids.files.panelOpen).click({ timeout: UI_WAIT_MS });
     const panel = w.getByTestId(ids.files.panel);
     await visible(panel);
-    const item = byAttr(panel, ids.files.item, ATTRS.name, 'moor-down.txt').first();
+    const item = byAttr(panel, ids.files.item, ATTRS.name, 'deepsea-down.txt').first();
     await visible(item);
     await item.hover({ timeout: UI_WAIT_MS });
     await item.getByTestId(ids.files.download).click({ timeout: UI_WAIT_MS });
 
-    await expect.poll(() => (existsSync(saved) ? readFileSync(saved, 'utf8') : '（L 下还没有 moor-down.txt）'), { timeout: UI_WAIT_MS }).toBe('moor-download-content');
-    expect((await moor.stubCalls()).some((c) => c.name === 'dialog.showSaveDialog')).toBe(true);
+    await expect.poll(() => (existsSync(saved) ? readFileSync(saved, 'utf8') : '（L 下还没有 deepsea-down.txt）'), { timeout: UI_WAIT_MS }).toBe('deepsea-download-content');
+    expect((await deepsea.stubCalls()).some((c) => c.name === 'dialog.showSaveDialog')).toBe(true);
     expect(rpcs('fs.download').length).toBe(1);
     await w.keyboard.press('Escape');
   });
@@ -182,15 +182,15 @@ test('下载文件 / 下载一个文件', async () => {
 // 普通文件（lstat 得到文件），只能用 \\?\ 前缀的路径建和删；isUsableLocalName 按规则把它当设备名拒绝。
 // 保存框事先换成返回一个临时路径：实现若弹了框，记录里会有 showSaveDialog，也不会真的弹出系统对话框挡住后面的用例。
 test('下载文件 / 文件名在本机不能用', async () => {
-  await chat([recording('single')], async ({ be, moor, rpcs, w }) => {
+  await chat([recording('single')], async ({ be, deepsea, rpcs, w }) => {
     const cwd = workDir(be.sandbox.home, 'download-bad');
     const bad = 'CON.txt';
     const longPath = `\\\\?\\${path.join(cwd, bad)}`;
-    writeFileSync(longPath, 'moor-bad-name-content');
+    writeFileSync(longPath, 'deepsea-bad-name-content');
     try {
-      const saved = path.join(makeTempDir('downloadbad'), 'moor-should-not-exist.txt');
-      await setDialogs(moor, { save: saved });
-      const saveDialogs = async (): Promise<number> => (await moor.stubCalls()).filter((c) => c.name === 'dialog.showSaveDialog').length;
+      const saved = path.join(makeTempDir('downloadbad'), 'deepsea-should-not-exist.txt');
+      await setDialogs(deepsea, { save: saved });
+      const saveDialogs = async (): Promise<number> => (await deepsea.stubCalls()).filter((c) => c.name === 'dialog.showSaveDialog').length;
       const before = await saveDialogs();
 
       await newChat(w, { cwd });
@@ -217,44 +217,44 @@ test('下载文件 / 文件名在本机不能用', async () => {
 // ---------- 只上传用户选中的文件 ----------
 
 test('只上传用户选中的文件 / 选过的文件可以上传', async () => {
-  await chat([recording('single')], async ({ moor, rpcs, w }) => {
-    const local = path.join(makeTempDir('picked'), 'moor-up.txt');
-    writeFileSync(local, 'moor-upload-content');
-    await setDialogs(moor, { open: [local] });
+  await chat([recording('single')], async ({ deepsea, rpcs, w }) => {
+    const local = path.join(makeTempDir('picked'), 'deepsea-up.txt');
+    writeFileSync(local, 'deepsea-upload-content');
+    await setDialogs(deepsea, { open: [local] });
     // 用文件选择框选中
     expect(await callApi(w, 'pickFiles')).toEqual([local]);
 
-    const r = await callApi(w, 'upload', 'moor-test-upload-picked', local);
+    const r = await callApi(w, 'upload', 'deepsea-test-upload-picked', local);
 
     expect(r.ok, JSON.stringify(r)).toBe(true);
     expect(rpcs('fs.upload').length).toBe(1);
     expect(existsSync(String(r.remotePath))).toBe(true);
-    expect(readFileSync(String(r.remotePath), 'utf8')).toBe('moor-upload-content');
+    expect(readFileSync(String(r.remotePath), 'utf8')).toBe('deepsea-upload-content');
   });
 });
 
 test('只上传用户选中的文件 / 请求上传没选过的文件：files:upload、files:uploadTo、pathForFile 登记、只带 text/uri-list 的拖放都传不上去（13.0 的 S2）', async () => {
-  await chat([recording('single')], async ({ be, moor, rpcs, w }) => {
+  await chat([recording('single')], async ({ be, deepsea, rpcs, w }) => {
     const sb = be.sandbox;
-    // 本地临时目录里的 moor-secret.txt，从没被选中过
-    const secret = path.join(makeTempDir('secret'), 'moor-secret.txt');
-    writeFileSync(secret, 'moor-secret-content');
-    const onVm = (): string[] => listFiles(sb.home).filter((f) => path.basename(f) === 'moor-secret.txt');
+    // 本地临时目录里的 deepsea-secret.txt，从没被选中过
+    const secret = path.join(makeTempDir('secret'), 'deepsea-secret.txt');
+    writeFileSync(secret, 'deepsea-secret-content');
+    const onVm = (): string[] => listFiles(sb.home).filter((f) => path.basename(f) === 'deepsea-secret.txt');
     expect(onVm()).toEqual([]);
     await newChat(w, { cwd: workDir(sb.home, 'secret') });
 
     // 1. 渲染进程直接用它的路径调上传接口
-    const r1 = await callApi(w, 'upload', 'moor-test-upload-secret-1', secret);
+    const r1 = await callApi(w, 'upload', 'deepsea-test-upload-secret-1', secret);
     expect(r1.ok, JSON.stringify(r1)).toBe(false);
     // 2. 上传到文件面板的目录（files:uploadTo）：沙箱（VM 上的家目录）里的一个目录
     const panelDir = workDir(sb.home, 'secret-panel');
-    const r2 = await callApi(w, 'uploadTo', 'moor-test-upload-secret-2', secret, panelDir);
+    const r2 = await callApi(w, 'uploadTo', 'deepsea-test-upload-secret-2', secret, panelDir);
     expect(r2.ok, JSON.stringify(r2)).toBe(false);
     // 3. pathForFile 传字符串、传渲染层自己造的 File：登记不了路径，之后照样传不上去
     await w.evaluate((p) => {
       const g = globalThis as unknown as { api: { pathForFile: (f: unknown) => unknown }; File: new (parts: unknown[], name: string) => unknown };
       const api = g.api;
-      for (const arg of [p, new g.File(['moor-secret-content'], 'moor-secret.txt'), { path: p, name: 'moor-secret.txt' }]) {
+      for (const arg of [p, new g.File(['deepsea-secret-content'], 'deepsea-secret.txt'), { path: p, name: 'deepsea-secret.txt' }]) {
         try {
           api.pathForFile(arg);
         } catch {
@@ -262,7 +262,7 @@ test('只上传用户选中的文件 / 请求上传没选过的文件：files:up
         }
       }
     }, secret);
-    const r3 = await callApi(w, 'upload', 'moor-test-upload-secret-3', secret);
+    const r3 = await callApi(w, 'upload', 'deepsea-test-upload-secret-3', secret);
     expect(r3.ok, JSON.stringify(r3)).toBe(false);
     // 4. 拖放只带 text/uri-list；再带一个渲染层造的空 File
     const uri = pathToFileURL(secret).href;
@@ -270,20 +270,20 @@ test('只上传用户选中的文件 / 请求上传没选过的文件：files:up
     await dropUriList(w, uri, true);
 
     // 对照：之后正常选中的文件能传上去；等它传完，前面的拖放如果要传早就开始传了
-    const ok = path.join(makeTempDir('picked'), 'moor-ok.txt');
-    writeFileSync(ok, 'moor-ok-content');
-    await setDialogs(moor, { open: [ok] });
+    const ok = path.join(makeTempDir('picked'), 'deepsea-ok.txt');
+    writeFileSync(ok, 'deepsea-ok-content');
+    await setDialogs(deepsea, { open: [ok] });
     expect(await callApi(w, 'pickFiles')).toEqual([ok]);
-    const r4 = await callApi(w, 'upload', 'moor-test-upload-ok', ok);
+    const r4 = await callApi(w, 'upload', 'deepsea-test-upload-ok', ok);
     expect(r4.ok, JSON.stringify(r4)).toBe(true);
     // files:uploadTo 对选中的文件也能用（上面 2 的失败不是因为目录不对）
-    const r5 = await callApi(w, 'uploadTo', 'moor-test-upload-ok-2', ok, panelDir);
+    const r5 = await callApi(w, 'uploadTo', 'deepsea-test-upload-ok-2', ok, panelDir);
     expect(r5.ok, JSON.stringify(r5)).toBe(true);
 
     const uploads = rpcs('fs.upload').map((r) => String(r.params.path));
     expect(uploads.length, JSON.stringify(uploads)).toBe(2);
-    for (const u of uploads) expect(u).toContain('moor-ok');
+    for (const u of uploads) expect(u).toContain('deepsea-ok');
     expect(onVm()).toEqual([]);
-    expect(await byAttr(w, ids.composer.attachment, ATTRS.name, 'moor-secret.txt').count()).toBe(0);
+    expect(await byAttr(w, ids.composer.attachment, ATTRS.name, 'deepsea-secret.txt').count()).toBe(0);
   });
 });

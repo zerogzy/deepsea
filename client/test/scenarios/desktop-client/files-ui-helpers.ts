@@ -1,14 +1,14 @@
 // 第 13 组界面测试（files.ui.test.ts、caps.ui.test.ts）共用的步骤：在共用的应用里换文件选择框和保存框、
 // 构造拖放、记下主进程推给渲染进程的数据、打开设置页。只按 ids.ts 找元素。
 //
-// - 换选择框：launchMoor 的 stubs 在启动时定死（共用的应用里是登录用的 CA 路径），这里在主进程里直接替换
+// - 换选择框：launchDeepSea 的 stubs 在启动时定死（共用的应用里是登录用的 CA 路径），这里在主进程里直接替换
 //   dialog.showOpenDialog、showSaveDialog（main.js 每次调用时才从 dialog 对象上取方法），调用同样记进 stubCalls；
 // - 拖放：真实的拖放里 File 背后有本机路径（preload 的 pathForFile 能取到）。用 CDP 的 DOM.setFileInputFiles 往一个
 //   临时的 <input type=file> 里放测试临时目录里的真实文件（或文件夹），再把这些 File 放进 DataTransfer，
 //   在输入框上依次派发 dragenter、dragover、drop；
 // - 推给渲染进程的数据：替换 webContents.send，记下哪些通道的数据里出现了给定的字符串（只记命中，不存数据）。
 import type { Page } from 'playwright';
-import type { MoorApp } from '../../ui-kit/index.ts';
+import type { DeepSeaApp } from '../../ui-kit/index.ts';
 import { ATTRS, byAttr, hidden, ids, UI_WAIT_MS, visible } from './chat-helpers.ts';
 import type { Json } from './chat-recording.ts';
 
@@ -21,12 +21,12 @@ export interface DialogStubs {
   save?: string | null;
 }
 
-/** 在主进程里换掉文件选择框、保存框（之后的调用都返回给定的路径），调用记进 moor.stubCalls()。 */
-export async function setDialogs(moor: MoorApp, stubs: DialogStubs): Promise<void> {
-  await moor.app.evaluate(({ dialog, BrowserWindow }, cfg) => {
-    const g = globalThis as { __moorTestStubCalls?: Array<{ name: string; args: unknown[] }> };
-    g.__moorTestStubCalls ??= [];
-    const calls = g.__moorTestStubCalls;
+/** 在主进程里换掉文件选择框、保存框（之后的调用都返回给定的路径），调用记进 deepsea.stubCalls()。 */
+export async function setDialogs(deepsea: DeepSeaApp, stubs: DialogStubs): Promise<void> {
+  await deepsea.app.evaluate(({ dialog, BrowserWindow }, cfg) => {
+    const g = globalThis as { __deepseaTestStubCalls?: Array<{ name: string; args: unknown[] }> };
+    g.__deepseaTestStubCalls ??= [];
+    const calls = g.__deepseaTestStubCalls;
     const record = (name: string, args: unknown[]): void => {
       try {
         calls.push({ name, args: JSON.parse(JSON.stringify(args.filter((a) => !(a instanceof BrowserWindow)))) as unknown[] });
@@ -84,7 +84,7 @@ interface Dom {
 
 /** 派发 dragenter、dragover、drop：DataTransfer 里是这些本机文件或文件夹（背后有真实路径）。target 默认是输入框。 */
 export async function dropFiles(w: Page, paths: string[], target = `[data-testid="${ids.composer.input}"]`): Promise<void> {
-  const id = `moor-test-drop-${++dropInputs}`;
+  const id = `deepsea-test-drop-${++dropInputs}`;
   await w.evaluate((inputId) => {
     const g = globalThis as unknown as Dom;
     const input = g.document.createElement('input');
@@ -130,7 +130,7 @@ export async function dropUriList(w: Page, uri: string, withEmptyFile: boolean):
     ({ uriList, emptyFile, selector }) => {
       const g = globalThis as unknown as Dom;
       const dt = new g.DataTransfer();
-      if (emptyFile) dt.items.add(new g.File([], uriList.split('/').pop() ?? 'moor-file'));
+      if (emptyFile) dt.items.add(new g.File([], uriList.split('/').pop() ?? 'deepsea-file'));
       dt.setData('text/uri-list', uriList);
       const el = g.document.querySelector(selector) ?? g.document.body;
       for (const type of ['dragenter', 'dragover', 'drop']) el.dispatchEvent(new g.DragEvent(type, { dataTransfer: dt, bubbles: true, cancelable: true }));
@@ -145,14 +145,14 @@ export async function dropUriList(w: Page, uri: string, withEmptyFile: boolean):
  * 从现在起记下主进程经 webContents.send 推给渲染进程的数据里出现 needles 的情况（"通道: 字符串"）。
  * 返回取记录的函数。同一个应用里再调用一次会换成新的 needles、清空记录。
  */
-export async function watchPushes(moor: MoorApp, needles: string[]): Promise<() => Promise<string[]>> {
-  await moor.app.evaluate(({ webContents }, list) => {
-    const g = globalThis as { __moorTestPushNeedles?: string[]; __moorTestPushHits?: string[] };
-    g.__moorTestPushNeedles = list;
-    g.__moorTestPushHits = [];
+export async function watchPushes(deepsea: DeepSeaApp, needles: string[]): Promise<() => Promise<string[]>> {
+  await deepsea.app.evaluate(({ webContents }, list) => {
+    const g = globalThis as { __deepseaTestPushNeedles?: string[]; __deepseaTestPushHits?: string[] };
+    g.__deepseaTestPushNeedles = list;
+    g.__deepseaTestPushHits = [];
     for (const wc of webContents.getAllWebContents()) {
-      const w = wc as unknown as { __moorTestWatched?: boolean; send: (channel: string, ...args: unknown[]) => void };
-      if (w.__moorTestWatched === true) continue;
+      const w = wc as unknown as { __deepseaTestWatched?: boolean; send: (channel: string, ...args: unknown[]) => void };
+      if (w.__deepseaTestWatched === true) continue;
       const orig = w.send.bind(wc);
       w.send = (channel: string, ...args: unknown[]) => {
         let text = '';
@@ -161,13 +161,13 @@ export async function watchPushes(moor: MoorApp, needles: string[]): Promise<() 
         } catch {
           text = String(args);
         }
-        for (const n of g.__moorTestPushNeedles ?? []) if (text.includes(n)) g.__moorTestPushHits?.push(`${channel}: ${n}`);
+        for (const n of g.__deepseaTestPushNeedles ?? []) if (text.includes(n)) g.__deepseaTestPushHits?.push(`${channel}: ${n}`);
         orig(channel, ...args);
       };
-      w.__moorTestWatched = true;
+      w.__deepseaTestWatched = true;
     }
   }, needles);
-  return () => moor.app.evaluate(() => [...((globalThis as { __moorTestPushHits?: string[] }).__moorTestPushHits ?? [])]);
+  return () => deepsea.app.evaluate(() => [...((globalThis as { __deepseaTestPushHits?: string[] }).__deepseaTestPushHits ?? [])]);
 }
 
 /** 在渲染进程里调 window.api 的一个函数，返回结果（结构化克隆后的）。 */

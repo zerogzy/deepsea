@@ -36,13 +36,13 @@ export const CLI_MAIN = fileURLToPath(new URL('../../../src/main.ts', import.met
 export const CLIENT = 'client-agent-a';
 
 /** 假凭据：格式像 token，但不对任何网关有效。 */
-export const FAKE_WRONG_TOKEN = 'moor-fake-wrong-token-3b8e1d7c9f2a4e6b0c1d2e3f4a5b6c7d';
+export const FAKE_WRONG_TOKEN = 'deepsea-fake-wrong-token-3b8e1d7c9f2a4e6b0c1d2e3f4a5b6c7d';
 
 /** 结束标记行（main.ts 输出约定）。 */
 export const END_MARK = '[end]';
 
 /** 会话提示（design.md 决策 10）：sid、Claude 对话 ID、接上已有会话时的 " (attached)"。 */
-export const SESSION_PROMPT = /^moor: session (\S+) conversation (\S+?)( \(attached\))?$/;
+export const SESSION_PROMPT = /^deepsea: session (\S+) conversation (\S+?)( \(attached\))?$/;
 
 export interface SessionPrompt {
   sid: string;
@@ -51,7 +51,7 @@ export interface SessionPrompt {
 }
 
 /** 控制指令成功时的确认行（design.md 决策 10）。 */
-export const OK_LINE = 'moor: ok';
+export const OK_LINE = 'deepsea: ok';
 
 export class Cleanups {
   private readonly fns: Array<() => Promise<void> | void> = [];
@@ -90,12 +90,12 @@ export interface ExitInfo {
 }
 
 /**
- * 继承当前环境，但去掉 MOOR_URL、MOOR_CA、MOOR_TOKEN（免得开发机上设过的值混进来），再加上 extra。
+ * 继承当前环境，但去掉 DEEPSEA_URL、DEEPSEA_CA、DEEPSEA_TOKEN（免得开发机上设过的值混进来），再加上 extra。
  * extra 里值为 undefined 的键表示不设置。
  */
 export function cliEnv(extra: Record<string, string | undefined> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const k of ['MOOR_URL', 'MOOR_CA', 'MOOR_TOKEN']) delete env[k];
+  for (const k of ['DEEPSEA_URL', 'DEEPSEA_CA', 'DEEPSEA_TOKEN']) delete env[k];
   for (const [k, v] of Object.entries(extra)) {
     if (v === undefined) delete env[k];
     else env[k] = v;
@@ -195,17 +195,17 @@ export class Cli {
 
   /**
    * chat 开了新会话或接上会话后在标准错误打印的 sid。
-   * 只用来取 sid（断线、Ctrl+C 等不以会话提示为被测对象的测试用）：P0 的 "moor: session <sid>" 和
-   * P1a 的 "moor: session <sid> conversation <claudeSessionId>[ (attached)]" 都认。
+   * 只用来取 sid（断线、Ctrl+C 等不以会话提示为被测对象的测试用）：P0 的 "deepsea: session <sid>" 和
+   * P1a 的 "deepsea: session <sid> conversation <claudeSessionId>[ (attached)]" 都认。
    * 会话提示本身的格式由 sessionPrompt() 严格判断（规格 cli-client「交互式对话」，design.md 决策 10）。
    */
   async sessionId(timeoutMs = 10_000): Promise<string> {
-    const re = /^moor: session (\S+)(?: conversation \S+(?: \(attached\))?)?$/;
+    const re = /^deepsea: session (\S+)(?: conversation \S+(?: \(attached\))?)?$/;
     await this.waitStderrLine(re, timeoutMs);
     return re.exec(this.stderrLines().find((l) => re.test(l))!)![1]!;
   }
 
-  /** 严格按 design.md 决策 10 的会话提示：moor: session <sid> conversation <claudeSessionId>，接上已有会话时末尾加 " (attached)"。 */
+  /** 严格按 design.md 决策 10 的会话提示：deepsea: session <sid> conversation <claudeSessionId>，接上已有会话时末尾加 " (attached)"。 */
   async sessionPrompt(timeoutMs = 10_000): Promise<SessionPrompt> {
     await this.waitStderrLine(SESSION_PROMPT, timeoutMs);
     const lines = this.stderrLines().filter((l) => SESSION_PROMPT.test(l));
@@ -281,7 +281,7 @@ export function runCli(args: string[], env: NodeJS.ProcessEnv, cleanups: Cleanup
 // ---------------------------------------------------------------------------
 // 测试环境
 
-/** 把 CA 证书写进本次运行的临时目录，返回文件路径（CLI 的 --ca / MOOR_CA 要的是文件）。 */
+/** 把 CA 证书写进本次运行的临时目录，返回文件路径（CLI 的 --ca / DEEPSEA_CA 要的是文件）。 */
 export function writeCaFile(ca: string): string {
   const file = path.join(makeTempDir('cli-ca'), 'ca.pem');
   writeFileSync(file, ca);
@@ -307,7 +307,7 @@ export interface Env {
   proxy: TcpProxy | undefined;
   /** CLI 的连接选项：--url、--ca。 */
   connArgs: string[];
-  /** 带 MOOR_TOKEN 的 CLI 环境。 */
+  /** 带 DEEPSEA_TOKEN 的 CLI 环境。 */
   env: NodeJS.ProcessEnv;
 }
 
@@ -338,7 +338,7 @@ export async function setup(
     token,
     proxy,
     connArgs: ['--url', `${gw.url}/client`, '--ca', caFile],
-    env: cliEnv({ MOOR_TOKEN: token }),
+    env: cliEnv({ DEEPSEA_TOKEN: token }),
   };
 }
 
@@ -484,7 +484,7 @@ export function expectNoReplayErrors(agent: TestAgent): void {
 }
 
 // ---------------------------------------------------------------------------
-// P1a：审批、控制指令、resume（接口 @moor/protocol 的 ControlRequestEvent、RequestSettledEvent、PermissionAnswer；
+// P1a：审批、控制指令、resume（接口 @deepsea/protocol 的 ControlRequestEvent、RequestSettledEvent、PermissionAnswer；
 // 回放 ReplayProcess.inputMessages，见 test-kit/src/replay.ts 文件头）
 
 /** 用户消息 content 里的文字：字符串原样，数组时拼起所有 text 块。 */

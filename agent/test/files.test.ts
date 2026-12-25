@@ -1,12 +1,12 @@
 // 文件操作的单元测试（p1b-files-and-streams 任务 7.3、7.4，design.md 决策 6、7）：
 // - FS_FAILED 的错误映射，message 不含路径和 errno 原文；
 // - 上传在失败、取消、断开（使用端断开、和管理端断开）时不留下临时文件。
-// 上传直接驱动真实的 StreamManager（假的发送函数），文件写在 moor-test- 前缀的临时目录。
+// 上传直接驱动真实的 StreamManager（假的发送函数），文件写在 deepsea-test- 前缀的临时目录。
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { canonicalTmpdir } from '../../packages/test-kit/src/index.ts';
 import path from 'node:path';
-import { STREAM_WINDOW_BYTES, parseStreamEndPayload, parseStreamErrorPayload } from '@moor/protocol';
-import type { AgentStreamFrame, RpcError } from '@moor/protocol';
+import { STREAM_WINDOW_BYTES, parseStreamEndPayload, parseStreamErrorPayload } from '@deepsea/protocol';
+import type { AgentStreamFrame, RpcError } from '@deepsea/protocol';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { RpcFailure } from '../src/connection.ts';
 import { FS_FAILED_MESSAGE, UPLOAD_TEMP_PATTERN, fsFailure, fsReasonOf, fsStat, openUpload } from '../src/files.ts';
@@ -14,7 +14,7 @@ import { StreamManager } from '../src/streams.ts';
 
 let dir: string;
 beforeEach(async () => {
-  dir = await mkdtemp(path.join(canonicalTmpdir(), 'moor-test-files-'));
+  dir = await mkdtemp(path.join(canonicalTmpdir(), 'deepsea-test-files-'));
 });
 afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
@@ -43,7 +43,7 @@ describe('错误映射', () => {
   });
 
   test('FS_FAILED 的 message 是固定文字，不含路径和 errno 原文', () => {
-    const secretPath = '/home/moor/secret-dir/private.txt';
+    const secretPath = '/home/deepsea/secret-dir/private.txt';
     const err = Object.assign(new Error(`ENOENT: no such file or directory, stat '${secretPath}'`), {
       code: 'ENOENT',
       errno: -2,

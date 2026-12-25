@@ -1,6 +1,6 @@
 // 管理端网关场景测试共用的小工具（不是测试文件）。只依赖测试脚手架和协议包，不依赖网关实现。
-import { RESERVED_CID } from '@moor/protocol';
-import type { Method } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
+import type { Method } from '@deepsea/protocol';
 import type { AdminClient, ConnectOptions, ConnectResult, FakeProvider, ReceivedFrame, TestConnection, TestManager } from '../../../packages/test-kit/src/index.ts';
 
 /** 使用端发一个 RPC 请求。 */

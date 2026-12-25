@@ -111,7 +111,7 @@ describe('session-control / 停止后台任务 / 会话已休眠', () => {
     await firstTurn(client, sid, seq);
     await untilDormant(client, sid, seq);
 
-    await controlFails(client, 'session.stopTask', { sid, taskId: 'moor-test-task' }, 'no_process');
+    await controlFails(client, 'session.stopTask', { sid, taskId: 'deepsea-test-task' }, 'no_process');
     await expectStillDormant(client, sid, seq);
     expect(seq.errors).toEqual([]);
   });

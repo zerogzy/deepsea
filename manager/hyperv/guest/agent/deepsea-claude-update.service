@@ -1,16 +1,16 @@
-# 每天以 moor 跑一次 claude update（p3a-vm-infra design.md 决策 9；vm-image「claude 自动更新」）。失败只记日志。
+# 每天以 deepsea 跑一次 claude update（p3a-vm-infra design.md 决策 9；vm-image「claude 自动更新」）。失败只记日志。
 [Unit]
-Description=Update claude for the moor user
+Description=Update claude for the deepsea user
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=moor
-Group=moor
-WorkingDirectory=/home/moor
-Environment=HOME=/home/moor
-Environment=PATH=/home/moor/.local/bin:/usr/local/bin:/usr/bin:/bin
+User=deepsea
+Group=deepsea
+WorkingDirectory=/home/deepsea
+Environment=HOME=/home/deepsea
+Environment=PATH=/home/deepsea/.local/bin:/usr/local/bin:/usr/bin:/bin
 StandardInput=null
-ExecStart=/home/moor/.local/bin/claude update
+ExecStart=/home/deepsea/.local/bin/claude update
 TimeoutStartSec=15min

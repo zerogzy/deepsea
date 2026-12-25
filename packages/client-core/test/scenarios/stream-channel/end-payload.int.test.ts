@@ -42,7 +42,7 @@ const BAD_END_PAYLOADS: Array<[string, Uint8Array]> = [
 describe('stream-channel / 操作码和载荷 / 结束帧的载荷不合格（经网关）', () => {
   test.each(BAD_END_PAYLOADS)('END 载荷为 %s：result 以 ClientError(bad_response) 失败，连接保持', async (_name, payload) => {
     const env = await startGatewayEnv();
-    const { handle, streamId, cid, result } = await openDownload(env, '/tmp/moor-test-dl-badend', 3);
+    const { handle, streamId, cid, result } = await openDownload(env, '/tmp/deepsea-test-dl-badend', 3);
     const got = collect(handle.data);
     agentSendData(env.agent, cid, streamId, enc('abc'));
     await waitUntil(() => got.bytes() === 3, 'data');
@@ -61,7 +61,7 @@ describe('stream-channel / 操作码和载荷 / 结束帧的载荷不合格（�
 
   test('对照：END 载荷为 {"bytes":3} 时 result 成功', async () => {
     const env = await startGatewayEnv();
-    const { handle, streamId, cid, result } = await openDownload(env, '/tmp/moor-test-dl-goodend', 3);
+    const { handle, streamId, cid, result } = await openDownload(env, '/tmp/deepsea-test-dl-goodend', 3);
     collect(handle.data);
     agentSendData(env.agent, cid, streamId, enc('abc'));
     agentSendEndRaw(env.agent, cid, streamId, enc('{"bytes":3}'));
@@ -74,7 +74,7 @@ describe('stream-channel / 操作码和载荷 / 结束帧的载荷不合格（�
     const m = await startFakeManager();
     m.reply = fakeReply(3);
     const { client, statuses } = await fakeManagerClient(m);
-    const { handle, streamId, result } = await fakeOpenDownload(m, client, '/tmp/moor-test-dl-badend');
+    const { handle, streamId, result } = await fakeOpenDownload(m, client, '/tmp/deepsea-test-dl-badend');
     collect(handle.data);
     m.sendStream({ op: 'data', streamId, data: enc('abc') });
     m.sendStream({ op: 'end', streamId, payload });

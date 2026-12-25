@@ -70,7 +70,7 @@ beforeAll(async () => {
   await assertVendorBinaries();
 });
 
-/** 数据目录里的数据库文件（moor.db 和它的 -wal、-shm）。 */
+/** 数据目录里的数据库文件（deepsea.db 和它的 -wal、-shm）。 */
 function dbFiles(dir: string): string[] {
   return readdirSync(dir)
     .filter((n) => n === DB_FILE || n.startsWith(`${DB_FILE}-`))
@@ -120,7 +120,7 @@ describe('public-entry / frpc 是固定版本并经过校验 / 启用时 frpc �
 });
 
 describe('public-entry / 在后台配置公网入口 / 保存配置', () => {
-  test('管理员填地址 frps.example.com、端口 7000、token moor-test-frp-token、对外端口 18444 保存：返回 200，GET 里有这三个值、tokenSet 为 true、publicUrl 为 wss://frps.example.com:18444/client，响应里没有 token', async () => {
+  test('管理员填地址 frps.example.com、端口 7000、token deepsea-test-frp-token、对外端口 18444 保存：返回 200，GET 里有这三个值、tokenSet 为 true、publicUrl 为 wss://frps.example.com:18444/client，响应里没有 token', async () => {
     const { m, s } = await startPeManager();
     tm = m;
     const before = await getView(s);
@@ -218,7 +218,7 @@ describe('public-entry / 在后台配置公网入口 / token 里有引号或空�
 });
 
 describe('public-entry / frp 的 token 不落到别处 / 配置文件和命令行', () => {
-  test('用 token moor-test-frp-token 启用公网入口：frpc 配置文件、frpc 的命令行、数据库文件里都没有它', async () => {
+  test('用 token deepsea-test-frp-token 启用公网入口：frpc 配置文件、frpc 的命令行、数据库文件里都没有它', async () => {
     const frps = await startFrps({ token: FRP_TOKEN });
     const remotePort = await freePort();
     const { m, s } = await startPeManager();
@@ -246,7 +246,7 @@ describe('public-entry / frp 的 token 不落到别处 / 配置文件和命令�
 });
 
 describe('public-entry / frp 的 token 不落到别处 / 日志和审计', () => {
-  test('用 token moor-test-frp-token 保存、启用、等 frpc 连上、再停用：日志和审计文件里搜不到它，审计里有一条 public_entry.update 写着 token 改过', async () => {
+  test('用 token deepsea-test-frp-token 保存、启用、等 frpc 连上、再停用：日志和审计文件里搜不到它，审计里有一条 public_entry.update 写着 token 改过', async () => {
     const frps = await startFrps({ token: FRP_TOKEN });
     const remotePort = await freePort();
     const { m, s } = await startPeManager();

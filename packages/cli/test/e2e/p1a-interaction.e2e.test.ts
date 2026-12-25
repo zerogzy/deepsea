@@ -22,7 +22,7 @@
 // 模型照 P0 文件不指定（用 VM 上 claude 的默认模型）；切模型切到 haiku，之后 A 的两条消息都用 haiku。提示词都要求简短回答。
 //
 // 和 claude 的不确定行为有关的地方（它是否真的调用 Bash、AskUserQuestion，问几道题），提示词写得明确，
-// 断言只看协议层：出现 control_request、tool_name、回答后的 moor_request_settled 和 result，不断言回复的文字。
+// 断言只看协议层：出现 control_request、tool_name、回答后的 deepsea_request_settled 和 result，不断言回复的文字。
 //
 // 测试之间有先后依赖：前四项依次在同一个会话 A 上做（省额度）。A 上前面的一项失败后，后面的直接失败并说明原因，
 // 不再耗额度、也不用等超时（统一审查第 1 轮功能-C8）。
@@ -30,7 +30,7 @@
 // 「空闲回收后接上」放在 A 的最后：它要求前面各项之间没有满 IDLE_MS 的空闲（各步都是收到 result 后立即进行下一步）。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, onTestFailed, test } from 'vitest';
-import { ID_PATTERN } from '@moor/protocol';
+import { ID_PATTERN } from '@deepsea/protocol';
 import { startTestGateway, startVmAgent, syncToVm, vmExec } from '../../../test-kit/src/index.ts';
 import type { ReceivedFrame, TestConnection, TestGateway, VmAgent, VmAgentOptions } from '../../../test-kit/src/index.ts';
 import {
@@ -66,12 +66,12 @@ const AGENT_OPTIONS: VmAgentOptions = { reclaim: { idleMs: IDLE_MS } };
 const NEW_MODEL = 'haiku';
 
 /**
- * Bash 这一步建的目录（VM 上，moor-test- 前缀，收尾删除）。用会改文件系统的命令：只读的命令 claude 在 default 模式下
+ * Bash 这一步建的目录（VM 上，deepsea-test- 前缀，收尾删除）。用会改文件系统的命令：只读的命令 claude 在 default 模式下
  * 可能不经审批直接执行，那样测试会因为等不到请求而失败（统一审查第 1 轮功能-C3）。
  */
-const BASH_DIR = `/tmp/moor-test-${randomUUID().slice(0, 8)}-e2ebash`;
+const BASH_DIR = `/tmp/deepsea-test-${randomUUID().slice(0, 8)}-e2ebash`;
 const PROMPT_BASH =
-  `请用 Bash 工具执行这一条命令：mkdir -p ${BASH_DIR} && echo moor-e2e-bash 。只调用一次 Bash，不要使用其他任何工具。` +
+  `请用 Bash 工具执行这一条命令：mkdir -p ${BASH_DIR} && echo deepsea-e2e-bash 。只调用一次 Bash，不要使用其他任何工具。` +
   '命令执行完后只回复 OK 两个字母。';
 const PROMPT_ASK =
   '请调用 AskUserQuestion 工具问我一个单选问题：题目是“选哪个字母？”，两个选项 A 和 B。只问这一道题，不要使用其他任何工具。' +
@@ -113,7 +113,7 @@ async function findListed(conn: TestConnection, sid: string): Promise<ListedSess
 const isResult = (m: any): boolean => m?.type === 'result';
 const isInit = (m: any): boolean => m?.type === 'system' && m?.subtype === 'init';
 const isPermissionRequest = (m: any): boolean => m?.type === 'control_request' && m?.request?.subtype === 'can_use_tool';
-const isSettled = (requestId: string) => (m: any): boolean => m?.type === 'moor_request_settled' && m?.request_id === requestId;
+const isSettled = (requestId: string) => (m: any): boolean => m?.type === 'deepsea_request_settled' && m?.request_id === requestId;
 
 /** user 事件里是否带着 toolUseId 这次工具调用的结果。 */
 const hasToolResult = (m: any, toolUseId: string): boolean =>
@@ -181,7 +181,7 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
     cleanups.add(() => agent.stop());
     const caFile = writeCaFile(gw.ca);
     connArgs = ['--url', `${gw.url}/client`, '--ca', caFile];
-    env = cliEnv({ MOOR_TOKEN: gw.clientToken(CLIENT) });
+    env = cliEnv({ DEEPSEA_TOKEN: gw.clientToken(CLIENT) });
     raw = await gw.connectClient(CLIENT);
     cleanups.add(async () => void (await raw.close()));
     cleanups.add(async () => {
@@ -265,7 +265,7 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
     const toolResult = eventsOf(raw, sid).find((e) => e.seq > req.seq && hasToolResult(e.msg, toolUseId));
     expect(toolResult, 'tool result after the answer').toBeDefined();
     expect(toolResult!.seq).toBeLessThan(result.seq);
-    // 每个请求恰好一条 moor_request_settled
+    // 每个请求恰好一条 deepsea_request_settled
     expect(eventsOf(raw, sid).filter((e) => isSettled(requestId)(e.msg))).toHaveLength(1);
 
     expect(await findListed(raw, sid)).toMatchObject({ state: 'idle', pending: 0 });
@@ -326,8 +326,8 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
     const base = lastSeqOf(raw, sid);
 
     // raw 一直订阅着，会话照样休眠（等待时长：空闲时长加上关进程的时间，不是靠放宽来让测试通过）
-    const dormant = await nextEvent(raw, sid, base, (m) => m?.type === 'moor_session_state', IDLE_MS + 60_000, 'dormant event (is reclaim.idleMs passed to the VM agent?)');
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+    const dormant = await nextEvent(raw, sid, base, (m) => m?.type === 'deepsea_session_state', IDLE_MS + 60_000, 'dormant event (is reclaim.idleMs passed to the VM agent?)');
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' });
     expect(await findListed(raw, sid)).toMatchObject({ state: 'dormant', pending: 0, claudeSessionId: conversationA });
     expect(raw.isOpen, 'subscription connection stays open').toBe(true);
 
@@ -356,8 +356,8 @@ describe('P1a 端到端：审批、提问、控制指令、空闲回收、接上
     const base = lastSeqOf(raw, sid);
     expect(await ok(raw, 'session.close', { sid }, RPC_TIMEOUT)).toEqual({});
     openSids.delete(sid);
-    const ended = await nextEvent(raw, sid, base, (m) => m?.type === 'moor_session_state', RPC_TIMEOUT, 'ended event');
-    expect(ended.msg).toEqual({ type: 'moor_session_state', state: 'ended', reason: 'closed' });
+    const ended = await nextEvent(raw, sid, base, (m) => m?.type === 'deepsea_session_state', RPC_TIMEOUT, 'ended event');
+    expect(ended.msg).toEqual({ type: 'deepsea_session_state', state: 'ended', reason: 'closed' });
 
     // 和 A 一样不带 --cwd：同一个工作目录下查得到 A 的会话记录
     const cli = runCli(['chat', ...connArgs, '--resume', conversation], env, cleanups);

@@ -97,7 +97,7 @@ test('admin-console / 后台只监听本机 / 后台的监听地址（设置里�
 test('admin-console / 后台只监听本机 / 两个 HTTPS 入口上没有后台的路径', async () => {
   mgr = await startTestManager();
   const entries = [
-    { name: '中转端入口', port: mgr.app.agentEntry.port, servername: 'moor-manager' },
+    { name: '中转端入口', port: mgr.app.agentEntry.port, servername: 'deepsea-manager' },
     { name: '使用端入口', port: mgr.app.clientEntry.port, servername: 'localhost' },
   ];
   for (const e of entries) {
@@ -147,7 +147,7 @@ test('admin-console / 后台只监听本机 / 在使用端入口上访问后台�
   const s = await mgr.adminSession();
   const withCookie = await clientEntryRequest(mgr, 'GET', '/admin/api/sub-accounts', {
     cookie: s.cookie,
-    'x-moor-admin': '1',
+    'x-deepsea-admin': '1',
     origin: mgr.adminUrl,
   });
   expect(withCookie.status).toBe(404);
@@ -156,9 +156,9 @@ test('admin-console / 后台只监听本机 / 在使用端入口上访问后台�
 
 test('admin-console / 后台只监听本机 / 在使用端入口上访问后台路径（对照：同一入口上 /client/api/login 能用）', async () => {
   mgr = await startTestManager();
-  const password = 'moor-test-pass-1';
+  const password = 'deepsea-test-pass-1';
   await mgr.createSubAccount('alice', password);
   const res = await clientEntryRequest(mgr, 'POST', '/client/api/login', {}, JSON.stringify({ username: 'alice', password }));
   expect(res.status).toBe(200);
-  expect(JSON.parse(res.text).refreshToken).toMatch(/^moor_rt_[A-Za-z0-9_-]{43}$/);
+  expect(JSON.parse(res.text).refreshToken).toMatch(/^deepsea_rt_[A-Za-z0-9_-]{43}$/);
 });

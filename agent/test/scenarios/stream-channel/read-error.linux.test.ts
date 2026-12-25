@@ -4,7 +4,7 @@
 // 用 O_RDONLY|O_NONBLOCK 打开后 fstat 是普通文件、size 0，偏移 0 读出 EIO。所以打开成功，读的时候出错。
 // 在开发 VM 里跑（pnpm test:vm）。
 import { afterEach, describe, expect, test } from 'vitest';
-import { parseFsFailedData } from '@moor/protocol';
+import { parseFsFailedData } from '@deepsea/protocol';
 import { Cleanups } from '../session-helpers.ts';
 import { openDownload, setupFiles } from '../file-helpers.ts';
 import { expectError, isTerminal, readStream, sid } from '../stream-helpers.ts';

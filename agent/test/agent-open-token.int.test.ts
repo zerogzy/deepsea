@@ -4,8 +4,8 @@
 // 第二个的失败不能收尾第一个。
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { decodeStreamFrame, parseStreamEndPayload } from '@moor/protocol';
-import type { AgentStreamFrame } from '@moor/protocol';
+import { decodeStreamFrame, parseStreamEndPayload } from '@deepsea/protocol';
+import type { AgentStreamFrame } from '@deepsea/protocol';
 import { afterEach, expect, test } from 'vitest';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
@@ -18,10 +18,10 @@ const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
 /** 假凭据：只给这个测试里的假管理端看，它不校验。 */
-const FAKE_AGENT_TOKEN = 'moor-fake-agent-token-7c2e4a9b1d3f5e6a8b0c2d4e6f8a1b3c';
+const FAKE_AGENT_TOKEN = 'deepsea-fake-agent-token-7c2e4a9b1d3f5e6a8b0c2d4e6f8a1b3c';
 
 async function startFakeManager() {
-  const ca = await generateCa({ commonName: 'Moor Test CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test CA' });
   const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
   const server = https.createServer({ cert: cert.certPem, key: cert.keyPem });
   const wss = new WebSocketServer({ server, path: '/agent' });
@@ -62,7 +62,7 @@ test('同一个流 ID 的第二个打开请求登记失败：打开中的第一�
   });
   cleanups.add(() => agent.close());
   const ws = await mgr.agent();
-  const open = (id: string) => JSON.stringify({ ch: 'rpc', id, cid: 'c1', method: 'exec.stream', params: { streamId: 4, command: 'echo moor-open-token' } });
+  const open = (id: string) => JSON.stringify({ ch: 'rpc', id, cid: 'c1', method: 'exec.stream', params: { streamId: 4, command: 'echo deepsea-open-token' } });
   // 两条在同一次读取里先后到达：第一个停在查 cwd 的 await 上，第二个同步登记
   ws.send(open('r1'));
   ws.send(open('r2'));
@@ -76,7 +76,7 @@ test('同一个流 ID 的第二个打开请求登记失败：打开中的第一�
   expect(response('r1'), JSON.stringify(response('r1'))).toEqual({ ch: 'rpc', id: 'r1', result: {} });
   await waitUntil(() => mgr.streams.some((f) => f.op === 'end' || f.op === 'error'), 5000, 'terminal frame');
   const out = Buffer.concat(mgr.streams.filter((f) => f.op === 'data').map((f) => (f as { data: Uint8Array }).data)).toString();
-  expect(out).toContain('moor-open-token');
+  expect(out).toContain('deepsea-open-token');
   const end = mgr.streams.find((f) => f.op === 'end');
   expect(end, JSON.stringify(mgr.streams.map((f) => f.op))).toBeDefined();
   expect(parseStreamEndPayload((end as { payload: Uint8Array }).payload)).toMatchObject({ ok: true, value: { exitCode: 0 } });

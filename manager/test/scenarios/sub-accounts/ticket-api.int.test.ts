@@ -1,6 +1,6 @@
 // 场景测试：sub-accounts / 连接票据（换票据的 HTTP 接口部分）
-// 依据：openspec/changes/p2-manager/specs/sub-accounts/spec.md「连接票据」，design.md 决策 4（moor_tk_，60 秒，只在内存里）、
-// 决策 6（ticket 接口），tickets.ts 文件头，tasks.md 6.1 的安全项（票据只在内存里，数据目录下没有 moor_tk_ 原文）。
+// 依据：openspec/changes/p2-manager/specs/sub-accounts/spec.md「连接票据」，design.md 决策 4（deepsea_tk_，60 秒，只在内存里）、
+// 决策 6（ticket 接口），tickets.ts 文件头，tasks.md 6.1 的安全项（票据只在内存里，数据目录下没有 deepsea_tk_ 原文）。
 //
 // 本文件有"还没有 VM"和"换到票据"（第 7 组加上，VM 用 createVm、markReady、assign 分配）。其余场景放在后面的组：
 // - "票据只能用一次""票据过期""管理端重启后旧票据作废"要 WSS 握手，放第 8 组。
@@ -10,7 +10,7 @@ import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { clientRaw, ep, expectNotInDataDir, jsonOf, TICKET_RE } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 let mgr: TestManager | undefined;
 afterEach(async () => {
@@ -46,7 +46,7 @@ test('sub-accounts / 连接票据 / 还没有 VM', async () => {
   // 票据只在内存里：数据目录下找不到原文
   for (const tk of [t.ticket, body.ticket as string]) {
     expectNotInDataDir(mgr, tk, '票据整串');
-    expectNotInDataDir(mgr, tk.slice('moor_tk_'.length), '票据去掉前缀的随机部分');
+    expectNotInDataDir(mgr, tk.slice('deepsea_tk_'.length), '票据去掉前缀的随机部分');
   }
 });
 

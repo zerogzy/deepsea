@@ -56,15 +56,15 @@ beforeEach(() => {
 /** 一组合法的建 VM 参数，overrides 只替换被测的那一项。 */
 function validParams(overrides: Partial<CreateVmParams> = {}): CreateVmParams {
   return {
-    name: 'moor-test-vm',
+    name: 'deepsea-test-vm',
     cpus: 2,
     memoryMiB: 2048,
     diskGiB: 40,
     vlan: 100,
-    managerUrl: 'wss://moor-manager:8443/agent',
+    managerUrl: 'wss://deepsea-manager:8443/agent',
     caPem,
-    token: 'moor_at_validtoken0123456789',
-    switchName: 'moor-test-sw',
+    token: 'deepsea_at_validtoken0123456789',
+    switchName: 'deepsea-test-sw',
     baseImage,
     vmRoot,
     ...overrides,
@@ -115,10 +115,10 @@ describe('vm-provisioning / 建 VM 的参数先校验 / VLAN 号越界', () => {
 
 describe('vm-provisioning / 建 VM 的参数先校验 / 错误信息不回显 token', () => {
   test('含空白的 token 以参数错误失败，错误里没有 token 的任何部分', async () => {
-    const token = 'moor_at_SECRETPART1 SECRETPART2\tSECRETPART3';
+    const token = 'deepsea_at_SECRETPART1 SECRETPART2\tSECRETPART3';
     const parts = token.split(/\s+/).filter((p) => p.length > 0);
     // 先确认拆分得到了要查的几段，免得空数组让下面的断言形同虚设
-    expect(parts).toEqual(['moor_at_SECRETPART1', 'SECRETPART2', 'SECRETPART3']);
+    expect(parts).toEqual(['deepsea_at_SECRETPART1', 'SECRETPART2', 'SECRETPART3']);
 
     const err = await expectParamError(validParams({ token }));
     expect(err.code).toBe('bad_param');

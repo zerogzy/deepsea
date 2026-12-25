@@ -1,7 +1,7 @@
 // 子账号：建账号、登录、记住登录的凭据、换票据、退出、改密码，以及管理员停用、启用、重置密码
 // （p2-manager design.md 决策 4、6、7；规格 sub-accounts）。HTTP 的部分在 client-api.ts 和 admin/api-sub-accounts.ts。
 //
-// - 记住登录的凭据是 `moor_rt_` 加 generateToken()，从签发起 REFRESH_TTL_MS（30 天）有效，不因使用延长。
+// - 记住登录的凭据是 `deepsea_rt_` 加 generateToken()，从签发起 REFRESH_TTL_MS（30 天）有效，不因使用延长。
 //   refresh_tokens 只存整串的 SHA-256；原文只在登录和改密码的结果里。
 // - 凭据检查（ticket、logout、changePassword 的 Bearer）：格式不对或查不到 bad_credentials；已作废 revoked；
 //   过期 expired（先看作废再看过期）。子账号被停用时它的凭据全部作废，所以停用也是 revoked。
@@ -28,7 +28,7 @@ import { UniqueError } from '../store/index.ts';
 import type { Store, SubAccountRow } from '../store/index.ts';
 import { generateToken, hashToken } from '../tokens.ts';
 
-export const REFRESH_PREFIX = 'moor_rt_';
+export const REFRESH_PREFIX = 'deepsea_rt_';
 export const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 /** 过期超过这么久的 refresh_tokens 行删掉。 */
 export const REFRESH_PRUNE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -117,7 +117,7 @@ export interface SubAccountSummary {
   vm: { id: string; name: string } | null;
 }
 
-const REFRESH_PATTERN = /^moor_rt_[A-Za-z0-9_-]{43}$/;
+const REFRESH_PATTERN = /^deepsea_rt_[A-Za-z0-9_-]{43}$/;
 
 type Gated<T> = { ok: true; value: T } | { ok: false };
 

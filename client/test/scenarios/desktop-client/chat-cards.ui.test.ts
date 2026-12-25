@@ -220,7 +220,7 @@ function withPlanRejected(script: ReplayScript): ReplayScript {
   });
   expect(answers, 'ExitPlanMode 审批的回答').toBe(1);
   expect(results, 'ExitPlanMode 的工具结果').toBe(1);
-  return { ...script, name: `${script.name}-moor-test-rejected`, lines };
+  return { ...script, name: `${script.name}-deepsea-test-rejected`, lines };
 }
 
 function recLinesOf(script: ReplayScript): Array<{ dir: string; obj: Json | undefined }> {

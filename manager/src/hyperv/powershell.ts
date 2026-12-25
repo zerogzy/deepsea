@@ -31,7 +31,7 @@ export interface RunOpOptions {
   timeoutMs: number;
   /** 换掉 runner.ps1（测试用回显脚本）。 */
   runnerPath?: string;
-  /** 交给 runner.ps1 的 -ModulePath，换掉 MoorHyperV.psm1（测试用只记录调用的模块）。 */
+  /** 交给 runner.ps1 的 -ModulePath，换掉 DeepSeaHyperV.psm1（测试用只记录调用的模块）。 */
   modulePath?: string;
   /** PowerShell 可执行文件，默认 defaultPowerShellPath()（Windows PowerShell 5.1）。 */
   powershell?: string;

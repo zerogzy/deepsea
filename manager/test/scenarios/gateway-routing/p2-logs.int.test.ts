@@ -10,7 +10,7 @@ import { createFakeClock, startTestManager } from '../../../../packages/test-kit
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { handshakeOutcome, mustConnectAgent, mustConnectClient, subWithVm, waitLogCount } from '../helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 let tm: TestManager | undefined;
 afterEach(async () => {
@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 describe('gateway-routing / 日志不记录凭据 / 用票据连接的日志', () => {
-  test('用票据连接成功、之后用过期的票据握手失败：两条日志都有，日志里没有 moor_tk_、moor_rt_、moor_at_ 开头的字符串', async () => {
+  test('用票据连接成功、之后用过期的票据握手失败：两条日志都有，日志里没有 deepsea_tk_、deepsea_rt_、deepsea_at_ 开头的字符串', async () => {
     const clock = createFakeClock();
     tm = await startTestManager({ clock });
     const a = await subWithVm(tm, 'alice', PASSWORD, 'vm-a');
@@ -42,21 +42,21 @@ describe('gateway-routing / 日志不记录凭据 / 用票据连接的日志', (
     expect(failed.path).toBe('/client');
 
     const all = tm.logLines.join('\n');
-    for (const prefix of ['moor_tk_', 'moor_rt_', 'moor_at_']) expect(all, prefix).not.toContain(prefix);
+    for (const prefix of ['deepsea_tk_', 'deepsea_rt_', 'deepsea_at_']) expect(all, prefix).not.toContain(prefix);
     // 原文的 base64url 部分也不在（防止去掉前缀后照样记了）
-    for (const secret of [good, stale, refresh, a.agentToken]) expect(all).not.toContain(secret.slice(8));
+    for (const secret of [good, stale, refresh, a.agentToken]) expect(all).not.toContain(secret.slice('deepsea_rt_'.length));
   });
 });
 
-/** 错误的接入凭据：带 moor_at_ 前缀的假凭据，和随意的字符串。 */
-const WRONG_AT_PREFIXED = 'moor_at_moor-test-wrong-agent-token-4f7a1c9e2b6d8a0c3e5f';
-const WRONG_RANDOM_AGENT = 'moor-test-random-agent-cred-0a9b8c7d6e5f4a3b2c1d';
-/** 错误的票据：带 moor_tk_ 前缀的假票据，和随意的字符串。 */
-const WRONG_TK_PREFIXED = 'moor_tk_moor-test-wrong-ticket-8e2c4a6f1b3d5e7a9c0b';
-const WRONG_RANDOM_TICKET = 'moor-test-random-ticket-1f2e3d4c5b6a7980abcd';
+/** 错误的接入凭据：带 deepsea_at_ 前缀的假凭据，和随意的字符串。 */
+const WRONG_AT_PREFIXED = 'deepsea_at_deepsea-test-wrong-agent-token-4f7a1c9e2b6d8a0c3e5f';
+const WRONG_RANDOM_AGENT = 'deepsea-test-random-agent-cred-0a9b8c7d6e5f4a3b2c1d';
+/** 错误的票据：带 deepsea_tk_ 前缀的假票据，和随意的字符串。 */
+const WRONG_TK_PREFIXED = 'deepsea_tk_deepsea-test-wrong-ticket-8e2c4a6f1b3d5e7a9c0b';
+const WRONG_RANDOM_TICKET = 'deepsea-test-random-ticket-1f2e3d4c5b6a7980abcd';
 
 describe('gateway-routing / 日志不记录凭据 / 鉴权失败的日志', () => {
-  test('数据库模式：错误的接入凭据连 /agent、错误和过期的票据连 /client，每次都有鉴权失败的记录（时间、来源地址、接入地址）；日志里没有收到的凭据、数据库里的凭据，也没有 moor_at_、moor_tk_、moor_rt_ 开头的串', async () => {
+  test('数据库模式：错误的接入凭据连 /agent、错误和过期的票据连 /client，每次都有鉴权失败的记录（时间、来源地址、接入地址）；日志里没有收到的凭据、数据库里的凭据，也没有 deepsea_at_、deepsea_tk_、deepsea_rt_ 开头的串', async () => {
     const clock = createFakeClock();
     tm = await startTestManager({ clock });
     // 数据库里的凭据：一台 VM 的接入凭据，一个子账号的刷新令牌和票据
@@ -64,19 +64,19 @@ describe('gateway-routing / 日志不记录凭据 / 鉴权失败的日志', () =
     const refresh = await tm.login('alice', PASSWORD);
     const stale = await tm.ticket(refresh);
     // 前提：数据库里的凭据确实是带前缀的形式（否则后面查前缀的断言没有意义）
-    expect(a.agentToken.startsWith('moor_at_')).toBe(true);
-    expect(refresh.startsWith('moor_rt_')).toBe(true);
-    expect(stale.startsWith('moor_tk_')).toBe(true);
+    expect(a.agentToken.startsWith('deepsea_at_')).toBe(true);
+    expect(refresh.startsWith('deepsea_rt_')).toBe(true);
+    expect(stale.startsWith('deepsea_tk_')).toBe(true);
 
     const startedAt = clock.now();
 
     // 中转端入口：带前缀的假凭据、随意字符串、拿刷新令牌当接入凭据
     for (const token of [WRONG_AT_PREFIXED, WRONG_RANDOM_AGENT, refresh]) {
-      expect(handshakeOutcome(await tm.connectAgent(token)), token.slice(0, 8)).toMatchObject({ ok: false });
+      expect(handshakeOutcome(await tm.connectAgent(token)), token.slice(0, 'deepsea_rt_'.length)).toMatchObject({ ok: false });
     }
     // 使用端入口：带前缀的假票据、随意字符串、拿接入凭据和刷新令牌当票据
     for (const token of [WRONG_TK_PREFIXED, WRONG_RANDOM_TICKET, a.agentToken, refresh]) {
-      expect(handshakeOutcome(await tm.connectClient(token)), token.slice(0, 8)).toMatchObject({ ok: false });
+      expect(handshakeOutcome(await tm.connectClient(token)), token.slice(0, 'deepsea_rt_'.length)).toMatchObject({ ok: false });
     }
     // 过期的票据（决策 4：60 秒有效）
     clock.advance(61_000);
@@ -98,12 +98,12 @@ describe('gateway-routing / 日志不记录凭据 / 鉴权失败的日志', () =
     const all = tm.logLines.join('\n');
     // 收到的凭据和数据库里的凭据，原文都不在
     for (const secret of [WRONG_AT_PREFIXED, WRONG_RANDOM_AGENT, WRONG_TK_PREFIXED, WRONG_RANDOM_TICKET, a.agentToken, refresh, stale]) {
-      expect(all.includes(secret), secret.slice(0, 8)).toBe(false);
+      expect(all.includes(secret), secret.slice(0, 'deepsea_rt_'.length)).toBe(false);
     }
     // 去掉前缀后的部分也不在（防止去掉前缀后照样记了）
     for (const secret of [WRONG_AT_PREFIXED, WRONG_TK_PREFIXED, a.agentToken, refresh, stale]) {
-      expect(all.includes(secret.slice(8)), secret.slice(0, 8)).toBe(false);
+      expect(all.includes(secret.slice('deepsea_rt_'.length)), secret.slice(0, 'deepsea_rt_'.length)).toBe(false);
     }
-    for (const prefix of ['moor_at_', 'moor_tk_', 'moor_rt_']) expect(all, prefix).not.toContain(prefix);
+    for (const prefix of ['deepsea_at_', 'deepsea_tk_', 'deepsea_rt_']) expect(all, prefix).not.toContain(prefix);
   });
 });

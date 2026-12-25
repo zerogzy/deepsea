@@ -38,11 +38,11 @@ import {
 } from './login-helpers.ts';
 
 /** 错的密码（假凭据）。 */
-const WRONG_PASSWORD = 'moor-test-pass-wrong';
+const WRONG_PASSWORD = 'deepsea-test-pass-wrong';
 /** 规格「保存的文件里没有凭据和密码原文」里的密码。 */
-const PLAIN_PASSWORD = 'moor-test-pass-plain';
+const PLAIN_PASSWORD = 'deepsea-test-pass-plain';
 /** 管理员重置后的密码（假凭据）。 */
-const RESET_PASSWORD = 'moor-test-pass-reset';
+const RESET_PASSWORD = 'deepsea-test-pass-reset';
 /** 规格「被锁定」的 retryAfterSec。 */
 const RETRY_AFTER_SEC = 600;
 
@@ -76,11 +76,11 @@ async function countingListener(): Promise<{ port: number; connections: () => nu
 
 test('必须用子账号登录 / 首次启动', async () => {
   await scenario(async ({ launch }) => {
-    const moor = await launch();
+    const deepsea = await launch();
     // 数据目录是新建的临时目录，没有保存的登录信息
-    expect(savedAuth(moor.userData)).toBeNull();
-    await expectOnLoginPage(moor);
-    const notice = moor.window.getByTestId(ids.login.recordNotice);
+    expect(savedAuth(deepsea.userData)).toBeNull();
+    await expectOnLoginPage(deepsea);
+    const notice = deepsea.window.getByTestId(ids.login.recordNotice);
     await visible(notice);
     expect(await notice.first().textContent()).toContain(SPEC_TEXT.recordNotice);
   });
@@ -88,21 +88,21 @@ test('必须用子账号登录 / 首次启动', async () => {
 
 test('必须用子账号登录 / 登录成功', async () => {
   await scenario(async ({ be, launch }) => {
-    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    await loginOk(moor, be);
-    expect(await moor.window.getByTestId(ids.login.page).count()).toBe(0);
+    const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+    await loginOk(deepsea, be);
+    expect(await deepsea.window.getByTestId(ids.login.page).count()).toBe(0);
   });
 });
 
 test('必须用子账号登录 / 密码不对', async () => {
   await scenario(async ({ be, launch, close }) => {
-    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    await submitBackendLogin(moor, be, { password: WRONG_PASSWORD });
-    await expectLoginError(moor, SPEC_TEXT.badPassword);
-    await expectOnLoginPage(moor);
-    await close(moor);
-    expect(savedAuth(moor.userData), '数据目录里不应保存登录信息').toBeNull();
-    expect(filesContaining(moor.userData, WRONG_PASSWORD)).toEqual([]);
+    const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+    await submitBackendLogin(deepsea, be, { password: WRONG_PASSWORD });
+    await expectLoginError(deepsea, SPEC_TEXT.badPassword);
+    await expectOnLoginPage(deepsea);
+    await close(deepsea);
+    expect(savedAuth(deepsea.userData), '数据目录里不应保存登录信息').toBeNull();
+    expect(filesContaining(deepsea.userData, WRONG_PASSWORD)).toEqual([]);
   });
 });
 
@@ -117,12 +117,12 @@ test('必须用子账号登录 / 被锁定', async () => {
       // 前提：管理端对登录（密码对也一样）回 423、retryAfterSec 为 600
       expect(await accountApi.login(ep, { username: be.username, password: be.password })).toMatchObject({ ok: false, status: 423, retryAfterSec: RETRY_AFTER_SEC });
 
-      const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-      await submitBackendLogin(moor, be);
-      await expectLoginError(moor, SPEC_TEXT.locked600);
-      await expectOnLoginPage(moor);
-      await close(moor);
-      expect(savedAuth(moor.userData), '数据目录里不应保存登录信息').toBeNull();
+      const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+      await submitBackendLogin(deepsea, be);
+      await expectLoginError(deepsea, SPEC_TEXT.locked600);
+      await expectOnLoginPage(deepsea);
+      await close(deepsea);
+      expect(savedAuth(deepsea.userData), '数据目录里不应保存登录信息').toBeNull();
     },
     { withVm: false, managerClock: clock },
   );
@@ -136,12 +136,12 @@ test('必须用子账号登录 / 账号已停用', async () => {
       // 前提：管理端对登录回 403 disabled
       expect(await accountApi.login({ base: be.manager.clientApiBase, ca: be.ca }, { username: be.username, password: be.password })).toMatchObject({ ok: false, status: 403, error: 'disabled' });
 
-      const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-      await submitBackendLogin(moor, be);
-      await expectLoginError(moor, SPEC_TEXT.disabled);
-      await expectOnLoginPage(moor);
-      await close(moor);
-      expect(savedAuth(moor.userData), '数据目录里不应保存登录信息').toBeNull();
+      const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+      await submitBackendLogin(deepsea, be);
+      await expectLoginError(deepsea, SPEC_TEXT.disabled);
+      await expectOnLoginPage(deepsea);
+      await close(deepsea);
+      expect(savedAuth(deepsea.userData), '数据目录里不应保存登录信息').toBeNull();
     },
     { withVm: false },
   );
@@ -151,14 +151,14 @@ test('必须用子账号登录 / 地址不对', async () => {
   await scenario(async ({ be, launch }) => {
     const listener = await countingListener();
     try {
-      const moor = await launch({ stubs: { openDialog: [be.caPath] } });
+      const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
       const loginsBefore = logCount(be, 'sub_account_login');
       const badUrls = [`ws://localhost:${listener.port}/client`, `https://localhost:${listener.port}/client`];
       for (const [i, url] of badUrls.entries()) {
         // 第一次填时选 CA；之后 CA 还在，只改地址
-        await submitLogin(moor, { url, username: be.username, password: be.password, caPath: i === 0 ? be.caPath : null });
-        await expectLoginError(moor, SPEC_TEXT.badUrl);
-        await expectOnLoginPage(moor);
+        await submitLogin(deepsea, { url, username: be.username, password: be.password, caPath: i === 0 ? be.caPath : null });
+        await expectLoginError(deepsea, SPEC_TEXT.badUrl);
+        await expectOnLoginPage(deepsea);
         await sleep(SETTLE_MS);
         // 不发起连接：这个地址上一个连接也没有，管理端也没有登录
         expect(listener.connections(), `填 ${url} 后不应发起连接`).toBe(0);
@@ -173,13 +173,13 @@ test('必须用子账号登录 / 地址不对', async () => {
 test('必须用子账号登录 / 证书校验失败', async () => {
   await scenario(async ({ be, launch, close }) => {
     // 不给 openDialog 桩、不点选 CA：用系统自带的根证书，测试 CA 签的证书校验不过
-    const moor = await launch();
-    await submitBackendLogin(moor, be, { caPath: null });
-    await expectLoginError(moor, SPEC_TEXT.tls);
-    await expectOnLoginPage(moor);
-    await close(moor);
-    expect(savedAuth(moor.userData), '数据目录里不应保存登录信息').toBeNull();
-    expect(filesContaining(moor.userData, be.password)).toEqual([]);
+    const deepsea = await launch();
+    await submitBackendLogin(deepsea, be, { caPath: null });
+    await expectLoginError(deepsea, SPEC_TEXT.tls);
+    await expectOnLoginPage(deepsea);
+    await close(deepsea);
+    expect(savedAuth(deepsea.userData), '数据目录里不应保存登录信息').toBeNull();
+    expect(filesContaining(deepsea.userData, be.password)).toEqual([]);
   });
 });
 
@@ -189,17 +189,17 @@ test('记住登录的凭据加密保存 / 保存的文件里没有凭据和密�
   await scenario(
     async ({ be, launch, close }) => {
       expect(be.password).toBe(PLAIN_PASSWORD);
-      const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-      await loginOk(moor, be);
+      const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+      await loginOk(deepsea, be);
       // 管理端发给它的凭据原文（在应用里解开 auth.json 保存的那份），用来在文件里找
-      const refresh = await savedRefreshToken(moor);
-      await close(moor);
+      const refresh = await savedRefreshToken(deepsea);
+      await close(deepsea);
       // 登录信息确实保存了（否则"找不到"不说明问题）
-      expect(savedAuth(moor.userData)).not.toBeNull();
-      expect(listFiles(moor.userData).length).toBeGreaterThan(0);
-      expect(filesContaining(moor.userData, PLAIN_PASSWORD), '数据目录里有密码原文').toEqual([]);
-      expect(filesContaining(moor.userData, refresh), '数据目录里有凭据原文').toEqual([]);
-      expect(filesContaining(moor.userData, 'moor_rt_'), '数据目录里有 moor_rt_ 开头的串').toEqual([]);
+      expect(savedAuth(deepsea.userData)).not.toBeNull();
+      expect(listFiles(deepsea.userData).length).toBeGreaterThan(0);
+      expect(filesContaining(deepsea.userData, PLAIN_PASSWORD), '数据目录里有密码原文').toEqual([]);
+      expect(filesContaining(deepsea.userData, refresh), '数据目录里有凭据原文').toEqual([]);
+      expect(filesContaining(deepsea.userData, 'deepsea_rt_'), '数据目录里有 deepsea_rt_ 开头的串').toEqual([]);
     },
     { password: PLAIN_PASSWORD },
   );
@@ -290,7 +290,7 @@ test('记住登录的凭据加密保存 / 系统加密存储不可用', async ()
     expect(saved, `数据目录下应有 ${AUTH_FILE}（地址和用户名照常保存）`).not.toBeNull();
     expect(saved!.url).toBe(be.url);
     expect(saved, `${AUTH_FILE} 里不应有保存的凭据`).not.toHaveProperty('refreshEnc');
-    expect(filesContaining(first.userData, 'moor_rt_'), '数据目录里有 moor_rt_ 开头的串').toEqual([]);
+    expect(filesContaining(first.userData, 'deepsea_rt_'), '数据目录里有 deepsea_rt_ 开头的串').toEqual([]);
     expect(filesContaining(first.userData, be.password), '数据目录里有密码原文').toEqual([]);
 
     const connectedBefore = logCount(be, 'client_connected');

@@ -3,7 +3,7 @@
 // 依据：openspec/changes/p1c-desktop-client/specs/agent-session/spec.md 的这两条需求；
 // design.md 决策 6「后台任务」「停止」「list」、决策 7（SessionInfo 的新字段、session.interrupt 的 stopTasks）、
 // 决策 14（录制 stop-tasks、故障脚本 stop-task-rejected）。
-// 接口：@moor/protocol 的 SessionInfo（cwd、model、effort、permissionMode、backgroundTasks）、
+// 接口：@deepsea/protocol 的 SessionInfo（cwd、model、effort、permissionMode、backgroundTasks）、
 // MethodSpec['session.interrupt']（stopTasks）、ControlFailedData。
 // stopTasks 参数本身的校验在 packages/protocol/test/scenarios/agent-session/interrupt-params.test.ts。
 //
@@ -16,7 +16,7 @@
 //   这就是"一轮已经结束、claude 还有一个后台任务在跑"。
 // - 故障脚本 stop-task-rejected：基于 stop-tasks，第一个 stop_task 的回应（录制第 105 行）换成拒绝；写入顺序相同。
 // - background-stop：initialize → user → stop_task → stop_task。一轮以 success 结束时还有一个后台任务（b9h7irey1），
-//   之后先停不存在的 moor-no-such-task（回成功、没有通知），再停真的那个（task_notification stopped、空的 background_tasks_changed）。
+//   之后先停不存在的 deepsea-no-such-task（回成功、没有通知），再停真的那个（task_notification stopped、空的 background_tasks_changed）。
 // - controls：initialize → user → set_model → apply_flag_settings → set_permission_mode → user。
 //   set_permission_mode 之前必须先有 set_model、apply_flag_settings（回放按顺序比 subtype），
 //   所以「列出会话的设置」里先以和开会话时相同的值 setModel('haiku')、setEffort('low')，再 setPermissionMode('acceptEdits')。
@@ -284,7 +284,7 @@ describe('agent-session / 列出会话 / 后台任务数', () => {
     expect((await getSession(client, sid)).backgroundTasks).toBe(1);
 
     // 录制顺序：先停一个不存在的任务 ID，再停真的那个
-    expect(await ok(client, 'session.stopTask', { sid, taskId: 'moor-no-such-task' })).toEqual({});
+    expect(await ok(client, 'session.stopTask', { sid, taskId: 'deepsea-no-such-task' })).toEqual({});
     const from = client.frames.length;
     expect(await ok(client, 'session.stopTask', { sid, taskId })).toEqual({});
     expect((await waitForEvent(client, sid, isTaskNotification(taskId), { from })).msg.status).toBe('stopped');
