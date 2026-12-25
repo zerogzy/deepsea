@@ -182,7 +182,7 @@
 - 宿主机临时目录里以前留下的 `moor-test-*` 目录：全局准备只清 `deepsea-test-*`。
 - 使用端的旧数据目录 `%APPDATA%\Moor`。
 - 主仓库 `.dev\vm-images` 里的四个旧镜像（约 23 GB），哈希对不上，不会再用。
-- 主仓库的 `.dev\`（开发用的证书和 token）：里面的 token 是旧前缀，合回后在主仓库跑一次 `node scripts/dev-init.ts --force` 重新生成。跑之前先读 `scripts/lib/dev-init.ts`，确认 `--force` 只覆盖它自己生成的文件，不会动 `.dev\vm-images`；会动的话不要跑，报告协调会话。
+- 主仓库的 `.dev\`（开发用的证书和 token）：`dev-init` 生成的 token 是不带前缀的 `generateToken()`，证书的主机名是 `localhost`、`127.0.0.1`，都不含产品名，改名本身不要求重新生成（第 1 轮统一审查安全审查第 3 条更正：原来写的"token 是旧前缀"不对）；合回后照样在主仓库跑一次 `node scripts/dev-init.ts --force`，让主仓库的开发配置是新代码生成的。跑之前先读 `scripts/lib/dev-init.ts`，确认 `--force` 只覆盖它自己生成的文件，不会动 `.dev\vm-images`；会动的话不要跑，报告协调会话。
 - 开发 VM 上的 `~/moor-vm/`、`~/moor-e2e/`、`~/moor-recordings-raw/`。
 
 ### 决策 13：测试和审查
