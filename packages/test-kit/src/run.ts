@@ -2,11 +2,11 @@
 //
 // 一次 vitest 运行共用一个运行编号：全局准备阶段生成后写进环境变量，
 // 之后启动的 worker 和测试子进程都继承它。运行编号只含小写字母和数字，
-// 这样 `moor-test-<运行编号>-` 前缀不会和别的运行编号互相包含。
+// 这样 `deepsea-test-<运行编号>-` 前缀不会和别的运行编号互相包含。
 import { randomBytes } from 'node:crypto';
 
-export const RUN_ID_ENV = 'MOOR_TEST_RUN_ID';
-export const RUN_PID_ENV = 'MOOR_TEST_RUN_PID';
+export const RUN_ID_ENV = 'DEEPSEA_TEST_RUN_ID';
+export const RUN_PID_ENV = 'DEEPSEA_TEST_RUN_PID';
 
 export const RUN_ID_PATTERN = /^[a-z0-9]{6,32}$/;
 

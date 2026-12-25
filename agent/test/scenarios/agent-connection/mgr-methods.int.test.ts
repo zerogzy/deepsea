@@ -17,7 +17,7 @@ import type { WebSocket } from 'ws';
 import { generateCa, issueServerCert } from '../../../../manager/src/tls.ts';
 import { createCliReplay, createReplaySpawn, loadCliRecording, loadRecording, testShell } from '../../../../packages/test-kit/src/index.ts';
 import type { CliReplay } from '../../../../packages/test-kit/src/index.ts';
-import type { AgentHealth } from '@moor/protocol';
+import type { AgentHealth } from '@deepsea/protocol';
 import { startAgent } from '../../../src/agent.ts';
 import { expectDiskAndMemory, recordedVersion, versionScript } from '../vm-health/helpers.ts';
 import { Cleanups } from './helpers.ts';
@@ -26,7 +26,7 @@ const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
 /** 假凭据：只给这个测试里的假管理端看，它不校验。 */
-const FAKE_AGENT_TOKEN = 'moor-fake-agent-token-9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b';
+const FAKE_AGENT_TOKEN = 'deepsea-fake-agent-token-9c2e4a6b8d0f1e3c5a7b9d1f3e5c7a9b';
 /** 等中转端回响应的期限（本机回环，回放不按录制节奏等待）。 */
 const RESPONSE_DEADLINE_MS = 5000;
 /** 断言"没有回应/没有启动"时观察的时长。 */
@@ -44,7 +44,7 @@ interface FakeManager {
 }
 
 async function startFakeManager(): Promise<FakeManager> {
-  const ca = await generateCa({ commonName: 'Moor Test CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test CA' });
   const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
   const server = https.createServer({ cert: cert.certPem, key: cert.keyPem });
   const wss = new WebSocketServer({ server, path: '/agent' });

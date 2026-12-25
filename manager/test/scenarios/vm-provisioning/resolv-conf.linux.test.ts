@@ -2,7 +2,7 @@
 // 在开发 VM 里跑（pnpm test:vm）。依据：openspec/changes/p3b-vm-access/specs/vm-provisioning/spec.md
 // 「VM 里的 DNS 查询带 EDNS0」（普通文件，不是符号链接；一行网关的 nameserver、一行 options edns0）；
 // design.md 决策 10（agent 镜像的 /etc/resolv.conf 是指向 /run/systemd/resolve/resolv.conf 的符号链接，
-// seed 的 runcmd 先写 <file>.moor 再 `mv -T` 换掉它）。
+// seed 的 runcmd 先写 <file>.deepsea 再 `mv -T` 换掉它）。
 // 这里在临时目录里摆出同样的符号链接，用 `sh -c` 跑 resolvConfCommand(gw, <临时目录>/resolv.conf)，
 // 和 cloud-init 的 runcmd 一样交给 sh。真实 VM 上的效果在 provisioning.e2e.test.ts。
 import { spawnSync } from 'node:child_process';
@@ -27,7 +27,7 @@ function expectResult(file: string, target: string): void {
   expect(lstatSync(file).isFile(), `${file} 应是普通文件`).toBe(true);
   expect(readFileSync(file, 'utf8')).toBe(EXPECTED);
   expect(readFileSync(target, 'utf8'), '链接原来指向的文件不应被改').toBe(TARGET_CONTENT);
-  expect(existsSync(`${file}.moor`), '临时文件 .moor 不应留下').toBe(false);
+  expect(existsSync(`${file}.deepsea`), '临时文件 .deepsea 不应留下').toBe(false);
 }
 
 describe('vm-provisioning / VM 里的 DNS 查询带 EDNS0 / 写 resolv.conf 的命令真跑一遍', () => {

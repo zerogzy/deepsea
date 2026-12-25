@@ -15,10 +15,10 @@ export interface TestShell {
 
 let cached: TestShell | undefined;
 
-/** 找到本机的 bash。环境变量 MOOR_TEST_BASH 可以指定路径。找不到时抛错。 */
+/** 找到本机的 bash。环境变量 DEEPSEA_TEST_BASH 可以指定路径。找不到时抛错。 */
 export function testShell(): TestShell {
   if (cached !== undefined) return cached;
-  const override = process.env.MOOR_TEST_BASH;
+  const override = process.env.DEEPSEA_TEST_BASH;
   if (override !== undefined && override !== '') {
     cached = { path: override, args: process.platform === 'win32' ? ['-c'] : ['-lc'] };
     return cached;
@@ -30,7 +30,7 @@ export function testShell(): TestShell {
   // Git for Windows：git --exec-path 是 <安装目录>/mingw64/libexec/git-core，bash 在 <安装目录>/bin/bash.exe
   const execPath = execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim();
   const bash = path.resolve(execPath, '..', '..', '..', 'bin', 'bash.exe');
-  if (!existsSync(bash)) throw new Error('找不到 Git Bash，可以用 MOOR_TEST_BASH 指定 bash 的路径');
+  if (!existsSync(bash)) throw new Error('找不到 Git Bash，可以用 DEEPSEA_TEST_BASH 指定 bash 的路径');
   cached = { path: bash, args: ['-c'] };
   return cached;
 }

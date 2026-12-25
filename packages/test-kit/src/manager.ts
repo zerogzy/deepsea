@@ -1,6 +1,6 @@
 // 测试管理端（p2-manager design.md 决策 18「测试管理端」）。
 //
-// startTestManager：在 moor-test-* 临时目录里 init（跳过 icacls），三个入口都监听 127.0.0.1:0，中转端入口证书的
+// startTestManager：在 deepsea-test-* 临时目录里 init（跳过 icacls），三个入口都监听 127.0.0.1:0，中转端入口证书的
 // 其他主机名里加 localhost（端到端测试的反向隧道连的是 localhost）；进程内调 startManager，可以注入假的建 VM 接口
 // 和假时钟。日志收在内存里。
 //
@@ -27,7 +27,7 @@ import type { Store } from '../../../manager/src/store/index.ts';
 import type { VmProvider } from '../../../manager/src/vm/provider.ts';
 
 export const TEST_ADMIN_USERNAME = 'admin';
-export const TEST_ADMIN_PASSWORD = 'moor-test-admin-pass';
+export const TEST_ADMIN_PASSWORD = 'deepsea-test-admin-pass';
 
 export interface TestManagerOptions {
   /** 建 VM 的接口，默认 createFakeProvider()；要测"没有建 VM 的能力"时传 UnavailableProvider。 */
@@ -75,16 +75,16 @@ export interface AdminRequestOptions {
   cookie?: string;
   /** Origin 头：默认 `http://127.0.0.1:<后台端口>`；null 表示不带。 */
   origin?: string | null;
-  /** 是否带 `X-Moor-Admin: 1`，默认 true。 */
+  /** 是否带 `X-DeepSea-Admin: 1`，默认 true。 */
   adminHeader?: boolean;
   /** Host 头，默认 `127.0.0.1:<后台端口>`；null 表示不带。 */
   host?: string | null;
   headers?: Record<string, string>;
 }
 
-/** 已登录的后台会话：请求自动带 cookie、Origin 和 X-Moor-Admin。 */
+/** 已登录的后台会话：请求自动带 cookie、Origin 和 X-DeepSea-Admin。 */
 export interface AdminClient {
-  /** `moor_admin=<凭据>` */
+  /** `deepsea_admin=<凭据>` */
   readonly cookie: string;
   request(method: string, path: string, opts?: Omit<AdminRequestOptions, 'cookie'>): Promise<AdminHttpResponse>;
   get(path: string): Promise<AdminHttpResponse>;
@@ -152,7 +152,7 @@ export interface TestManager {
    * 超时按管理端的时钟（startTestManager 的 clock）计。
    */
   requestAgent: ManagerApp['requestAgent'];
-  /** 数据目录（moor-test-* 临时目录）。 */
+  /** 数据目录（deepsea-test-* 临时目录）。 */
   readonly dir: string;
   /** 数据目录里 CA 证书的 PEM，连两个 HTTPS 入口时作为 ca 传入。 */
   readonly ca: string;
@@ -192,7 +192,7 @@ function adminHttp(port: number, method: string, urlPath: string, o: AdminReques
   if (host !== null) headers.host = host;
   const origin = o.origin === undefined ? `http://127.0.0.1:${port}` : o.origin;
   if (origin !== null) headers.origin = origin;
-  if (o.adminHeader ?? true) headers['x-moor-admin'] = '1';
+  if (o.adminHeader ?? true) headers['x-deepsea-admin'] = '1';
   if (o.cookie !== undefined) headers.cookie = o.cookie;
   let payload: Buffer | undefined;
   if (o.body !== undefined) {
@@ -378,7 +378,7 @@ export async function startTestManager(opts: TestManagerOptions = {}): Promise<T
     },
     async adminSession(creds = admin) {
       const res = await adminRequest('POST', '/admin/api/login', { body: creds });
-      const set = [res.headers['set-cookie'] ?? []].flat().find((c) => c.startsWith('moor_admin='));
+      const set = [res.headers['set-cookie'] ?? []].flat().find((c) => c.startsWith('deepsea_admin='));
       if (res.status !== 200 || set === undefined) throw new Error(`admin login failed: ${res.status}`);
       const cookie = set.slice(0, set.indexOf(';') < 0 ? set.length : set.indexOf(';'));
       const request = (method: string, p: string, o: Omit<AdminRequestOptions, 'cookie'> = {}): Promise<AdminHttpResponse> =>

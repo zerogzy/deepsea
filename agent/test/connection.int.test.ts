@@ -2,8 +2,8 @@
 // 非法帧后连接保持、方法异常回 INTERNAL 且不含异常内容、RpcFailure 原样回、响应和事件的大小上限。
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { MAX_FRAME_BYTES, decodeStreamFrame, encodeStreamFrame, rpcError } from '@moor/protocol';
-import type { AgentStreamFrame } from '@moor/protocol';
+import { MAX_FRAME_BYTES, decodeStreamFrame, encodeStreamFrame, rpcError } from '@deepsea/protocol';
+import type { AgentStreamFrame } from '@deepsea/protocol';
 import { afterEach, beforeAll, describe, expect, test } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import { generateCa, issueServerCert } from '../../manager/src/tls.ts';
@@ -153,7 +153,7 @@ describe('非法帧后连接保持', () => {
 });
 
 describe('方法处理', () => {
-  const SECRET_PATH = '/home/moor/.claude/.credentials.json';
+  const SECRET_PATH = '/home/deepsea/.claude/.credentials.json';
   const boom = () => {
     const err = new Error(`EACCES: open '${SECRET_PATH}' token=FAKE-LEAK`);
     err.stack = `Error: ${err.message}\n    at handler (${SECRET_PATH}:3:9)`;
@@ -395,7 +395,7 @@ describe('补发按积压分批', () => {
 
 describe('流（p1b-files-and-streams 任务 6.3）', () => {
   const openReq = (id: string, streamId: number) =>
-    JSON.stringify({ ch: 'rpc', id, method: 'fs.download', params: { streamId, path: '/tmp/moor-test-x' }, cid: 'c1' });
+    JSON.stringify({ ch: 'rpc', id, method: 'fs.download', params: { streamId, path: '/tmp/deepsea-test-x' }, cid: 'c1' });
 
   /** 收下一条消息，文本按 JSON 解析，二进制按带 cid 的流帧解码。 */
   function nextMessage(ws: WebSocket, timeoutMs = 3000): Promise<{ text?: any; stream?: AgentStreamFrame }> {

@@ -111,7 +111,7 @@ describe('ReplyRenderer', () => {
 
   test('不认识或残缺的消息不抛错', () => {
     expect(() =>
-      render([{ type: 'stream_event' }, { type: 'assistant' }, { type: 'assistant', message: { id: 1, content: 'x' } }, { type: 'moor_event_omitted' }]),
+      render([{ type: 'stream_event' }, { type: 'assistant' }, { type: 'assistant', message: { id: 1, content: 'x' } }, { type: 'deepsea_event_omitted' }]),
     ).not.toThrow();
   });
 });

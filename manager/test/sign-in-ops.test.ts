@@ -1,14 +1,14 @@
 // 后台授权的逻辑（p2-manager design.md 决策 12；tasks 11.6）：中转端结果的映射表、VM 状态的检查顺序、
 // 不合格的 code 和链接不发给中转端、日志里没有 code 和链接。中转端用假的 requestAgent。
 import { describe, expect, test } from 'vitest';
-import { rpcError } from '@moor/protocol';
+import { rpcError } from '@deepsea/protocol';
 import { SignInOps, resultError } from '../src/agent-ops/sign-in.ts';
 import type { SignInOpsDeps } from '../src/agent-ops/sign-in.ts';
 import type { Gateway } from '../src/gateway.ts';
 import type { VmRow } from '../src/store/index.ts';
 import { createFakeClock } from '../../packages/test-kit/src/index.ts';
 
-const LINK = 'https://claude.ai/oauth/authorize?moor-test-query-secret';
+const LINK = 'https://claude.ai/oauth/authorize?deepsea-test-query-secret';
 const CODE = 'AbCdEfGhIj#KlMnOpQrSt';
 
 function row(over: Partial<VmRow> = {}): VmRow {
@@ -103,12 +103,12 @@ describe('start', () => {
   });
 
   test('不合格的链接：502 bad_link，响应里没有它，发 agent.signIn.cancel', async () => {
-    const s = setup(row(), (m) => (m === 'agent.signIn.start' ? ok({ url: 'https://claude.ai.example.invalid/oauth/authorize?moor-test-query-secret' }) : ok({})));
+    const s = setup(row(), (m) => (m === 'agent.signIn.start' ? ok({ url: 'https://claude.ai.example.invalid/oauth/authorize?deepsea-test-query-secret' }) : ok({})));
     const r = await s.ops.start('vm-000000000001', 1);
     expect(r).toEqual({ ok: false, status: 502, error: 'bad_link' });
-    expect(JSON.stringify(r)).not.toContain('moor-test-query-secret');
+    expect(JSON.stringify(r)).not.toContain('deepsea-test-query-secret');
     expect(s.calls.map((c) => c.method)).toEqual(['agent.signIn.start', 'agent.signIn.cancel']);
-    expect(s.logs.join('\n')).not.toContain('moor-test-query-secret');
+    expect(s.logs.join('\n')).not.toContain('deepsea-test-query-secret');
   });
 });
 

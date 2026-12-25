@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 function open(): Store {
-  const s = openStore(path.join(makeTempDir('autostart'), 'moor.db'));
+  const s = openStore(path.join(makeTempDir('autostart'), 'deepsea.db'));
   opened.push(s);
   return s;
 }
@@ -31,7 +31,7 @@ async function yieldLoop(n = 10): Promise<void> {
 /** 库里放一台已分配、离线够久的 VM。 */
 function addAssignedVm(store: Store, id: string, lastSeenAt: number): void {
   store.vms.insert({ id, name: id, cpuCount: 2, memoryMib: 4096, diskGib: 32, state: 'assigned', agentTokenHash: `hash-${id}`, createdAt: 1 });
-  store.vms.update(id, { providerData: { v: 1, name: `moor-${id}`, vlan: 2 }, lastSeenAt });
+  store.vms.update(id, { providerData: { v: 1, name: `deepsea-${id}`, vlan: 2 }, lastSeenAt });
 }
 
 function provider(state: () => Promise<VmPowerState>, starts: string[]): VmProvider {

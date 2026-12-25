@@ -1,5 +1,5 @@
 {
-  "name": "@moor/protocol",
+  "name": "@deepsea/protocol",
   "version": "0.0.0",
   "private": true,
   "description": "三端共用的帧定义、校验和错误码",

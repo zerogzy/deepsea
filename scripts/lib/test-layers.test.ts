@@ -12,11 +12,11 @@ function layersOf(file: string, layers: Layer[]): string[] {
 
 const WINDOWS: LayerEnv = { platform: 'win32', env: {} };
 const LINUX: LayerEnv = { platform: 'linux', env: {} };
-const ALL: LayerEnv = { platform: 'linux', env: { MOOR_E2E: '1' } };
-const WINDOWS_ALL: LayerEnv = { platform: 'win32', env: { MOOR_E2E: '1' } };
+const ALL: LayerEnv = { platform: 'linux', env: { DEEPSEA_E2E: '1' } };
+const WINDOWS_ALL: LayerEnv = { platform: 'win32', env: { DEEPSEA_E2E: '1' } };
 
 describe('测试分层', () => {
-  test('Windows 上、未设 MOOR_E2E 时有单元、集成和界面三层', () => {
+  test('Windows 上、未设 DEEPSEA_E2E 时有单元、集成和界面三层', () => {
     expect(testLayers(WINDOWS).map((l) => l.name)).toEqual(['unit', 'integration', 'ui']);
   });
 
@@ -41,10 +41,10 @@ describe('测试分层', () => {
     expect(testLayers(LINUX).map((l) => l.name)).toEqual(['unit', 'integration', 'linux']);
   });
 
-  test('只有 MOOR_E2E 恰好为 1 时才有端到端层', () => {
-    expect(testLayers({ platform: 'win32', env: { MOOR_E2E: '1' } }).map((l) => l.name)).toContain('e2e');
+  test('只有 DEEPSEA_E2E 恰好为 1 时才有端到端层', () => {
+    expect(testLayers({ platform: 'win32', env: { DEEPSEA_E2E: '1' } }).map((l) => l.name)).toContain('e2e');
     for (const v of ['0', 'true', 'yes', '']) {
-      expect(testLayers({ platform: 'linux', env: { MOOR_E2E: v } }).map((l) => l.name)).not.toContain('e2e');
+      expect(testLayers({ platform: 'linux', env: { DEEPSEA_E2E: v } }).map((l) => l.name)).not.toContain('e2e');
     }
   });
 

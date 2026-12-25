@@ -12,7 +12,7 @@ import { ERROR_MESSAGES } from '../../../src/admin/http.ts';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { AdminClient, AdminHttpResponse, TestManager } from '../../../../packages/test-kit/src/index.ts';
 
-const OPS = { username: 'ops', password: 'moor-test-ops-pass' };
+const OPS = { username: 'ops', password: 'deepsea-test-ops-pass' };
 
 let mgr: TestManager | undefined;
 afterEach(async () => {
@@ -59,7 +59,7 @@ test('admin-console / 管理员账号 / 加管理员', async () => {
     expect(Number.isNaN(Date.parse(String(a.createdAt)))).toBe(false);
   }
 
-  const ops2 = await ops.post('/admin/api/admins', { username: 'moor-test-ops2', password: 'moor-test-ops2-pass' });
+  const ops2 = await ops.post('/admin/api/admins', { username: 'deepsea-test-ops2', password: 'deepsea-test-ops2-pass' });
   expect(ops2.status).toBe(201);
   expect((await ops.delete(`/admin/api/admins/${ops2.body.id}`)).status).toBe(204);
 
@@ -72,8 +72,8 @@ test('admin-console / 管理员账号 / 加管理员', async () => {
   expect(ca.status).toBe(200);
   expect(ca.text).toContain('-----BEGIN CERTIFICATE-----');
 
-  expect((await ops.post('/admin/api/password', { oldPassword: OPS.password, newPassword: 'moor-test-ops-new' })).status).toBe(204);
-  expect((await login(mgr, 'ops', 'moor-test-ops-new')).status).toBe(200);
+  expect((await ops.post('/admin/api/password', { oldPassword: OPS.password, newPassword: 'deepsea-test-ops-new' })).status).toBe(204);
+  expect((await login(mgr, 'ops', 'deepsea-test-ops-new')).status).toBe(200);
 
   // ops 也能删 admin（权限相同）
   const adminId = await myId(admin);
@@ -86,16 +86,16 @@ test('admin-console / 管理员账号 / 加管理员（用户名不分大小写�
   const admin = await mgr.adminSession();
   expect((await admin.post('/admin/api/admins', OPS)).status).toBe(201);
 
-  const dup = await admin.post('/admin/api/admins', { username: 'OPS', password: 'moor-test-other-pass' });
+  const dup = await admin.post('/admin/api/admins', { username: 'OPS', password: 'deepsea-test-other-pass' });
   expect(dup.status).toBe(409);
   expect(dup.body.error).toBe('username_taken');
   expect(dup.body.message).toBe(ERROR_MESSAGES.username_taken);
-  expect(dup.text).not.toContain('moor-test-other-pass');
+  expect(dup.text).not.toContain('deepsea-test-other-pass');
 
   // 和已有子账号同名：管理员和子账号的用户名互不冲突
-  mgr.store.subAccounts.insert({ username: 'moor-test-shared', passwordHash: 'x', disabled: false, createdAt: 0 });
-  expect((await admin.post('/admin/api/admins', { username: 'moor-test-shared', password: 'moor-test-shared-pass' })).status).toBe(201);
-  expect((await login(mgr, 'moor-test-shared', 'moor-test-shared-pass')).status).toBe(200);
+  mgr.store.subAccounts.insert({ username: 'deepsea-test-shared', passwordHash: 'x', disabled: false, createdAt: 0 });
+  expect((await admin.post('/admin/api/admins', { username: 'deepsea-test-shared', password: 'deepsea-test-shared-pass' })).status).toBe(201);
+  expect((await login(mgr, 'deepsea-test-shared', 'deepsea-test-shared-pass')).status).toBe(200);
 });
 
 test('admin-console / 管理员账号 / 加管理员（用户名和密码不合规回 400，不建账号）', async () => {
@@ -103,14 +103,14 @@ test('admin-console / 管理员账号 / 加管理员（用户名和密码不合�
   const admin = await mgr.adminSession();
   const before = usernames(await admin.get('/admin/api/admins'));
 
-  const badPassword = await admin.post('/admin/api/admins', { username: 'moor-test-ops', password: 'moor-te' });
+  const badPassword = await admin.post('/admin/api/admins', { username: 'deepsea-test-ops', password: 'deepsea' });
   expect(badPassword.status).toBe(400);
   expect(badPassword.body.error).toBe('weak_password');
   // 错误响应不回显收到的值
-  expect(badPassword.text).not.toContain('moor-te');
+  expect(badPassword.text).not.toContain('deepsea');
 
-  for (const username of ['ab', 'a'.repeat(33), 'moor test', 'moor/test']) {
-    const res = await admin.post('/admin/api/admins', { username, password: 'moor-test-ops-pass' });
+  for (const username of ['ab', 'a'.repeat(33), 'deepsea test', 'deepsea/test']) {
+    const res = await admin.post('/admin/api/admins', { username, password: 'deepsea-test-ops-pass' });
     expect(res.status, username).toBe(400);
     expect(res.body.error, username).toBe('bad_username');
   }
@@ -170,7 +170,7 @@ test('admin-console / 管理员账号 / 改自己的密码', async () => {
   mgr = await startTestManager();
   const first = await mgr.adminSession();
   const second = await mgr.adminSession();
-  const newPassword = 'moor-test-admin-new';
+  const newPassword = 'deepsea-test-admin-new';
 
   const res = await first.post('/admin/api/password', { oldPassword: mgr.admin.password, newPassword });
   expect(res.status).toBe(204);
@@ -191,21 +191,21 @@ test('admin-console / 管理员账号 / 改自己的密码（旧密码不对：4
   const first = await mgr.adminSession();
   const second = await mgr.adminSession();
 
-  const res = await first.post('/admin/api/password', { oldPassword: 'moor-test-wrong-old', newPassword: 'moor-test-admin-new' });
+  const res = await first.post('/admin/api/password', { oldPassword: 'deepsea-test-wrong-old', newPassword: 'deepsea-test-admin-new' });
   expect(res.status).toBe(401);
   expect(res.body.error).toBe('bad_credentials');
-  expect(res.text).not.toContain('moor-test-wrong-old');
-  expect(res.text).not.toContain('moor-test-admin-new');
+  expect(res.text).not.toContain('deepsea-test-wrong-old');
+  expect(res.text).not.toContain('deepsea-test-admin-new');
 
   expect((await second.get('/admin/api/me')).status).toBe(200);
-  expect((await login(mgr, mgr.admin.username, 'moor-test-admin-new')).status).toBe(401);
+  expect((await login(mgr, mgr.admin.username, 'deepsea-test-admin-new')).status).toBe(401);
   expect((await login(mgr, mgr.admin.username, mgr.admin.password)).status).toBe(200);
 });
 
 test('admin-console / 管理员账号 / 改自己的密码（新密码不合规回 400）', async () => {
   mgr = await startTestManager();
   const s = await mgr.adminSession();
-  const res = await s.post('/admin/api/password', { oldPassword: mgr.admin.password, newPassword: 'moor-te' });
+  const res = await s.post('/admin/api/password', { oldPassword: mgr.admin.password, newPassword: 'deepsea' });
   expect(res.status).toBe(400);
   expect(res.body.error).toBe('weak_password');
   expect((await login(mgr, mgr.admin.username, mgr.admin.password)).status).toBe(200);
@@ -215,14 +215,14 @@ test('admin-console / 管理员账号 / 改自己的密码（旧密码不对计�
   mgr = await startTestManager();
   const s = await mgr.adminSession();
   for (let i = 1; i <= 4; i++) {
-    const res = await s.post('/admin/api/password', { oldPassword: `moor-test-wrong-${i}`, newPassword: 'moor-test-admin-new' });
+    const res = await s.post('/admin/api/password', { oldPassword: `deepsea-test-wrong-${i}`, newPassword: 'deepsea-test-admin-new' });
     expect(res.status, `第 ${i} 次`).toBe(401);
   }
-  const fifth = await s.post('/admin/api/password', { oldPassword: 'moor-test-wrong-5', newPassword: 'moor-test-admin-new' });
+  const fifth = await s.post('/admin/api/password', { oldPassword: 'deepsea-test-wrong-5', newPassword: 'deepsea-test-admin-new' });
   expect(fifth.status).toBe(423);
   expect(fifth.body.error).toBe('locked');
 
   // 锁定和登录共用：这时用正确的密码登录也回 423，旧密码对的改密码也回 423
   expect((await login(mgr, mgr.admin.username, mgr.admin.password)).status).toBe(423);
-  expect((await s.post('/admin/api/password', { oldPassword: mgr.admin.password, newPassword: 'moor-test-admin-new' })).status).toBe(423);
+  expect((await s.post('/admin/api/password', { oldPassword: mgr.admin.password, newPassword: 'deepsea-test-admin-new' })).status).toBe(423);
 });

@@ -18,7 +18,7 @@ afterEach(async () => {
 });
 
 /** 子账号的用户名，用来确认 421 的响应里没有子账号的信息。 */
-const SUB_USERNAME = 'moor-test-alice';
+const SUB_USERNAME = 'deepsea-test-alice';
 
 function insertSubAccount(m: TestManager): number {
   return m.store.subAccounts.insert({ username: SUB_USERNAME, passwordHash: 'x', disabled: false, createdAt: 0 }).id;
@@ -100,7 +100,7 @@ test('admin-console / 校验 Host 头 / Host 不对的改数据请求不执行',
     cookie: s.cookie,
     host: `evil.example.invalid:${port}`,
     origin: `http://evil.example.invalid:${port}`,
-    body: { username: 'moor-test-ops', password: 'moor-test-ops-pass' },
+    body: { username: 'deepsea-test-ops', password: 'deepsea-test-ops-pass' },
   });
   expect(res.status).toBe(421);
   expect(mgr.store.admins.list().map((a) => a.username)).toEqual(before);
@@ -112,7 +112,7 @@ test('admin-console / 改数据的请求校验来源 / 别的网站发来的请�
 
   const res = await s.request('POST', '/admin/api/sub-accounts', {
     origin: 'https://evil.example.invalid',
-    body: { username: SUB_USERNAME, password: 'moor-test-alice-pass' },
+    body: { username: SUB_USERNAME, password: 'deepsea-test-alice-pass' },
   });
   expect(res.status).toBe(403);
   expect(res.body?.error).toBe('bad_origin');
@@ -142,14 +142,14 @@ test('admin-console / 改数据的请求校验来源 / Origin 的各种错法都
     const label = `Origin ${origin === null ? '（没有）' : origin}`;
     const res = await s.request('POST', '/admin/api/admins', {
       origin,
-      body: { username: 'moor-test-ops', password: 'moor-test-ops-pass' },
+      body: { username: 'deepsea-test-ops', password: 'deepsea-test-ops-pass' },
     });
     expect(res.status, label).toBe(403);
     expect(res.body?.error, label).toBe('bad_origin');
     // 子账号的接口还没有路由，也一样在路由之前被拒
     const sub = await s.request('POST', '/admin/api/sub-accounts', {
       origin,
-      body: { username: SUB_USERNAME, password: 'moor-test-alice-pass' },
+      body: { username: SUB_USERNAME, password: 'deepsea-test-alice-pass' },
     });
     expect(sub.status, `${label}（sub-accounts）`).toBe(403);
   }
@@ -159,12 +159,12 @@ test('admin-console / 改数据的请求校验来源 / Origin 的各种错法都
   // 对照：两种合格的 Origin 都能执行
   const ok1 = await s.request('POST', '/admin/api/admins', {
     origin: `http://127.0.0.1:${port}`,
-    body: { username: 'moor-test-ops', password: 'moor-test-ops-pass' },
+    body: { username: 'deepsea-test-ops', password: 'deepsea-test-ops-pass' },
   });
   expect(ok1.status).toBe(201);
   const ok2 = await s.request('POST', '/admin/api/admins', {
     origin: `http://localhost:${port}`,
-    body: { username: 'moor-test-ops2', password: 'moor-test-ops-pass' },
+    body: { username: 'deepsea-test-ops2', password: 'deepsea-test-ops-pass' },
   });
   expect(ok2.status).toBe(201);
 });
@@ -188,11 +188,11 @@ test('admin-console / 改数据的请求校验来源 / 自定义请求头的值�
   for (const value of ['0', 'true', '']) {
     const res = await s.request('POST', '/admin/api/admins', {
       adminHeader: false,
-      headers: { 'X-Moor-Admin': value },
-      body: { username: 'moor-test-ops', password: 'moor-test-ops-pass' },
+      headers: { 'X-DeepSea-Admin': value },
+      body: { username: 'deepsea-test-ops', password: 'deepsea-test-ops-pass' },
     });
-    expect(res.status, `X-Moor-Admin: ${JSON.stringify(value)}`).toBe(403);
-    expect(res.body?.error, `X-Moor-Admin: ${JSON.stringify(value)}`).toBe('missing_header');
+    expect(res.status, `X-DeepSea-Admin: ${JSON.stringify(value)}`).toBe(403);
+    expect(res.body?.error, `X-DeepSea-Admin: ${JSON.stringify(value)}`).toBe('missing_header');
   }
   // 其他改数据的方法也一样
   for (const method of ['PUT', 'DELETE']) {
@@ -245,11 +245,11 @@ test('admin-console / 改数据的请求校验来源 / cookie 的属性', async 
   });
   expect(res.status).toBe(200);
 
-  const cookies = setCookies(res).filter((c) => c.startsWith('moor_admin='));
+  const cookies = setCookies(res).filter((c) => c.startsWith('deepsea_admin='));
   expect(cookies).toHaveLength(1);
   const parts = cookies[0]!.split(';').map((p) => p.trim());
-  const value = parts[0]!.slice('moor_admin='.length);
-  expect(value).toMatch(/^moor_as_[A-Za-z0-9_-]{43}$/);
+  const value = parts[0]!.slice('deepsea_admin='.length);
+  expect(value).toMatch(/^deepsea_as_[A-Za-z0-9_-]{43}$/);
   const attrs = parts.slice(1).map((p) => p.toLowerCase());
   expect(attrs).toContain('httponly');
   expect(attrs).toContain('samesite=strict');
@@ -265,7 +265,7 @@ test('admin-console / 改数据的请求校验来源 / cookie 的属性', async 
   expect(JSON.stringify(rows)).not.toContain(value);
 
   // 这个 cookie 能用
-  expect((await mgr.adminRequest('GET', '/admin/api/me', { cookie: `moor_admin=${value}` })).status).toBe(200);
+  expect((await mgr.adminRequest('GET', '/admin/api/me', { cookie: `deepsea_admin=${value}` })).status).toBe(200);
 });
 
 test('admin-console / 改数据的请求校验来源 / 不回 CORS 头，每个响应都带安全响应头', async () => {
@@ -281,14 +281,14 @@ test('admin-console / 改数据的请求校验来源 / 不回 CORS 头，每个�
       res: await s.request('POST', '/admin/api/admins', { origin: 'https://evil.example.invalid', body: {} }),
       status: 403,
     },
-    { label: '没有的路径', res: await s.get('/admin/api/moor-test-nothing'), status: 404 },
+    { label: '没有的路径', res: await s.get('/admin/api/deepsea-test-nothing'), status: 404 },
     { label: 'Host 不对', res: await s.request('GET', '/admin/api/me', { host: `evil.example.invalid:${port}` }), status: 421 },
     {
       label: 'OPTIONS 预检',
       // 带着会话：没登录时 /admin/api/* 先回 401（会话在找路由之前查），见上面「没登录」
       res: await s.request('OPTIONS', '/admin/api/admins', {
         origin: 'https://evil.example.invalid',
-        headers: { 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-moor-admin' },
+        headers: { 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-deepsea-admin' },
       }),
       // 路径对、方法不对（OPTIONS 不是改数据的方法，不查 Origin）
       status: 405,
@@ -297,7 +297,7 @@ test('admin-console / 改数据的请求校验来源 / 不回 CORS 头，每个�
       label: 'OPTIONS 预检（没登录）',
       res: await mgr.adminRequest('OPTIONS', '/admin/api/admins', {
         origin: 'https://evil.example.invalid',
-        headers: { 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-moor-admin' },
+        headers: { 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'x-deepsea-admin' },
       }),
       status: 401,
     },

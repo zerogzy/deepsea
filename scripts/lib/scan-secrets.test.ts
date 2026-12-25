@@ -7,7 +7,7 @@ import type { ScanDeps } from './scan-secrets.ts';
 
 let root: string;
 beforeEach(() => {
-  root = mkdtempSync(path.join(tmpdir(), 'moor-test-scan-'));
+  root = mkdtempSync(path.join(tmpdir(), 'deepsea-test-scan-'));
 });
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });

@@ -113,7 +113,7 @@ export function placeTranscript(entries: Entry[], o: PlaceOptions): string {
     })
     .join('');
   const file = path.join(dir, `${id}.jsonl`);
-  const tmp = `${file}.moor-test-tmp`;
+  const tmp = `${file}.deepsea-test-tmp`;
   writeFileSync(tmp, body);
   if (o.mtimeMs !== undefined) {
     const t = Math.floor(o.mtimeMs / 1000);

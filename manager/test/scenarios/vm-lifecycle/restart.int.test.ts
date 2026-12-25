@@ -9,7 +9,7 @@ import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { AdminClient, TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { expectError, fakeOf, getVm, MISSING_VM_ID, waitCreateFailed } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 let mgr: TestManager | undefined;
 afterEach(async () => {

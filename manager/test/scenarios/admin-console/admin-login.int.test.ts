@@ -37,15 +37,15 @@ test('admin-console / 管理员登录和会话 / 没登录', async () => {
 test('admin-console / 管理员登录和会话 / 没登录（cookie 不对也回 401）', async () => {
   mgr = await startTestManager();
   const s = await mgr.adminSession();
-  const value = s.cookie.slice('moor_admin='.length);
-  const forged = `moor_as_${'A'.repeat(43)}`;
+  const value = s.cookie.slice('deepsea_admin='.length);
+  const forged = `deepsea_as_${'A'.repeat(43)}`;
   const bad = [
-    `moor_admin=${forged}`,
-    'moor_admin=',
-    `moor_admin=${value}x`,
-    `moor_admin=${value.slice(0, -1)}`,
+    `deepsea_admin=${forged}`,
+    'deepsea_admin=',
+    `deepsea_admin=${value}x`,
+    `deepsea_admin=${value.slice(0, -1)}`,
     // 凭据对、cookie 名不对
-    `moor_other=${value}`,
+    `deepsea_other=${value}`,
   ];
   for (const cookie of bad) {
     expectUnauthorized(await mgr.adminRequest('GET', '/admin/api/me', { cookie }), cookie);
@@ -99,11 +99,11 @@ test('admin-console / 管理员登录和会话 / 输错 5 次', async () => {
   const { username, password } = mgr.admin;
 
   for (let i = 1; i <= 4; i++) {
-    const res = await login(mgr, username, `moor-test-wrong-${i}`);
+    const res = await login(mgr, username, `deepsea-test-wrong-${i}`);
     expect(res.status, `第 ${i} 次`).toBe(401);
     expect(res.body?.error, `第 ${i} 次`).toBe('bad_credentials');
   }
-  const fifth = await login(mgr, username, 'moor-test-wrong-5');
+  const fifth = await login(mgr, username, 'deepsea-test-wrong-5');
   expect(fifth.status).toBe(423);
   expect(fifth.body?.error).toBe('locked');
   expect(fifth.body?.message).toBe(ERROR_MESSAGES.locked);
@@ -132,14 +132,14 @@ test('admin-console / 管理员登录和会话 / 输错 5 次', async () => {
 
 test('admin-console / 管理员登录和会话 / 输错 5 次（用户名不存在也计数）', async () => {
   mgr = await startTestManager();
-  const ghost = 'moor-test-nobody';
+  const ghost = 'deepsea-test-nobody';
   for (let i = 1; i <= 4; i++) {
-    const res = await login(mgr, ghost, `moor-test-wrong-${i}`);
+    const res = await login(mgr, ghost, `deepsea-test-wrong-${i}`);
     expect(res.status, `第 ${i} 次`).toBe(401);
     // 用户名不存在和密码不对回的一样
     expect(res.body?.error, `第 ${i} 次`).toBe('bad_credentials');
   }
-  const fifth = await login(mgr, ghost, 'moor-test-wrong-5');
+  const fifth = await login(mgr, ghost, 'deepsea-test-wrong-5');
   expect(fifth.status).toBe(423);
   expect(fifth.body?.error).toBe('locked');
 
@@ -150,10 +150,10 @@ test('admin-console / 管理员登录和会话 / 输错 5 次（用户名不存�
 test('admin-console / 管理员登录和会话 / 输错 5 次（中间成功一次就清零）', async () => {
   mgr = await startTestManager();
   const { username, password } = mgr.admin;
-  for (let i = 1; i <= 4; i++) expect((await login(mgr, username, `moor-test-wrong-${i}`)).status).toBe(401);
+  for (let i = 1; i <= 4; i++) expect((await login(mgr, username, `deepsea-test-wrong-${i}`)).status).toBe(401);
   expect((await login(mgr, username, password)).status).toBe(200);
   // 清零后再错 4 次都还是 401
-  for (let i = 1; i <= 4; i++) expect((await login(mgr, username, `moor-test-wrong-${i}`)).status, `清零后第 ${i} 次`).toBe(401);
+  for (let i = 1; i <= 4; i++) expect((await login(mgr, username, `deepsea-test-wrong-${i}`)).status, `清零后第 ${i} 次`).toBe(401);
 });
 
 test('admin-console / 管理员登录和会话 / 退出', async () => {
@@ -166,7 +166,7 @@ test('admin-console / 管理员登录和会话 / 退出', async () => {
   expect(out.status).toBe(204);
   // 退出时清掉浏览器里的 cookie
   const setCookie = [out.headers['set-cookie'] ?? []].flat();
-  expect(setCookie.some((c) => c.startsWith('moor_admin=') && /max-age=0|expires=/i.test(c))).toBe(true);
+  expect(setCookie.some((c) => c.startsWith('deepsea_admin=') && /max-age=0|expires=/i.test(c))).toBe(true);
 
   expectUnauthorized(await mgr.adminRequest('GET', '/admin/api/vms', { cookie: s.cookie }), '退出后 GET vms');
   expectUnauthorized(await s.get('/admin/api/me'), '退出后 GET me');

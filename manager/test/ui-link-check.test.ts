@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'vitest';
 import { checkSignInLink } from '../src/agent-ops/link-check.ts';
 import { isSignInLink, MAX_LINK_LENGTH } from '../src/admin/ui/link-check.js';
-import { MAX_SIGN_IN_URL_LENGTH } from '@moor/protocol';
+import { MAX_SIGN_IN_URL_LENGTH } from '@deepsea/protocol';
 import { LOCAL_CALLBACKS, REMOTE_CALLBACKS, withRedirect } from './link-check-cases.ts';
 
 const GOOD = [

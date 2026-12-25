@@ -2,7 +2,7 @@
 // 依据：specs/wire-protocol/spec.md；解码规则见 packages/protocol/src/frames.ts 的 DecodeResult 说明。
 // 协议包的编解码已有单元测试（packages/protocol/test/scenarios/wire-protocol/），这里只测真实网关上的连接行为：
 // 非法帧被丢弃、不转发、不回复，连接保持；带合法 id 的非法请求回错误响应，不转发。
-import { MAX_JSON_DEPTH } from '@moor/protocol';
+import { MAX_JSON_DEPTH } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestGateway } from '../../../../packages/test-kit/src/index.ts';
 import type { TestConnection, TestGateway } from '../../../../packages/test-kit/src/index.ts';

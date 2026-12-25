@@ -93,7 +93,7 @@ test('admin-console / 设置项 / 保留天数不合规（边界、类型不对�
     'audit.retentionDays',
   );
   // 不认识的键
-  expectBadSetting(await s.put('/admin/api/settings', { 'moor.test.nothing': 1 }), 'moor.test.nothing');
+  expectBadSetting(await s.put('/admin/api/settings', { 'deepsea.test.nothing': 1 }), 'deepsea.test.nothing');
   expect((await s.get('/admin/api/settings')).body.settings).toEqual(before);
 
   // 对照：两端的值合规
@@ -153,7 +153,7 @@ test('admin-console / 中转端入口的证书 / 改了使用端入口的主机�
   mgr = await startTestManager();
   const s = await mgr.adminSession();
   const caBefore = mgr.ca;
-  const name = 'moor.example.invalid';
+  const name = 'deepsea.example.invalid';
 
   // 改之前，这个主机名校验不过
   const pre = await handshake(mgr.app.clientEntry.port, name, caBefore);
@@ -190,7 +190,7 @@ test('admin-console / 中转端入口的证书 / 改了使用端入口的主机�
   mgr = await startTestManager();
   const s = await mgr.adminSession();
   const before = (await s.get('/admin/api/settings')).body.settings;
-  for (const v of [['moor example'], ['moor_test.invalid'], 'moor.example.invalid', [''], [1]]) {
+  for (const v of [['deepsea example'], ['deepsea_test.invalid'], 'deepsea.example.invalid', [''], [1]]) {
     expectBadSetting(await s.put('/admin/api/settings', { 'clientEntry.hostnames': v }), 'clientEntry.hostnames');
   }
   expect((await s.get('/admin/api/settings')).body.settings).toEqual(before);

@@ -50,7 +50,7 @@ import {
   resultFrame,
   rpcError,
   streamErrorFrame,
-} from '@moor/protocol';
+} from '@deepsea/protocol';
 import type {
   ManagerMethod,
   ManagerParamsOf,
@@ -71,7 +71,7 @@ import type {
   StreamMethod,
   StreamOp,
   SubscriptionLostCtl,
-} from '@moor/protocol';
+} from '@deepsea/protocol';
 import type { Clock, TimerHandle } from './clock.ts';
 import { systemClock } from './clock.ts';
 import type { Logger } from './log.ts';

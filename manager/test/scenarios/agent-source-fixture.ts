@@ -114,7 +114,7 @@ export function onlineCount(m: TestManager, vmId: string): number {
 /** 凭据的几段子串：日志里出现任何一段都算泄露。 */
 export function secretPieces(secret: string): string[] {
   const n = 10;
-  // 跳过 moor_at_ 这类固定前缀，只取随机部分的子串
+  // 跳过 deepsea_at_ 这类固定前缀，只取随机部分的子串
   const body = secret.slice(secret.lastIndexOf('_') + 1);
   const pieces = [secret, body];
   for (let i = 0; i + n <= body.length; i += n) pieces.push(body.slice(i, i + n));

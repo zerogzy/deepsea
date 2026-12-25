@@ -17,8 +17,8 @@ const TABLE: { name: string; writes: string[]; exitCode: number }[] = [
 ];
 
 function lineFor(write: string, i: number): string {
-  if (write === 'user') return JSON.stringify({ type: 'user', message: { role: 'user', content: `moor-${i}` }, parent_tool_use_id: null });
-  return JSON.stringify({ type: 'control_request', request_id: `moor-req-${i}`, request: { subtype: write } });
+  if (write === 'user') return JSON.stringify({ type: 'user', message: { role: 'user', content: `deepsea-${i}` }, parent_tool_use_id: null });
+  return JSON.stringify({ type: 'control_request', request_id: `deepsea-req-${i}`, request: { subtype: write } });
 }
 
 function spawnOf(name: string): { proc: ReplayProcess; outCount: number } {

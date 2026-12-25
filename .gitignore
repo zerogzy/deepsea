@@ -4,7 +4,7 @@ reference/
 # 依赖（含各包里的工作区链接）
 node_modules/
 
-# 使用端的构建产物（pnpm --filter @moor/client build、dist）
+# 使用端的构建产物（pnpm --filter @deepsea/client build、dist）
 client/out/
 client/dist/
 
@@ -12,7 +12,7 @@ client/dist/
 .dev/
 
 # 录制的原始 claude stdio，未脱敏，脱敏后才能进 test-kit 的录制目录。
-# 正常放在开发 VM 的 ~/moor-recordings-raw；这一条是万一录在仓库里时的兜底
+# 正常放在开发 VM 的 ~/deepsea-recordings-raw；这一条是万一录在仓库里时的兜底
 .recordings-raw/
 
 # 第二道防线：秘密文件不该出现在 .dev/ 以外，万一写错位置也不进仓库

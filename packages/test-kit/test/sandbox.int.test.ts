@@ -14,7 +14,7 @@ function run(dir: string, command: string): { status: number | null; stdout: str
 
 describe('toPosixPath', () => {
   test('Windows 路径转成 Git Bash 的形式', () => {
-    expect(toPosixPath('C:\\Users\\x\\moor-test-a', 'win32')).toBe('/c/Users/x/moor-test-a');
+    expect(toPosixPath('C:\\Users\\x\\deepsea-test-a', 'win32')).toBe('/c/Users/x/deepsea-test-a');
     expect(toPosixPath('d:/a/b/', 'win32')).toBe('/d/a/b');
     expect(toPosixPath('E:\\', 'win32')).toBe('/e');
   });

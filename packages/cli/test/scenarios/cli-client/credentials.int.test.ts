@@ -30,7 +30,7 @@ function withConn(sub: string[], conn: string[]): string[] {
 }
 
 describe('cli-client / 连接参数和凭据来源 / 没有提供 token', () => {
-  test.each(SUBCOMMANDS)('$name：没设 MOOR_TOKEN 也没给 --token-file：提示缺少 token，非 0 退出，不发起连接', async ({ args }) => {
+  test.each(SUBCOMMANDS)('$name：没设 DEEPSEA_TOKEN 也没给 --token-file：提示缺少 token，非 0 退出，不发起连接', async ({ args }) => {
     // 地址指向一个只记连接次数的监听：CLI 一旦尝试连接，计数就会增加
     const counter = await startConnectionCounter();
     cleanups.add(() => counter.close());
@@ -46,23 +46,23 @@ describe('cli-client / 连接参数和凭据来源 / 没有提供 token', () => 
 
     expect(exit.code).not.toBe(0);
     expect(exit.code).toBe(2);
-    expect(cli.stderrLines()).toContain('moor: missing token (set MOOR_TOKEN or use --token-file)');
+    expect(cli.stderrLines()).toContain('deepsea: missing token (set DEEPSEA_TOKEN or use --token-file)');
     expect(cli.stdout).toBe('');
     expect(counter.count()).toBe(0);
   }, 20_000);
 
-  test('地址和 CA 由环境变量 MOOR_URL、MOOR_CA 给出时同样：提示缺少 token，不发起连接', async () => {
+  test('地址和 CA 由环境变量 DEEPSEA_URL、DEEPSEA_CA 给出时同样：提示缺少 token，不发起连接', async () => {
     const counter = await startConnectionCounter();
     cleanups.add(() => counter.close());
     const gw = await startTestGateway();
     cleanups.add(() => gw.close());
     const caFile = writeCaFile(gw.ca);
 
-    const cli = runCli(['sessions'], cliEnv({ MOOR_URL: `wss://localhost:${counter.port}/client`, MOOR_CA: caFile }), cleanups);
+    const cli = runCli(['sessions'], cliEnv({ DEEPSEA_URL: `wss://localhost:${counter.port}/client`, DEEPSEA_CA: caFile }), cleanups);
     const exit = await cli.waitExit(10_000);
 
     expect(exit.code).toBe(2);
-    expect(cli.stderrLines()).toContain('moor: missing token (set MOOR_TOKEN or use --token-file)');
+    expect(cli.stderrLines()).toContain('deepsea: missing token (set DEEPSEA_TOKEN or use --token-file)');
     expect(counter.count()).toBe(0);
   }, 20_000);
 });
@@ -86,7 +86,7 @@ describe('cli-client / 连接参数和凭据来源（需求：不接受命令行
 
 describe('cli-client / 连接参数和凭据来源 / 鉴权失败', () => {
   const sources: Array<{ name: string; prepare: (token: string) => { args: string[]; env: NodeJS.ProcessEnv } }> = [
-    { name: 'MOOR_TOKEN', prepare: (token) => ({ args: [], env: cliEnv({ MOOR_TOKEN: token }) }) },
+    { name: 'DEEPSEA_TOKEN', prepare: (token) => ({ args: [], env: cliEnv({ DEEPSEA_TOKEN: token }) }) },
     { name: '--token-file', prepare: (token) => ({ args: ['--token-file', writeTokenFile(token)], env: cliEnv() }) },
   ];
 
@@ -102,7 +102,7 @@ describe('cli-client / 连接参数和凭据来源 / 鉴权失败', () => {
 
       expect(exit.code).not.toBe(0);
       expect(exit.code).toBe(1);
-      expect(cli.stderrLines()).toContain('moor: authentication failed');
+      expect(cli.stderrLines()).toContain('deepsea: authentication failed');
       expect(cli.stdout + cli.stderr).not.toContain(FAKE_WRONG_TOKEN);
       // 管理端只看到一次失败的连接：没有自动重试（进程已经退出，之后也不会再有）
       const fails = gw.logs().filter((e) => e.event === 'auth_failed' && e.path === '/client');
@@ -116,9 +116,9 @@ describe('cli-client / 连接参数和凭据来源 / 鉴权失败', () => {
     const agent = await startTestAgent(gw, { claude: loadRecording('single') });
     cleanups.add(() => agent.close());
     const caFile = writeCaFile(gw.ca);
-    const cli = runCli(['sessions', '--url', `${gw.url}/client`, '--ca', caFile], cliEnv({ MOOR_TOKEN: gw.clientToken(CLIENT) }), cleanups);
+    const cli = runCli(['sessions', '--url', `${gw.url}/client`, '--ca', caFile], cliEnv({ DEEPSEA_TOKEN: gw.clientToken(CLIENT) }), cleanups);
     const exit = await cli.waitExit(10_000);
-    expect(cli.stderrLines()).not.toContain('moor: authentication failed');
+    expect(cli.stderrLines()).not.toContain('deepsea: authentication failed');
     expect(exit.code).toBe(0);
     expect(gw.logs().filter((e) => e.event === 'auth_failed')).toHaveLength(0);
   }, 20_000);
@@ -131,7 +131,7 @@ describe('cli-client / 连接参数和凭据来源（需求：用指定的 CA �
       cleanups.add(() => bad.close());
       const caFile = writeCaFile(bad.trustedCa);
 
-      const cli = runCli(['sessions', '--url', `wss://localhost:${bad.port}/client`, '--ca', caFile], cliEnv({ MOOR_TOKEN: FAKE_WRONG_TOKEN }), cleanups);
+      const cli = runCli(['sessions', '--url', `wss://localhost:${bad.port}/client`, '--ca', caFile], cliEnv({ DEEPSEA_TOKEN: FAKE_WRONG_TOKEN }), cleanups);
       // 连接失败之后 CLI 是退出还是按退避重试，接口没有规定；这里只看它在 3 秒内有没有把任何数据发给对方
       await Promise.race([cli.waitExit(3000).catch(() => {}), sleep(3000)]);
 

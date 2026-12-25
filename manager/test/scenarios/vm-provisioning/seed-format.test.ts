@@ -180,19 +180,19 @@ describe('vm-provisioning / seed 的格式 / 读回文件名和内容', () => {
   const userData = Buffer.from(
     [
       '#cloud-config',
-      'hostname: moor-vm-测试',
+      'hostname: deepsea-vm-测试',
       'users:',
-      '  - name: moor',
+      '  - name: deepsea',
       '    sudo: "ALL=(ALL) NOPASSWD:ALL"',
       'write_files:',
-      '  - path: /etc/moor/agent.json',
+      '  - path: /etc/deepsea/agent.json',
       '    content: |',
-      '      {"managerUrl":"wss://moor-manager:8443/agent","备注":"中文 UTF-8"}',
+      '      {"managerUrl":"wss://deepsea-manager:8443/agent","备注":"中文 UTF-8"}',
       '',
     ].join('\n'),
     'utf8',
   );
-  const metaData = Buffer.from('instance-id: moor-test-0001\nlocal-hostname: moor-vm-测试\n', 'utf8');
+  const metaData = Buffer.from('instance-id: deepsea-test-0001\nlocal-hostname: deepsea-vm-测试\n', 'utf8');
   // 长度不是 2048 的整数倍，且跨好几个扇区
   const networkConfig = Buffer.concat([
     Buffer.from('version: 2\nethernets:\n  eth0:\n    addresses: [10.100.0.10/24]\n', 'utf8'),

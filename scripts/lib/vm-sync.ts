@@ -59,16 +59,16 @@ export function vmSlug(repoRoot: string, platform: NodeJS.Platform = process.pla
 
 /** VM 目录，显示用（`~` 在 VM 里展开为 `$HOME`）。 */
 export function vmDirLabel(slug: string): string {
-  return `~/moor-vm/${slug}`;
+  return `~/deepsea-vm/${slug}`;
 }
 
 /**
- * test:vm 发给 VM 的脚本：第一行设 MOOR_VM_ROOT 为这个 worktree 自己的目录，后面是 test-vm-remote.sh。
+ * test:vm 发给 VM 的脚本：第一行设 DEEPSEA_VM_ROOT 为这个 worktree 自己的目录，后面是 test-vm-remote.sh。
  * `<slug>` 是这里唯一拼进 shell 文本的外部输入，先按 VM_SLUG_RE 检查，不符合就抛错，不发出去。
  */
 export function vmScript(slug: string, script: string = readRemoteScript()): string {
   if (!VM_SLUG_RE.test(slug)) throw new Error(`VM 目录名不合格：${JSON.stringify(slug)}`);
-  return `export MOOR_VM_ROOT="$HOME/moor-vm/${slug}"\n${script}`;
+  return `export DEEPSEA_VM_ROOT="$HOME/deepsea-vm/${slug}"\n${script}`;
 }
 
 /**

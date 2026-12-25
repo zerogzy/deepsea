@@ -133,8 +133,8 @@ describe('parseCliArgs：chat 的 P1a 参数（p1a design.md 决策 10）', () =
   });
 
   test('非法的权限模式和 effort 报参数错误，不回显取值', () => {
-    expect(usage(() => parseCliArgs(['chat', '--permission-mode', 'moor-bogus-mode']))).not.toContain('moor-bogus-mode');
-    expect(usage(() => parseCliArgs(['chat', '--effort', 'moor-bogus-level']))).not.toContain('moor-bogus-level');
+    expect(usage(() => parseCliArgs(['chat', '--permission-mode', 'deepsea-bogus-mode']))).not.toContain('deepsea-bogus-mode');
+    expect(usage(() => parseCliArgs(['chat', '--effort', 'deepsea-bogus-level']))).not.toContain('deepsea-bogus-level');
     usage(() => parseCliArgs(['chat', '--permission-mode', 'Default']));
     usage(() => parseCliArgs(['chat', '--effort', 'extreme']));
   });
@@ -155,9 +155,9 @@ describe('resolveConnection', () => {
     return dir;
   }
 
-  test('token 来自 MOOR_TOKEN 或 --token-file（文件优先）；地址和 CA 来自参数或环境变量', () => {
+  test('token 来自 DEEPSEA_TOKEN 或 --token-file（文件优先）；地址和 CA 来自参数或环境变量', () => {
     const dir = files();
-    const env = { MOOR_URL: 'wss://h:1/client', MOOR_CA: path.join(dir, 'ca.crt'), MOOR_TOKEN: 'env-token' };
+    const env = { DEEPSEA_URL: 'wss://h:1/client', DEEPSEA_CA: path.join(dir, 'ca.crt'), DEEPSEA_TOKEN: 'env-token' };
     expect(resolveConnection(parseCliArgs(['sessions']), env)).toEqual({ url: 'wss://h:1/client', ca: PEM, token: 'env-token' });
     const args = parseCliArgs(['sessions', '--token-file', path.join(dir, 'token'), '--url', 'wss://x:2/client']);
     expect(resolveConnection(args, env)).toEqual({ url: 'wss://x:2/client', ca: PEM, token: FAKE_TOKEN });
@@ -165,12 +165,12 @@ describe('resolveConnection', () => {
 
   test('缺 token：先于其他检查报出', () => {
     expect(usage(() => resolveConnection(parseCliArgs(['sessions']), {}))).toMatch(/^missing token/);
-    expect(usage(() => resolveConnection(parseCliArgs(['sessions']), { MOOR_TOKEN: '  ' }))).toMatch(/^missing token/);
+    expect(usage(() => resolveConnection(parseCliArgs(['sessions']), { DEEPSEA_TOKEN: '  ' }))).toMatch(/^missing token/);
   });
 
   test('token 文件读不出来、为空、含空白：报错且不带内容', () => {
     const dir = files();
-    const env = { MOOR_URL: 'wss://h/client', MOOR_CA: path.join(dir, 'ca.crt') };
+    const env = { DEEPSEA_URL: 'wss://h/client', DEEPSEA_CA: path.join(dir, 'ca.crt') };
     usage(() => resolveConnection(parseCliArgs(['sessions', '--token-file', path.join(dir, 'missing')]), env));
     writeFileSync(path.join(dir, 'empty'), '\n');
     expect(usage(() => resolveConnection(parseCliArgs(['sessions', '--token-file', path.join(dir, 'empty')]), env))).toMatch(/^missing token/);
@@ -181,17 +181,17 @@ describe('resolveConnection', () => {
   test('地址必须是 wss；缺地址或 CA 报错', () => {
     const dir = files();
     const ca = path.join(dir, 'ca.crt');
-    usage(() => resolveConnection(parseCliArgs(['sessions']), { MOOR_TOKEN: FAKE_TOKEN, MOOR_CA: ca }));
-    usage(() => resolveConnection(parseCliArgs(['sessions']), { MOOR_TOKEN: FAKE_TOKEN, MOOR_URL: 'ws://h/client', MOOR_CA: ca }));
-    usage(() => resolveConnection(parseCliArgs(['sessions']), { MOOR_TOKEN: FAKE_TOKEN, MOOR_URL: 'wss://h/client' }));
-    usage(() => resolveConnection(parseCliArgs(['sessions']), { MOOR_TOKEN: FAKE_TOKEN, MOOR_URL: 'wss://h/client', MOOR_CA: path.join(dir, 'nope') }));
+    usage(() => resolveConnection(parseCliArgs(['sessions']), { DEEPSEA_TOKEN: FAKE_TOKEN, DEEPSEA_CA: ca }));
+    usage(() => resolveConnection(parseCliArgs(['sessions']), { DEEPSEA_TOKEN: FAKE_TOKEN, DEEPSEA_URL: 'ws://h/client', DEEPSEA_CA: ca }));
+    usage(() => resolveConnection(parseCliArgs(['sessions']), { DEEPSEA_TOKEN: FAKE_TOKEN, DEEPSEA_URL: 'wss://h/client' }));
+    usage(() => resolveConnection(parseCliArgs(['sessions']), { DEEPSEA_TOKEN: FAKE_TOKEN, DEEPSEA_URL: 'wss://h/client', DEEPSEA_CA: path.join(dir, 'nope') }));
   });
 
   test('CA 文件为空或不是 PEM 证书：报错（Node 遇到空的 ca 会退回系统根证书）', () => {
     const dir = files();
     for (const content of ['', '\n', 'not a cert']) {
       writeFileSync(path.join(dir, 'bad.crt'), content);
-      usage(() => resolveConnection(parseCliArgs(['sessions']), { MOOR_TOKEN: FAKE_TOKEN, MOOR_URL: 'wss://h/client', MOOR_CA: path.join(dir, 'bad.crt') }));
+      usage(() => resolveConnection(parseCliArgs(['sessions']), { DEEPSEA_TOKEN: FAKE_TOKEN, DEEPSEA_URL: 'wss://h/client', DEEPSEA_CA: path.join(dir, 'bad.crt') }));
     }
   });
 });

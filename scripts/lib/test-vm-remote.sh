@@ -2,24 +2,24 @@
 # pnpm test:vm 在开发 VM 里执行的部分（design.md 决策 3）。
 # 标准输入是宿主机打包的工作区 tar（已跟踪的和新增未忽略的文件）。
 # 由 scripts/test-vm.ts 整体编码后作为 ssh 的远程命令发过去。本文件不拼接任何外部输入；发送方只在前面加一行
-# export MOOR_VM_ROOT="$HOME/moor-vm/<slug>"，<slug> 拼进去之前先按 ^[a-z0-9]+(-[a-z0-9]+)*-[0-9a-f]{8}$ 检查
+# export DEEPSEA_VM_ROOT="$HOME/deepsea-vm/<slug>"，<slug> 拼进去之前先按 ^[a-z0-9]+(-[a-z0-9]+)*-[0-9a-f]{8}$ 检查
 # （scripts/lib/vm-sync.ts 的 vmScript）；端到端测试的 syncToVm 加的是固定的一行（packages/test-kit/src/vm.ts）。
 #
-#   1. 加锁，同一个 MOOR_VM_ROOT 同一时间只跑一次（拿不到锁以 75 退出）；
+#   1. 加锁，同一个 DEEPSEA_VM_ROOT 同一时间只跑一次（拿不到锁以 75 退出）；
 #   2. 删掉上次同步的文件（保留 node_modules），解出这次的文件，宿主机删掉的文件在 VM 里也就没了；
 #   3. 依赖清单（package.json、锁文件、工作区配置）变了或没装过依赖，才 pnpm install；设 ELECTRON_SKIP_BINARY_DOWNLOAD=1，
 #      VM 上不跑界面测试，不下载 Electron（p1c design.md 决策 2）；
 #   4. 跑 Linux 专有测试，退出码原样返回。
 #
-# MOOR_VM_ROOT 指定目录，必须给出：test:vm 用 ~/moor-vm/<slug>（每个 worktree 一个，p1b-followups design.md 决策 4），
-# 端到端测试用 ~/moor-e2e，本脚本自己的测试用临时目录。没有默认目录：未设置或为空时报错，以 2 退出，不创建任何目录，
+# DEEPSEA_VM_ROOT 指定目录，必须给出：test:vm 用 ~/deepsea-vm/<slug>（每个 worktree 一个，p1b-followups design.md 决策 4），
+# 端到端测试用 ~/deepsea-e2e，本脚本自己的测试用临时目录。没有默认目录：未设置或为空时报错，以 2 退出，不创建任何目录，
 # 免得漏传的调用方悄悄用回几个 worktree 共用的目录。
-# MOOR_VM_SYNC_ONLY=1 时只做 1–3，不跑测试（端到端测试同步代码用，见 packages/test-kit/src/vm.ts）。
+# DEEPSEA_VM_SYNC_ONLY=1 时只做 1–3，不跑测试（端到端测试同步代码用，见 packages/test-kit/src/vm.ts）。
 set -euo pipefail
 
-root="${MOOR_VM_ROOT:-}"
+root="${DEEPSEA_VM_ROOT:-}"
 if [ -z "$root" ]; then
-  echo "test:vm: 没有设置 MOOR_VM_ROOT（VM 目录），不知道往哪里同步；由 scripts/test-vm.ts 或端到端测试的 syncToVm 设置" >&2
+  echo "test:vm: 没有设置 DEEPSEA_VM_ROOT（VM 目录），不知道往哪里同步；由 scripts/test-vm.ts 或端到端测试的 syncToVm 设置" >&2
   exit 2
 fi
 work="$root/work"
@@ -47,7 +47,7 @@ if [ ! -d node_modules ] || [ ! -f "$stamp_file" ] || [ "$(cat "$stamp_file")" !
   printf '%s\n' "$stamp" > "$stamp_file"
 fi
 
-if [ "${MOOR_VM_SYNC_ONLY:-}" = 1 ]; then
+if [ "${DEEPSEA_VM_SYNC_ONLY:-}" = 1 ]; then
   exit 0
 fi
 pnpm test:linux 9>&-

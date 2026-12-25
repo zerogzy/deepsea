@@ -25,8 +25,8 @@ import {
   encodeFrame,
   resultFrame,
   rpcError,
-} from '@moor/protocol';
-import type { ExecResult, ParamsOf } from '@moor/protocol';
+} from '@deepsea/protocol';
+import type { ExecResult, ParamsOf } from '@deepsea/protocol';
 import { RpcFailure } from './connection.ts';
 
 export interface ExecOptions {

@@ -2,9 +2,9 @@
 // 依据：openspec/changes/p3a-vm-infra/specs/vm-network-isolation/spec.md「VM 能连管理端的中转端口」场景"上行网关变化"；
 // design.md 决策 8「跟踪上行网关」；脚本的行为约定见 manager/src/hyperv/router-config.ts 文件头"网关跟踪脚本"一段。
 //
-// 被测的是路由 VM 里的 bash 脚本 manager/hyperv/guest/router/moor-router-gateway。
+// 被测的是路由 VM 里的 bash 脚本 manager/hyperv/guest/router/deepsea-router-gateway。
 // PATH 最前面放假的 ip、nft（只记录调用、按测试准备的内容回答），不碰真实的路由表和 nftables。
-// 假 ip 只回答 `-4 route show default dev uplink0`，假 nft 只认 `list set inet moor host_target` 和 `-f -`，
+// 假 ip 只回答 `-4 route show default dev uplink0`，假 nft 只认 `list set inet deepsea host_target` 和 `-f -`，
 // 其他参数一律非 0 退出，脚本用错了命令会被发现。
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
@@ -14,10 +14,10 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 
-const SCRIPT = fileURLToPath(new URL('../../../hyperv/guest/router/moor-router-gateway', import.meta.url));
+const SCRIPT = fileURLToPath(new URL('../../../hyperv/guest/router/deepsea-router-gateway', import.meta.url));
 
 const IP_ARGS = '-4 route show default dev uplink0';
-const NFT_LIST_ARGS = 'list set inet moor host_target';
+const NFT_LIST_ARGS = 'list set inet deepsea host_target';
 const NFT_APPLY_ARGS = '-f -';
 
 let base: string;
@@ -73,7 +73,7 @@ function writeExec(file: string, content: string): void {
 /** host_target 集合的 `nft list set` 输出；current 为 undefined 时是空集合（没有 elements 行）。 */
 function nftListOutput(current: string | undefined): string {
   const elements = current === undefined ? '' : `\t\telements = { ${current} }\n`;
-  return `table inet moor {\n\tset host_target {\n\t\ttype ipv4_addr\n${elements}\t}\n}\n`;
+  return `table inet deepsea {\n\tset host_target {\n\t\ttype ipv4_addr\n${elements}\t}\n}\n`;
 }
 
 function ipRouteOutput(gateway: string): string {
@@ -101,7 +101,7 @@ function runScript(s: Setup): SpawnSyncReturns<string> {
     env: {
       HOME: base,
       PATH: `${fakeBin}:/usr/bin:/bin`,
-      MOOR_ROUTER_CONF: confFile,
+      DEEPSEA_ROUTER_CONF: confFile,
     },
   });
 }
@@ -131,11 +131,11 @@ function nftApplied(): string[] {
 
 function expectedTransaction(gateway: string, port: number): string[] {
   return [
-    'flush chain inet moor relay_target',
+    'flush chain inet deepsea relay_target',
     // 带端口的 dnat 前面必须有传输层协议匹配，否则 nft 拒绝加载（nftables 1.0.9 实测）。
-    `add rule inet moor relay_target meta l4proto tcp dnat ip to ${gateway}:${port}`,
-    'flush set inet moor host_target',
-    `add element inet moor host_target { ${gateway} }`,
+    `add rule inet deepsea relay_target meta l4proto tcp dnat ip to ${gateway}:${port}`,
+    'flush set inet deepsea host_target',
+    `add element inet deepsea host_target { ${gateway} }`,
   ];
 }
 
@@ -265,7 +265,7 @@ describe('vm-network-isolation / VM 能连管理端的中转端口 / 上行网�
     const r = spawnSync('bash', [SCRIPT], {
       encoding: 'utf8',
       timeout: 30_000,
-      env: { HOME: base, PATH: `${fakeBin}:/usr/bin:/bin`, MOOR_ROUTER_CONF: path.join(base, 'missing.env') },
+      env: { HOME: base, PATH: `${fakeBin}:/usr/bin:/bin`, DEEPSEA_ROUTER_CONF: path.join(base, 'missing.env') },
     });
     expect(r.error, r.stderr).toBeUndefined();
     expect(r.signal, r.stderr).toBeNull();

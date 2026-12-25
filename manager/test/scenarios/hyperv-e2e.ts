@@ -3,8 +3,8 @@
 // 每个端到端文件的 beforeAll 调 setupHyperVE2e，依次：
 //   1. assertPreflight()：宿主机前提（只读），不通过就失败，信息原样抛出；
 //   2. acquireHyperVLock()：宿主机级的锁，最多等 30 分钟；
-//   3. cleanupStaleResources：删掉运行编号已经没有活进程的 `moor-test-` 资源；
-//   4. buildImages：缓存在 `<仓库根>/.dev/vm-images`，构建 VM 叫 `moor-test-<运行编号>-build-<阶段>`；
+//   3. cleanupStaleResources：删掉运行编号已经没有活进程的 `deepsea-test-` 资源；
+//   4. buildImages：缓存在 `<仓库根>/.dev/vm-images`，构建 VM 叫 `deepsea-test-<运行编号>-build-<阶段>`；
 //   5. startVmGateway，再 installNetwork（中转端口是网关的端口，交换机和路由 VM 的名字由 resourceName 生成，
 //      VM 根目录是 makeTempDir('hyperv')）。
 // 建 VM 由各文件调 createVmsAndWaitOnline。beforeAll 的主体整个放进 runHyperVE2eSetup，登记成进行中的准备。
@@ -14,9 +14,9 @@
 // 准备的每一步之间查取消标志，设了就抛错停下；等上线这种长等待在取消时立刻结束。镜像构建和等锁中途打断不了，
 // 等不到它们结束时照常收尾，记一条错误。
 //
-// 共用交换机：tasks.md「会停下来找用户的情况」——建 Private 交换机没有权限时，由用户以管理员身份建 `moor-test-shared-sw`，
+// 共用交换机：tasks.md「会停下来找用户的情况」——建 Private 交换机没有权限时，由用户以管理员身份建 `deepsea-test-shared-sw`，
 // 之后端到端测试改用它（docs/hyperv.md「网络安装」）。所以这里先查它在不在：在、并且是 Private 的，就用它，收尾时留下；
-// 不在就用本次运行的 `moor-test-<运行编号>-sw`。
+// 不在就用本次运行的 `deepsea-test-<运行编号>-sw`。
 //
 // token：只用测试网关生成的假 token，只交给 createVm，不写进任何输出和断言信息。
 // 两个耗时（tasks.md 10.1）以 `[p3a-timing]` 开头的一行 JSON 输出。
@@ -303,7 +303,7 @@ export function logRouterTiming(env: HyperVE2eEnv, vms: readonly TestVm[]): void
 
 // ---- exec 和探测 ----
 
-/** 经网关在 VM 里执行一条命令（moor 用户的 bash -lc）。 */
+/** 经网关在 VM 里执行一条命令（deepsea 用户的 bash -lc）。 */
 export function vmExec(env: HyperVE2eEnv, vm: string, command: string, options: { stdin?: string; timeoutMs?: number } = {}): Promise<ExecResult> {
   return env.gateway.exec(vm, command, { timeoutMs: EXEC_MS, ...options });
 }
@@ -348,7 +348,7 @@ export async function expectUnreachable(env: HyperVE2eEnv, vm: string, address: 
   expect(r.exitCode, `${what} should fail by timing out (no answer), got exit ${String(r.exitCode)}; stderr: ${r.stderr}`).toBe(PROBE_TIMED_OUT);
 }
 
-// ---- 读回 Hyper-V 设置（runner 的 inspectVm、getVhd；结果形状见 manager/hyperv/MoorHyperV.psm1 Get-MoorVmInfo） ----
+// ---- 读回 Hyper-V 设置（runner 的 inspectVm、getVhd；结果形状见 manager/hyperv/DeepSeaHyperV.psm1 Get-DeepSeaVmInfo） ----
 
 export interface VmAdapterInfo {
   name: string;

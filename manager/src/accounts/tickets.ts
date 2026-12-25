@@ -1,6 +1,6 @@
 // 连接票据（p2-manager design.md 决策 4；规格 sub-accounts「连接票据」）。
 //
-// - 票据是 `moor_tk_` 加 generateToken()，60 秒有效，只能用一次。只在内存里：哈希 → {subAccountId, refreshHash, expiresAt}，
+// - 票据是 `deepsea_tk_` 加 generateToken()，60 秒有效，只能用一次。只在内存里：哈希 → {subAccountId, refreshHash, expiresAt}，
 //   管理端重启就全部作废。
 // - take 在握手时调（第 8 组的 DbDirectory）：先从表里删掉，再看过没过期，所以无论握手成不成功都只能用一次。
 //   调用方再查 refreshHash 对应的记住登录凭据是否还有效、子账号是否启用。
@@ -10,7 +10,7 @@
 import type { Clock } from '../clock.ts';
 import { generateToken, hashToken } from '../tokens.ts';
 
-export const TICKET_PREFIX = 'moor_tk_';
+export const TICKET_PREFIX = 'deepsea_tk_';
 export const TICKET_TTL_MS = 60_000;
 export const MAX_TICKETS_PER_ACCOUNT = 16;
 
@@ -23,7 +23,7 @@ export interface TicketEntry {
 
 export type TakeResult = { ok: true; entry: TicketEntry } | { ok: false; reason: 'unknown' | 'expired' };
 
-const TICKET_PATTERN = /^moor_tk_[A-Za-z0-9_-]{43}$/;
+const TICKET_PATTERN = /^deepsea_tk_[A-Za-z0-9_-]{43}$/;
 
 export class TicketTable {
   readonly #clock: Clock;

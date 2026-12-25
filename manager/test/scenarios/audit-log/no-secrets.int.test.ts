@@ -4,9 +4,9 @@
 // 不进审计）；CLAUDE.md「凭据」。
 //
 // 用已知的测试凭据走一遍：管理员登录、建子账号、建 VM、授权、分配、子账号登录、对话、exec、上传下载、改密码（子账号自己改、
-// 管理员重置）、收回。中转端用原始连接模拟（授权、agent.logout 都由测试自己回）。之后在整个数据目录（审计文件、moor.db 及
+// 管理员重置）、收回。中转端用原始连接模拟（授权、agent.logout 都由测试自己回）。之后在整个数据目录（审计文件、deepsea.db 及
 // -wal、-shm 等）里逐个找这些秘密的原文。凭据全是测试现生成的假值。
-import { streamEndFrame } from '@moor/protocol';
+import { streamEndFrame } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { changePassword, login, ticket } from '../../../../packages/client-core/src/account-api.ts';
 import { startTestManager, TEST_ADMIN_PASSWORD } from '../../../../packages/test-kit/src/index.ts';
@@ -53,7 +53,7 @@ describe('audit-log / 审计里没有凭据 / 走一遍全部流程后', () => {
       secrets.push(['后台会话凭据', s.cookie.slice(s.cookie.indexOf('=') + 1)]);
 
       // 建子账号
-      const pass1 = 'moor-test-alice-first-7Hq2';
+      const pass1 = 'deepsea-test-alice-first-7Hq2';
       const aliceId = await createSubAccountAs(s, 'alice', pass1);
       secrets.push(['子账号的初始密码', pass1]);
 
@@ -65,8 +65,8 @@ describe('audit-log / 审计里没有凭据 / 走一遍全部流程后', () => {
       await online;
 
       // 授权（链接的查询部分、code）
-      const linkQuery = 'code=true&client_id=moor-test-client-9f&state=moor-test-state-Qw3';
-      const code = 'moor-test-signin-code-Zx81#moor-test-state-Qw3';
+      const linkQuery = 'code=true&client_id=deepsea-test-client-9f&state=deepsea-test-state-Qw3';
+      const code = 'deepsea-test-signin-code-Zx81#deepsea-test-state-Qw3';
       await startWithRaw(s, vmId, A, `https://claude.ai/oauth/authorize?${linkQuery}`);
       const submitP = signInSubmit(s, vmId, code);
       await answerSubmit(A, { ok: true });
@@ -97,31 +97,31 @@ describe('audit-log / 审计里没有凭据 / 走一遍全部流程后', () => {
       await call(c, A, 'x1', 'exec', { command: 'ls ~', stdin: 'ignored' }, { result: execResult('project\nnotes.txt\n') });
 
       // 上传
-      sendRpc(c, 'up-1', 'fs.upload', { streamId: 1, path: '/home/moor/up.txt' });
+      sendRpc(c, 'up-1', 'fs.upload', { streamId: 1, path: '/home/deepsea/up.txt' });
       const upReq = await A.next(isClientRequest('fs.upload'));
       A.send({ ch: 'rpc', id: upReq.id, result: {} });
       expect((await c.next(isResponse('up-1'))).error).toBeUndefined();
-      c.sendStream({ op: 'data', streamId: 1, data: enc('uploaded content moor-test-upload-body') });
+      c.sendStream({ op: 'data', streamId: 1, data: enc('uploaded content deepsea-test-upload-body') });
       await A.nextStream((f) => f.op === 'data' && f.streamId === 1);
-      agentStream(A, upReq.cid as string, streamEndFrame(1, { bytes: 38 }));
+      agentStream(A, upReq.cid as string, streamEndFrame(1, { bytes: 41 }));
       await collectStream(c, 1);
 
       // 下载
-      sendRpc(c, 'dl-2', 'fs.download', { streamId: 2, path: '/home/moor/notes.txt' });
+      sendRpc(c, 'dl-2', 'fs.download', { streamId: 2, path: '/home/deepsea/notes.txt' });
       const dlReq = await A.next(isClientRequest('fs.download'));
-      A.send({ ch: 'rpc', id: dlReq.id, result: { size: 30, mtimeMs: 0 } });
+      A.send({ ch: 'rpc', id: dlReq.id, result: { size: 33, mtimeMs: 0 } });
       expect((await c.next(isResponse('dl-2'))).error).toBeUndefined();
-      agentStream(A, dlReq.cid as string, { op: 'data', streamId: 2, data: enc('moor-test-download-body-000000') });
-      agentStream(A, dlReq.cid as string, streamEndFrame(2, { bytes: 30 }));
+      agentStream(A, dlReq.cid as string, { op: 'data', streamId: 2, data: enc('deepsea-test-download-body-000000') });
+      agentStream(A, dlReq.cid as string, streamEndFrame(2, { bytes: 33 }));
       await collectStream(c, 2);
-      secrets.push(['上传的文件内容', 'moor-test-upload-body'], ['下载的文件内容', 'moor-test-download-body']);
+      secrets.push(['上传的文件内容', 'deepsea-test-upload-body'], ['下载的文件内容', 'deepsea-test-download-body']);
 
       // 改密码：子账号自己改，管理员再重置
-      const pass2 = 'moor-test-alice-second-3Lp9';
+      const pass2 = 'deepsea-test-alice-second-3Lp9';
       const cp = await changePassword(ep(m), lr.refreshToken, { oldPassword: pass1, newPassword: pass2 });
       if (!cp.ok) throw new Error(`改密码失败：${cp.status}`);
       secrets.push(['子账号改后的密码', pass2], ['改密码后的记住登录凭据', cp.refreshToken]);
-      const pass3 = 'moor-test-alice-reset-8Vb4';
+      const pass3 = 'deepsea-test-alice-reset-8Vb4';
       expect((await s.post(`/admin/api/sub-accounts/${aliceId}/reset-password`, { password: pass3 })).status).toBeLessThan(300);
       secrets.push(['管理员重置的密码', pass3]);
 

@@ -22,7 +22,7 @@ test('显示思考摘要 / 思考摘要', async () => {
   expect(pieces.length).toBeGreaterThan(0);
   const promptPiece = (prompt.match(/[A-Za-z0-9 ,.]{24,}/g) ?? [])[0];
   expect(promptPiece).toBeDefined();
-  await chatScenario([script], async ({ moor, w, closeApp }) => {
+  await chatScenario([script], async ({ deepsea, w, closeApp }) => {
     await newChat(w);
     await send(w, prompt);
     const block = w.getByTestId(ids.messages.thinking);
@@ -41,7 +41,7 @@ test('显示思考摘要 / 思考摘要', async () => {
 
     await closeApp();
     // 对话记录确实写了（找得到用户消息原文）
-    expect(filesContaining(moor.userData, promptPiece!).length).toBeGreaterThan(0);
-    for (const piece of pieces) expect(filesContaining(moor.userData, piece), `数据目录里不应有思考文字"${piece}"`).toEqual([]);
+    expect(filesContaining(deepsea.userData, promptPiece!).length).toBeGreaterThan(0);
+    for (const piece of pieces) expect(filesContaining(deepsea.userData, piece), `数据目录里不应有思考文字"${piece}"`).toEqual([]);
   });
 });

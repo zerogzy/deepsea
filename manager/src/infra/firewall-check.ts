@@ -34,7 +34,7 @@ const defaultExec: FirewallExec = (file, args, options, callback) => {
 
 /** 没有放行时给管理员运行的命令（以管理员身份的 PowerShell）。 */
 export function firewallCommand(relayPort: number, nodePath: string): string {
-  return `New-NetFirewallRule -DisplayName "Moor agent entry ${relayPort}" -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${relayPort} -Program "${nodePath}"`;
+  return `New-NetFirewallRule -DisplayName "DeepSea agent entry ${relayPort}" -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${relayPort} -Program "${nodePath}"`;
 }
 
 /** preflight.ps1 输出里的一条防火墙规则。 */

@@ -8,9 +8,9 @@ import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import { generateCa, issueServerCert } from '../../../manager/src/tls.ts';
 import { ClientError, TokenError, createClient } from '../src/client.ts';
-import type { ClientStatus, MoorClient } from '../src/client.ts';
+import type { ClientStatus, DeepSeaClient } from '../src/client.ts';
 
-/** 假的连接票据（形如 moor_tk_ 但不是真的）。 */
+/** 假的连接票据（形如 deepsea_tk_ 但不是真的）。 */
 const ticket = (n: number): string => `fake-ticket-${String(n).padStart(4, '0')}`;
 
 const cleanups: Array<() => Promise<void> | void> = [];
@@ -41,7 +41,7 @@ interface Server {
 }
 
 async function startServer(): Promise<Server> {
-  const ca = await generateCa({ commonName: 'Moor Test CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test CA' });
   const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
   const httpsServer = https.createServer({ cert: cert.certPem, key: cert.keyPem });
   const wss = new WebSocketServer({ noServer: true });
@@ -95,7 +95,7 @@ function countingTokenFn(): TokenFn {
   return t;
 }
 
-function client(s: Server, token: () => Promise<string>, backoff = { initialMs: 20, maxMs: 50, jitter: 0 }): { c: MoorClient; statuses: ClientStatus[] } {
+function client(s: Server, token: () => Promise<string>, backoff = { initialMs: 20, maxMs: 50, jitter: 0 }): { c: DeepSeaClient; statuses: ClientStatus[] } {
   const c = createClient({ url: `wss://localhost:${s.port}/client`, ca: s.ca, token, backoff });
   const statuses: ClientStatus[] = [];
   c.onStatus((st) => statuses.push(st));

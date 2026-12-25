@@ -41,8 +41,8 @@ import {
   rpcError,
   streamEndFrame,
   streamErrorFrame,
-} from '@moor/protocol';
-import type { AgentStreamFrame, RpcError, StreamFrame } from '@moor/protocol';
+} from '@deepsea/protocol';
+import type { AgentStreamFrame, RpcError, StreamFrame } from '@deepsea/protocol';
 import { RpcFailure } from './connection.ts';
 import type { AgentLogger } from './connection.ts';
 

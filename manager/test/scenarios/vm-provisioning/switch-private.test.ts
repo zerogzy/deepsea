@@ -3,7 +3,7 @@
 //       「交换机不是 Private」「交换机是 Private」；design.md 决策 14 的 R4-S-1
 //       （createVm 接的交换机不是 Private 时以 exists 失败，不建 VM）。
 //
-// 用 test-kit 的假 Hyper-V（它照 MoorHyperV.psm1 的行为）。准备方式同 params.test.ts：临时 vmRoot、假黄金镜像、
+// 用 test-kit 的假 Hyper-V（它照 DeepSeaHyperV.psm1 的行为）。准备方式同 params.test.ts：临时 vmRoot、假黄金镜像、
 // imageVirtualSizeBytes 返回 10 GiB。真实 Hyper-V 上的同一场景在 provisioning.e2e.test.ts。
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -17,8 +17,8 @@ import { generateCa } from '../../../src/tls.ts';
 
 const GiB = 1024 * 1024 * 1024;
 const IMAGE_SIZE_BYTES = 10 * GiB;
-const VM = 'moor-test-vm';
-const SWITCH = 'moor-test-sw';
+const VM = 'deepsea-test-vm';
+const SWITCH = 'deepsea-test-sw';
 
 let caPem = '';
 beforeAll(async () => {
@@ -47,9 +47,9 @@ function params(): CreateVmParams {
     memoryMiB: 2048,
     diskGiB: 40,
     vlan: 100,
-    managerUrl: 'wss://moor-manager:8443/agent',
+    managerUrl: 'wss://deepsea-manager:8443/agent',
     caPem,
-    token: 'moor_at_validtoken0123456789',
+    token: 'deepsea_at_validtoken0123456789',
     switchName: SWITCH,
     baseImage,
     vmRoot,

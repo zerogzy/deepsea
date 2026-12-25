@@ -13,5 +13,5 @@ test('--session 指定的会话订阅失败：错误只打印一次，退出码 
   const sub = await request(agent, 'session.subscribe');
   agent.send({ ch: 'rpc', id: sub.id, error: { code: 'NO_SUCH_SESSION', message: 'no such session' } });
   expect((await cli.waitExit(10_000)).code).toBe(1);
-  expect(cli.stderrLines().filter((l) => l.includes('NO_SUCH_SESSION'))).toEqual(['moor: NO_SUCH_SESSION: no such session']);
+  expect(cli.stderrLines().filter((l) => l.includes('NO_SUCH_SESSION'))).toEqual(['deepsea: NO_SUCH_SESSION: no such session']);
 });

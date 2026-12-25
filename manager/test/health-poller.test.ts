@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createFakeClock, FAKE_CLOCK_START, makeTempDir } from '../../packages/test-kit/src/index.ts';
 import type { FakeClock } from '../../packages/test-kit/src/index.ts';
-import type { AgentHealth, HealthAuth } from '@moor/protocol';
+import type { AgentHealth, HealthAuth } from '@deepsea/protocol';
 import { accountKey, HEALTH_POLL_INTERVAL_MS, HealthPoller } from '../src/agent-ops/health.ts';
 import { ALERT_LIST_LIMIT, ALERT_MESSAGES, alertRoutes } from '../src/admin/api-alerts.ts';
 import type { ApiRequest, ApiResponse, Route } from '../src/admin/http.ts';
@@ -34,9 +34,9 @@ function auth(over: Partial<HealthAuth> = {}): HealthAuth {
   return {
     loggedIn: true,
     authMethod: 'claude.ai',
-    email: 'moor-test@example.invalid',
+    email: 'deepsea-test@example.invalid',
     orgId: 'org-1',
-    orgName: 'Moor Test Org',
+    orgName: 'DeepSea Test Org',
     subscriptionType: 'max',
     planTier: 'max_5x',
     loginExpiresAt: null,
@@ -47,7 +47,7 @@ function auth(over: Partial<HealthAuth> = {}): HealthAuth {
 type Reply = { ok: true; result: AgentHealth } | { ok: false; error: 'timeout' } | Promise<{ ok: true; result: AgentHealth }>;
 
 function setup() {
-  const store = openStore(path.join(makeTempDir('health-unit'), 'moor.db'));
+  const store = openStore(path.join(makeTempDir('health-unit'), 'deepsea.db'));
   opened.push(store);
   const clock: FakeClock = createFakeClock();
   const logs: string[] = [];
@@ -152,8 +152,8 @@ describe('存储和 loginInvalid', () => {
     setReply(() => ({ ok: true, result: h }));
     await poller.pollNow(id);
     expect(store.vms.get(id)).toMatchObject({ health: h, healthAt: FAKE_CLOCK_START });
-    expect(logs.join('\n')).not.toContain('moor-test@example.invalid');
-    expect(logs.join('\n')).not.toContain('Moor Test Org');
+    expect(logs.join('\n')).not.toContain('deepsea-test@example.invalid');
+    expect(logs.join('\n')).not.toContain('DeepSea Test Org');
   });
 
   test('ready、assigned 且 loggedIn 为 false：标上，只告警一次；又是 true 时去掉', () => {
@@ -232,7 +232,7 @@ describe('duplicateAccount', () => {
     store.vms.update(gone, { health: { ...EMPTY, auth: auth() } });
     poller.apply(a, { ...EMPTY, auth: auth() });
     expect(store.vms.get(a)!.duplicateAccount).toBe(false);
-    poller.apply(b, { ...EMPTY, auth: auth({ email: 'MOOR-TEST@example.invalid', orgId: 'ORG-1' }) });
+    poller.apply(b, { ...EMPTY, auth: auth({ email: 'DEEPSEA-TEST@example.invalid', orgId: 'ORG-1' }) });
     expect(store.vms.get(a)!.duplicateAccount).toBe(true);
     expect(store.vms.get(b)!.duplicateAccount).toBe(true);
     let dups = alertsOf(store).filter((x) => x.kind === 'duplicate_account');

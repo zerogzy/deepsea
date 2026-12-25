@@ -91,7 +91,7 @@ test('旁问 / 旁问', async () => {
     .map((b) => String(b.text))
     .join('');
   expect(answer).not.toBe('');
-  const question = 'moor-side-question';
+  const question = 'deepsea-side-question';
   await chat([script], async ({ be, rpcs, w }) => {
     // 旁问的录制带 --model haiku：对话用 haiku
     await firstTurn(w, rpcs, { model: 'haiku' });
@@ -122,18 +122,18 @@ test('旁问 / 旁问', async () => {
 test('本轮改过的文件 / 一轮里新建了文件', async () => {
   const script = recording('single');
   await chat([script], async ({ be, rpcs, w }) => {
-    const d = path.join(be.sandbox.home, 'moor-changed-ui');
+    const d = path.join(be.sandbox.home, 'deepsea-changed-ui');
     mkdirSync(d, { recursive: true });
     await newChat(w, { cwd: d });
     await send(w, userInputText(script));
     // 一轮进行中（中转端收到消息之后、这一轮结束之前：结束要在 result 之后安静满 3 秒）新建文件
     await waitRpc(rpcs, 'session.send');
-    writeFileSync(path.join(d, 'moor-new.txt'), 'moor new file\n');
+    writeFileSync(path.join(d, 'deepsea-new.txt'), 'deepsea new file\n');
     await waitTurnEnd(w);
 
     const list = w.getByTestId(ids.messages.changedFiles);
     await visible(list);
-    await visible(byAttr(list, ids.messages.changedFile, ATTRS.name, 'moor-new.txt'));
+    await visible(byAttr(list, ids.messages.changedFile, ATTRS.name, 'deepsea-new.txt'));
   });
 });
 
@@ -160,7 +160,7 @@ test('本轮改过的文件 / claude 自己开的一轮', async () => {
   const isTasksEmpty = (o: Json): boolean => o.type === 'system' && o.subtype === 'background_tasks_changed' && Array.isArray(o.tasks) && o.tasks.length === 0;
   await chat([script], async ({ be, replay, w }) => {
     try {
-      const d = path.join(be.sandbox.home, 'moor-changed-self-ui');
+      const d = path.join(be.sandbox.home, 'deepsea-changed-self-ui');
       mkdirSync(d, { recursive: true });
       await newChat(w, { cwd: d });
       await send(w, userInputText(script));
@@ -176,7 +176,7 @@ test('本轮改过的文件 / claude 自己开的一轮', async () => {
       gate.release();
       await waitEmittedNth(replay, 2, isInit, ' system/init', 20_000);
       await visible(stop);
-      writeFileSync(path.join(d, 'moor-self-turn.txt'), 'moor file from the self-started turn\n');
+      writeFileSync(path.join(d, 'deepsea-self-turn.txt'), 'deepsea file from the self-started turn\n');
       expect(allEmitted(replay, isResult).length, '前提：新建文件时 claude 自己那一轮的 result 还没吐出（hold 生效）').toBe(1);
       // 放行 result，等这一轮结束
       resultGate.release();
@@ -185,7 +185,7 @@ test('本轮改过的文件 / claude 自己开的一轮', async () => {
 
       const list = w.getByTestId(ids.messages.changedFiles);
       await visible(list);
-      await visible(byAttr(list, ids.messages.changedFile, ATTRS.name, 'moor-self-turn.txt'));
+      await visible(byAttr(list, ids.messages.changedFile, ATTRS.name, 'deepsea-self-turn.txt'));
     } finally {
       gate.release();
       resultGate.release();

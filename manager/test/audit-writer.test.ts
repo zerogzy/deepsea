@@ -26,7 +26,7 @@ const gap = (n: number): AuditBody => ({ cat: 'chat', kind: 'gap', sid: 's1', fr
 
 function setup() {
   const root = makeTempDir('audit-unit');
-  const store = openStore(path.join(root, 'moor.db'));
+  const store = openStore(path.join(root, 'deepsea.db'));
   stores.push(store);
   const clock = createFakeClock();
   const logs: string[] = [];
@@ -87,7 +87,7 @@ describe('AuditWriter', () => {
             return async (data: string) => {
               failNext = false;
               await target.appendFile(data.slice(0, 7));
-              throw Object.assign(new Error('moor-test no space'), { code: 'ENOSPC' });
+              throw Object.assign(new Error('deepsea-test no space'), { code: 'ENOSPC' });
             };
           }
           const v: unknown = Reflect.get(target, prop);

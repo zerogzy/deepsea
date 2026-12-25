@@ -11,7 +11,7 @@ import { createFakeClock, startTestManager } from '../../../../packages/test-kit
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { clientRaw, DAY, ep, headersWithoutDate, jsonOf, MINUTE, REFRESH_RE, refreshTokenRows } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 const LOGIN = '/client/api/login';
 const MAX_BODY = 16 * 1024;
 
@@ -26,7 +26,7 @@ test('sub-accounts / 子账号登录 / 登录成功', async () => {
   mgr = await startTestManager({ clock });
   await mgr.createSubAccount('alice', PASSWORD);
 
-  const r = await login(ep(mgr), { username: 'alice', password: PASSWORD, clientVersion: 'moor-test-client/0.0.0' });
+  const r = await login(ep(mgr), { username: 'alice', password: PASSWORD, clientVersion: 'deepsea-test-client/0.0.0' });
   expect(r.ok).toBe(true);
   if (!r.ok) return;
   expect(r.refreshToken).toMatch(REFRESH_RE);
@@ -50,13 +50,13 @@ test('sub-accounts / 子账号登录 / 密码不对', async () => {
   mgr = await startTestManager();
   await mgr.createSubAccount('alice', PASSWORD);
 
-  const res = await clientRaw(mgr, LOGIN, { body: { username: 'alice', password: 'moor-test-wrong-1' } });
+  const res = await clientRaw(mgr, LOGIN, { body: { username: 'alice', password: 'deepsea-test-wrong-1' } });
   expect(res.status).toBe(401);
   expect(res.body.toString('utf8')).toBe('{"error":"bad_credentials"}');
   expect(res.headers['cache-control']).toBe('no-store');
 
   // 经 account-api 也是 401 bad_credentials
-  const r = await login(ep(mgr), { username: 'alice', password: 'moor-test-wrong-2' });
+  const r = await login(ep(mgr), { username: 'alice', password: 'deepsea-test-wrong-2' });
   expect(r).toEqual({ ok: false, status: 401, error: 'bad_credentials' });
   expect(refreshTokenRows(mgr)).toBe(0);
 });
@@ -65,8 +65,8 @@ test('sub-accounts / 子账号登录 / 用户名不存在', async () => {
   mgr = await startTestManager();
   await mgr.createSubAccount('alice', PASSWORD);
 
-  const wrongPassword = await clientRaw(mgr, LOGIN, { body: { username: 'alice', password: 'moor-test-wrong-1' } });
-  const noUser = await clientRaw(mgr, LOGIN, { body: { username: 'nobody', password: 'moor-test-wrong-1' } });
+  const wrongPassword = await clientRaw(mgr, LOGIN, { body: { username: 'alice', password: 'deepsea-test-wrong-1' } });
+  const noUser = await clientRaw(mgr, LOGIN, { body: { username: 'nobody', password: 'deepsea-test-wrong-1' } });
 
   expect(noUser.status).toBe(401);
   expect(noUser.status).toBe(wrongPassword.status);
@@ -89,7 +89,7 @@ test('sub-accounts / 子账号登录 / 子账号已停用', async () => {
   const raw = await clientRaw(mgr, LOGIN, { body: { username: 'alice', password: PASSWORD } });
   expect(raw.status).toBe(403);
   expect(jsonOf(raw)).toEqual({ error: 'disabled' });
-  expect(raw.body.toString('utf8')).not.toContain('moor_rt_');
+  expect(raw.body.toString('utf8')).not.toContain('deepsea_rt_');
   expect(refreshTokenRows(mgr)).toBe(0);
 });
 
@@ -100,7 +100,7 @@ test('sub-accounts / 子账号登录 / 子账号已停用（密码不对时仍�
   const s = await mgr.adminSession();
   expect((await s.post(`/admin/api/sub-accounts/${id}/disable`)).status).toBe(204);
 
-  const r = await login(ep(mgr), { username: 'alice', password: 'moor-test-wrong-1' });
+  const r = await login(ep(mgr), { username: 'alice', password: 'deepsea-test-wrong-1' });
   expect(r).toEqual({ ok: false, status: 401, error: 'bad_credentials' });
 });
 

@@ -71,7 +71,7 @@ describe('audit-log / 记录会话指令 / 开会话的新参数', () => {
     const started = Date.now();
     const { m, ctx } = await setup();
     const params = {
-      cwd: '/home/moor/project',
+      cwd: '/home/deepsea/project',
       resume: UUID_2,
       forkAt: UUID_3,
       appendSystemPrompt: '回答时用中文，保持简短。',

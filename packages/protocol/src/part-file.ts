@@ -1,4 +1,4 @@
-// 上传、下载的临时文件名（p1b design.md 决策 6、14）：`.<名字>.moor-<8 位十六进制>.part`，和目标在同一目录。
+// 上传、下载的临时文件名（p1b design.md 决策 6、14）：`.<名字>.deepsea-<8 位十六进制>.part`，和目标在同一目录。
 // 中转端的上传和命令行的下载共用，规则一致。
 
 /** 常见文件系统（ext4、NTFS）单个名字的上限，按 UTF-8 字节算。 */
@@ -11,7 +11,7 @@ const encoder = new TextEncoder();
  * 免得合法的目标名因为临时文件名超长而建不出来。random 是 8 位十六进制。
  */
 export function partFileName(name: string, random: string): string {
-  const suffix = `.moor-${random}.part`;
+  const suffix = `.deepsea-${random}.part`;
   const room = FILE_NAME_MAX_BYTES - 1 - encoder.encode(suffix).length;
   let head = '';
   let used = 0;

@@ -12,7 +12,7 @@ import type { CliProcess, SpawnClaudeCli } from '../src/claude-cli.ts';
 import type { AgentLogger } from '../src/connection.ts';
 import { makeTempDir } from '../../packages/test-kit/src/index.ts';
 
-const LINK = 'https://claude.ai/oauth/authorize?moor-test-query-secret';
+const LINK = 'https://claude.ai/oauth/authorize?deepsea-test-query-secret';
 const CODE = 'AbCdEfGhIj#KlMnOpQrSt';
 
 class FakeProc extends EventEmitter implements CliProcess {
@@ -68,7 +68,7 @@ function harness(timeouts: Partial<SignInTimeouts> = {}): Harness {
     return p;
   };
   const parent = makeTempDir('sign-in-unit');
-  const mgr = new SignInManager({ spawnCli, env: () => ({ MOOR_TEST: '1' }), timeouts: { browserPollMs: 10, ...timeouts }, browserParentDir: parent, logger });
+  const mgr = new SignInManager({ spawnCli, env: () => ({ DEEPSEA_TEST: '1' }), timeouts: { browserPollMs: 10, ...timeouts }, browserParentDir: parent, logger });
   current = { mgr, procs, envs, logs, parent };
   return current;
 }
@@ -91,7 +91,7 @@ describe('拿到链接', () => {
     const started = h.mgr.start();
     await until(() => h.procs.length === 1);
     const browser = h.envs[0]!.BROWSER!;
-    expect(h.envs[0]!.MOOR_TEST).toBe('1');
+    expect(h.envs[0]!.DEEPSEA_TEST).toBe('1');
     expect(path.dirname(path.dirname(browser))).toBe(h.parent);
     writeFileSync(path.join(path.dirname(browser), 'links'), `http://localhost:1/cb\n${LINK}\n`);
     await expect(started).resolves.toEqual({ url: LINK });
@@ -104,7 +104,7 @@ describe('拿到链接', () => {
     await until(() => h.procs.length === 1);
     const p = h.procs[0]!;
     p.stdout.write('If the browser didn\'t open, visit:\r\nhttps://claude.ai/oauth/auth');
-    p.stdout.write('orize?moor-test-query-secret\r');
+    p.stdout.write('orize?deepsea-test-query-secret\r');
     await expect(started).resolves.toEqual({ url: LINK });
   });
 
@@ -116,7 +116,7 @@ describe('拿到链接', () => {
     const err = await started.catch((e: unknown) => e);
     expect(codeOf(err)).toBe('SIGN_IN_FAILED');
     expect(reasonOf(err)).toBe('no_link');
-    await until(() => readdirSync(h.parent).filter((n) => n.startsWith('moor-sign-in-')).length === 0);
+    await until(() => readdirSync(h.parent).filter((n) => n.startsWith('deepsea-sign-in-')).length === 0);
   });
 });
 
@@ -163,7 +163,7 @@ describe('提交', () => {
   test('提示 code 不完整后再提交：照常写进 stdin，以退出码 0 结束就成功', async () => {
     const h = harness();
     const p = await linked(h);
-    const first = h.mgr.submit('moor-test-incomplete');
+    const first = h.mgr.submit('deepsea-test-incomplete');
     await until(() => p.written.length === 1);
     p.stderr.write("That doesn't look like the full code.\n");
     expect(reasonOf(await first.catch((e: unknown) => e))).toBe('incomplete_code');
@@ -172,7 +172,7 @@ describe('提交', () => {
     await until(() => p.written.length === 2);
     p.exit(0);
     await expect(second).resolves.toEqual({});
-    expect(p.written).toEqual(['moor-test-incomplete\n', `${CODE}\n`]);
+    expect(p.written).toEqual(['deepsea-test-incomplete\n', `${CODE}\n`]);
   });
 
   test('提交后 submitMs 内没有结果：结束进程，timeout；之后提交 not_started', async () => {
@@ -187,7 +187,7 @@ describe('提交', () => {
     const h = harness();
     const p = await linked(h);
     p.exit(1);
-    await until(() => readdirSync(h.parent).filter((n) => n.startsWith('moor-sign-in-')).length === 0);
+    await until(() => readdirSync(h.parent).filter((n) => n.startsWith('deepsea-sign-in-')).length === 0);
     expect(reasonOf(await h.mgr.submit(CODE).catch((e: unknown) => e))).toBe('not_started');
   });
 });
@@ -228,7 +228,7 @@ describe('结束', () => {
     await expect(second).resolves.toEqual({ url: LINK });
     expect(h.procs).toHaveLength(1);
     // 只剩第二次的临时目录
-    expect(readdirSync(h.parent).filter((n) => n.startsWith('moor-sign-in-'))).toEqual([path.basename(path.dirname(h.envs[0]!.BROWSER!))]);
+    expect(readdirSync(h.parent).filter((n) => n.startsWith('deepsea-sign-in-'))).toEqual([path.basename(path.dirname(h.envs[0]!.BROWSER!))]);
   });
 
   test('start 还在准备临时目录时 cancel：start 以 cancelled 失败，不起进程，临时目录删掉', async () => {
@@ -237,7 +237,7 @@ describe('结束', () => {
     expect(h.mgr.cancel()).toEqual({});
     expect(reasonOf(await started.catch((e: unknown) => e))).toBe('cancelled');
     expect(h.procs).toHaveLength(0);
-    expect(readdirSync(h.parent).filter((n) => n.startsWith('moor-sign-in-'))).toEqual([]);
+    expect(readdirSync(h.parent).filter((n) => n.startsWith('deepsea-sign-in-'))).toEqual([]);
   });
 
   test('start、cancel、start 连着来：前一次 cancelled，最后一次照常', async () => {
@@ -257,7 +257,7 @@ describe('结束', () => {
     const p = await linked(h);
     await h.mgr.close();
     expect(p.killedWith).toBe('SIGKILL');
-    expect(readdirSync(h.parent).filter((n) => n.startsWith('moor-sign-in-'))).toEqual([]);
+    expect(readdirSync(h.parent).filter((n) => n.startsWith('deepsea-sign-in-'))).toEqual([]);
     expect(reasonOf(await h.mgr.start().catch((e: unknown) => e))).toBe('cancelled');
   });
 
@@ -276,6 +276,6 @@ test('日志里没有链接和 code', async () => {
   await s;
   const all = h.logs.join('\n');
   expect(all).toContain('sign_in_succeeded');
-  expect(all).not.toContain('moor-test-query-secret');
+  expect(all).not.toContain('deepsea-test-query-secret');
   expect(all).not.toContain(CODE);
 });

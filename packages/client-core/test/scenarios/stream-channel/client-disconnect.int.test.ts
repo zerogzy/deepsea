@@ -9,7 +9,7 @@
 // 说明：带旧 cid 的帧、以及新连接上未登记的流 ID 的帧，管理端会先丢掉（design.md 决策 4）；
 // 只有新下载恰好分到和旧流相同的 ID 时，这些"旧流 ID"的帧才会到达使用端，此时它们只能属于新流。
 import { afterEach, describe, expect, test } from 'vitest';
-import { streamEndFrame } from '@moor/protocol';
+import { streamEndFrame } from '@deepsea/protocol';
 import { ClientError } from '../../../src/client.ts';
 import {
   collect,
@@ -28,7 +28,7 @@ afterEach(runCleanups);
 describe('stream-channel / 连接断开时流结束 / 使用端断线', () => {
   test('下载进行中断线：以 ClientError(disconnected) 失败；重连后旧流 ID 的帧不交给任何人；新下载只收到新数据', async () => {
     const env = await startGatewayEnv();
-    const old = await openDownload(env, '/tmp/moor-test-dl-drop-old', 20);
+    const old = await openDownload(env, '/tmp/deepsea-test-dl-drop-old', 20);
     const oldGot = collect(old.handle.data);
     env.agent.sendStream({ op: 'data', streamId: old.streamId, data: enc('0123456789'), cid: old.cid });
     await waitUntil(() => oldGot.bytes() === 10, 'data before disconnect');
@@ -51,7 +51,7 @@ describe('stream-channel / 连接断开时流结束 / 使用端断线', () => {
     env.agent.sendStream({ op: 'data', streamId: old.streamId, data: enc('stale-old-cid'), cid: old.cid });
     env.agent.sendStream({ ...streamEndFrame(old.streamId, { bytes: 23 }), cid: old.cid });
 
-    const fresh = await openDownload(env, '/tmp/moor-test-dl-drop-new', 5);
+    const fresh = await openDownload(env, '/tmp/deepsea-test-dl-drop-new', 5);
     const freshGot = collect(fresh.handle.data);
     if (fresh.streamId !== old.streamId) {
       // 新连接上对旧流 ID 发帧（没有登记，管理端丢掉）

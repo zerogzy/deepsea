@@ -2,7 +2,7 @@
 // 依据：openspec/changes/p3b-vm-access/specs/host-infra/spec.md「启动时准备网络」；design.md 决策 3（网络的状态
 //       pending → installing → ready 或 failed；镜像就绪后算出期望的路由配置 {routerImage, relayPort, dropAddresses}，
 //       和设置 infra.router 比较：路由 VM 在、配置一样时 stopped 就开机；不在或不一样时 removeNetwork({keepSwitch:true})
-//       再 installNetwork；失败记告警 network_failed，权限错误时状态里带 install-network-admin.ps1 -SwitchName moor-sw；
+//       再 installNetwork；失败记告警 network_failed，权限错误时状态里带 install-network-admin.ps1 -SwitchName deepsea-sw；
 //       POST /admin/api/infra/network/reinstall 强制拆了重装，记管理审计 infra.network_reinstall）。
 //
 // 集成层：startInfraEnv 走真实的启动准备（假构建、假 Hyper-V，见 helpers.ts）。网络安装经 P3a 的 installNetwork /
@@ -53,7 +53,7 @@ describe('host-infra / 启动时准备网络', () => {
     async () => {
       env = await startInfraEnv({ mode: 'hold', existingSwitch: false });
       const { s, hv, stages } = env;
-      expect(hv.switches.map((x) => x.name), '前提：Hyper-V 上没有 Moor 的交换机').not.toContain(SWITCH);
+      expect(hv.switches.map((x) => x.name), '前提：Hyper-V 上没有 DeepSea 的交换机').not.toContain(SWITCH);
       expect(hv.vm(ROUTER), '前提：没有路由 VM').toBeUndefined();
 
       // 镜像还在构建：网络在等镜像（pending），没有动 Hyper-V 的网络
@@ -76,7 +76,7 @@ describe('host-infra / 启动时准备网络', () => {
       expect(router, `建出了路由 VM ${ROUTER}`).toBeDefined();
       expect(router!.kind).toBe('router');
       expect(router!.state).toBe('Running');
-      expect(router!.adapters.find((a) => a.mode === 'trunk')?.switchName, '路由 VM 的 trunk 网卡接在 moor-sw 上').toBe(SWITCH);
+      expect(router!.adapters.find((a) => a.mode === 'trunk')?.switchName, '路由 VM 的 trunk 网卡接在 deepsea-sw 上').toBe(SWITCH);
       // 转发的是中转端入口的端口
       expect(readRouterSeed(hv).relayPort).toBe(env.m.app.agentEntry.port);
     },
@@ -163,7 +163,7 @@ describe('host-infra / 启动时准备网络', () => {
       expect(hv.switches.filter((x) => x.name === SWITCH)).toHaveLength(1);
       const vms = agentVms();
       expect(vms, '中转端 VM 还在').toHaveLength(1);
-      expect(vms[0]!.adapters.map((a) => a.switchName), '中转端 VM 仍接在 moor-sw 上').toEqual([SWITCH]);
+      expect(vms[0]!.adapters.map((a) => a.switchName), '中转端 VM 仍接在 deepsea-sw 上').toEqual([SWITCH]);
     },
     INFRA_TEST_TIMEOUT_MS,
   );
@@ -231,7 +231,7 @@ describe('host-infra / 启动时准备网络', () => {
       const uplinkOf = (): string | undefined => hv.vm(ROUTER)?.adapters.find((a) => a.name === 'uplink')?.switchName;
       expect(uplinkOf(), '前提：路由 VM 的上行网卡接在 Default Switch 上').toBe('Default Switch');
       pinAgentPort(env);
-      const NEW_UPLINK = 'moor-test-uplink-2';
+      const NEW_UPLINK = 'deepsea-test-uplink-2';
       hv.addSwitch(NEW_UPLINK, 'Internal');
       env.m.app.store.settings.setMany({ 'hyperv.uplinkSwitch': NEW_UPLINK });
 

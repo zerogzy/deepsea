@@ -12,7 +12,7 @@
 
 #### Scenario: 合规的连接文件
 - **WHEN** 用 `url` 为 `wss://frps.example.com:18444/client`、`caPem` 为一张 PEM 证书的连接文件打包
-- **THEN** 产出的包里 `resources/moor-connection.json` 的内容和它相同
+- **THEN** 产出的包里 `resources/deepsea-connection.json` 的内容和它相同
 
 #### Scenario: 地址不是 wss
 - **WHEN** 连接文件的 `url` 是 `ws://frps.example.com:18444/client`
@@ -24,7 +24,7 @@
 
 #### Scenario: 不带连接文件
 - **WHEN** 不给连接文件打包
-- **THEN** 产出的包里没有 `moor-connection.json`
+- **THEN** 产出的包里没有 `deepsea-connection.json`
 
 ### Requirement: 在后台生成安装包
 
@@ -35,8 +35,8 @@
 - **THEN** 返回 202；生成完成后 `GET /admin/api/client-package` 里 `current.url` 为 `wss://frps.example.com:18444/client`，带 CA 的指纹、使用端版本和生成时间；审计里有一条操作者为 `admin`、动作为 `client_package.build` 的记录，里面有这个地址，没有证书内容
 
 #### Scenario: 公网入口没启用
-- **WHEN** 公网入口没启用，使用端入口的主机名是 `moor.lan`、端口 8444，管理员点"生成"
-- **THEN** 生成的包对应的地址是 `wss://moor.lan:8444/client`
+- **WHEN** 公网入口没启用，使用端入口的主机名是 `deepsea.lan`、端口 8444，管理员点"生成"
+- **THEN** 生成的包对应的地址是 `wss://deepsea.lan:8444/client`
 
 #### Scenario: 没有可用的地址
 - **WHEN** 公网入口没启用，使用端入口也没有配主机名，管理员点"生成"
@@ -76,7 +76,7 @@
 
 #### Scenario: 下载
 - **WHEN** 已有一个包，登录的管理员请求下载
-- **THEN** 返回 200，`Content-Disposition` 是附件，文件名以 `Moor-` 开头、以 `.zip` 结尾，内容和数据目录里的包逐字节相同
+- **THEN** 返回 200，`Content-Disposition` 是附件，文件名以 `DeepSea-` 开头、以 `.zip` 结尾，内容和数据目录里的包逐字节相同
 
 #### Scenario: 还没有包
 - **WHEN** 从没生成过包，请求下载
@@ -88,8 +88,8 @@
 
 ### Requirement: 安装包里没有凭据
 
-安装包 MUST NOT 含任何凭据：没有私钥，没有 frp 的 token，没有任何 `moor_` 开头的凭据。包里和这次部署有关的内容只有网关地址和 CA 证书。
+安装包 MUST NOT 含任何凭据：没有私钥，没有 frp 的 token，没有任何 `deepsea_` 开头的凭据。包里和这次部署有关的内容只有网关地址和 CA 证书。
 
 #### Scenario: 检查包的内容
 - **WHEN** 在一个配了 frp token、建过子账号和 VM、有人登录过的测试管理端上生成安装包，解开它
-- **THEN** 包里任何文件中都找不到这台管理端 CA 私钥正文的任何一行、frp 的 token、已签发的各种凭据的原文；`moor-connection.json` 里只有 `v`、`url`、`caPem` 三个键，`caPem` 里没有 `PRIVATE KEY`
+- **THEN** 包里任何文件中都找不到这台管理端 CA 私钥正文的任何一行、frp 的 token、已签发的各种凭据的原文；`deepsea-connection.json` 里只有 `v`、`url`、`caPem` 三个键，`caPem` 里没有 `PRIVATE KEY`

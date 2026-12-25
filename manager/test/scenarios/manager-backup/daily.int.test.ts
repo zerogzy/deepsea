@@ -102,14 +102,14 @@ it(
     env = await makeModuleEnv('bk-consistent');
     const e = env;
     const now = e.clock.now();
-    const before = e.store.subAccounts.insert({ username: 'moor-test-before', passwordHash: 'x', disabled: false, createdAt: now });
+    const before = e.store.subAccounts.insert({ username: 'deepsea-test-before', passwordHash: 'x', disabled: false, createdAt: now });
     // 备份进行的同时一直有写入：子账号登录（记住登录的凭据）、新的子账号；database 那一步开始时也写一次
     let writing = true;
     let n = 0;
     const writer = (async () => {
       while (writing) {
-        e.store.refreshTokens.insert({ tokenHash: `moor-test-rt-${n}`, subAccountId: before.id, issuedAt: now, expiresAt: now + DAY_MS, revokedAt: null });
-        if (n % 5 === 0) e.store.subAccounts.insert({ username: `moor-test-during-${n}`, passwordHash: 'x', disabled: false, createdAt: now });
+        e.store.refreshTokens.insert({ tokenHash: `deepsea-test-rt-${n}`, subAccountId: before.id, issuedAt: now, expiresAt: now + DAY_MS, revokedAt: null });
+        if (n % 5 === 0) e.store.subAccounts.insert({ username: `deepsea-test-during-${n}`, passwordHash: 'x', disabled: false, createdAt: now });
         n++;
         await new Promise((r) => setImmediate(r));
       }
@@ -118,7 +118,7 @@ it(
     const s = e.scheduler({
       onStep: (step) => {
         seen.push(step);
-        if (step === 'database') e.store.subAccounts.insert({ username: 'moor-test-at-db-step', passwordHash: 'x', disabled: false, createdAt: now });
+        if (step === 'database') e.store.subAccounts.insert({ username: 'deepsea-test-at-db-step', passwordHash: 'x', disabled: false, createdAt: now });
       },
     });
     const r = await mustRunNow(s).finally(() => {
@@ -145,7 +145,7 @@ it(
     copyFileSync(dbInBackup, copy);
     const restored = openStore(copy);
     try {
-      expect(restored.subAccounts.byUsername('moor-test-before')?.id).toBe(before.id);
+      expect(restored.subAccounts.byUsername('deepsea-test-before')?.id).toBe(before.id);
     } finally {
       restored.close();
     }
@@ -185,7 +185,7 @@ it(
     const linkCalls: Array<[string, string]> = [];
     const link = (existing: string, created: string): void => {
       linkCalls.push([existing, created]);
-      const err = new Error('EXDEV: cross-device link not permitted (moor-test)') as NodeJS.ErrnoException;
+      const err = new Error('EXDEV: cross-device link not permitted (deepsea-test)') as NodeJS.ErrnoException;
       err.code = 'EXDEV';
       throw err;
     };
@@ -280,7 +280,7 @@ it(
     expect(secrets.length).toBeGreaterThan(3);
     expect(leakedSecrets(text, secrets)).toEqual([]);
     // 也没有审计文件、证书的正文
-    expect(text).not.toContain('moor-test-');
+    expect(text).not.toContain('deepsea-test-');
     expect(text).not.toContain('BEGIN');
   },
   MODULE_TEST_MS,

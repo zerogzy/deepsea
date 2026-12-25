@@ -21,7 +21,7 @@
 //   中转端离线、连接断开 → 409 agent_offline；等不到回应 → 504 agent_timeout；结果不合格式 → 502 bad_agent_result。
 //
 // code 和链接都不进日志、数据库和错误信息：日志只记 vmId、管理员 ID 和结果类别。
-import { MANAGER_METHOD_TIMEOUT_MS, MAX_SIGN_IN_CODE_LENGTH, parseSignInFailedData } from '@moor/protocol';
+import { MANAGER_METHOD_TIMEOUT_MS, MAX_SIGN_IN_CODE_LENGTH, parseSignInFailedData } from '@deepsea/protocol';
 import type { Clock } from '../clock.ts';
 import type { Logger } from '../log.ts';
 import type { AgentRequestResult, MgrMethod } from '../router.ts';

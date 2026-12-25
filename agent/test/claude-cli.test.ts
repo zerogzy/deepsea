@@ -27,8 +27,8 @@ describe('runClaudeCli', { timeout: SPAWN_TEST_MS }, () => {
   test('stdin 写入后关上；环境变量按传入的', async () => {
     const r = await runClaudeCli(
       node,
-      ['-e', 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(s+"|"+process.env.MOOR_TEST_CLI);process.stderr.write("err");process.exit(3)})'],
-      { stdin: 'hello\n', timeoutMs: 10_000, env: { ...env, MOOR_TEST_CLI: 'x1' } },
+      ['-e', 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{process.stdout.write(s+"|"+process.env.DEEPSEA_TEST_CLI);process.stderr.write("err");process.exit(3)})'],
+      { stdin: 'hello\n', timeoutMs: 10_000, env: { ...env, DEEPSEA_TEST_CLI: 'x1' } },
     );
     expect(r).toEqual({ code: 3, stdout: 'hello\n|x1', stderr: 'err', timedOut: false });
   });
@@ -43,7 +43,7 @@ describe('runClaudeCli', { timeout: SPAWN_TEST_MS }, () => {
   });
 
   test('命令不存在：code 为 null，不抛错', async () => {
-    const missing = realSpawnClaudeCli(`${process.execPath}-moor-test-missing`);
+    const missing = realSpawnClaudeCli(`${process.execPath}-deepsea-test-missing`);
     const r = await runClaudeCli(missing, ['--version'], { timeoutMs: 10_000, env });
     expect(r).toEqual({ code: null, stdout: '', stderr: '', timedOut: false });
   });
@@ -58,17 +58,17 @@ describe('runClaudeCli', { timeout: SPAWN_TEST_MS }, () => {
 describe('agent.logout', () => {
   test('claude auth logout 退出码 0：回 {}，参数是 ["auth","logout"]，环境变量按 deps.env', async () => {
     const cli = createCliReplay([loadCliRecording('auth-logout')]);
-    const h = createMgrHandlers({ spawnCli: cli.spawn, env: () => ({ MOOR_TEST_ENV: 'y' }) });
+    const h = createMgrHandlers({ spawnCli: cli.spawn, env: () => ({ DEEPSEA_TEST_ENV: 'y' }) });
     await expect(Promise.resolve(h['agent.logout']!({}, { cid: 'mgr' }))).resolves.toEqual({});
     expect(cli.spawns.map((s) => s.args)).toEqual([['auth', 'logout']]);
-    expect(cli.spawns[0]!.env).toEqual({ MOOR_TEST_ENV: 'y' });
+    expect(cli.spawns[0]!.env).toEqual({ DEEPSEA_TEST_ENV: 'y' });
     expect(cli.errors).toEqual([]);
   });
 
   test('退出码非 0：EXEC_FAILED，message 固定，不带命令行的输出', async () => {
     const text = [
       JSON.stringify({ kind: 'meta', format: 1, args: ['auth', 'logout'] }),
-      JSON.stringify({ t: 1, dir: 'out', line: 'moor_secret_output' }),
+      JSON.stringify({ t: 1, dir: 'out', line: 'deepsea_secret_output' }),
       JSON.stringify({ t: 2, kind: 'exit', code: 1, signal: null }),
     ].join('\n');
     const cli = createCliReplay([parseRecording(text, 'logout-fails')]);
@@ -79,7 +79,7 @@ describe('agent.logout', () => {
     );
     expect(err).toBeInstanceOf(RpcFailure);
     expect((err as RpcFailure).error.code).toBe('EXEC_FAILED');
-    expect(JSON.stringify((err as RpcFailure).error)).not.toContain('moor_secret_output');
+    expect(JSON.stringify((err as RpcFailure).error)).not.toContain('deepsea_secret_output');
   });
 
   test('启动的进程交给 track', async () => {

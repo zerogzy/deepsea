@@ -64,7 +64,7 @@ test('每次连接换新的票据 / 断线后重连：恢复后又调用了一�
   bridge = b;
   b.setClient(a.m.client);
   a.m.on('client', (c) => b.setClient(c));
-  const conv = 'moor-test-conv-ticket-reconnect';
+  const conv = 'deepsea-test-conv-ticket-reconnect';
   const evs = (): Json[] => out.filter((o) => o.sessionId === conv).map((o) => o.ev as Json);
 
   await b.run({ sessionId: conv, prompt: userInputText(script), cwd: backend.sandbox.home, perm: 'manual', plan: false });
@@ -95,7 +95,7 @@ test('每次连接换新的票据 / 断线后重连：恢复后又调用了一�
   const fresh = after[0]!.result;
   expect(fresh).toMatchObject({ ok: true, vm: { name: 'vm-a' } });
   const ticket = (fresh as { ticket: string }).ticket;
-  expect(ticket).toMatch(/^moor_tk_/);
+  expect(ticket).toMatch(/^deepsea_tk_/);
   // 用新票据握手成功：管理端多了一条 client_connected；这张票据已经被用掉，测试再拿去握手回 401
   expect(logCount(backend, 'client_connected')).toBe(connectedBefore + 1);
   const reuse = await backend.manager.connectClient(ticket);

@@ -4,8 +4,8 @@
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestGateway } from '../../../../packages/test-kit/src/index.ts';
 import { isResponse, sendRpc } from '../../../../manager/test/scenarios/helpers.ts';
-import { backoffDelay } from '@moor/protocol';
-import type { BackoffOptions } from '@moor/protocol';
+import { backoffDelay } from '@deepsea/protocol';
+import type { BackoffOptions } from '@deepsea/protocol';
 import { Cleanups, FAKE_WRONG_TOKEN, FakeSessions, FAKE_LISTED_SETTINGS, fakeClaudeSessionId, gaps, LogCollector, startAgent, TIMING_SLACK_MS, waitUntil } from './helpers.ts';
 
 const cleanups = new Cleanups();

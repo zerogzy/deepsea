@@ -1,6 +1,6 @@
 # 每天一次，错过的开机后补跑（p3a-vm-infra design.md 决策 9）。
 [Unit]
-Description=Daily claude update for the moor user
+Description=Daily claude update for the deepsea user
 
 [Timer]
 OnCalendar=daily

@@ -8,11 +8,11 @@
 
 ### Requirement: 空闲的会话安静一段时间后休眠
 
-会话没有进行中的轮次、没有待回答的请求、也没有在跑的后台任务（`ambient` 的不算），并且距最后一次活动满空闲时长（默认 30 分钟）时，中转端 SHALL 结束它的 claude 进程，会话转为 `dormant`，事件流追加 `{"type":"moor_session_state","state":"dormant","reason":"idle"}`。有没有使用端订阅不影响这条规则。活动指会话产生事件，或者收到对它的 `send`、`answer`、`interrupt` 和控制指令。
+会话没有进行中的轮次、没有待回答的请求、也没有在跑的后台任务（`ambient` 的不算），并且距最后一次活动满空闲时长（默认 30 分钟）时，中转端 SHALL 结束它的 claude 进程，会话转为 `dormant`，事件流追加 `{"type":"deepsea_session_state","state":"dormant","reason":"idle"}`。有没有使用端订阅不影响这条规则。活动指会话产生事件，或者收到对它的 `send`、`answer`、`interrupt` 和控制指令。
 
 #### Scenario: 空闲满时长后休眠
 - **WHEN** 空闲时长配置为 T，会话的一轮对话结束后再没有活动
-- **THEN** claude 进程退出，事件流出现 `{"type":"moor_session_state","state":"dormant","reason":"idle"}`，时间不早于这一轮最后一条事件之后 T；`session.list` 里这个会话的状态为 `dormant`
+- **THEN** claude 进程退出，事件流出现 `{"type":"deepsea_session_state","state":"dormant","reason":"idle"}`，时间不早于这一轮最后一条事件之后 T；`session.list` 里这个会话的状态为 `dormant`
 
 #### Scenario: 有订阅者照样休眠
 - **WHEN** 空闲时长配置为 T，一个使用端一直订阅着空闲的会话
@@ -32,7 +32,7 @@
 
 ### Requirement: 只在等回答时的等待上限
 
-会话只在等审批或提问的回答（有待回答的请求，没有在跑的后台任务）时，中转端 MUST NOT 按空闲时长回收。没有使用端订阅这个会话时，从最后一个订阅者离开起（从来没有订阅者的，从会话打开或被接上时起）满等待上限（默认 24 小时），中转端 SHALL 作废待回答的请求、结束 claude 进程，会话转为 `dormant`，事件流追加 `{"type":"moor_session_state","state":"dormant","reason":"unattended"}`。管理端的审计订阅（cid 为 `mgr`）不算订阅者。中转端 MUST NOT 替用户回答。
+会话只在等审批或提问的回答（有待回答的请求，没有在跑的后台任务）时，中转端 MUST NOT 按空闲时长回收。没有使用端订阅这个会话时，从最后一个订阅者离开起（从来没有订阅者的，从会话打开或被接上时起）满等待上限（默认 24 小时），中转端 SHALL 作废待回答的请求、结束 claude 进程，会话转为 `dormant`，事件流追加 `{"type":"deepsea_session_state","state":"dormant","reason":"unattended"}`。管理端的审计订阅（cid 为 `mgr`）不算订阅者。中转端 MUST NOT 替用户回答。
 
 #### Scenario: 有人订阅时一直等
 - **WHEN** 空闲时长和等待上限都配置得很短，会话有一个待回答的请求，一个使用端一直订阅着
@@ -40,7 +40,7 @@
 
 #### Scenario: 没人订阅满上限后休眠
 - **WHEN** 等待上限配置为 U，会话有一个待回答的请求，最后一个订阅者断开
-- **THEN** 断开满 U 之后，事件流依次出现这个请求的 `{"type":"moor_request_settled","request_id":<请求 ID>,"outcome":"cancelled"}` 和 `{"type":"moor_session_state","state":"dormant","reason":"unattended"}`，claude 进程退出；之后回答这个请求返回 `NO_SUCH_REQUEST`
+- **THEN** 断开满 U 之后，事件流依次出现这个请求的 `{"type":"deepsea_request_settled","request_id":<请求 ID>,"outcome":"cancelled"}` 和 `{"type":"deepsea_session_state","state":"dormant","reason":"unattended"}`，claude 进程退出；之后回答这个请求返回 `NO_SUCH_REQUEST`
 
 #### Scenario: 订阅者回来后不再计时
 - **WHEN** 等待上限配置为 U，会话有一个待回答的请求，最后一个订阅者断开后不到 U，又有一个使用端订阅了这个会话

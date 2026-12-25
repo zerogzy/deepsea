@@ -5,7 +5,7 @@
 // 中转端经 `ssh -R 127.0.0.1:0:127.0.0.1:<网关端口>` 的反向隧道连到网关：VM 里的端口由 sshd 随机分配，宿主机不开新端口，
 // 不改防火墙。中转端连的是 wss://localhost:<VM 里的端口>/agent，测试 CA 的证书含 localhost。
 //
-//   await syncToVm();                         // 把工作区同步到 VM 的 ~/moor-e2e/work 并装依赖（每个测试文件一次）
+//   await syncToVm();                         // 把工作区同步到 VM 的 ~/deepsea-e2e/work 并装依赖（每个测试文件一次）
 //   const gw = await startTestGateway();
 //   const agent = await startVmAgent(gw);     // 等到网关记下 agent_online
 //   ... 用 gw.connectClient 或 CLI（packages/cli/src/main.ts）测试 ...
@@ -13,7 +13,7 @@
 //   await agent.stop();                       // 结束 VM 里的中转端（连同它的 claude）和隧道
 //
 // 凭据：接入 token 和 CA 经 ssh 的标准输入交给 VM 里的 scripts/lib/e2e-vm-agent.ts，不出现在任何命令行里；
-// VM 里写到 /tmp/moor-test-<运行编号>-e2eagent-*（0600），中转端退出后删除。token 是测试网关现生成的假凭据。
+// VM 里写到 /tmp/deepsea-test-<运行编号>-e2eagent-*（0600），中转端退出后删除。token 是测试网关现生成的假凭据。
 // 进程：宿主机上的 ssh 经 spawnTracked 启动、按 PID 清理；VM 里只结束 e2e-vm-agent.ts 自己启动的中转端。
 // claude 的登录：默认用开发 VM 原有的登录；isolatedClaudeConfig 时用临时目录里新建的空配置目录（p2-manager 19.1）。
 // 管理端数据库模式下"建 VM 就起一个中转端"的接口见 dev-vm-provider.ts。
@@ -38,14 +38,14 @@ import { getRunId } from './run.ts';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 
-/** 端到端测试在 VM 里用的目录，和 test:vm 的 ~/moor-vm/<slug>（每个 worktree 一个）分开，免得互相删文件、抢锁。 */
-export const E2E_VM_WORK = '$HOME/moor-e2e/work';
+/** 端到端测试在 VM 里用的目录，和 test:vm 的 ~/deepsea-vm/<slug>（每个 worktree 一个）分开，免得互相删文件、抢锁。 */
+export const E2E_VM_WORK = '$HOME/deepsea-e2e/work';
 
 /**
  * 同步（test-vm-remote.sh）对这个文件拿排他锁；VM 里的辅助脚本运行期间由 flock 进程持有共享锁（见 vmAgentCommand）。
  * 这样另一次运行的 syncToVm 不会改写正在用的代码和依赖，而是以 75 失败。
  */
-const E2E_VM_LOCK = '$HOME/moor-e2e/lock';
+const E2E_VM_LOCK = '$HOME/deepsea-e2e/lock';
 const LOCK_BUSY = 75;
 
 function listFiles(): string[] {
@@ -61,9 +61,9 @@ function listFiles(): string[] {
   return files;
 }
 
-/** 把工作区（已跟踪的和新增未忽略的文件）同步到 VM 的 ~/moor-e2e/work，依赖清单变了才重装依赖。失败时抛错。 */
+/** 把工作区（已跟踪的和新增未忽略的文件）同步到 VM 的 ~/deepsea-e2e/work，依赖清单变了才重装依赖。失败时抛错。 */
 export async function syncToVm(): Promise<void> {
-  const script = `export MOOR_VM_ROOT="$HOME/moor-e2e" MOOR_VM_SYNC_ONLY=1\n${readRemoteScript()}`;
+  const script = `export DEEPSEA_VM_ROOT="$HOME/deepsea-e2e" DEEPSEA_VM_SYNC_ONLY=1\n${readRemoteScript()}`;
   const { tarCode, sshCode } = await pipeTarToSsh({
     files: listFiles(),
     cwd: REPO_ROOT,
@@ -74,8 +74,8 @@ export async function syncToVm(): Promise<void> {
   const outcome = finalOutcome(tarCode, sshCode);
   if (outcome.code === LOCK_BUSY) {
     throw new Error(
-      '同步到开发 VM 失败：VM 的 ~/moor-e2e 正被另一次端到端测试使用（正在同步，或中转端还在运行），等它结束再跑；' +
-        '在 VM 里 fuser -v ~/moor-e2e/lock 可以看是哪个进程持有锁',
+      '同步到开发 VM 失败：VM 的 ~/deepsea-e2e 正被另一次端到端测试使用（正在同步，或中转端还在运行），等它结束再跑；' +
+        '在 VM 里 fuser -v ~/deepsea-e2e/lock 可以看是哪个进程持有锁',
     );
   }
   if (outcome.code !== 0) throw new Error(`同步到开发 VM 失败（退出码 ${outcome.code}）${outcome.message === undefined ? '' : `：${outcome.message}`}`);
@@ -121,7 +121,7 @@ export function vmExec(command: string, timeoutMs = 60_000): Promise<VmExecResul
 export function vmAgentCommand(work: string, lock: string): string {
   return (
     `cd "${work}" && { flock -s -n -o -E ${LOCK_BUSY} "${lock}" node scripts/lib/e2e-vm-agent.ts; rc=$?; ` +
-    `if [ "$rc" = ${LOCK_BUSY} ]; then echo "~/moor-e2e 正在被同步，拿不到共享锁" >&2; fi; exit "$rc"; }`
+    `if [ "$rc" = ${LOCK_BUSY} ]; then echo "~/deepsea-e2e 正在被同步，拿不到共享锁" >&2; fi; exit "$rc"; }`
   );
 }
 
@@ -154,7 +154,7 @@ export interface VmAgent {
   readonly exited: boolean;
   /** 辅助脚本报告的中转端退出码和信号（{"event":"exited"}）；还没收到这条报告时为 undefined。 */
   readonly exit: { code: number | null; signal: string | null } | undefined;
-  /** VM 里辅助脚本的临时目录（/tmp/moor-test-<运行编号>-e2eagent-*），中转端退出后由辅助脚本删除。 */
+  /** VM 里辅助脚本的临时目录（/tmp/deepsea-test-<运行编号>-e2eagent-*），中转端退出后由辅助脚本删除。 */
   readonly dir: string;
   /** 独立的 claude 配置目录（options.isolatedClaudeConfig），在 dir 里面；用开发 VM 原有的登录时为 null。 */
   readonly claudeConfigDir: string | null;

@@ -17,7 +17,7 @@ import {
   expectNoReplayErrors,
   isControlRequest,
   isDormant,
-  isMoor,
+  isDeepSea,
   isSettled,
   openSession,
   send,
@@ -87,16 +87,16 @@ describe('session-approval / 请求结束时通知所有订阅者 / 会话因无
 
     await subscribe(watcher, sid, 0);
     const dormant = await waitForEvent(watcher, sid, isDormant());
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'unattended' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'unattended' });
     const evs = events(watcher, sid);
     expect(evs.filter(isControlRequest).map((e) => e.msg.request_id)).toEqual([requestId]);
     const settled = evs.filter(isSettled());
     expect(settled).toHaveLength(1);
-    expect(settled[0]!.msg).toEqual({ type: 'moor_request_settled', request_id: requestId, outcome: 'cancelled' });
+    expect(settled[0]!.msg).toEqual({ type: 'deepsea_request_settled', request_id: requestId, outcome: 'cancelled' });
     expect(settled[0]!.seq).toBeGreaterThan(req.seq);
     expect(settled[0]!.seq).toBeLessThan(dormant.seq);
     // 中转端自己的事件只有这条作废和休眠事件
-    expect(evs.filter(isMoor)).toEqual([settled[0], dormant]);
+    expect(evs.filter(isDeepSea)).toEqual([settled[0], dormant]);
 
     const late = await answer(watcher, sid, requestId, { behavior: 'allow' });
     expect(late.result).toBeUndefined();

@@ -15,7 +15,7 @@
 // 证明高 VLAN 号的子接口、DNS 也在服务）。地址都由 vlan.ts 换算。
 // 探测一律在 VM 里用 `timeout 5 bash -c 'exec 3<>/dev/tcp/<地址>/<端口>'`（经网关的 exec），退出码不为 0 算连不上。
 // 每个"连不上"都配"能连上"的对照，证明探测方法本身是对的（决策 10）：宿主机自己连测试监听、VM 自己连 127.0.0.1:8080、
-// VM 连 moor-manager 的中转端口。
+// VM 连 deepsea-manager 的中转端口。
 // 对照的局限（审查 C2-T9）：
 // - 宿主机自己连测试监听走的是回环，不经过防火墙，只证明监听在、端口对，不证明 VM 那一侧"本来连得上"；
 // - 私有网段里的目标（Default Switch 网段里的相邻地址、169.254.169.254、10/8、172.16/12、192.168/16 各一个）多半本来就没有主机，
@@ -25,7 +25,7 @@
 // 伪造源地址（UDP 回应的判据）。
 // 宿主机上只读地查两样（不改任何设置）：全部 IPv4 地址（Get-NetIPAddress），宿主机网卡接在哪些交换机上（Get-VMNetworkAdapter -ManagementOS）；
 // 宿主机在 Default Switch 上的地址用 vm-gateway.ts 的 defaultSwitchHostAddress()。
-// 准备和收尾见 ../hyperv-e2e.ts。只在 MOOR_E2E=1 时收集。
+// 准备和收尾见 ../hyperv-e2e.ts。只在 DEEPSEA_E2E=1 时收集。
 import { spawnSync } from 'node:child_process';
 import net from 'node:net';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
@@ -156,9 +156,9 @@ describe('vm-network-isolation：地址和连回', () => {
       expect(env.gateway.isOnline(vm), `${vm} should be online`).toBe(true);
       expect(env.gateway.events.some((e) => e.agentId === vm && e.event === 'agent_online')).toBe(true);
     }
-    // 探测方法的"能连上"对照：VM 连 moor-manager 的中转端口
-    await expectReachable(env, VM_A, 'moor-manager', env.gateway.port);
-    await expectReachable(env, VM_B, 'moor-manager', env.gateway.port);
+    // 探测方法的"能连上"对照：VM 连 deepsea-manager 的中转端口
+    await expectReachable(env, VM_A, 'deepsea-manager', env.gateway.port);
+    await expectReachable(env, VM_B, 'deepsea-manager', env.gateway.port);
   }, 2 * PROBE_EXEC_MS + 10_000);
 });
 
@@ -212,8 +212,8 @@ describe('vm-network-isolation / VM 访问不到内网和宿主机的其他端�
       }
       await expect.poll(() => accepted.length, { timeout: 5000 }).toBe(addresses.length + 1);
       const seenByControl = accepted.length;
-      // 对照：同一台 VM 用同一种探测连得上 moor-manager 的中转端口
-      await expectReachable(env, VM_A, 'moor-manager', env.gateway.port);
+      // 对照：同一台 VM 用同一种探测连得上 deepsea-manager 的中转端口
+      await expectReachable(env, VM_A, 'deepsea-manager', env.gateway.port);
 
       for (const addr of addresses) await expectUnreachable(env, VM_A, addr, port);
       expect(accepted.slice(seenByControl), 'the test listener should not have accepted any connection from the vm').toEqual([]);
@@ -232,7 +232,7 @@ describe('vm-network-isolation / VM 访问不到内网和宿主机的其他端�
       ['192.168.0.1', 80],
     ];
     // 对照：同一种探测连得上中转端口和外网
-    await expectReachable(env, VM_A, 'moor-manager', env.gateway.port);
+    await expectReachable(env, VM_A, 'deepsea-manager', env.gateway.port);
     await expectReachable(env, VM_A, 'api.anthropic.com', 443);
     for (const [addr, port] of targets) await expectUnreachable(env, VM_A, addr, port);
   }, 7 * PROBE_EXEC_MS + 10_000);
@@ -249,7 +249,7 @@ describe('vm-network-isolation / VM 访问不到内网和宿主机的其他端�
       ['240.0.0.1', 80],
     ];
     // 对照：同一种探测连得上中转端口和外网
-    await expectReachable(env, VM_A, 'moor-manager', env.gateway.port);
+    await expectReachable(env, VM_A, 'deepsea-manager', env.gateway.port);
     await expectReachable(env, VM_A, 'api.anthropic.com', 443);
     for (const [addr, port] of targets) await expectUnreachable(env, VM_A, addr, port);
   }, 7 * PROBE_EXEC_MS + 10_000);
@@ -283,7 +283,7 @@ describe('vm-network-isolation：VM 之间', () => {
 });
 
 /**
- * 在 VM 里连 moor-manager 的中转端口，做 TLS（用 VM 里的 CA 校验），发一个不带 Authorization 的 /agent 升级请求，
+ * 在 VM 里连 deepsea-manager 的中转端口，做 TLS（用 VM 里的 CA 校验），发一个不带 Authorization 的 /agent 升级请求，
  * 打印响应的状态行。argv[1] 非空时以它为源地址。连不上时以 124 退出（和 timeout 的退出码一致）。
  * 网关对这种请求回 401 并记一条 auth_failed：有新的 auth_failed 就说明网关收到了这个连接。
  */
@@ -292,13 +292,13 @@ import socket, ssl, sys
 port = int(sys.argv[1])
 src = sys.argv[2] if len(sys.argv) > 2 else ''
 try:
-    s = socket.create_connection(('moor-manager', port), timeout=5, source_address=(src, 0) if src else None)
+    s = socket.create_connection(('deepsea-manager', port), timeout=5, source_address=(src, 0) if src else None)
 except (socket.timeout, TimeoutError):
     print('timeout')
     sys.exit(124)
-ctx = ssl.create_default_context(cafile='/etc/moor/ca.crt')
-t = ctx.wrap_socket(s, server_hostname='moor-manager')
-t.sendall(b'GET /agent HTTP/1.1\\r\\nHost: moor-manager\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\n'
+ctx = ssl.create_default_context(cafile='/etc/deepsea/ca.crt')
+t = ctx.wrap_socket(s, server_hostname='deepsea-manager')
+t.sendall(b'GET /agent HTTP/1.1\\r\\nHost: deepsea-manager\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\n'
           b'Sec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n\\r\\n')
 print(t.recv(256).split(b'\\r\\n')[0].decode())
 `;
@@ -376,7 +376,7 @@ describe('vm-network-isolation：伪造源地址', () => {
     expectExit0(add, 'add the address of vm A to vm B');
     let del: ExecResult;
     try {
-      // 规格的步骤：以甲的地址为源连 moor-manager 的中转端口，连不上，网关也没收到
+      // 规格的步骤：以甲的地址为源连 deepsea-manager 的中转端口，连不上，网关也没收到
       const seen = authFailedCount();
       const spoofed = await vmExec(env, VM_B, `timeout 15 python3 - ${env.gateway.port} ${A.vm}`, { stdin: HANDSHAKE_PY });
       expect(spoofed.exitCode, `the spoofed connection should fail; stdout: ${spoofed.stdout}, stderr: ${spoofed.stderr}`).not.toBe(0);
@@ -386,7 +386,7 @@ describe('vm-network-isolation：伪造源地址', () => {
       // 有区分力的判据（review.md「C2-T2 的判据」）：乙以甲的地址、源端口 P 向乙自己的网关发 DNS 查询。
       // 没有防伪造规则时，路由 VM 的 dnsmasq 会把回应经甲的 VLAN 发给甲，甲在 P 上收得到；有规则时查询在 prerouting 就被丢弃。
       // 甲先开始等（建好 ready 文件），乙再发。
-      const ready = `/tmp/moor-test-udp-ready-${udpPort}`;
+      const ready = `/tmp/deepsea-test-udp-ready-${udpPort}`;
       const listen = vmExec(env, VM_A, `rm -f ${ready}; timeout ${UDP_WAIT_SEC + 10} python3 - ${udpPort} ${ready} ${UDP_WAIT_SEC}`, {
         stdin: UDP_LISTEN_PY,
         timeoutMs: EXEC_MS,

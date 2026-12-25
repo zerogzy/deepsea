@@ -40,7 +40,7 @@ test('删除对话 / 删除一个对话：会话已不在中转端时跳过，�
   const c = env.begin([recording('single')], { quietMs: FAST_QUIET_MS });
   const api = resumeApi(c.bridge);
   // 本机记着的 sid 中转端从来没有
-  await expect(api.close(`${c.conv}-never`, 'moor-test-no-such-sid')).resolves.toBeUndefined();
+  await expect(api.close(`${c.conv}-never`, 'deepsea-test-no-such-sid')).resolves.toBeUndefined();
   expect(c.bridge.sessionOf(`${c.conv}-never`)).toBeNull();
 
   // 桥接记着 sid，但会话已经结束（claude 退出）
@@ -54,7 +54,7 @@ test('删除对话 / 删除一个对话：会话已不在中转端时跳过，�
   expect(c.bridge.sessionOf(c.conv)).toBeNull();
   expect(c.out.length).toBe(before);
   // 发出的 session.close 只针对这两个会话
-  for (const r of c.rpcs('session.close')) expect(['moor-test-no-such-sid', sid]).toContain(r.params.sid);
+  for (const r of c.rpcs('session.close')) expect(['deepsea-test-no-such-sid', sid]).toContain(r.params.sid);
   expect(c.rpcs('session.interrupt')).toEqual([]);
 });
 

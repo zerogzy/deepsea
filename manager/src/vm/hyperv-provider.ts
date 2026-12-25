@@ -1,6 +1,6 @@
 // Hyper-V 上的 VmProvider（p3b-vm-access design.md 决策 2）。
 //
-// - VM 名是 `<前缀><vmId>`（默认前缀 moor-，vmId 是 vm- 加 12 个十六进制字符），管理员填的名字不到 Hyper-V；
+// - VM 名是 `<前缀><vmId>`（默认前缀 deepsea-，vmId 是 vm- 加 12 个十六进制字符），管理员填的名字不到 Hyper-V；
 // - providerData 是 { v: 1, name, vlan }，之后的操作都按它；providerData 为空（create 没成功）时 destroy 按
 //   `<前缀><vmId>` 删（P3a 的删除是幂等的），其余三个以 not_found 失败；
 // - VLAN 号：建之前现查交换机上所有网卡用的 VLAN（list-switch-vlans），加上进程内登记的号，取 2 到 4094 里最小的空号；
@@ -19,20 +19,20 @@ import type { Readiness, VmCreateSpec, VmPowerState, VmProvider } from './provid
 
 /** Hyper-V 上的名字（决策 2）。 */
 export interface HyperVNames {
-  /** VM 名前缀，默认 moor-。 */
+  /** VM 名前缀，默认 deepsea-。 */
   vmPrefix: string;
-  /** Moor 交换机，默认 moor-sw。 */
+  /** DeepSea 交换机，默认 deepsea-sw。 */
   switchName: string;
-  /** 路由 VM，默认 moor-router。 */
+  /** 路由 VM，默认 deepsea-router。 */
   routerName: string;
   /** 上行交换机，默认 Default Switch（设置 hyperv.uplinkSwitch）。 */
   uplinkSwitch: string;
 }
 
 export const DEFAULT_HYPERV_NAMES: HyperVNames = {
-  vmPrefix: 'moor-',
-  switchName: 'moor-sw',
-  routerName: 'moor-router',
+  vmPrefix: 'deepsea-',
+  switchName: 'deepsea-sw',
+  routerName: 'deepsea-router',
   uplinkSwitch: 'Default Switch',
 };
 
@@ -55,7 +55,7 @@ export interface HyperVProviderOptions {
   names: HyperVNames;
   /** VM 根目录（已存在的绝对路径）。 */
   vmRoot: string;
-  /** 中转端入口的实际端口（managerUrl = wss://moor-manager:<端口>/agent）。监听起来之后才知道，所以是函数。 */
+  /** 中转端入口的实际端口（managerUrl = wss://deepsea-manager:<端口>/agent）。监听起来之后才知道，所以是函数。 */
   agentEntryPort: () => number;
   /** 数据目录里 ca.crt 的 PEM。 */
   caPem: string;
@@ -163,7 +163,7 @@ export function createHyperVProvider(options: HyperVProviderOptions): VmProvider
               memoryMiB: spec.memoryMiB,
               diskGiB: spec.diskGiB,
               vlan,
-              managerUrl: `wss://moor-manager:${options.agentEntryPort()}/agent`,
+              managerUrl: `wss://deepsea-manager:${options.agentEntryPort()}/agent`,
               caPem: options.caPem,
               token: spec.agentToken,
               switchName: names.switchName,

@@ -1,6 +1,6 @@
 // 端到端测试：P2 管理端（p2-manager tasks 19.1，做法照 design.md 决策 18「端到端」），真实 claude（haiku）。
 //   - 授权失败路径（独立配置目录的中转端）：拿到真链接，url 合格；提交不含 # 的 code 回 400 incomplete_code；提交
-//     moor-test-AbCd#EfGh 回 409 code_rejected；重新开始后取消，再提交回 not_started；授权期限配置成 30 秒，等满后提交回
+//     deepsea-test-AbCd#EfGh 回 409 code_rejected；重新开始后取消，再提交回 not_started；授权期限配置成 30 秒，等满后提交回
 //     not_started；
 //   - 收回：收回这台 VM，中转端收到 agent.logout（claude auth logout 以 0 退出）并以 0 结束，之后用它的接入凭据握手回 401，
 //     provider 的 destroy 结束了这个中转端、删掉了它的目录；
@@ -12,7 +12,7 @@
 //
 // 拓扑：宿主机上跑测试管理端（startTestManager，数据库模式，假的管理员和子账号密码）；建 VM 的接口是 createDevVmProvider：
 // 管理端每建一台 VM，它就在开发 VM 里起一个真实中转端（startVmAgent，接入凭据经 ssh 的标准输入交过去），经反向隧道连中转端入口。
-//   - 授权那台（SIGN_VM）：isolated，claudeConfigDir 是 /tmp/moor-test-<运行编号>-e2eagent-*/claude-config（新建的空目录），
+//   - 授权那台（SIGN_VM）：isolated，claudeConfigDir 是 /tmp/deepsea-test-<运行编号>-e2eagent-*/claude-config（新建的空目录），
 //     授权期限 30 秒（VM 里用 scripts/lib/e2e-agent-main.ts 启动，见那个文件的说明）；
 //   - 对话那台（CHAT_VM）：vm-login，用开发 VM 原有的登录。
 //
@@ -25,18 +25,18 @@
 // 授权那台的 `claude auth logout` 作用在它自己的空配置目录上（录制 auth-logout 同样是在临时配置目录里录的）；收回前后各查一次
 // 开发 VM 原有的登录（只取 claude auth status --json 的 loggedIn，不读、不打印凭据和账号信息）。
 //
-// 凭据：管理员、子账号的密码和授权 code 都是 moor-test- 开头的假值；接入凭据由管理端现生成，只经 provider 交给 VM，
+// 凭据：管理员、子账号的密码和授权 code 都是 deepsea-test- 开头的假值；接入凭据由管理端现生成，只经 provider 交给 VM，
 // 断言消息里不出现它、票据和授权链接（链接只用布尔断言检查）。
-// VM 上的工作目录：/tmp/moor-test-<运行编号>-e2ep2-<随机>/chat，由 beforeAll 建；收尾删掉它、claude 为它写的会话记录
-// （<配置目录>/projects/-tmp-moor-test-<运行编号>-e2ep2-<随机>-*）和 /tmp/moor-test-<运行编号>-*。
+// VM 上的工作目录：/tmp/deepsea-test-<运行编号>-e2ep2-<随机>/chat，由 beforeAll 建；收尾删掉它、claude 为它写的会话记录
+// （<配置目录>/projects/-tmp-deepsea-test-<运行编号>-e2ep2-<随机>-*）和 /tmp/deepsea-test-<运行编号>-*。
 // 进程：只结束 provider 起的中转端（按 VM 里报告的 PID，见 dev-vm-provider.ts）。
 //
 // 额度：只有对话那一项发 1 条 haiku 消息。授权失败路径不登录成功；健康信息的额度检查是中转端后台的只读请求。
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import type { AgentHealth, UserMessage } from '@moor/protocol';
+import type { AgentHealth, UserMessage } from '@deepsea/protocol';
 import { createClient } from '../../../packages/client-core/src/index.ts';
-import type { MoorClient } from '../../../packages/client-core/src/index.ts';
+import type { DeepSeaClient } from '../../../packages/client-core/src/index.ts';
 import { createDevVmProvider, getRunId, startTestManager, syncToVm, vmExec } from '../../../packages/test-kit/src/index.ts';
 import type { AdminClient, AdminHttpResponse, DevVmInstance, DevVmProvider, TestManager } from '../../../packages/test-kit/src/index.ts';
 import { Cleanups, sleep, waitUntil } from '../../../packages/cli/test/scenarios/cli-client/helpers.ts';
@@ -65,17 +65,17 @@ const SIGN_IN_TIMEOUT_WAIT = SIGN_IN_LOGIN_MS + 60_000;
 const MODEL = 'haiku';
 const RUN = getRunId();
 
-const SIGN_VM = 'moor-test-signin';
-const CHAT_VM = 'moor-test-chat';
+const SIGN_VM = 'deepsea-test-signin';
+const CHAT_VM = 'deepsea-test-chat';
 /** 子账号（假凭据，只对本次的测试管理端有效）。 */
-const USERNAME = 'moor-test-alice';
-const PASSWORD = 'moor-test-pass-e2e';
+const USERNAME = 'deepsea-test-alice';
+const PASSWORD = 'deepsea-test-pass-e2e';
 /** 授权的假 code：不含 #（管理端判 incomplete_code），和格式完整但无效的（真 claude 判 code_rejected）。 */
-const INCOMPLETE_CODE = 'moor-test-AbCdEfGh';
-const REJECTED_CODE = 'moor-test-AbCd#EfGh';
+const INCOMPLETE_CODE = 'deepsea-test-AbCdEfGh';
+const REJECTED_CODE = 'deepsea-test-AbCd#EfGh';
 
-/** VM 上的临时目录（moor-test- 前缀）。运行编号只含小写字母和数字，整个路径只含 [a-z0-9/-]，可以直接放进 vmExec 的命令。 */
-const REMOTE = `/tmp/moor-test-${RUN}-e2ep2-${randomUUID().slice(0, 8)}`;
+/** VM 上的临时目录（deepsea-test- 前缀）。运行编号只含小写字母和数字，整个路径只含 [a-z0-9/-]，可以直接放进 vmExec 的命令。 */
+const REMOTE = `/tmp/deepsea-test-${RUN}-e2ep2-${randomUUID().slice(0, 8)}`;
 const DIR_CHAT = `${REMOTE}/chat`;
 const TRANSCRIPT_PREFIX = REMOTE.replace(/[^A-Za-z0-9]/g, '-');
 /** 开发 VM 上的 claude（docs/dev-vm.md；e2e-vm-agent.ts 给中转端配的也是它）。 */
@@ -152,7 +152,7 @@ describe('P2 端到端：Claude 授权的失败路径、收回、健康信息、
     cleanups.add(() => tm.stop());
     provider.bind(() => ({ port: tm.app.agentEntry.port, ca: tm.ca, waitForLog: tm.waitForLog }));
     // 登记在起中转端之前：清理按登记的倒序执行，删目录排在结束中转端（连同它的 claude）之后
-    cleanups.add(async () => void (await vmExec(`rm -rf -- ${REMOTE} /tmp/moor-test-${RUN}-*`).catch(() => {})));
+    cleanups.add(async () => void (await vmExec(`rm -rf -- ${REMOTE} /tmp/deepsea-test-${RUN}-*`).catch(() => {})));
     cleanups.add(async () => void (await vmExec(`rm -rf -- "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/"${TRANSCRIPT_PREFIX}-*`).catch(() => {})));
     // 只结束中转端，不经管理端收回（不发 agent.logout）
     cleanups.add(() => provider.releaseAll());
@@ -237,7 +237,7 @@ describe('P2 端到端：Claude 授权的失败路径、收回、健康信息、
   }, 180_000);
 
   // claude-sign-in：code 被拒（真 claude 校验 code 后以 1 退出）
-  test('授权：提交 moor-test-AbCd#EfGh 回 409 code_rejected；code、链接和接入凭据不在管理端和中转端的日志里', async () => {
+  test('授权：提交 deepsea-test-AbCd#EfGh 回 409 code_rejected；code、链接和接入凭据不在管理端和中转端的日志里', async () => {
     const url = await start();
     const r = await submit(REJECTED_CODE);
     expect(r.status, brief(r)).toBe(409);
@@ -327,7 +327,7 @@ describe('P2 端到端：Claude 授权的失败路径、收回、健康信息、
 
   // audit-log：记录完整消息、记录会话指令；usage-report：管理端自己统计用量；决策 15：子进程环境里 ENABLE_CLAUDEAI_MCP_SERVERS=false
   test('对话：client-core 发一轮 haiku 消息，审计里有这一轮的消息和 result、session.send 的指令，usage_manager 有一行；exec 里 ENABLE_CLAUDEAI_MCP_SERVERS 是 false', async () => {
-    const client: MoorClient = createClient({ url: tm.clientUrl, ca: tm.ca, token: () => tm.loginTicket(USERNAME, PASSWORD), rpcTimeoutMs: RPC_TIMEOUT });
+    const client: DeepSeaClient = createClient({ url: tm.clientUrl, ca: tm.ca, token: () => tm.loginTicket(USERNAME, PASSWORD), rpcTimeoutMs: RPC_TIMEOUT });
     cleanups.add(() => client.close());
     await client.waitConnected(CONNECT_TIMEOUT);
 

@@ -3,14 +3,14 @@
 // 中转端拿 trustedCa 作为 ca 去连出示问题证书的 TLS 服务器；证书校验失败时不得发出任何字节（含 token）。
 import { afterEach, describe, expect, test } from 'vitest';
 import { startBadTlsServer } from '../../../../packages/test-kit/src/index.ts';
-import { backoffDelay } from '@moor/protocol';
-import type { BackoffOptions } from '@moor/protocol';
+import { backoffDelay } from '@deepsea/protocol';
+import type { BackoffOptions } from '@deepsea/protocol';
 import { Cleanups, gaps, LogCollector, startAgent, TIMING_SLACK_MS } from './helpers.ts';
 
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
-const TOKEN = 'moor-fake-agent-token-tls-0a1b2c3d4e5f60718293a4b5c6d7e8f9';
+const TOKEN = 'deepsea-fake-agent-token-tls-0a1b2c3d4e5f60718293a4b5c6d7e8f9';
 const BACKOFF: BackoffOptions = { initialMs: 100, maxMs: 400, jitter: 0 };
 
 describe('agent-connection / 中转端只信任配置的 CA / 证书不是配置的 CA 签发的', () => {

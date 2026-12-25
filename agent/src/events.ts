@@ -26,8 +26,8 @@
 // - subscriberCount（P1a 无人值守的计时）：实时、补发中、落后的都算，cid 为 mgr 的审计订阅不算（p2-manager 决策 15）。落后的因淘汰被取消（subscription_lost）后
 //   不再算，这时这个连接确实收不到事件，开始计时是对的。
 // - unsubscribe / unsubscribeAll（client_gone、和管理端断开、会话被释放）：三种状态一样取消；落后的没有 Promise 要完成。
-import { MAX_FRAME_BYTES, MAX_ID_LENGTH, MAX_JSON_DEPTH, RESERVED_CID, encodeFrame, rpcError, valueDepthExceeds } from '@moor/protocol';
-import type { AgentSessionEvent, EventOmittedEvent } from '@moor/protocol';
+import { MAX_FRAME_BYTES, MAX_ID_LENGTH, MAX_JSON_DEPTH, RESERVED_CID, encodeFrame, rpcError, valueDepthExceeds } from '@deepsea/protocol';
+import type { AgentSessionEvent, EventOmittedEvent } from '@deepsea/protocol';
 import { RpcFailure } from './connection.ts';
 import { backlogOnlyFlow } from './flow-control.ts';
 import type { FlowControl } from './flow-control.ts';
@@ -64,12 +64,12 @@ const FRAME_OVERHEAD_BYTES =
 export function toEventMsg(msg: EventMsg): EventMsg {
   // 先查深度再编码：深层对象的 JSON.stringify 耗时随深度平方增长
   if (valueDepthExceeds(msg, MAX_JSON_DEPTH - 1)) {
-    const omitted: EventOmittedEvent = { type: 'moor_event_omitted', reason: 'too_deep' };
+    const omitted: EventOmittedEvent = { type: 'deepsea_event_omitted', reason: 'too_deep' };
     return omitted;
   }
   const bytes = Buffer.byteLength(JSON.stringify(msg), 'utf8');
   if (bytes + FRAME_OVERHEAD_BYTES > MAX_FRAME_BYTES) {
-    const omitted: EventOmittedEvent = { type: 'moor_event_omitted', reason: 'too_large', bytes };
+    const omitted: EventOmittedEvent = { type: 'deepsea_event_omitted', reason: 'too_large', bytes };
     return omitted;
   }
   return msg;

@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { STREAM_CREDIT_BATCH_BYTES } from '@moor/protocol';
+import { STREAM_CREDIT_BATCH_BYTES } from '@deepsea/protocol';
 import { Cleanups, call } from '../session-helpers.ts';
 import {
   expectFsFailed,

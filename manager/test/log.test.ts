@@ -75,19 +75,19 @@ describe('redactFields', () => {
 
 describe('第二道防线：字符串值里的凭据格式打码（p2-manager 决策 11）', () => {
   const FAKE_CLAUDE = `sk-ant-oat01-${'A1b2C3d4'.repeat(8)}`;
-  const FAKE_MOOR = `moor_rt_${'x'.repeat(43)}`;
+  const FAKE_DEEPSEA = `deepsea_rt_${'x'.repeat(43)}`;
 
   test('名字正常的字段里出现的两种格式都打码，嵌套和数组里的也打', () => {
     const { lines, log } = capture();
-    log.warn('weird', { reason: `got ${FAKE_CLAUDE}`, nested: { list: [FAKE_MOOR, 3] } });
+    log.warn('weird', { reason: `got ${FAKE_CLAUDE}`, nested: { list: [FAKE_DEEPSEA, 3] } });
     expect(lines[0]).not.toContain('sk-ant-oat01-');
-    expect(lines[0]).not.toContain('moor_rt_');
+    expect(lines[0]).not.toContain('deepsea_rt_');
     const e = JSON.parse(lines[0]!);
     expect(e.reason).toBe('got [已打码:claude]');
-    expect(e.nested).toEqual({ list: ['[已打码:moor]', 3] });
+    expect(e.nested).toEqual({ list: ['[已打码:deepsea]', 3] });
   });
 
   test('不像凭据的字符串原样', () => {
-    expect(redactFields({ reason: 'sk-ant-short', path: 'moor_at_abc' })).toEqual({ reason: 'sk-ant-short', path: 'moor_at_abc' });
+    expect(redactFields({ reason: 'sk-ant-short', path: 'deepsea_at_abc' })).toEqual({ reason: 'sk-ant-short', path: 'deepsea_at_abc' });
   });
 });

@@ -10,7 +10,7 @@
 //
 // mgr 的订阅一直在，所以它会收到作废和休眠事件：直接在 mgr 的事件流上等，不用轮询。
 // 对照用例把 mgr 换成一个普通使用端 cid（c2）的订阅，其余相同：会话不休眠，请求仍可回答。
-import { RESERVED_CID } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createReplaySpawnSequence, loadRecording } from '../../../../packages/test-kit/src/index.ts';
 import { Cleanups, exited, expectNoReplayErrors, isControlRequest, isDormant, isResult, isSettled, sleep, waitUntil } from '../session-helpers.ts';
@@ -42,13 +42,13 @@ describe('session-idle-reclaim / 只在等回答时的等待上限 / 只有审�
     clientGone(link, 'c1');
 
     const dormant = await waitLinkEvent(link, RESERVED_CID, sid, isDormant(), DORMANT_DEADLINE_MS);
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'unattended' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'unattended' });
     expect(dormant.at).toBeGreaterThanOrEqual(leftAt + U);
 
     const evs = linkEvents(link, RESERVED_CID, sid);
     const settled = evs.filter(isSettled(requestId));
     expect(settled).toHaveLength(1);
-    expect(settled[0]!.msg).toEqual({ type: 'moor_request_settled', request_id: requestId, outcome: 'cancelled' });
+    expect(settled[0]!.msg).toEqual({ type: 'deepsea_request_settled', request_id: requestId, outcome: 'cancelled' });
     expect(settled[0]!.seq).toBeGreaterThan(reqToMgr.seq);
     expect(settled[0]!.seq).toBeLessThan(dormant.seq);
     expect(evs.filter(isDormant())).toHaveLength(1);

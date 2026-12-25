@@ -230,7 +230,7 @@ describe('故障注入', () => {
     const msgs = await s.turn();
     const deep = msgs.find((m) => m.type === 'assistant') as any;
     let d = 0;
-    for (let v = deep.moor_test_nested; v !== undefined; v = v.n) d++;
+    for (let v = deep.deepsea_test_nested; v !== undefined; v = v.n) d++;
     expect(d).toBeGreaterThan(64);
     s.queue.end();
     await s.it.next();

@@ -9,7 +9,7 @@ import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { clientRaw, ep, jsonOf } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 const LOGOUT = '/client/api/logout';
 
 let mgr: TestManager | undefined;
@@ -56,7 +56,7 @@ test('sub-accounts / 退出登录 / 退出后凭据作废（查不到的凭据�
   mgr = await startTestManager();
   await mgr.createSubAccount('alice', PASSWORD);
   const token = await aliceToken(mgr);
-  const res = await clientRaw(mgr, LOGOUT, { bearer: `moor_rt_${'A'.repeat(43)}` });
+  const res = await clientRaw(mgr, LOGOUT, { bearer: `deepsea_rt_${'A'.repeat(43)}` });
   expect(res.status).toBe(401);
   expect(jsonOf(res)).toEqual({ error: 'bad_credentials' });
   expect((await ticket(ep(mgr), token)).ok).toBe(true);

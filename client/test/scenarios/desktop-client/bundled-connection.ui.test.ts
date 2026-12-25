@@ -3,7 +3,7 @@
 // 其余场景（退出登录之后、换了新的安装包、没有连接文件、三种损坏的判定）在 bundled-connection.int.test.ts 和
 // client-package/connection-file.test.ts。界面层这条需求只留这两个用例。
 //
-// - 连接文件经环境变量 MOOR_CONNECTION_FILE 交给没打包的应用（launchMoor 的 env；测试进程自己的这个变量不传下去）；
+// - 连接文件经环境变量 DEEPSEA_CONNECTION_FILE 交给没打包的应用（launchDeepSea 的 env；测试进程自己的这个变量不传下去）；
 // - 每个用例各自启动后端（login-helpers.ts 的 scenario：测试管理端 + 分到 vm-a 的子账号）和应用；只按 ids.ts 找元素；
 // - 「只填用户名和密码」：连接文件是 {v:1, url: be.url, caPem: be.ca}；不给 stubs.openDialog（没有选 CA 的入口，也用不着）；
 // - 「连接文件损坏」：url 是 ws://127.0.0.1:<端口>/client，端口是测试起的只数连接的 TCP 监听（端口 0）；等 SETTLE_MS 后
@@ -21,8 +21,8 @@ test('安装包自带连接信息 / 只填用户名和密码：登录页只有�
   await scenario(async ({ be, launch }) => {
     const dir = makeTempDir('bundle-ui');
     const file = writeConnectionFile(dir, { v: 1, url: be.url, caPem: be.ca });
-    const moor = await launch({ env: { MOOR_CONNECTION_FILE: file } });
-    const w = moor.window;
+    const deepsea = await launch({ env: { DEEPSEA_CONNECTION_FILE: file } });
+    const w = deepsea.window;
     await visible(w.getByTestId(ids.login.page));
     await visible(w.getByTestId(ids.login.username));
     await visible(w.getByTestId(ids.login.password));
@@ -37,7 +37,7 @@ test('安装包自带连接信息 / 只填用户名和密码：登录页只有�
     await w.getByTestId(ids.login.username).fill(be.username, { timeout: UI_WAIT_MS });
     await w.getByTestId(ids.login.password).fill(be.password, { timeout: UI_WAIT_MS });
     await w.getByTestId(ids.login.submit).click({ timeout: UI_WAIT_MS });
-    await expectConnected(moor);
+    await expectConnected(deepsea);
     expect(await w.getByTestId(ids.login.page).count()).toBe(0);
   });
 });
@@ -48,8 +48,8 @@ test('安装包自带连接信息 / 连接文件损坏：url 以 ws:// 开头时
     await scenario(async ({ be, launch }) => {
       const dir = makeTempDir('bundle-ui');
       const file = writeConnectionFile(dir, { v: 1, url: `ws://127.0.0.1:${listener.port}/client`, caPem: be.ca });
-      const moor = await launch({ env: { MOOR_CONNECTION_FILE: file } });
-      const w = moor.window;
+      const deepsea = await launch({ env: { DEEPSEA_CONNECTION_FILE: file } });
+      const w = deepsea.window;
       await visible(w.getByTestId(ids.bundleBroken.page));
       await expectText(w.getByTestId(ids.bundleBroken.message), (t) => t.includes(BROKEN_TEXT), `应提示"${BROKEN_TEXT}"`);
       for (const id of [ids.login.page, ids.login.username, ids.login.password, ids.login.url, ids.main.shell]) {

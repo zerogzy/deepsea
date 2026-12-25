@@ -1,7 +1,7 @@
 // 场景测试：hyperv-provider / 交给 Hyper-V 的建 VM 参数
 // 依据：openspec/changes/p3b-vm-access/specs/hyperv-provider/spec.md「交给 Hyper-V 的建 VM 参数」；
 //       design.md 决策 2（create 调 P3a 的 createVm：name、cpus、memoryMiB、diskGiB、vlan、
-//       managerUrl = wss://moor-manager:<中转端入口的实际端口>/agent、caPem（数据目录的 ca.crt）、token、switchName、
+//       managerUrl = wss://deepsea-manager:<中转端入口的实际端口>/agent、caPem（数据目录的 ca.crt）、token、switchName、
 //       baseImage（当前的 agent 镜像）、vmRoot；日志只记操作名和 P3a 的错误码，不记参数的值）。
 //
 // P3a 的 createVm 不把 token、managerUrl、caPem 交给 runner，只写进 seed.iso（hv.calls 里的 seedPath）：这三项从 seed 里读
@@ -59,7 +59,7 @@ describe('hyperv-provider / 交给 Hyper-V 的建 VM 参数', () => {
       expect(hv.vm(name)).toMatchObject({ cpus: 2, memoryMiB: 4096 });
 
       const seed = readSeed(call.params['seedPath']);
-      expect(seed.managerUrl).toBe(`wss://moor-manager:${m.app.agentEntry.port}/agent`);
+      expect(seed.managerUrl).toBe(`wss://deepsea-manager:${m.app.agentEntry.port}/agent`);
       expect(seed.caPem).toBe(readFileSync(path.join(m.dir, 'ca.crt'), 'utf8'));
       expect(seed.token).toMatch(AGENT_TOKEN_RE);
       // 是这台 VM 的接入凭据：握手成功

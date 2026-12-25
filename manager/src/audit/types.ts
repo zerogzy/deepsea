@@ -3,7 +3,7 @@
 // 公共字段：v（格式版本，1）、id（和 audit_index 的 id 相同）、at（ISO 时间）、cat（类别）、kind（种类）、
 // vm（这一刻的 VM，管理操作和登录可能为 null）、sub（这一刻 VM 分配给的子账号，没分配为 null）。
 // 写进文件前，所有字符串值和对象的键都经 redact.ts 打码。
-import type { Method } from '@moor/protocol';
+import type { Method } from '@deepsea/protocol';
 
 export type AuditCategory = 'chat' | 'exec' | 'file' | 'admin' | 'login';
 export const AUDIT_CATEGORIES: readonly AuditCategory[] = ['chat', 'exec', 'file', 'admin', 'login'];

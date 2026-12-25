@@ -38,7 +38,7 @@ import type { Ev } from '../session-helpers.ts';
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
-const isEnded = (e: Ev): boolean => e.msg?.type === 'moor_session_state' && e.msg?.state === 'ended';
+const isEnded = (e: Ev): boolean => e.msg?.type === 'deepsea_session_state' && e.msg?.state === 'ended';
 
 const IDLE_MS = 1000;
 
@@ -77,7 +77,7 @@ describe('agent-session / 关闭会话 / 关闭休眠的会话', () => {
 
     expect(await ok(client, 'session.close', { sid })).toEqual({});
     const ended = await waitForEvent(client, sid, isEnded);
-    expect(ended.msg).toEqual({ type: 'moor_session_state', state: 'ended', reason: 'closed' });
+    expect(ended.msg).toEqual({ type: 'deepsea_session_state', state: 'ended', reason: 'closed' });
     expect(ended.seq).toBe(dormant.seq + 1);
     expect(await getSession(client, sid)).toEqual(listed(sid, 'ended', ended.seq));
     await sleep(200);

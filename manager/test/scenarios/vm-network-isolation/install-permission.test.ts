@@ -38,8 +38,8 @@ function noPermissionRunner(): { run: OpRunner; calls: Call[] } {
 describe('vm-network-isolation / 网络安装 / 没有权限建交换机', () => {
   test('以 permission 错误失败，信息写明 install-network-admin.ps1，不留下路由 VM 和它的目录', async () => {
     const runId = getRunId();
-    const switchName = `moor-test-${runId}-sw`;
-    const routerName = `moor-test-${runId}-router`;
+    const switchName = `deepsea-test-${runId}-sw`;
+    const routerName = `deepsea-test-${runId}-router`;
     const dir = makeTempDir('netperm');
     const vmRoot = path.join(dir, 'vms');
     mkdirSync(vmRoot);

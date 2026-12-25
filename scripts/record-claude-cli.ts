@@ -9,7 +9,7 @@
 //   {"t":0,"dir":"in","line":"..."}   stdin 的每一行
 //   {"t":5,"dir":"out","line":"..."}  stdout 的每一行；err 是 stderr
 //   {"t":9,"kind":"exit","code":0,"signal":null}
-// 录下的原始文件未脱敏，只留在 VM 里（放在 ~/moor-recordings-raw 下）。
+// 录下的原始文件未脱敏，只留在 VM 里（放在 ~/deepsea-recordings-raw 下）。
 //
 // 命令和参数照使用端要用的（design.md 决策 8、9；claude-remote 9a6ab65 main.js 的对应函数）：
 // 用 VM 的登录（config 为 vm-login）：
@@ -21,16 +21,16 @@
 // 先用 -p --session-id 开一个一轮的对话（seed，不录），context 和 btw 接它。
 // 用临时的 CLAUDE_CONFIG_DIR（config 为 temp），不改 VM 的真实配置：
 //   version     --version
-//   mcp-add     mcp add-json -s user -- moor-mcp -，stdin 为带 env 的 stdio 配置（决策 9）
+//   mcp-add     mcp add-json -s user -- deepsea-mcp -，stdin 为带 env 的 stdio 配置（决策 9）
 //   mcp-list    mcp list
-//   mcp-remove  mcp remove -s user moor-mcp
+//   mcp-remove  mcp remove -s user deepsea-mcp
 //   plugin-list plugin list --json
 // 录制前后各取一次 ~/.claude.json 里 mcpServers 的哈希，不同就以 1 退出（任务 2.3 的验证）。
 //
 // P2 的七项（p2-manager design.md 决策 18「录制」），按名字选，`p2` 表示全部七项：
 // 用临时的 CLAUDE_CONFIG_DIR（config 为 temp），不登录成功：
 //   auth-login-incomplete   auth login --claudeai，等到授权链接后写入不含 # 的 code，录到"不完整"的提示后结束进程
-//   auth-login-rejected     auth login --claudeai，等到授权链接后写入 moor-test-AbCd#EfGh，录到退出码 1
+//   auth-login-rejected     auth login --claudeai，等到授权链接后写入 deepsea-test-AbCd#EfGh，录到退出码 1
 //   auth-status-logged-out  auth status --json，loggedIn 为 false
 //   auth-logout             auth logout，没登录时退出；断言退出码为 0、stdout 里有 logged out
 // 用开发 VM 原有的登录（config 为 vm-login），只读，不耗额度：
@@ -67,9 +67,9 @@ const P2_ITEMS = [
 type P2Item = (typeof P2_ITEMS)[number];
 
 /** 录 auth-login-rejected 时写入的 code：格式对（含 #），但不是真的，claude 会拒绝。 */
-const REJECTED_CODE = 'moor-test-AbCd#EfGh';
+const REJECTED_CODE = 'deepsea-test-AbCd#EfGh';
 /** 录 auth-login-incomplete 时写入的 code：不含 #，claude 提示不完整。 */
-const INCOMPLETE_CODE = 'moor-test-incomplete';
+const INCOMPLETE_CODE = 'deepsea-test-incomplete';
 const OAUTH_USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 
 /** 解析位置参数：返回要录的 P1c 套和 P2 项目；有不认识的名字时返回 undefined。 */
@@ -121,7 +121,7 @@ const BTW_APPEND =
   '这是用户在对话进行中插问的一个旁支问题。只根据已有的对话内容和你的知识简短回答，不要调用任何工具，也不要继续之前的任务。';
 
 /** 添加 MCP 时经 stdin 交给 claude 的配置：env 的值是测试用的假凭据（desktop-client「MCP 凭据不经命令行、不回传」）。 */
-const MCP_CONFIG = JSON.stringify({ type: 'stdio', command: 'node', args: ['server.js'], env: { API_KEY: 'moor-mcp-secret' } });
+const MCP_CONFIG = JSON.stringify({ type: 'stdio', command: 'node', args: ['server.js'], env: { API_KEY: 'deepsea-mcp-secret' } });
 
 interface Captured {
   code: number | null;
@@ -269,8 +269,8 @@ async function main(): Promise<void> {
   const credentialsFile = path.join(vmConfigDir(process.env), '.credentials.json');
   const credentialsBefore = sha256File(credentialsFile);
   const loginBefore = subscriptionLoginDigest(credentialsFile);
-  const cwd = mkdtempSync(path.join(os.tmpdir(), 'moor-cli-'));
-  const tempConfig = mkdtempSync(path.join(os.tmpdir(), 'moor-cli-config-'));
+  const cwd = mkdtempSync(path.join(os.tmpdir(), 'deepsea-cli-'));
+  const tempConfig = mkdtempSync(path.join(os.tmpdir(), 'deepsea-cli-config-'));
   try {
     const loginEnv = { ...process.env };
     const tempEnv = { ...process.env, CLAUDE_CONFIG_DIR: tempConfig };
@@ -370,20 +370,20 @@ async function recordP1c(o: {
       '--model',
       'haiku',
     ],
-    'moor-side-question: what single word did you reply with?',
+    'deepsea-side-question: what single word did you reply with?',
     'vm-login',
   );
   if (!outLines(btw).some((l) => l.includes('"type":"result"'))) throw new Error('btw 的输出里没有 result');
 
   // 临时配置目录
   save('version', ['--version'], 'temp', { code: 0, signal: null, records: version });
-  await run('mcp-add', ['mcp', 'add-json', '-s', 'user', '--', 'moor-mcp', '-'], MCP_CONFIG, 'temp');
+  await run('mcp-add', ['mcp', 'add-json', '-s', 'user', '--', 'deepsea-mcp', '-'], MCP_CONFIG, 'temp');
   const tempJson = path.join(tempConfig, '.claude.json');
-  if (!existsSync(tempJson) || !readFileSync(tempJson, 'utf8').includes('moor-mcp-secret')) {
+  if (!existsSync(tempJson) || !readFileSync(tempJson, 'utf8').includes('deepsea-mcp-secret')) {
     throw new Error('mcp add-json 之后临时配置里没有这台服务器的 env（stdin 没被读进去）');
   }
   await run('mcp-list', ['mcp', 'list'], '', 'temp');
-  await run('mcp-remove', ['mcp', 'remove', '-s', 'user', 'moor-mcp'], '', 'temp');
+  await run('mcp-remove', ['mcp', 'remove', '-s', 'user', 'deepsea-mcp'], '', 'temp');
   await run('plugin-list', ['plugin', 'list', '--json'], '', 'temp');
 }
 

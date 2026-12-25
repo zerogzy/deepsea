@@ -11,8 +11,8 @@
 管理员 SHALL 能建子账号，填用户名和初始密码。用户名 3 到 32 个字符，只能是字母、数字和 `_`、`-`、`.`，不区分大小写唯一；密码 8 到 128 个字符。管理端只存密码的 scrypt 哈希，MUST NOT 存密码原文。
 
 #### Scenario: 建子账号
-- **WHEN** 管理员调用 `POST /admin/api/sub-accounts`，用户名 `alice`、密码 `moor-test-pass-1`
-- **THEN** 返回 201 和子账号的 ID；`alice` 用这个密码能登录；数据目录下任何文件里都找不到 `moor-test-pass-1`
+- **WHEN** 管理员调用 `POST /admin/api/sub-accounts`，用户名 `alice`、密码 `deepsea-test-pass-1`
+- **THEN** 返回 201 和子账号的 ID；`alice` 用这个密码能登录；数据目录下任何文件里都找不到 `deepsea-test-pass-1`
 
 #### Scenario: 用户名只差大小写
 - **WHEN** 已有子账号 `alice`，管理员再建一个用户名为 `Alice` 的子账号
@@ -32,7 +32,7 @@
 
 #### Scenario: 登录成功
 - **WHEN** 子账号 `alice` 用正确的密码调用 `POST /client/api/login`
-- **THEN** 返回 200；`refreshToken` 匹配 `^moor_rt_[A-Za-z0-9_-]{43}$`；`expiresAt` 是从现在起 30 天后的时刻，误差不超过 1 分钟
+- **THEN** 返回 200；`refreshToken` 匹配 `^deepsea_rt_[A-Za-z0-9_-]{43}$`；`expiresAt` 是从现在起 30 天后的时刻，误差不超过 1 分钟
 
 #### Scenario: 密码不对
 - **WHEN** `alice` 用错误的密码登录
@@ -92,7 +92,7 @@
 
 #### Scenario: 换到票据
 - **WHEN** 已分到 VM `vm-a` 的 `alice` 用有效的凭据调用 `POST /client/api/ticket`
-- **THEN** 返回 200；`ticket` 匹配 `^moor_tk_[A-Za-z0-9_-]{43}$`；`expiresInMs` 为 60000；`vm` 为 `{"name":"vm-a"}`
+- **THEN** 返回 200；`ticket` 匹配 `^deepsea_tk_[A-Za-z0-9_-]{43}$`；`expiresInMs` 为 60000；`vm` 为 `{"name":"vm-a"}`
 
 #### Scenario: 还没有 VM
 - **WHEN** 没有分到 VM 的子账号换票据
@@ -123,7 +123,7 @@
 使用端入口 SHALL 提供 `POST /client/api/password`，请求头带记住登录的凭据，参数是 `oldPassword` 和 `newPassword`。旧密码不对返回 403，`error` 为 `bad_credentials`，并计入连续失败次数。成功后返回一个新的记住登录的凭据，这个子账号其他所有凭据作废，它的所有使用端连接以关闭码 4003 断开。
 
 #### Scenario: 改密码成功
-- **WHEN** `alice` 在两台电脑上登录并都连着 VM，在第一台上用正确的旧密码把密码改成 `moor-test-pass-2`
+- **WHEN** `alice` 在两台电脑上登录并都连着 VM，在第一台上用正确的旧密码把密码改成 `deepsea-test-pass-2`
 - **THEN** 返回 200 和新的 `refreshToken`；两台的使用端连接都以 4003 关闭；第一台用新凭据能换到票据并重新连上；第二台的旧凭据换票据返回 401，`error` 为 `revoked`；旧密码登录返回 401，新密码登录返回 200
 
 #### Scenario: 旧密码不对
@@ -147,7 +147,7 @@
 - **THEN** `alice` 用原密码能登录，换到的票据里 `vm` 仍是原来那台 VM
 
 #### Scenario: 重置密码
-- **WHEN** 管理员把 `alice` 的密码重置为 `moor-test-pass-3`
+- **WHEN** 管理员把 `alice` 的密码重置为 `deepsea-test-pass-3`
 - **THEN** 她的使用端连接以 4003 关闭，原有凭据作废；旧密码登录返回 401；新密码登录返回 200，之后换票据、连接都不要求再改密码
 
 #### Scenario: 删除
@@ -159,8 +159,8 @@
 管理端的日志和错误信息 MUST NOT 出现子账号的密码、记住登录的凭据和票据。
 
 #### Scenario: 走一遍登录流程后的日志
-- **WHEN** `alice` 用密码 `moor-test-pass-1` 登录、换票据、连接、改密码、退出
-- **THEN** 管理端这期间写的日志里找不到这个密码、新密码、任何 `moor_rt_` 或 `moor_tk_` 开头的字符串
+- **WHEN** `alice` 用密码 `deepsea-test-pass-1` 登录、换票据、连接、改密码、退出
+- **THEN** 管理端这期间写的日志里找不到这个密码、新密码、任何 `deepsea_rt_` 或 `deepsea_tk_` 开头的字符串
 
 ### Requirement: 最近登录的时间和来源地址
 

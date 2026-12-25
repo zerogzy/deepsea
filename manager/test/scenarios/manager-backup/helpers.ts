@@ -35,11 +35,11 @@ import { createFakeClock, makeTempDir, startTestManager } from '../../../../pack
 import type { FakeClock, TestManager, TestManagerOptions } from '../../../../packages/test-kit/src/index.ts';
 import { sleep } from '../helpers.ts';
 
-export const ADMIN_USERNAME = 'moor-test-admin';
-export const ADMIN_PASSWORD = 'moor-test-admin-pass-1';
-export const SUB_PASSWORD = 'moor-test-pass-1';
+export const ADMIN_USERNAME = 'deepsea-test-admin';
+export const ADMIN_PASSWORD = 'deepsea-test-admin-pass-1';
+export const SUB_PASSWORD = 'deepsea-test-pass-1';
 /** 测试自己写进 <数据目录>/frp/token 的假 token。 */
-export const FAKE_FRP_TOKEN = 'moor-test-frp-token-abcdef123456';
+export const FAKE_FRP_TOKEN = 'deepsea-test-frp-token-abcdef123456';
 
 export const HOUR_MS = 60 * 60 * 1000;
 export const DAY_MS = 24 * HOUR_MS;
@@ -122,7 +122,7 @@ export function createGate(): Gate {
       return passed;
     },
     release: () => open(),
-    fail: () => shut(new Error('moor-test: 测试让这一步失败')),
+    fail: () => shut(new Error('deepsea-test: 测试让这一步失败')),
     reached,
   };
 }
@@ -218,7 +218,7 @@ export function writeAuditFile(dataDir: string, day: string, lines = 3): string 
   const dir = path.join(dataDir, AUDIT_DIR);
   mkdirSync(dir, { recursive: true });
   let text = '';
-  for (let i = 0; i < lines; i++) text += `${JSON.stringify({ v: 1, id: i + 1, at: `${day}T01:00:00.000Z`, cat: 'admin', kind: 'admin', note: `moor-test-${day}-${i}` })}\n`;
+  for (let i = 0; i < lines; i++) text += `${JSON.stringify({ v: 1, id: i + 1, at: `${day}T01:00:00.000Z`, cat: 'admin', kind: 'admin', note: `deepsea-test-${day}-${i}` })}\n`;
   writeFileSync(path.join(dir, `${day}.jsonl`), text);
   return text;
 }
@@ -337,7 +337,7 @@ export function adminHttpTo(
   body?: unknown,
   cookie?: string,
 ): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: any }> {
-  const headers: Record<string, string> = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, 'x-moor-admin': '1' };
+  const headers: Record<string, string> = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, 'x-deepsea-admin': '1' };
   if (cookie !== undefined) headers.cookie = cookie;
   const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), 'utf8');
   if (payload !== undefined) headers['content-type'] = 'application/json';

@@ -61,7 +61,7 @@ it(
     const d14 = placeOldBackup(e.backupDir, localDaysBefore(at, 14));
     const d1 = placeOldBackup(e.backupDir, localDaysBefore(at, 1));
     // 不是正式名字的东西不动
-    writeFileSync(path.join(e.backupDir, 'moor-test-note.txt'), 'x');
+    writeFileSync(path.join(e.backupDir, 'deepsea-test-note.txt'), 'x');
 
     const s = e.scheduler();
     await runAtHour(e, s);
@@ -74,7 +74,7 @@ it(
     expect(left).not.toContain(d20);
     expect(left).not.toContain(d15);
     expect(left).toEqual([d14, d1, today].sort());
-    expect(entries(e.backupDir)).toContain('moor-test-note.txt');
+    expect(entries(e.backupDir)).toContain('deepsea-test-note.txt');
   },
   MODULE_TEST_MS,
 );
@@ -91,7 +91,7 @@ it(
     // 今天的备份在审计那一步失败
     const s = e.scheduler({
       onStep: (step) => {
-        if (step === 'audit') throw new Error('moor-test: 写审计文件失败');
+        if (step === 'audit') throw new Error('deepsea-test: 写审计文件失败');
       },
     });
     await runAtHour(e, s);
@@ -112,7 +112,7 @@ it(
     env = await makeModuleEnv('bk-unwritable');
     const e = env;
     // 备份目录的上一级是普通文件：mkdir 必然失败（不靠改权限）
-    const blocker = path.join(e.root, 'moor-test-blocker');
+    const blocker = path.join(e.root, 'deepsea-test-blocker');
     writeFileSync(blocker, 'not a directory');
     e.config.dir = path.join(blocker, 'backups');
     writeAuditFile(e.dataDir, utcDay(e.clock.now()));
@@ -160,7 +160,7 @@ it(
     let failAt: BackupStep | undefined;
     const s = e.scheduler({
       onStep: (step) => {
-        if (step === failAt) throw new Error('moor-test: 这一步失败');
+        if (step === failAt) throw new Error('deepsea-test: 这一步失败');
       },
     });
     const logStart = e.logLines.length;

@@ -5,8 +5,8 @@
 // 直接用 agent/src/streams.ts 的 StreamManager，不经网关：send 记下发出的帧，backlog() 返回测试手动设置的值。
 // 不依赖 WebSocket 的 bufferedAmount（Windows 内核一次收下整个 send，见 docs/lessons.md）。
 import { describe, expect, test } from 'vitest';
-import { STREAM_MAX_DATA_BYTES, STREAM_WINDOW_BYTES } from '@moor/protocol';
-import type { AgentStreamFrame } from '@moor/protocol';
+import { STREAM_MAX_DATA_BYTES, STREAM_WINDOW_BYTES } from '@deepsea/protocol';
+import type { AgentStreamFrame } from '@deepsea/protocol';
 import { STREAM_BACKLOG_PAUSE_BYTES, STREAM_BACKLOG_POLL_MS, StreamManager } from '../../../src/streams.ts';
 import type { StreamHandle } from '../../../src/streams.ts';
 

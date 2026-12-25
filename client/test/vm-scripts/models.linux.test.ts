@@ -1,6 +1,6 @@
 // 「不显示 Claude 账号信息和额度 / 模型列表」在 VM（Linux）上实际跑的过滤脚本（tasks 12.1，p1c design.md 决策 8、14）：
 // exec-claude.ts 的 MODELS_FILTER_SCRIPT 从 stdin 读 claude 的 stream-json 输出，只打印 models 和 commands，账号字段不离开 VM。
-// 用 bash 直接跑 `python3 -c <脚本>`，输入用录下的初始化响应（models.jsonl），邮箱换成 moor-account@example.invalid。
+// 用 bash 直接跑 `python3 -c <脚本>`，输入用录下的初始化响应（models.jsonl），邮箱换成 deepsea-account@example.invalid。
 //
 // 脚本的输出约定（本测试定的，实现照此）：
 // - 找到 initialize 的成功响应（control_response，response.subtype 为 success，带 models）时：stdout 只有一行 JSON
@@ -17,10 +17,10 @@ import type { Json } from '../scenarios/desktop-client/chat-recording.ts';
 async function runFilter(input: string): Promise<{ status: number | null; stdout: string; stderr: string }> {
   const { MODELS_FILTER_SCRIPT } = await execClaude();
   expect(typeof MODELS_FILTER_SCRIPT).toBe('string');
-  const r = spawnSync('bash', ['-c', 'exec python3 -c "$MOOR_MODELS_FILTER"'], {
+  const r = spawnSync('bash', ['-c', 'exec python3 -c "$DEEPSEA_MODELS_FILTER"'], {
     input,
     encoding: 'utf8',
-    env: { ...process.env, MOOR_MODELS_FILTER: MODELS_FILTER_SCRIPT },
+    env: { ...process.env, DEEPSEA_MODELS_FILTER: MODELS_FILTER_SCRIPT },
     timeout: 15_000,
   });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
@@ -39,13 +39,13 @@ function initLine(extra: Json = {}): { line: string; models: Json[] } {
 }
 
 /** 一条带账号邮箱的其他消息（不该被原样带出去）。 */
-const SYSTEM_WITH_ACCOUNT = JSON.stringify({ type: 'system', subtype: 'status', account: { email: ACCOUNT_EMAIL, organization: 'moor-test-org' } });
+const SYSTEM_WITH_ACCOUNT = JSON.stringify({ type: 'system', subtype: 'status', account: { email: ACCOUNT_EMAIL, organization: 'deepsea-test-org' } });
 
 function expectNoAccount(stdout: string): void {
   expect(stdout).not.toContain(ACCOUNT_EMAIL);
   expect(stdout).not.toContain('"account"');
   expect(stdout).not.toContain('subscriptionType');
-  expect(stdout).not.toContain('moor-test-org');
+  expect(stdout).not.toContain('deepsea-test-org');
 }
 
 describe('模型列表过滤脚本', () => {
@@ -64,11 +64,11 @@ describe('模型列表过滤脚本', () => {
   });
 
   it('不显示 Claude 账号信息和额度 / 模型列表：commands 原样带出，账号照样去掉', async () => {
-    const { line } = initLine({ commands: [{ name: 'moor-cmd', description: 'moor test command', argumentHint: '<arg>' }] });
+    const { line } = initLine({ commands: [{ name: 'deepsea-cmd', description: 'deepsea test command', argumentHint: '<arg>' }] });
     const r = await runFilter(`${line}\n`);
     expect(r.status).toBe(0);
     const out = JSON.parse(r.stdout.trim()) as Json;
-    expect((out.commands as Json[]).map((c) => c.name)).toEqual(['moor-cmd']);
+    expect((out.commands as Json[]).map((c) => c.name)).toEqual(['deepsea-cmd']);
     expectNoAccount(r.stdout);
   });
 
@@ -83,7 +83,7 @@ describe('模型列表过滤脚本', () => {
       '42',
       'null',
       SYSTEM_WITH_ACCOUNT,
-      JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: 'other', error: 'moor-test error' } }),
+      JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: 'other', error: 'deepsea-test error' } }),
       line,
       SYSTEM_WITH_ACCOUNT,
       'trailing garbage',
@@ -102,7 +102,7 @@ describe('模型列表过滤脚本', () => {
     const inputs = [
       '',
       `not json\n${SYSTEM_WITH_ACCOUNT}\n`,
-      `${JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: 'models', error: 'moor-test error' } })}\n`,
+      `${JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: 'models', error: 'deepsea-test error' } })}\n`,
     ];
     for (const input of inputs) {
       const r = await runFilter(input);

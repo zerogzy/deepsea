@@ -27,7 +27,7 @@
 // - 安静期用 FAST_QUIET_MS（只为提速，见 chat-bridge.ts）。
 import { expect, onTestFinished, test } from 'vitest';
 import { ClientError, RpcCallError } from '../../../../packages/client-core/src/index.ts';
-import type { MoorClient } from '../../../../packages/client-core/src/index.ts';
+import type { DeepSeaClient } from '../../../../packages/client-core/src/index.ts';
 import type { ReplayScript } from '../../../../packages/test-kit/src/index.ts';
 import type { StopOutcome } from '../../../src/main/session-bridge.ts';
 import { BRIDGE_WAIT_MS, bridgeEnv, caseSid, evType, FAST_QUIET_MS } from './chat-bridge.ts';
@@ -48,7 +48,7 @@ type InterruptResult = { ok: true } | { ok: false; err: unknown };
  * 包一层 client-core 的客户端：调用原样转给 client（其他属性和方法也都转给它），只记下 session.interrupt 的结果；
  * interruptTimeoutMs 给出时把 session.interrupt 的期限换成它。
  */
-function recordingClient(client: MoorClient, interruptTimeoutMs?: number): { client: MoorClient; interrupts: InterruptResult[] } {
+function recordingClient(client: DeepSeaClient, interruptTimeoutMs?: number): { client: DeepSeaClient; interrupts: InterruptResult[] } {
   const interrupts: InterruptResult[] = [];
   const call = (async (method: string, params: unknown, opts?: { timeoutMs?: number }) => {
     if (method !== 'session.interrupt') return (client.call as (m: string, p: unknown, o?: unknown) => Promise<unknown>)(method, params, opts);
@@ -61,7 +61,7 @@ function recordingClient(client: MoorClient, interruptTimeoutMs?: number): { cli
       interrupts.push({ ok: false, err });
       throw err;
     }
-  }) as MoorClient['call'];
+  }) as DeepSeaClient['call'];
   const wrapped = new Proxy(client, {
     get(target, prop) {
       if (prop === 'call') return call;

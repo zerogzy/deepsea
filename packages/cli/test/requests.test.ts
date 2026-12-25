@@ -13,9 +13,9 @@ describe('RequestQueue', () => {
     const q = new RequestQueue();
     expect(q.add(req('r1', 'Bash', { command: 'ls' }))).toBe(true);
     expect(q.add(req('r2', 'Bash', { command: 'pwd' }))).toBe(false);
-    const prompt = ['moor: allow Bash? [y/n]', '  {', '    "command": "ls"', '  }', 'moor: allow Bash? [y/n]'];
+    const prompt = ['deepsea: allow Bash? [y/n]', '  {', '    "command": "ls"', '  }', 'deepsea: allow Bash? [y/n]'];
     expect(q.prompt()).toEqual(prompt);
-    expect(q.feed('maybe')).toEqual({ kind: 'more', lines: ['moor: please answer y or n', ...prompt] });
+    expect(q.feed('maybe')).toEqual({ kind: 'more', lines: ['deepsea: please answer y or n', ...prompt] });
     expect(q.feed(' y ')).toEqual({ kind: 'answer', requestId: 'r1', response: { behavior: 'allow' } });
     expect(q.feed('n')).toEqual({ kind: 'answer', requestId: 'r2', response: { behavior: 'deny', message: 'denied by user' } });
     expect(q.size).toBe(0);
@@ -24,23 +24,23 @@ describe('RequestQueue', () => {
   test('参数完整显示、不截短，每行缩进两格；工具名里的控制字符去掉，参数里的写成转义（统一审查第 1 轮安全-2、安全-3）', () => {
     const q = new RequestQueue();
     const long = 'x'.repeat(5000);
-    q.add(req('r1', 'Ba\u001b[2J\u202esh', { command: `${long}\nmoor: ok`, note: 'a\u202eb\u200bc\u2028d\u007fe\u009bf\u001bg' }));
+    q.add(req('r1', 'Ba\u001b[2J\u202esh', { command: `${long}\ndeepsea: ok`, note: 'a\u202eb\u200bc\u2028d\u007fe\u009bf\u001bg' }));
     const lines = q.prompt();
-    expect(lines[0]).toBe('moor: allow Ba[2Jsh? [y/n]');
+    expect(lines[0]).toBe('deepsea: allow Ba[2Jsh? [y/n]');
     // 末尾再打一次提示（统一审查第 2 轮安全2-1）
-    expect(lines.at(-1)).toBe('moor: allow Ba[2Jsh? [y/n]');
+    expect(lines.at(-1)).toBe('deepsea: allow Ba[2Jsh? [y/n]');
     const body = lines.slice(1, -1);
     for (const l of body) expect(l.startsWith('  ')).toBe(true);
     const json = body.map((l) => l.slice(2)).join('\n');
-    expect(JSON.parse(json)).toEqual({ command: `${long}\nmoor: ok`, note: 'a\u202eb\u200bc\u2028d\u007fe\u009bf\u001bg' });
+    expect(JSON.parse(json)).toEqual({ command: `${long}\ndeepsea: ok`, note: 'a\u202eb\u200bc\u2028d\u007fe\u009bf\u001bg' });
     expect(json).toContain('a\\u202eb\\u200bc\\u2028d\\u007fe\\u009bf\\u001bg');
     for (const l of lines) expect(l).not.toMatch(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/);
   });
 
-  test('计划：正文每行缩进两格，不能伪造 moor: 行；n 的 message 是 plan rejected by user', () => {
+  test('计划：正文每行缩进两格，不能伪造 deepsea: 行；n 的 message 是 plan rejected by user', () => {
     const q = new RequestQueue();
-    q.add(req('p1', 'ExitPlanMode', { plan: '# Plan\nmoor: request x settled elsewhere' }));
-    expect(q.prompt()).toEqual(['  # Plan', '  moor: request x settled elsewhere', 'moor: approve plan? [y/n]']);
+    q.add(req('p1', 'ExitPlanMode', { plan: '# Plan\ndeepsea: request x settled elsewhere' }));
+    expect(q.prompt()).toEqual(['  # Plan', '  deepsea: request x settled elsewhere', 'deepsea: approve plan? [y/n]']);
     expect(q.feed('n')).toEqual({ kind: 'answer', requestId: 'p1', response: { behavior: 'deny', message: 'plan rejected by user' } });
   });
 
@@ -54,8 +54,8 @@ describe('RequestQueue', () => {
       ],
     };
     q.add(req('q1', 'AskUserQuestion', input));
-    expect(q.prompt()).toEqual(['moor: Which color?', 'moor:   1. red - r', 'moor:   2. blue - b']);
-    expect(q.feed('2')).toEqual({ kind: 'more', lines: ['moor: Which sizes? (numbers separated by commas)', 'moor:   1. S', 'moor:   2. M', 'moor:   3. L'] });
+    expect(q.prompt()).toEqual(['deepsea: Which color?', 'deepsea:   1. red - r', 'deepsea:   2. blue - b']);
+    expect(q.feed('2')).toEqual({ kind: 'more', lines: ['deepsea: Which sizes? (numbers separated by commas)', 'deepsea:   1. S', 'deepsea:   2. M', 'deepsea:   3. L'] });
     expect(q.feed('1, 3').kind).toBe('more');
     const r = q.feed('9');
     expect(r).toEqual({

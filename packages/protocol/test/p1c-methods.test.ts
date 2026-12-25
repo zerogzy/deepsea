@@ -63,10 +63,10 @@ describe('session.open 新参数的其他细节', () => {
   });
 
   it('BAD_REQUEST 的错误信息只带字段路径，不回显收到的值', () => {
-    const r = parseParams('session.open', { disabledMcpServers: ['moor-secret-name\n'] });
+    const r = parseParams('session.open', { disabledMcpServers: ['deepsea-secret-name\n'] });
     expect(r.ok).toBe(false);
     if (!r.ok) {
-      expect(r.error.message).not.toContain('moor-secret-name');
+      expect(r.error.message).not.toContain('deepsea-secret-name');
       expect(r.error.message).toContain('disabledMcpServers');
     }
   });
@@ -92,7 +92,7 @@ describe('session.list 和 session.pendingRequests 的结果（p1c design.md 决
     lastSeq: 0,
     claudeSessionId: UUID,
     pending: 0,
-    cwd: '/home/moor-test',
+    cwd: '/home/deepsea-test',
     model: 'haiku',
     effort: 'low',
     permissionMode: 'acceptEdits',

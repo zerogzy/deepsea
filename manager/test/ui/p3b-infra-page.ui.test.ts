@@ -24,11 +24,11 @@ import { openAdminUi, UI_WAIT_MS } from './harness.ts';
 import { IDS, tid } from './ids.ts';
 
 /** 页面标题（index.html 的 <title>）。 */
-const PAGE_TITLE = 'Moor 管理后台';
+const PAGE_TITLE = 'DeepSea 管理后台';
 /** 规格「未连通的原因按原文显示」里的原因原文。 */
 const HTML_REASON = `<img src=x onerror="document.title='pwned'">`;
-/** 假的 frp token（moor-test- 开头）。 */
-const FRP_TOKEN = 'moor-test-frp-ui-token-7f3a';
+/** 假的 frp token（deepsea-test- 开头）。 */
+const FRP_TOKEN = 'deepsea-test-frp-ui-token-7f3a';
 const REINSTALL_PATH = '/admin/api/infra/network/reinstall';
 
 let ui: AdminUi | undefined;
@@ -219,7 +219,7 @@ describe('admin-console / 后台的基础设施页 / 重新安装网络要确认
     await page.locator(tid(IDS.infraNetworkReinstall)).waitFor({ state: 'visible' });
     // 页面上再走一次接口往返（同源 fetch 按顺序发出），之前要是发过重新安装的请求，这时已经记下了
     await page.evaluate(async () => {
-      await fetch('/admin/api/infra', { headers: { 'X-Moor-Admin': '1' }, credentials: 'same-origin' });
+      await fetch('/admin/api/infra', { headers: { 'X-DeepSea-Admin': '1' }, credentials: 'same-origin' });
     });
     // THEN：没有发出重新安装的请求
     expect(reinstalls, '取消之后没有发出 POST infra/network/reinstall').toHaveLength(0);

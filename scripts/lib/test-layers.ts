@@ -3,7 +3,7 @@
 //   单元        *.test.ts        宿主机
 //   集成        *.int.test.ts    宿主机
 //   Linux 专有  *.linux.test.ts  开发 VM（只在 Linux 上收集）
-//   端到端      *.e2e.test.ts    开发 VM 加宿主机，真实 claude（只在 MOOR_E2E=1 时收集）
+//   端到端      *.e2e.test.ts    开发 VM 加宿主机，真实 claude（只在 DEEPSEA_E2E=1 时收集）
 //   界面        *.ui.test.ts     宿主机，启动 Electron（只在 Windows 上收集；串行，单个用例 60 秒）
 //
 // 按平台、按环境排除测试统一写在这里，测试代码里不写 skip。
@@ -52,7 +52,7 @@ export function testLayers({ platform, env }: LayerEnv): Layer[] {
     layer('integration', '*.int.test.ts', platform === 'win32' ? [] : WINDOWS_ONLY_INTEGRATION),
   ];
   if (platform === 'linux') layers.push(layer('linux', '*.linux.test.ts'));
-  if (env.MOOR_E2E === '1') layers.push(layer('e2e', '*.e2e.test.ts'));
+  if (env.DEEPSEA_E2E === '1') layers.push(layer('e2e', '*.e2e.test.ts'));
   if (platform === 'win32') layers.push({ ...layer('ui', '*.ui.test.ts'), serial: true, timeoutMs: UI_TEST_TIMEOUT_MS });
   return layers;
 }

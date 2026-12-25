@@ -166,7 +166,7 @@ test('停止 / 中断没成功（P1c 停止没有完成）', async () => {
     const [interrupt] = controlInputs(s, 'interrupt');
     expect(interrupt!.fileLine).toBe(12);
     return [
-      { kind: 'replace', line: 13, with: 'control_error', error: 'moor-test interrupt rejected', error_code: 'rejected' },
+      { kind: 'replace', line: 13, with: 'control_error', error: 'deepsea-test interrupt rejected', error_code: 'rejected' },
       { kind: 'delay', beforeLine: 14, ms: 600_000 },
     ];
   });

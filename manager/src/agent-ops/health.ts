@@ -15,8 +15,8 @@
 //     或 email 时清空。VM 销毁成功后由 VmLifecycle 的 onDestroyed 调 recomputeDuplicates 重算一次（第 1 轮审查 B11）。
 // - 已销毁的 VM 不再更新；正在销毁的只存健康信息，不告警。
 // - 日志只有 vmId 和结果类别，不记 email、组织名、额度。
-import { MANAGER_METHOD_TIMEOUT_MS } from '@moor/protocol';
-import type { AgentHealth } from '@moor/protocol';
+import { MANAGER_METHOD_TIMEOUT_MS } from '@deepsea/protocol';
+import type { AgentHealth } from '@deepsea/protocol';
 import type { Clock, TimerHandle } from '../clock.ts';
 import type { Gateway } from '../gateway.ts';
 import type { Logger } from '../log.ts';

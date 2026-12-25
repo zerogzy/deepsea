@@ -6,7 +6,7 @@
 // - 用系统的 tar（参数数组，不经 shell）解到临时目录，每个文件的 SHA-256 再比一遍，有一个不对就退出 1、什么都不放进安装位置；
 // - 都对上：先写到安装位置里的临时名再改名；
 // - bestEffort：任何失败只打印一条警告，退出 0；
-// - 不是 Windows：退出 0；环境变量 MOOR_SKIP_FRP=1：退出 0。
+// - 不是 Windows：退出 0；环境变量 DEEPSEA_SKIP_FRP=1：退出 0。
 import { execFile } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -38,8 +38,8 @@ export interface FetchFrpOptions {
 export async function fetchFrp(options: FetchFrpOptions): Promise<number> {
   const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   const env = options.env ?? process.env;
-  if (env['MOOR_SKIP_FRP'] === '1') {
-    log('fetch-frp: MOOR_SKIP_FRP=1，跳过');
+  if (env['DEEPSEA_SKIP_FRP'] === '1') {
+    log('fetch-frp: DEEPSEA_SKIP_FRP=1，跳过');
     return 0;
   }
   if ((options.platform ?? process.platform) !== 'win32') return 0;
@@ -68,7 +68,7 @@ async function install(options: FetchFrpOptions, log: (line: string) => void): P
     log('fetch-frp: 已经装好，不用下载');
     return;
   }
-  const work = await mkdtemp(path.join(os.tmpdir(), 'moor-fetch-frp-'));
+  const work = await mkdtemp(path.join(os.tmpdir(), 'deepsea-fetch-frp-'));
   try {
     const zip = path.join(work, 'frp.zip');
     try {

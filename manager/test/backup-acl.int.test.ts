@@ -46,7 +46,7 @@ describe('备份的访问权限', () => {
   test('备份根目录上有别的主体的显式可继承 ACE：新建的备份里没有它', async () => {
     const dataDir = makeTempDir('backup-acl-data');
     for (const f of [CA_CERT_FILE, CA_KEY_FILE, AGENT_ENTRY_CERT_FILE, AGENT_ENTRY_KEY_FILE, CLIENT_ENTRY_CERT_FILE, CLIENT_ENTRY_KEY_FILE]) {
-      writeFileSync(path.join(dataDir, f), `moor-test-${f}`);
+      writeFileSync(path.join(dataDir, f), `deepsea-test-${f}`);
     }
     mkdirSync(path.join(dataDir, 'audit'));
     const store = openStore(path.join(dataDir, DB_FILE));

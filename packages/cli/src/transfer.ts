@@ -8,9 +8,9 @@ import { basename, dirname, join } from 'node:path';
 import process from 'node:process';
 import type { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { partFileName } from '@moor/protocol';
-import type { FsEntry, FsEntryType } from '@moor/protocol';
-import type { MoorClient } from '@moor/client-core';
+import { partFileName } from '@deepsea/protocol';
+import type { FsEntry, FsEntryType } from '@deepsea/protocol';
+import type { DeepSeaClient } from '@deepsea/client-core';
 import type { Command } from './args.ts';
 import { cleanLine, escapeName } from './sanitize.ts';
 
@@ -19,11 +19,11 @@ export const CANCEL_WAIT_MS = 5000;
 export const INTERRUPTED_EXIT_CODE = 130;
 
 function say(text: string): void {
-  process.stderr.write(`moor: ${text}\n`);
+  process.stderr.write(`deepsea: ${text}\n`);
 }
 
 /** 连上之后要做的事；返回退出码。 */
-export type Run = (client: MoorClient) => Promise<number>;
+export type Run = (client: DeepSeaClient) => Promise<number>;
 
 /** 本地检查失败时直接给出退出码（已打印原因），否则给出 run。 */
 export type Prepared = { code: number } | { run: Run };
@@ -102,7 +102,7 @@ async function* readLocal(fh: FileHandle): AsyncGenerator<Uint8Array> {
   }
 }
 
-async function runUpload(client: MoorClient, cmd: Extract<Command, { kind: 'upload' }>, fh: FileHandle): Promise<number> {
+async function runUpload(client: DeepSeaClient, cmd: Extract<Command, { kind: 'upload' }>, fh: FileHandle): Promise<number> {
   const intr = new Interrupt();
   try {
     const h = client.upload(cmd.remote, readLocal(fh), { overwrite: cmd.overwrite });
@@ -185,7 +185,7 @@ export async function placeDownloaded(tmp: string, target: string, overwrite: bo
   return 'ok';
 }
 
-async function runDownload(client: MoorClient, cmd: Extract<Command, { kind: 'download' }>): Promise<number> {
+async function runDownload(client: DeepSeaClient, cmd: Extract<Command, { kind: 'download' }>): Promise<number> {
   const intr = new Interrupt();
   let tmp: string | undefined;
   let out: Writable | undefined;
@@ -284,7 +284,7 @@ export function formatEntry(e: FsEntry): string {
   return `${TYPE_MARK[e.type]} ${e.size} ${isoTime(e.mtimeMs)} ${escapeName(e.name)}`;
 }
 
-export async function runLs(client: MoorClient, path: string): Promise<number> {
+export async function runLs(client: DeepSeaClient, path: string): Promise<number> {
   const r = await client.call('fs.list', { path });
   const entries = [...r.entries].sort((a, b) => compareCodePoints(a.name, b.name));
   for (const e of entries) process.stdout.write(`${formatEntry(e)}\n`);
@@ -325,7 +325,7 @@ function ignoreLateOutputErrors(): void {
   process.stderr.on('error', () => {});
 }
 
-export async function runExecStream(client: MoorClient, command: string): Promise<number> {
+export async function runExecStream(client: DeepSeaClient, command: string): Promise<number> {
   const intr = new Interrupt();
   let offOutputError = (): void => {};
   try {

@@ -7,11 +7,11 @@ import { makeTempDir } from '../../packages/test-kit/src/index.ts';
 import { AUTH_FILE, createAuthStore } from '../src/main/auth-store.ts';
 import type { SafeStorageLike } from '../src/main/auth-store.ts';
 
-/** 假的记住登录的凭据（不是 moor_rt_ 的真格式）。 */
-const REFRESH = 'moor-test-refresh-plain';
+/** 假的记住登录的凭据（不是 deepsea_rt_ 的真格式）。 */
+const REFRESH = 'deepsea-test-refresh-plain';
 const EXPIRES = '2027-01-23T00:00:00.000Z';
 const USER = 'alice';
-const CA = '-----BEGIN CERTIFICATE-----\nMOORTEST\n-----END CERTIFICATE-----\n';
+const CA = '-----BEGIN CERTIFICATE-----\nDEEPSEATEST\n-----END CERTIFICATE-----\n';
 const URL = 'wss://localhost:1/client';
 
 /** 假的加密：反转再加前缀，密文里不含原文。 */
@@ -109,7 +109,7 @@ describe('auth-store', () => {
   // p2-manager tasks.md 18.5：P1c 保存的是客户端 token（tokenEnc），P2 起不能用了
   test('P1c 旧格式的 auth.json：当作没登录，删掉 token 字段，地址和 CA 留着', () => {
     const dir = makeTempDir('authstore');
-    const oldToken = 'moor-test-old-client-token';
+    const oldToken = 'deepsea-test-old-client-token';
     const safe = fakeSafeStorage();
     writeFileSync(path.join(dir, AUTH_FILE), JSON.stringify({ url: URL, ca: CA, tokenEnc: safe.encryptString(oldToken).toString('base64') }));
     const store = createAuthStore({ dir, safeStorage: safe });

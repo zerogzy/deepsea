@@ -3,7 +3,7 @@
 // fs.remove、fs.mkdir 在响应回来时写路径和结局；fs.upload、fs.download 在流结束时写路径、字节数、按管理端转发的 DATA 帧算的
 // SHA-256 和结局（完成、取消、出错），不存内容；fs.list、fs.stat、fs.realpath 不记）；manager/src/audit/types.ts
 // （kind transfer：method、path、bytes、sha256、outcome 'completed'|'cancelled'|'error'）。
-import { streamEndFrame, STREAM_MAX_DATA_BYTES } from '@moor/protocol';
+import { streamEndFrame, STREAM_MAX_DATA_BYTES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
@@ -40,9 +40,9 @@ function content(bytes: number, marker: string): Buffer {
 describe('audit-log / 记录文件操作 / 下载的哈希', () => {
   test('下载一个 100 KiB 的文件：审计里这条记录的字节数为 102400，SHA-256 等于管理端转发出去的数据的 SHA-256；审计里没有文件内容', async () => {
     const { m, ctx } = await setup();
-    const marker = 'moor-test-file-content-marker-7f3a';
+    const marker = 'deepsea-test-file-content-marker-7f3a';
     const file = content(102400, marker);
-    sendRpc(ctx.c, 'dl-1', 'fs.download', { streamId: 1, path: '/home/moor/data.bin' });
+    sendRpc(ctx.c, 'dl-1', 'fs.download', { streamId: 1, path: '/home/deepsea/data.bin' });
     const req = await ctx.A.next(isClientRequest('fs.download'));
     const cid = req.cid as string;
     ctx.A.send({ ch: 'rpc', id: req.id, result: { size: file.length, mtimeMs: 1_700_000_000_000 } });
@@ -57,7 +57,7 @@ describe('audit-log / 记录文件操作 / 下载的哈希', () => {
 
     const recs = await waitAudit(m, (r) => transfers(r).length >= 1, '下载的记录');
     const r = transfers(recs)[0]!;
-    expect(r).toMatchObject({ cat: 'file', kind: 'transfer', method: 'fs.download', path: '/home/moor/data.bin', bytes: 102400, outcome: 'completed' });
+    expect(r).toMatchObject({ cat: 'file', kind: 'transfer', method: 'fs.download', path: '/home/deepsea/data.bin', bytes: 102400, outcome: 'completed' });
     expect(r.sha256).toBe(sha256(out));
     expect(r.vm).toEqual({ id: ctx.vmId, name: 'vm-a' });
     expect(r.sub).toEqual({ id: ctx.subId, name: 'alice' });
@@ -74,12 +74,12 @@ describe('audit-log / 记录文件操作 / 下载的哈希', () => {
 describe('audit-log / 记录文件操作 / 取消的上传', () => {
   test('上传到一半取消：审计里这条记录的结局为取消，字节数是取消前转发的字节数，SHA-256 按转发的数据算', async () => {
     const { m, ctx } = await setup();
-    sendRpc(ctx.c, 'up-1', 'fs.upload', { streamId: 2, path: '/home/moor/upload.bin' });
+    sendRpc(ctx.c, 'up-1', 'fs.upload', { streamId: 2, path: '/home/deepsea/upload.bin' });
     const req = await ctx.A.next(isClientRequest('fs.upload'));
     ctx.A.send({ ch: 'rpc', id: req.id, result: {} });
     expect((await ctx.c.next(isResponse('up-1'))).error).toBeUndefined();
 
-    const sent = content(3000, 'moor-test-upload-marker-c41e');
+    const sent = content(3000, 'deepsea-test-upload-marker-c41e');
     const chunks = [sent.subarray(0, 1000), sent.subarray(1000, 3000)];
     for (const chunk of chunks) {
       ctx.c.sendStream({ op: 'data', streamId: 2, data: chunk });
@@ -90,26 +90,26 @@ describe('audit-log / 记录文件操作 / 取消的上传', () => {
 
     const recs = await waitAudit(m, (r) => transfers(r).length >= 1, '上传的记录');
     const r = transfers(recs)[0]!;
-    expect(r).toMatchObject({ method: 'fs.upload', path: '/home/moor/upload.bin', bytes: 3000, outcome: 'cancelled' });
+    expect(r).toMatchObject({ method: 'fs.upload', path: '/home/deepsea/upload.bin', bytes: 3000, outcome: 'cancelled' });
     expect(r.sha256).toBe(sha256(sent));
-    expect(await auditText(m)).not.toContain('moor-test-upload-marker-c41e');
+    expect(await auditText(m)).not.toContain('deepsea-test-upload-marker-c41e');
   });
 });
 
 describe('audit-log / 记录文件操作（要求的其余部分）', () => {
   test('fs.rename、fs.remove、fs.mkdir 记路径和结果；fs.list、fs.stat、fs.realpath 不记', async () => {
     const { m, ctx } = await setup();
-    await call(ctx.c, ctx.A, 'l', 'fs.list', { path: '/home/moor' }, { result: { entries: [], truncated: false, omitted: 0 } });
-    await call(ctx.c, ctx.A, 'st', 'fs.stat', { path: '/home/moor/a' }, { result: { type: 'file', size: 1, mtimeMs: 0, atimeMs: 0 } });
-    await call(ctx.c, ctx.A, 'rp', 'fs.realpath', { path: '/home/moor/a' }, { result: { path: '/home/moor/a' } });
-    await call(ctx.c, ctx.A, 'mk', 'fs.mkdir', { path: '/home/moor/new', recursive: true }, { result: {} });
-    await call(ctx.c, ctx.A, 'mv', 'fs.rename', { from: '/home/moor/a', to: '/home/moor/b' }, { result: {} });
-    await call(ctx.c, ctx.A, 'rm', 'fs.remove', { path: '/home/moor/gone' }, { error: { code: 'FS_FAILED', message: 'not found', data: { reason: 'not_found' } } });
+    await call(ctx.c, ctx.A, 'l', 'fs.list', { path: '/home/deepsea' }, { result: { entries: [], truncated: false, omitted: 0 } });
+    await call(ctx.c, ctx.A, 'st', 'fs.stat', { path: '/home/deepsea/a' }, { result: { type: 'file', size: 1, mtimeMs: 0, atimeMs: 0 } });
+    await call(ctx.c, ctx.A, 'rp', 'fs.realpath', { path: '/home/deepsea/a' }, { result: { path: '/home/deepsea/a' } });
+    await call(ctx.c, ctx.A, 'mk', 'fs.mkdir', { path: '/home/deepsea/new', recursive: true }, { result: {} });
+    await call(ctx.c, ctx.A, 'mv', 'fs.rename', { from: '/home/deepsea/a', to: '/home/deepsea/b' }, { result: {} });
+    await call(ctx.c, ctx.A, 'rm', 'fs.remove', { path: '/home/deepsea/gone' }, { error: { code: 'FS_FAILED', message: 'not found', data: { reason: 'not_found' } } });
 
     const recs = await waitAudit(m, (r) => r.some((x) => x.method === 'fs.remove'), 'fs.remove 的记录');
     const ops = recs.filter((x) => x.cat === 'file');
     expect(ops.map((x) => x.method)).toEqual(['fs.mkdir', 'fs.rename', 'fs.remove']);
-    expect(ops.map((x) => x.params)).toEqual([{ path: '/home/moor/new', recursive: true }, { from: '/home/moor/a', to: '/home/moor/b' }, { path: '/home/moor/gone' }]);
+    expect(ops.map((x) => x.params)).toEqual([{ path: '/home/deepsea/new', recursive: true }, { from: '/home/deepsea/a', to: '/home/deepsea/b' }, { path: '/home/deepsea/gone' }]);
     expect(ops.map((x) => x.outcome)).toEqual([{ ok: true }, { ok: true }, { error: 'FS_FAILED' }]);
   });
 });

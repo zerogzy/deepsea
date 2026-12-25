@@ -13,7 +13,7 @@ import { generateCa } from '../../../src/tls.ts';
 const NAME = 'vm-test-1';
 const RELAY_PORT = 8443;
 /** 假的接入 token，只用于测试。 */
-const TOKEN = 'moor_at_FAKE-token_for_test';
+const TOKEN = 'deepsea_at_FAKE-token_for_test';
 /** 规格「第一次开机之后」给的 VLAN 5 的网关。 */
 const VLAN5_GATEWAY = '10.64.0.21';
 
@@ -47,7 +47,7 @@ describe('vm-provisioning / VM 里的 DNS 查询带 EDNS0 / seed 的 runcmd 里�
     expect(runcmd.filter((c) => c === cmd), `runcmd 里应正好一条 ${cmd}`).toHaveLength(1);
     expect(cmd).toContain(`nameserver ${VLAN5_GATEWAY}`);
     expect(cmd).toContain('options edns0');
-    expect(cmd).toContain('/etc/resolv.conf.moor');
+    expect(cmd).toContain('/etc/resolv.conf.deepsea');
     expect(cmd).toContain('mv -T');
   });
 
@@ -86,6 +86,6 @@ describe('vm-provisioning / VM 里的 DNS 查询带 EDNS0 / resolvConfCommand �
   });
 
   test('合法的网关和绝对路径不抛错（对照）', () => {
-    expect(() => resolvConfCommand('10.64.1.145', '/tmp/moor-test-x/resolv.conf')).not.toThrow();
+    expect(() => resolvConfCommand('10.64.1.145', '/tmp/deepsea-test-x/resolv.conf')).not.toThrow();
   });
 });

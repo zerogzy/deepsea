@@ -38,7 +38,7 @@ describe('端到端脚手架', () => {
   }, 120_000);
 
   test('vmExec 能看到中转端进程和本次的凭据目录；stop 后进程退出、目录删除、网关记下下线', async () => {
-    const dirs = `ls -d /tmp/moor-test-${getRunId()}-e2eagent-* 2>/dev/null | wc -l`;
+    const dirs = `ls -d /tmp/deepsea-test-${getRunId()}-e2eagent-* 2>/dev/null | wc -l`;
     const before = await vmExec(`kill -0 ${agent.pid} && echo alive; ${dirs}`);
     expect(before.code).toBe(0);
     expect(before.stdout).toBe('alive\n1\n');

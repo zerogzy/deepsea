@@ -97,7 +97,7 @@ describe('audit-log / 审计的存储和保留 / 过期清理', () => {
   test('VM 销毁、子账号删除都不删审计', async () => {
     const m = (tm = await startTestManager());
     const s = await m.adminSession();
-    const aliceRes = await s.post('/admin/api/sub-accounts', { username: 'alice', password: 'moor-test-pass-1' });
+    const aliceRes = await s.post('/admin/api/sub-accounts', { username: 'alice', password: 'deepsea-test-pass-1' });
     expect(aliceRes.status).toBe(201);
     const aliceId = aliceRes.body.id as number;
     const vm = await s.post('/admin/api/vms', { name: 'vm-a', cpuCount: 2, memoryMiB: 4096, diskGiB: 64 });

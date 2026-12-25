@@ -72,7 +72,7 @@ function runRemote(tar: Buffer, testExit = 0, extraEnv: Record<string, string> =
       // sshd 启动的而读 ~/.bashrc，把真 pnpm 的目录插到 PATH 最前面（实测）。
       // 去掉 SSH_* 变量并换掉 HOME，保证用到的是假 pnpm。
       HOME: base,
-      MOOR_VM_ROOT: root,
+      DEEPSEA_VM_ROOT: root,
       PATH: `${fakeBin}:${process.env.PATH}`,
       FAKE_LOG: log,
       FAKE_TEST_EXIT: String(testExit),
@@ -99,8 +99,8 @@ test('装依赖时设 ELECTRON_SKIP_BINARY_DOWNLOAD=1：VM 上不下载 Electron
   expect(readFileSync(`${log}.env`, 'utf8')).toBe('ELECTRON_SKIP_BINARY_DOWNLOAD=1\n');
 });
 
-test('MOOR_VM_SYNC_ONLY=1：同步、装依赖，不跑测试，退出码 0', () => {
-  const r = runRemote(makeTar(v1), 1, { MOOR_VM_SYNC_ONLY: '1' });
+test('DEEPSEA_VM_SYNC_ONLY=1：同步、装依赖，不跑测试，退出码 0', () => {
+  const r = runRemote(makeTar(v1), 1, { DEEPSEA_VM_SYNC_ONLY: '1' });
   expect(r.status, r.stderr).toBe(0);
   expect(readFileSync(path.join(work, 'a.ts'), 'utf8')).toBe('a');
   expect(pnpmCalls()).toEqual(['install --frozen-lockfile']);
@@ -187,20 +187,20 @@ test('装依赖失败时：退出码非 0，不跑测试，不写下依赖标记
   expect(pnpmCalls()).toEqual(['install --frozen-lockfile', 'install --frozen-lockfile', 'test:linux']);
 });
 
-// p1b-followups design.md 决策 4：没有默认目录，漏传 MOOR_VM_ROOT 的调用方直接失败，不悄悄用回共用目录。
+// p1b-followups design.md 决策 4：没有默认目录，漏传 DEEPSEA_VM_ROOT 的调用方直接失败，不悄悄用回共用目录。
 test.each([
   ['未设置', undefined],
   ['为空', ''],
-])('MOOR_VM_ROOT %s：以 2 退出，标准错误说明原因，HOME 下不新建目录，不装依赖也不跑测试', (_what, value) => {
+])('DEEPSEA_VM_ROOT %s：以 2 退出，标准错误说明原因，HOME 下不新建目录，不装依赖也不跑测试', (_what, value) => {
   const env: NodeJS.ProcessEnv = {
     ...hostEnv(),
     HOME: base,
     PATH: `${fakeBin}:${process.env.PATH}`,
     FAKE_LOG: log,
   };
-  // test:vm 在 VM 里跑本测试时，进程环境里有 test:vm 自己 export 的 MOOR_VM_ROOT，要先去掉。
-  delete env['MOOR_VM_ROOT'];
-  if (value !== undefined) env['MOOR_VM_ROOT'] = value;
+  // test:vm 在 VM 里跑本测试时，进程环境里有 test:vm 自己 export 的 DEEPSEA_VM_ROOT，要先去掉。
+  delete env['DEEPSEA_VM_ROOT'];
+  if (value !== undefined) env['DEEPSEA_VM_ROOT'] = value;
   const before = readdirSync(base).sort();
   const r = spawnSync('sh', ['-c', remoteCommand(readRemoteScript())], {
     input: makeTar(v1),
@@ -209,8 +209,8 @@ test.each([
     env,
   });
   expect(r.status, r.stderr).toBe(2);
-  expect(r.stderr).toContain('没有设置 MOOR_VM_ROOT');
+  expect(r.stderr).toContain('没有设置 DEEPSEA_VM_ROOT');
   expect(readdirSync(base).sort()).toEqual(before);
-  expect(existsSync(path.join(base, 'moor-vm'))).toBe(false);
+  expect(existsSync(path.join(base, 'deepsea-vm'))).toBe(false);
   expect(pnpmCalls()).toEqual([]);
 });

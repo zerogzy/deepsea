@@ -3,7 +3,7 @@
 // 依据：openspec/changes/p1c-desktop-client/specs/session-approval/spec.md 的这条需求；
 // design.md 决策 6「pendingRequests」（存下发布时的 ControlRequestEvent，按出现顺序；休眠和已结束的会话返回空数组）、
 // 决策 7（MethodSpec['session.pendingRequests']：params {sid}，result {requests: ControlRequestEvent[]}）。
-// 接口：@moor/protocol 的 MethodSpec['session.pendingRequests']、ControlRequestEvent。
+// 接口：@deepsea/protocol 的 MethodSpec['session.pendingRequests']、ControlRequestEvent。
 // sid 参数本身的校验在 packages/protocol/test/scenarios/agent-session/interrupt-params.test.ts。
 //
 // 录制 perm-allow：initialize → user → answer:allow（packages/test-kit/recordings/README.md），claude 请求批准一条 Bash。
@@ -70,7 +70,7 @@ describe('session-approval / 列出待回答的请求 / 有一个待回答的请
 });
 
 describe('session-approval / 列出待回答的请求 / 没订阅过的使用端拿到请求并回答', () => {
-  test('A 订阅时出现审批请求；B 之后才连上、不订阅就调用 session.pendingRequests，再用返回的 request_id 回答：B 拿到的和 A 收到的 control_request 相同；回答返回 {}，A 收到 outcome 为 answered 的 moor_request_settled', async () => {
+  test('A 订阅时出现审批请求；B 之后才连上、不订阅就调用 session.pendingRequests，再用返回的 request_id 回答：B 拿到的和 A 收到的 control_request 相同；回答返回 {}，A 收到 outcome 为 answered 的 deepsea_request_settled', async () => {
     const { gw, agent, client: a } = await setup(cleanups, { claude: loadRecording('perm-allow') });
     const sid = await openSession(a, { permissionMode: 'default' });
     await subscribe(a, sid, 0);
@@ -88,7 +88,7 @@ describe('session-approval / 列出待回答的请求 / 没订阅过的使用端
     expect(res.error).toBeUndefined();
     expect(res.result).toEqual({});
     const settled = await waitForEvent(a, sid, isSettled(req.msg.request_id));
-    expect(settled.msg).toEqual({ type: 'moor_request_settled', request_id: req.msg.request_id, outcome: 'answered' });
+    expect(settled.msg).toEqual({ type: 'deepsea_request_settled', request_id: req.msg.request_id, outcome: 'answered' });
     await waitForResults(a, sid, 1);
     expect(answersGiven(agent.claudes[0]!).map((g) => g.response.behavior)).toEqual(['allow']);
     expectNoReplayErrors(agent);
@@ -140,7 +140,7 @@ describe('session-approval / 列出待回答的请求 / 会话已休眠', () => 
 describe('session-approval / 列出待回答的请求 / 会话不存在', () => {
   test('对一个不存在的 sid 调用 session.pendingRequests：返回 NO_SUCH_SESSION', async () => {
     const { agent, client } = await setup(cleanups, { claude: loadRecording('single') });
-    await fails(client, 'session.pendingRequests', { sid: 'moor-test-no-such-session' }, 'NO_SUCH_SESSION');
+    await fails(client, 'session.pendingRequests', { sid: 'deepsea-test-no-such-session' }, 'NO_SUCH_SESSION');
     expect(agent.claudes).toHaveLength(0);
   });
 });

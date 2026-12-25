@@ -12,7 +12,7 @@ import { getRunId, makeTempDir } from '../../../../packages/test-kit/src/index.t
 import { runExec } from '../../../src/exec.ts';
 import { execWithTestShell } from './helpers.ts';
 
-const MARK_VAR = 'MOOR_EXEC_TEST_MARK';
+const MARK_VAR = 'DEEPSEA_EXEC_TEST_MARK';
 const markers: string[] = [];
 
 let dir: string;

@@ -1,5 +1,5 @@
 {
-  "name": "@moor/client-core",
+  "name": "@deepsea/client-core",
   "version": "0.0.0",
   "private": true,
   "description": "客户端连接、RPC、订阅和重连补发",
@@ -8,7 +8,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@moor/protocol": "workspace:*",
+    "@deepsea/protocol": "workspace:*",
     "ws": "8.23.1"
   },
   "devDependencies": {

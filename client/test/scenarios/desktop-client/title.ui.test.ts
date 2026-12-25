@@ -8,8 +8,8 @@ import { loginOk, scenario, windowTitle } from './login-helpers.ts';
 test('标题栏显示 VM 名 / 标题', async () => {
   await scenario(async ({ be, launch }) => {
     expect(DEFAULT_VM_NAME).toBe('vm-a');
-    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    await loginOk(moor, be);
-    await expect.poll(() => windowTitle(moor), { timeout: UI_WAIT_MS }).toBe('Moor - vm-a');
+    const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+    await loginOk(deepsea, be);
+    await expect.poll(() => windowTitle(deepsea), { timeout: UI_WAIT_MS }).toBe('DeepSea - vm-a');
   });
 });

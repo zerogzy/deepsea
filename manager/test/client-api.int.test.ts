@@ -29,7 +29,7 @@ afterEach(async () => {
 });
 
 async function start(): Promise<{ port: number; svc: SubAccountService; logs: string[] }> {
-  store = openStore(path.join(makeTempDir('client-api'), 'moor.db'));
+  store = openStore(path.join(makeTempDir('client-api'), 'deepsea.db'));
   const clock = createFakeClock();
   const logs: string[] = [];
   const logger = createLogger((l) => logs.push(l));
@@ -118,7 +118,7 @@ function chunkedRequest(
 test('不认识的路径 404，方法不对 405，Content-Type 不对 415，都带 no-store', async () => {
   const { port } = await start();
   const cases: Array<[number, string, Awaited<ReturnType<typeof request>>]> = [
-    [404, 'not_found', await request(port, 'POST', `${CLIENT_API_PREFIX}moor-test-nothing`, { body: '{}' })],
+    [404, 'not_found', await request(port, 'POST', `${CLIENT_API_PREFIX}deepsea-test-nothing`, { body: '{}' })],
     [404, 'not_found', await request(port, 'POST', `${CLIENT_API_PREFIX}login/x`, { body: '{}' })],
     [405, 'method_not_allowed', await request(port, 'GET', login)],
     [405, 'method_not_allowed', await request(port, 'PUT', login, { body: '{}' })],
@@ -165,7 +165,7 @@ test(`请求体超过 ${MAX_CLIENT_BODY_BYTES} 字节 413；坏 JSON、不是对
     expect(JSON.parse(res.text), body).toEqual({ error: 'bad_request' });
   }
   for (const body of ['{', '{"oldPassword":"a"}']) {
-    const res = await request(port, 'POST', `${CLIENT_API_PREFIX}password`, { body, auth: `Bearer moor_rt_${'a'.repeat(43)}` });
+    const res = await request(port, 'POST', `${CLIENT_API_PREFIX}password`, { body, auth: `Bearer deepsea_rt_${'a'.repeat(43)}` });
     expect(res.status, body).toBe(400);
   }
   // ticket、logout 的请求体可以为空，坏 JSON 仍是 400
@@ -175,7 +175,7 @@ test(`请求体超过 ${MAX_CLIENT_BODY_BYTES} 字节 413；坏 JSON、不是对
 
 test('Bearer 缺失、方案不对、为空都回 401 bad_credentials', async () => {
   const { port } = await start();
-  for (const auth of [undefined, 'Basic moor_rt_x', 'Bearer', 'Bearer ', `bearer moor_rt_${'a'.repeat(43)}`]) {
+  for (const auth of [undefined, 'Basic deepsea_rt_x', 'Bearer', 'Bearer ', `bearer deepsea_rt_${'a'.repeat(43)}`]) {
     for (const name of ['ticket', 'logout']) {
       const res = await request(port, 'POST', `${CLIENT_API_PREFIX}${name}`, { body: '{}', ...(auth !== undefined ? { auth } : {}) });
       expect(res.status, `${name} ${auth}`).toBe(401);
@@ -187,13 +187,13 @@ test('Bearer 缺失、方案不对、为空都回 401 bad_credentials', async ()
 test('处理时抛异常回 500 internal，日志只记异常类型名', async () => {
   const { port, svc, logs } = await start();
   svc.login = () => {
-    const e = new Error('moor-test-secret-in-message');
-    e.name = 'MoorTestBoom';
+    const e = new Error('deepsea-test-secret-in-message');
+    e.name = 'DeepSeaTestBoom';
     throw e;
   };
   const res = await request(port, 'POST', login, { body: '{"username":"a","password":"p"}' });
   expect(res.status).toBe(500);
   expect(JSON.parse(res.text)).toEqual({ error: 'internal' });
-  expect(logs.join('\n')).toContain('MoorTestBoom');
-  expect(logs.join('\n')).not.toContain('moor-test-secret-in-message');
+  expect(logs.join('\n')).toContain('DeepSeaTestBoom');
+  expect(logs.join('\n')).not.toContain('deepsea-test-secret-in-message');
 });

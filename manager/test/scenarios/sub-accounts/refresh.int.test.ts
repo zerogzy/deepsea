@@ -2,7 +2,7 @@
 // 依据：openspec/changes/p2-manager/specs/sub-accounts/spec.md「记住登录的凭据」，design.md 决策 4（30 天不滑动，只存 SHA-256）、
 // 决策 6（ticket 的 401 expired / revoked / bad_credentials），sub-accounts.ts 文件头（格式不对或查不到 bad_credentials；
 // 先看作废再看过期），client-api.ts 文件头（Bearer 缺失、方案不对、为空都按 bad_credentials），tasks.md 6.1 的安全项
-// （数据目录下任何文件，含 WAL，都没有 moor_rt_ 原文；过期和已作废的凭据换不到票据）。
+// （数据目录下任何文件，含 WAL，都没有 deepsea_rt_ 原文；过期和已作废的凭据换不到票据）。
 //
 // 有效期用 test-kit 的假时钟（createFakeClock）。换票据用 client-core 的 account-api；Bearer 头的各种坏法用 node:https 直接发。
 import { afterEach, expect, test } from 'vitest';
@@ -11,7 +11,7 @@ import { createFakeClock, startTestManager } from '../../../../packages/test-kit
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { clientRaw, DAY, ep, expectNotInDataDir, jsonOf, MINUTE } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 let mgr: TestManager | undefined;
 afterEach(async () => {
@@ -33,7 +33,7 @@ test('sub-accounts / 记住登录的凭据 / 数据库里没有凭据原文', as
   expect((await ticket(ep(mgr), token)).ok).toBe(true);
 
   expectNotInDataDir(mgr, token, 'refreshToken 整串');
-  expectNotInDataDir(mgr, token.slice('moor_rt_'.length), 'refreshToken 去掉前缀的随机部分');
+  expectNotInDataDir(mgr, token.slice('deepsea_rt_'.length), 'refreshToken 去掉前缀的随机部分');
 });
 
 test('sub-accounts / 记住登录的凭据 / 过期后换不到票据', async () => {
@@ -81,16 +81,16 @@ test('sub-accounts / 记住登录的凭据 / 过期后换不到票据（格式�
   const token = await aliceToken(mgr);
   const last = token.at(-1) === 'A' ? 'B' : 'A';
   const bad = [
-    'moor-test-not-a-token',
+    'deepsea-test-not-a-token',
     // 格式对、查不到
-    `moor_rt_${'A'.repeat(43)}`,
+    `deepsea_rt_${'A'.repeat(43)}`,
     // 真凭据改一个字符、少一个字符、多一个字符
     token.slice(0, -1) + last,
     token.slice(0, -1),
     token + 'A',
     // 前缀不对
-    'moor_tk_' + token.slice('moor_rt_'.length),
-    'moor_as_' + token.slice('moor_rt_'.length),
+    'deepsea_tk_' + token.slice('deepsea_rt_'.length),
+    'deepsea_as_' + token.slice('deepsea_rt_'.length),
   ];
   for (const t of bad) {
     expect(await ticket(ep(mgr), t), t.slice(0, 12)).toEqual({ ok: false, status: 401, error: 'bad_credentials' });

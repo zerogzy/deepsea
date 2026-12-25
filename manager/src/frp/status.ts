@@ -1,6 +1,6 @@
 // 读 frpc 的状态（p3b-vm-access design.md 决策 7「状态」；规格 public-entry「公网入口的状态和原因」）。
 //
-// frpc 的状态接口只听 127.0.0.1，用户名 moor、密码每次启动 frpc 时现生成。GET /api/status 的结果里代理 moor-client 的
+// frpc 的状态接口只听 127.0.0.1，用户名 deepsea、密码每次启动 frpc 时现生成。GET /api/status 的结果里代理 deepsea-client 的
 // status 是 running → connected；否则 → disconnected，原因取 frpc 最近一条 [W] 或 [E] 日志行（去掉时间戳，截到 200 字符）。
 import http from 'node:http';
 import { FRP_ADMIN_USER, FRP_PROXY_NAME } from './config.ts';
@@ -14,7 +14,7 @@ export const STATUS_REQUEST_TIMEOUT_MS = 3_000;
 /** 状态接口回应的上限（字节）：只有一个代理，正常不到 1 KiB。 */
 const STATUS_BODY_MAX = 64 * 1024;
 
-/** 读一次状态接口：moor-client 是 running 时为 true；接口连不上、回的不是 200、没有这个代理，都为 false。 */
+/** 读一次状态接口：deepsea-client 是 running 时为 true；接口连不上、回的不是 200、没有这个代理，都为 false。 */
 export async function proxyRunning(adminPort: number, password: string, timeoutMs: number = STATUS_REQUEST_TIMEOUT_MS): Promise<boolean> {
   const body = await new Promise<string | undefined>((resolve) => {
     const req = http.get(

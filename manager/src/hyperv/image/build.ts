@@ -45,7 +45,7 @@ export interface StageSpec {
   dvds: string[];
   /** 为 true 时定时经虚拟键盘输入 `yes` 加回车，回答 `Continue with autoinstall?`（第一阶段）。 */
   answerAutoinstall: boolean;
-  /** 串口上出现这一行（完整的行，带 `MOOR-BUILD ` 前缀）就算这个阶段的脚本做完了（之后 VM 自己关机）。 */
+  /** 串口上出现这一行（完整的行，带 `DEEPSEA-BUILD ` 前缀）就算这个阶段的脚本做完了（之后 VM 自己关机）。 */
   doneMarker: string;
   /** 从开机到 VM 关机的总期限。 */
   timeoutMs: number;
@@ -65,7 +65,7 @@ export interface BuildProgress {
 }
 
 export interface StageResult {
-  /** 串口上带 `MOOR-BUILD ` 前缀的行（去掉前缀）。 */
+  /** 串口上带 `DEEPSEA-BUILD ` 前缀的行（去掉前缀）。 */
   markers: string[];
 }
 
@@ -112,7 +112,7 @@ export interface BuildImagesOptions {
   items?: { ubuntuIso?: DownloadItem; node?: DownloadItem };
   /** 阶段执行，默认 Hyper-V 的实现。 */
   stageRunner?: StageRunner;
-  /** 构建 VM 的名字，默认 `moor-build-<哈希>-<阶段>`。测试里给 `moor-test-<运行编号>-build-<阶段>`。 */
+  /** 构建 VM 的名字，默认 `deepsea-build-<哈希>-<阶段>`。测试里给 `deepsea-test-<运行编号>-build-<阶段>`。 */
   buildVmName?: (kind: ImageKind, hash: string) => string;
   /** manager/hyperv 目录（autoinstall、provision、guest），默认仓库里的。 */
   hypervDir?: string;
@@ -133,13 +133,13 @@ export class ImageBuildError extends Error {
 }
 
 /** 串口行的前缀。 */
-export const MARKER_PREFIX = 'MOOR-BUILD ';
+export const MARKER_PREFIX = 'DEEPSEA-BUILD ';
 /** 第一阶段 late-commands 写出的标记、第二阶段脚本做完时写出的标记（完整的串口行）。 */
 export const STAGE1_DONE = `${MARKER_PREFIX}stage1-late`;
 export const STAGE2_DONE = `${MARKER_PREFIX}done`;
-/** 第二阶段脚本出错时写出 `MOOR-BUILD failed <原因>`。 */
+/** 第二阶段脚本出错时写出 `DEEPSEA-BUILD failed <原因>`。 */
 export const FAILED_MARKER = 'failed';
-/** agent 镜像的清单行：`MOOR-BUILD manifest {"claudeVersion":...,"nodeVersion":...,"autoUpdatesChannel":...}`。 */
+/** agent 镜像的清单行：`DEEPSEA-BUILD manifest {"claudeVersion":...,"nodeVersion":...,"autoUpdatesChannel":...}`。 */
 export const MANIFEST_MARKER = 'manifest ';
 /** agent 镜像里 claude 必须走的更新通道（vm-image「claude 走 stable 通道」）。 */
 export const CLAUDE_CHANNEL = 'stable';
@@ -276,7 +276,7 @@ export async function buildImages(options: BuildImagesOptions): Promise<Record<I
   const log = options.log ?? (() => {});
   // 默认的阶段执行器用同一个日志，构建 VM 的开机、串口标记、关机、导出也记下来
   const runner = options.stageRunner ?? hypervStageRunner({ log });
-  const vmName = options.buildVmName ?? ((kind, hash) => `moor-build-${hash}-${kind}`);
+  const vmName = options.buildVmName ?? ((kind, hash) => `deepsea-build-${hash}-${kind}`);
   const downloadsDir = path.join(cacheDir, 'downloads');
   const salt = options.salt ?? 0;
   if (!Number.isSafeInteger(salt) || salt < 0) throw new ImageBuildError('salt must be a non-negative integer');
@@ -408,7 +408,7 @@ export async function buildImages(options: BuildImagesOptions): Promise<Record<I
       };
       if (kind === 'agent') {
         const versions = parseManifestMarker(markers);
-        if (versions === undefined) throw fail('no valid "MOOR-BUILD manifest" line on the serial console');
+        if (versions === undefined) throw fail('no valid "DEEPSEA-BUILD manifest" line on the serial console');
         // provision.sh 自己也断言过；这里是第二道：claude 的设置不在 stable 通道就不出镜像
         if (versions.autoUpdatesChannel !== CLAUDE_CHANNEL) throw fail(`claude autoUpdatesChannel is not "${CLAUDE_CHANNEL}"`);
         manifest.nodeVersion = versions.nodeVersion;

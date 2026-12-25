@@ -28,8 +28,8 @@ function sha256(data: Buffer): string {
 
 const ISO_URL = 'https://example.invalid/ubuntu-test.iso';
 const NODE_URL = 'https://example.invalid/node-test.tar.xz';
-const ISO_GOOD = Buffer.from('moor-test 假的 Ubuntu ISO 内容（p3b）\n');
-const NODE_GOOD = Buffer.from('moor-test 假的 Node 二进制包内容（p3b）\n');
+const ISO_GOOD = Buffer.from('deepsea-test 假的 Ubuntu ISO 内容（p3b）\n');
+const NODE_GOOD = Buffer.from('deepsea-test 假的 Node 二进制包内容（p3b）\n');
 const ITEMS: { ubuntuIso: DownloadItem; node: DownloadItem } = {
   ubuntuIso: { name: 'ubuntu-test.iso', url: ISO_URL, sha256: sha256(ISO_GOOD) },
   node: { name: 'node-test.tar.xz', url: NODE_URL, sha256: sha256(NODE_GOOD) },
@@ -38,7 +38,7 @@ const ITEMS: { ubuntuIso: DownloadItem; node: DownloadItem } = {
 const CLAUDE_VERSION = '2.1.999 (Claude Code)';
 const NODE_VERSION = 'v24.24.0';
 
-/** 清单行（去掉 `MOOR-BUILD ` 前缀）。channel 为 undefined 时不带 autoUpdatesChannel 这一项。 */
+/** 清单行（去掉 `DEEPSEA-BUILD ` 前缀）。channel 为 undefined 时不带 autoUpdatesChannel 这一项。 */
 function manifestMarker(channel: string | undefined): string {
   const body: Record<string, string> = { claudeVersion: CLAUDE_VERSION, nodeVersion: NODE_VERSION };
   if (channel !== undefined) body.autoUpdatesChannel = channel;
@@ -46,7 +46,7 @@ function manifestMarker(channel: string | undefined): string {
 }
 
 const AGENT_PACKAGE: TarEntry[] = [
-  { path: 'agent/package.json', data: Buffer.from('{"name":"@moor/agent"}') },
+  { path: 'agent/package.json', data: Buffer.from('{"name":"@deepsea/agent"}') },
   { path: 'agent/src/main.ts', data: Buffer.from('p3b') },
 ];
 
@@ -72,15 +72,15 @@ function fakeStageRunner(specs: StageSpec[], behavior: FakeBehavior): StageRunne
   return async (spec) => {
     specs.push({ ...spec, dvds: [...spec.dvds] });
     if (spec.kind === 'agent' && behavior.agentFails) {
-      return { markers: ['failed x', 'MOOR-BUILD failed x'] };
+      return { markers: ['failed x', 'DEEPSEA-BUILD failed x'] };
     }
     // 真执行器在把工作盘合成独立的盘（Convert-VHD）之前调 onConvert。
     spec.onConvert?.();
-    writeFileSync(spec.outputDisk, Buffer.from(`moor-test 占位盘 ${spec.kind}\n`));
+    writeFileSync(spec.outputDisk, Buffer.from(`deepsea-test 占位盘 ${spec.kind}\n`));
     const markers: string[] = [];
     if (spec.kind === 'agent') markers.push(manifestMarker(behavior.agentChannel));
     markers.push(spec.doneMarker);
-    const prefix = 'MOOR-BUILD ';
+    const prefix = 'DEEPSEA-BUILD ';
     if (spec.doneMarker.startsWith(prefix)) markers.push(spec.doneMarker.slice(prefix.length));
     return { markers };
   };
@@ -89,12 +89,12 @@ function fakeStageRunner(specs: StageSpec[], behavior: FakeBehavior): StageRunne
 function makeHypervDir(): string {
   const dir = makeTempDir('vmimage-p3b-hyperv');
   const files: Record<string, string> = {
-    'autoinstall/user-data': '#cloud-config\n# moor-test autoinstall\n',
+    'autoinstall/user-data': '#cloud-config\n# deepsea-test autoinstall\n',
     'autoinstall/meta-data': '',
-    'provision/agent/provision.sh': '#!/bin/bash\necho moor-test agent\n',
-    'provision/router/provision.sh': '#!/bin/bash\necho moor-test router\n',
-    'guest/agent/moor-agent.service': '[Unit]\nDescription=moor-test\n',
-    'guest/router/moor-router.sh': '#!/bin/bash\necho moor-test router guest\n',
+    'provision/agent/provision.sh': '#!/bin/bash\necho deepsea-test agent\n',
+    'provision/router/provision.sh': '#!/bin/bash\necho deepsea-test router\n',
+    'guest/agent/deepsea-agent.service': '[Unit]\nDescription=deepsea-test\n',
+    'guest/router/deepsea-router.sh': '#!/bin/bash\necho deepsea-test router guest\n',
   };
   for (const [rel, content] of Object.entries(files)) {
     const full = path.join(dir, ...rel.split('/'));
@@ -164,7 +164,7 @@ function options(extra: Partial<BuildImagesOptions> = {}): BuildImagesOptions {
     stageRunner: fakeStageRunner(stageSpecs, behavior),
     hypervDir,
     agentPackage: async () => AGENT_PACKAGE,
-    buildVmName: (kind, hash) => `moor-test-build-${kind}-${hash}`,
+    buildVmName: (kind, hash) => `deepsea-test-build-${kind}-${hash}`,
     ...extra,
   };
 }

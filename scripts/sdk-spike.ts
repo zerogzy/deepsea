@@ -47,7 +47,7 @@
 // 用法和中转端一样：query() 的 prompt 传一个消息队列，options 带 includePartialMessages、canUseTool、
 // allowDangerouslySkipPermissions: true；新对话用 sessionId 指定 Claude 对话 ID，接上用 resume。
 // spawnClaudeCodeProcess 用 test-kit 的录制旁路，录下的原始文件放在 --record-dir，
-// 未脱敏，不要放进仓库目录（test:vm 同步时也会清掉 ~/moor-vm/<slug>/work 下的文件）。
+// 未脱敏，不要放进仓库目录（test:vm 同步时也会清掉 ~/deepsea-vm/<slug>/work 下的文件）。
 // claude 用开发 VM 自己的登录。输出只打印消息类型、回复文本和下面几项观察，不打印初始化响应里的账号信息。
 //
 // 观察（design.md 决策 11，以 [observe] 开头打印，写进 packages/test-kit/recordings/README.md）：
@@ -339,7 +339,7 @@ interface ProcessPlan {
   run: (session: Session, claudeSessionId: string) => Promise<void>;
 }
 
-const PERM_PROMPT = 'Use the Bash tool to run exactly this command: mkdir moor-perm-dir && echo moor-perm-ok — then reply with its output only.';
+const PERM_PROMPT = 'Use the Bash tool to run exactly this command: mkdir deepsea-perm-dir && echo deepsea-perm-ok — then reply with its output only.';
 
 function plansFor(scenario: Scenario, model: string): ProcessPlan[] {
   switch (scenario) {
@@ -380,9 +380,9 @@ function plansFor(scenario: Scenario, model: string): ProcessPlan[] {
           name: 'bash',
           permissionMode: 'bypassPermissions',
           run: async (session) => {
-            const t = await session.turn('Use the Bash tool to run: echo moor-bash-ok — then reply with its output only.');
+            const t = await session.turn('Use the Bash tool to run: echo deepsea-bash-ok — then reply with its output only.');
             print('bash', t);
-            expectOk('bash', success(t) && t.toolUses.includes('Bash') && /moor-bash-ok/.test(t.text));
+            expectOk('bash', success(t) && t.toolUses.includes('Bash') && /deepsea-bash-ok/.test(t.text));
           },
         },
       ];
@@ -400,7 +400,7 @@ function plansFor(scenario: Scenario, model: string): ProcessPlan[] {
             const bashCalls = session.calls.filter((c) => c.toolName === 'Bash').length;
             console.log(`[${scenario}] canUseTool Bash calls=${bashCalls}`);
             expectOk(scenario, success(t) && bashCalls >= 1);
-            if (scenario === 'perm-allow') expectOk(scenario, /moor-perm-ok/.test(t.text));
+            if (scenario === 'perm-allow') expectOk(scenario, /deepsea-perm-ok/.test(t.text));
           },
         },
       ];
@@ -506,7 +506,7 @@ function plansFor(scenario: Scenario, model: string): ProcessPlan[] {
             expectOk('turn1', success(t1));
             let rejected = false;
             try {
-              await withTimeout(session.q.setModel('moor-no-such-model'), CONTROL_TIMEOUT_MS, 'setModel（不存在的模型）');
+              await withTimeout(session.q.setModel('deepsea-no-such-model'), CONTROL_TIMEOUT_MS, 'setModel（不存在的模型）');
             } catch (err) {
               rejected = !(err instanceof Error && /超过/.test(err.message));
             }
@@ -535,7 +535,7 @@ function plansFor(scenario: Scenario, model: string): ProcessPlan[] {
             console.log(`[background-stop] task found=${taskId !== undefined}`);
             if (taskId === undefined) throw new Error('没有找到后台任务的 ID');
             try {
-              await withTimeout(session.q.stopTask('moor-no-such-task'), CONTROL_TIMEOUT_MS, 'stopTask（不存在的任务）');
+              await withTimeout(session.q.stopTask('deepsea-no-such-task'), CONTROL_TIMEOUT_MS, 'stopTask（不存在的任务）');
               observe('stop-unknown-task', 'resolved');
             } catch (err) {
               observe('stop-unknown-task', err instanceof Error ? err.message : String(err));
@@ -587,7 +587,7 @@ function plansFor(scenario: Scenario, model: string): ProcessPlan[] {
           name: scenario,
           permissionMode: 'auto',
           run: async (session) => {
-            const t = await session.turn('Use the Bash tool to run exactly this command: mkdir moor-auto-dir && echo moor-auto-ok — then reply with its output only.');
+            const t = await session.turn('Use the Bash tool to run exactly this command: mkdir deepsea-auto-dir && echo deepsea-auto-ok — then reply with its output only.');
             print(scenario, t);
             const init = session.initMessage();
             observe('auto-mode', { reported: init?.permissionMode ?? null, success: success(t), canUseToolCalls: session.calls.map((c) => c.toolName) });
@@ -1030,7 +1030,7 @@ async function main(): Promise<void> {
   const claudePath = values.claude ?? path.join(os.homedir(), '.npm-global', 'bin', 'claude');
 
   // 会话的工作目录用临时目录，Bash 场景的命令在这里执行；resume 的两个进程用同一个目录（会话记录按目录存放）。
-  const cwd = mkdtempSync(path.join(os.tmpdir(), 'moor-spike-'));
+  const cwd = mkdtempSync(path.join(os.tmpdir(), 'deepsea-spike-'));
   try {
     for (const plan of plansFor(scenario, values.model)) {
       await runProcess(plan, {

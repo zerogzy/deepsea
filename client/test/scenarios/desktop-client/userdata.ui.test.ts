@@ -3,8 +3,8 @@
 // 放在界面层：要看的是真实运行的应用登录、对话之后把文件写到了哪里。
 //
 // 造数据：
-// - T 用 makeTempDir 新建（系统临时目录下、moor-test- 前缀），launchMoor 把它设成 MOOR_USERDATA；
-// - 后端用 startUiBackend，claude 用回放 single；登录用 loginMoor（token 是测试网关随机生成的假凭据）；
+// - T 用 makeTempDir 新建（系统临时目录下、deepsea-test- 前缀），launchDeepSea 把它设成 DEEPSEA_USERDATA；
+// - 后端用 startUiBackend，claude 用回放 single；登录用 loginDeepSea（token 是测试网关随机生成的假凭据）；
 // - "登录信息"：T 下的 AUTH_FILE，里面有这次登录的网关地址；
 // - "对话记录"：发出的那条消息的文字出现在 T 下的某个文件里（filesContaining，UTF-8 和 UTF-16LE）；
 // - 关掉应用之后再扫描 T：关窗口时同步存盘，文件也不再被占用；
@@ -17,8 +17,8 @@ import { expect, test } from 'vitest';
 import { canonicalTmpdir, makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 import { CONNECTION_STATE_TEXT } from '../../../src/main/agent-remote.ts';
 import { AUTH_FILE } from '../../../src/main/auth-store.ts';
-import { launchMoor, loginMoor, startUiBackend, TEST_PRODUCT_NAME } from '../../ui-kit/index.ts';
-import type { MoorApp } from '../../ui-kit/index.ts';
+import { launchDeepSea, loginDeepSea, startUiBackend, TEST_PRODUCT_NAME } from '../../ui-kit/index.ts';
+import type { DeepSeaApp } from '../../ui-kit/index.ts';
 import { expectConnectionState, filesContaining, newChat, recording, send, userInputText, waitTurnEnd } from './chat-helpers.ts';
 
 /**
@@ -29,7 +29,7 @@ import { expectConnectionState, filesContaining, newChat, recording, send, userI
 function appDataSnapshot(): Record<string, string> {
   const appData = process.env.APPDATA;
   if (appData === undefined || appData === '') throw new Error('APPDATA is not set');
-  const names = ['Moor', 'Claude 远程助手', TEST_PRODUCT_NAME, 'moor-ui-test', '@moor/client'];
+  const names = ['DeepSea', 'Claude 远程助手', TEST_PRODUCT_NAME, 'deepsea-ui-test', '@deepsea/client'];
   const out: Record<string, string> = {};
   const walk = (abs: string, rel: string): void => {
     let st: Stats;
@@ -61,23 +61,23 @@ test('数据目录 / 改到别的目录', async () => {
   const before = appDataSnapshot();
 
   const t = makeTempDir('userdata');
-  // 前提：T 在系统临时目录下、带 moor-test- 前缀，还没有登录信息和对话记录
+  // 前提：T 在系统临时目录下、带 deepsea-test- 前缀，还没有登录信息和对话记录
   expect(path.relative(canonicalTmpdir(), t).startsWith('..')).toBe(false);
-  expect(path.basename(t).startsWith('moor-test-')).toBe(true);
+  expect(path.basename(t).startsWith('deepsea-test-')).toBe(true);
   expect(existsSync(path.join(t, AUTH_FILE))).toBe(false);
   expect(message.trim().length).toBeGreaterThan(0);
   expect(filesContaining(t, message)).toEqual([]);
 
   const be = await startUiBackend({ claude: script });
-  let moor: MoorApp | undefined;
+  let deepsea: DeepSeaApp | undefined;
   try {
-    const app = await launchMoor({ userData: t, stubs: { openDialog: [be.caPath] } });
-    moor = app;
+    const app = await launchDeepSea({ userData: t, stubs: { openDialog: [be.caPath] } });
+    deepsea = app;
     // 应用确实用 T 作数据目录
     const userData = await app.app.evaluate(({ app: electronApp }) => electronApp.getPath('userData'));
     expect(path.resolve(userData)).toBe(path.resolve(t));
 
-    await loginMoor(app, be);
+    await loginDeepSea(app, be);
     // 前提：已连接
     await expectConnectionState(app.window, CONNECTION_STATE_TEXT.connected);
 
@@ -86,11 +86,11 @@ test('数据目录 / 改到别的目录', async () => {
     // 前提：这一轮已经结束（回复收完）
     await waitTurnEnd(app.window);
 
-    moor = undefined;
+    deepsea = undefined;
     await app.close();
   } finally {
     try {
-      await moor?.close();
+      await deepsea?.close();
     } finally {
       await be.close();
     }

@@ -2,7 +2,7 @@
 // 依据：openspec/changes/p2-manager/specs/claude-sign-in/spec.md
 //   「提交 code」的"授权成功""code 不含 #""code 被拒绝""claude 说 code 不完整"；
 //   「授权的超时和取消」的"10 分钟超时""取消"；
-//   「code 和链接不落地」的"授权一次后的记录"：日志、数据目录（含 moor.db 及 -wal、-shm）和审计文件里都找不到 code 和链接
+//   「code 和链接不落地」的"授权一次后的记录"：日志、数据目录（含 deepsea.db 及 -wal、-shm）和审计文件里都找不到 code 和链接
 //   的查询部分；审计里有 sign_in.start、sign_in.succeeded 两条管理操作（第 13 组补上审计这一半；审计记录的格式见
 //   manager/src/audit/types.ts）。链接的路径部分（https://claude.ai/oauth/authorize）出现与否都不断言。
 // design.md 决策 12（管理端 submit：不含 # → 400 incomplete_code、含空白控制字符或超过 4096 个字符 → 400 bad_code，都不发给
@@ -119,7 +119,7 @@ describe('claude-sign-in / 提交 code / 授权成功', () => {
 
   test('已经是 assigned 的 VM 授权成功：返回 200，状态还是 assigned，分配给的子账号不变', async () => {
     const { m, s } = await h.setup();
-    const { vmId, agentToken, subId } = await subWithVmAs(m, s, 'alice', 'moor-test-pass-1', 'vm-a');
+    const { vmId, agentToken, subId } = await subWithVmAs(m, s, 'alice', 'deepsea-test-pass-1', 'vm-a');
     const A = await rawAgentFor(m, vmId, agentToken);
     await startWithRaw(s, vmId, A, RECORDED_LINK);
     const resP = signInSubmit(s, vmId, SPEC_CODE);
@@ -205,8 +205,8 @@ describe('claude-sign-in / 提交 code / claude 说 code 不完整', () => {
     const { m, s } = await h.setup();
     const { vmId, agent } = await startedWithReal(m, s, createCliReplay([incompleteTwiceScript()]));
     // 两边都要足够独特：expectNoTrace 按 # 两边分别在日志、数据目录里找
-    const first = 'MoorIncompleteA#QwErTyUi1';
-    const second = 'MoorIncompleteB#QwErTyUi2';
+    const first = 'DeepSeaIncompleteA#QwErTyUi1';
+    const second = 'DeepSeaIncompleteB#QwErTyUi2';
     expectApiError(await signInSubmit(s, vmId, first), 409, 'incomplete_code');
     const p = agent.cli.spawns[0]!.proc;
     expect(procEnded(p)).toBe(false);
@@ -273,7 +273,7 @@ describe('claude-sign-in / code 和链接不落地 / 授权一次后的记录', 
       expect(x.actor?.username, x.action).toBe('admin');
       expect(x.vm?.id ?? x.target?.id, x.action).toBe(vmId);
     }
-    // 审计文件里找不到 code（整串和 # 两边）和链接的查询部分；数据目录（含 moor.db*）在写完之后再查一遍
+    // 审计文件里找不到 code（整串和 # 两边）和链接的查询部分；数据目录（含 deepsea.db*）在写完之后再查一遍
     const text = await auditText(m);
     expect(text.length, '前提：审计文件不是空的').toBeGreaterThan(0);
     const [left, right] = SPEC_CODE.split('#') as [string, string];

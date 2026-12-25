@@ -24,7 +24,7 @@ export const SETTLE_MS = 3_000;
 export const NO_CALL_GRACE_MS = 300;
 const POLL_MS = 10;
 
-export const SUB_PASSWORD = 'moor-test-pass-1';
+export const SUB_PASSWORD = 'deepsea-test-pass-1';
 
 /** 轮询直到 check 为真，超过期限报错（真实时间）。 */
 export async function until(what: string, check: () => boolean | Promise<boolean>, timeoutMs = SETTLE_MS): Promise<void> {
@@ -66,7 +66,7 @@ export async function agentDown(m: TestManager, conn: TestConnection, vmId: stri
 
 export interface UpVm {
   vmId: string;
-  /** Hyper-V 上的名字 moor-<vmId>。 */
+  /** Hyper-V 上的名字 deepsea-<vmId>。 */
   hvName: string;
   /** seed 里的接入凭据。 */
   token: string;

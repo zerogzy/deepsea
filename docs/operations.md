@@ -6,9 +6,9 @@
 
 | 例子 | 是什么 |
 |---|---|
-| `D:\moor` | 管理端代码的 git 检出 |
-| `D:\moor-data` | 数据目录（`init` 建的，里面有数据库、CA 私钥、审计） |
-| `E:\moor-backups` | 备份目录（建议放在另一块盘上） |
+| `D:\deepsea` | 管理端代码的 git 检出 |
+| `D:\deepsea-data` | 数据目录（`init` 建的，里面有数据库、CA 私钥、审计） |
+| `E:\deepsea-backups` | 备份目录（建议放在另一块盘上） |
 | `frps.example.com` | 公网服务器（跑 frps 的那台）的地址 |
 
 PowerShell 命令里写"（管理员）"的，要在"以管理员身份运行"的 PowerShell 里跑；其余的用平时跑管理端的那个用户。
@@ -43,16 +43,16 @@ PowerShell 命令里写"（管理员）"的，要在"以管理员身份运行"�
 
 管理端必须在 git 检出的仓库里运行：给 VM 的中转端包是按 `git ls-files` 列文件打的，不在 git 检出里时镜像构建和中转端升级都做不了：镜像的状态是 `failed`，错误是"管理端要在 git 检出的仓库里运行（列不出中转端包的文件）"，`GET /admin/api/infra` 里的 `agentPackage` 是 `{version: null, reason: 'no_package'}`（升级功能关闭）。不要用导出的源码压缩包部署。
 
-1. 先给 `D:\moor\manager\vendor\frp` 加杀毒排除（见第 9 节），再装依赖，免得刚下载的 frpc 被隔离。
+1. 先给 `D:\deepsea\manager\vendor\frp` 加杀毒排除（见第 9 节），再装依赖，免得刚下载的 frpc 被隔离。
 2. 取代码、装依赖：
 
    ```powershell
-   git clone https://github.com/zerogzy/deepsea.git D:\moor
-   cd D:\moor
+   git clone https://github.com/zerogzy/deepsea.git D:\deepsea
+   cd D:\deepsea
    pnpm install --frozen-lockfile
    ```
 
-   装依赖时 `manager` 这个包的 `postinstall`（在 `manager\package.json` 里，不在根 `package.json` 里：根 `package.json` 会打进给 VM 的中转端包）跑 `node ../scripts/fetch-frp.ts --best-effort`：下载 frp 0.72.1 的 Windows 包，压缩包和解出的 `frpc.exe`、`frps.exe`、`LICENSE` 各校验一次 SHA-256，放进 `manager\vendor\frp\`。已经装好、哈希都对时什么都不做。`--best-effort` 下下载失败只打印警告，不挡住装依赖；设环境变量 `MOOR_SKIP_FRP=1` 时跳过下载。没下成时，联网后在代码目录里单独再跑一次（失败以非 0 退出，错误里写明是哪一步）：
+   装依赖时 `manager` 这个包的 `postinstall`（在 `manager\package.json` 里，不在根 `package.json` 里：根 `package.json` 会打进给 VM 的中转端包）跑 `node ../scripts/fetch-frp.ts --best-effort`：下载 frp 0.72.1 的 Windows 包，压缩包和解出的 `frpc.exe`、`frps.exe`、`LICENSE` 各校验一次 SHA-256，放进 `manager\vendor\frp\`。已经装好、哈希都对时什么都不做。`--best-effort` 下下载失败只打印警告，不挡住装依赖；设环境变量 `DEEPSEA_SKIP_FRP=1` 时跳过下载。没下成时，联网后在代码目录里单独再跑一次（失败以非 0 退出，错误里写明是哪一步）：
 
    ```powershell
    node scripts/fetch-frp.ts
@@ -63,7 +63,7 @@ PowerShell 命令里写"（管理员）"的，要在"以管理员身份运行"�
 3. 核对 frpc：
 
    ```powershell
-   (Get-FileHash D:\moor\manager\vendor\frp\frpc.exe -Algorithm SHA256).Hash
+   (Get-FileHash D:\deepsea\manager\vendor\frp\frpc.exe -Algorithm SHA256).Hash
    ```
 
    应该是 `2963409D1B4CDC60B00B36993FAE695B2DE2C5BEBEAFEC6FDAFC7B2C57094583`。不用公网入口时可以没有 frpc，管理端照常跑。
@@ -71,7 +71,7 @@ PowerShell 命令里写"（管理员）"的，要在"以管理员身份运行"�
 ### 1.3 初始化数据目录（只做一次）
 
 ```powershell
-node manager/src/main.ts init --data-dir D:\moor-data
+node manager/src/main.ts init --data-dir D:\deepsea-data
 ```
 
 - 提示输入第一个管理员的用户名和密码（密码不回显）。用户名 3 到 32 个字符，只能有字母、数字和 `_ . -`；密码 8 到 128 个字符。不合规以 2 退出，什么都不写。
@@ -86,8 +86,8 @@ node manager/src/main.ts init --data-dir D:\moor-data
 ### 1.5 启动
 
 ```powershell
-cd D:\moor
-node manager/src/main.ts serve --data-dir D:\moor-data
+cd D:\deepsea
+node manager/src/main.ts serve --data-dir D:\deepsea-data
 ```
 
 - 在前台运行，日志写到 stderr，每行一条 JSON。起好后有一行 `"event":"listening"`，带三个入口实际的地址和端口。按 Ctrl+C 停止（管理端会先结束自己起的 frpc）。
@@ -101,14 +101,14 @@ node manager/src/main.ts serve --data-dir D:\moor-data
 
   改端口和监听地址要重启管理端。
 - 在宿主机上用浏览器打开 `http://127.0.0.1:8440/`，用 `init` 时的管理员登录。
-- 第一次启动会在后台构建镜像，"基础设施"页的镜像一栏显示进度（构建到哪一种镜像、哪个阶段），首次约 20 到 60 分钟；构建完自动装隔离网络（交换机 `moor-sw` 和路由 VM `moor-router`）。两样都就绪之前，新建 VM 回 503，`error` 是 `image_building`、`image_failed`、`network_not_ready` 或 `hyperv_unavailable`，不建记录。以后启动时缓存命中，几秒就绪。镜像构建失败时有告警 `image_build_failed`，不自动重试，处理后在后台点"重新构建"。
+- 第一次启动会在后台构建镜像，"基础设施"页的镜像一栏显示进度（构建到哪一种镜像、哪个阶段），首次约 20 到 60 分钟；构建完自动装隔离网络（交换机 `deepsea-sw` 和路由 VM `deepsea-router`）。两样都就绪之前，新建 VM 回 503，`error` 是 `image_building`、`image_failed`、`network_not_ready` 或 `hyperv_unavailable`，不建记录。以后启动时缓存命中，几秒就绪。镜像构建失败时有告警 `image_build_failed`，不自动重试，处理后在后台点"重新构建"。
 - 装网络失败时有告警 `network_failed`。报没有权限建交换机时，"基础设施"页会给出要跑的命令。以管理员身份跑一次（只建 Private 交换机，别的不动），再在后台点"重新安装网络"或重启管理端：
 
   ```powershell
-  powershell.exe -NoProfile -ExecutionPolicy Bypass -File D:\moor\manager\hyperv\install-network-admin.ps1 -SwitchName moor-sw
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File D:\deepsea\manager\hyperv\install-network-admin.ps1 -SwitchName deepsea-sw
   ```
 
-  一定要带 `-SwitchName moor-sw`：脚本的默认名是端到端测试用的 `moor-test-shared-sw`。
+  一定要带 `-SwitchName deepsea-sw`：脚本的默认名是端到端测试用的 `deepsea-test-shared-sw`。
 
 ### 1.6 更新管理端
 
@@ -137,14 +137,14 @@ VM 里的中转端经路由 VM 的 NAT 连宿主机的中转端口（默认 8443
 2. （管理员）加规则。端口和路径换成自己的，和"基础设施"页给出的命令是同一条：
 
    ```powershell
-   New-NetFirewallRule -DisplayName "Moor agent entry 8443" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -Program "C:\Users\<用户>\AppData\Local\nvm\v26.14.0\node.exe"
+   New-NetFirewallRule -DisplayName "DeepSea agent entry 8443" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 8443 -Program "C:\Users\<用户>\AppData\Local\nvm\v26.14.0\node.exe"
    ```
 
    想再收窄，可以加 `-InterfaceAlias "vEthernet (Default Switch)"`，只对 VM 网络那张网卡生效；管理端的检查照样认这条规则。管理端自己还有一层来源检查（`agentEntry.allowFrom = vm-network`），不靠防火墙。
 3. 核对（只读）：
 
    ```powershell
-   Get-NetFirewallRule -DisplayName 'Moor agent entry*' | Select-Object DisplayName, Enabled, Direction, Action
+   Get-NetFirewallRule -DisplayName 'DeepSea agent entry*' | Select-Object DisplayName, Enabled, Direction, Action
    ```
 
    有这条规则就列出来；没有输出就是还没加。后台"基础设施"页的防火墙一栏（`GET /admin/api/infra` 的 `firewall.state`）一分钟左右变成 `allowed`：网络装好之后查一次，之后每 60 秒比对宿主机地址时再查一次。没放行时是 `blocked`，带上要跑的那条命令；查询本身失败时是 `error`。
@@ -252,10 +252,10 @@ VM 里的中转端经路由 VM 的 NAT 连宿主机的中转端口（默认 8443
    - 用的地址：启用了公网入口时是 `wss://<frps 的地址>:<对外端口>/client`；没启用时是 `clientEntry.hostnames` 的第一项加使用端入口的端口；两样都没有时回 409 `no_address`（"没有可用的地址：先启用公网入口，或在设置里给使用端入口填主机名"），先去填一样。页面上会显示现在生成会用的地址（`wouldUse`）。
    - 回 409 `client_build_unavailable`（"使用端的依赖没装全（client/node_modules/electron/dist 不在），先在仓库根目录运行 pnpm install"）时，回到代码目录跑 `pnpm install --frozen-lockfile`。
    - 打包是管理端起的子进程 `node client/scripts/dist.mts --connection <连接文件> --out <临时目录>`；失败时状态是 `failed`，页面上有打包输出的最后 20 行，原来的包不动。
-   - 生成好的包在 `<数据目录>\client-package\`，只留最新一个，文件名形如 `Moor-<使用端版本>-<YYYYMMDD>-<HHmmss>.zip`（时间是 UTC），旁边的 `current.json` 记着文件名、地址、CA 指纹、使用端版本和生成时间。生成记管理审计 `client_package.build`。
+   - 生成好的包在 `<数据目录>\client-package\`，只留最新一个，文件名形如 `DeepSea-<使用端版本>-<YYYYMMDD>-<HHmmss>.zip`（时间是 UTC），旁边的 `current.json` 记着文件名、地址、CA 指纹、使用端版本和生成时间。生成记管理审计 `client_package.build`。
 2. **下载**：点"下载"（`GET /admin/api/client-package/download`），得到那个 zip；还没有包时回 404。
-3. **发给子账号**：包里只有连接文件 `resources\moor-connection.json`（地址和 CA 证书），没有任何凭据，可以经平常的渠道（内部网盘、邮件附件）发。子账号的用户名和初始密码另外单独告诉本人，不和安装包放在一起。
-4. **子账号这边**：把 zip 解压到一个文件夹，运行里面的 `Moor.exe`，填用户名和密码登录。不用装、不用管理员权限。
+3. **发给子账号**：包里只有连接文件 `resources\deepsea-connection.json`（地址和 CA 证书），没有任何凭据，可以经平常的渠道（内部网盘、邮件附件）发。子账号的用户名和初始密码另外单独告诉本人，不和安装包放在一起。
+4. **子账号这边**：把 zip 解压到一个文件夹，运行里面的 `DeepSea.exe`，填用户名和密码登录。不用装、不用管理员权限。
 
 **什么时候要重新生成、再发一次**（使用端没有自动更新，用户 2026-12-25 定的做法就是重新生成安装包再发一次）：
 
@@ -277,13 +277,13 @@ VM 里的中转端经路由 VM 的 NAT 连宿主机的中转端口（默认 8443
 | `backup.keepDays` | `14` | 保留几天（1 到 365）：每次备份成功后，删掉名字里的日期早于"今天减这么多天"的备份；最新的一份成功的备份总是留着 |
 | `backup.dir` | 空，即 `<数据目录>\backups` | 备份目录，空或绝对路径（`X:\` 或 `\\server\` 开头） |
 
-改了立即生效（不用重启）。默认的备份目录和数据目录在同一块盘上，只防误删和数据库损坏，不防坏盘：建议把 `backup.dir` 改成另一块盘上的目录，比如 `E:\moor-backups`。备份目录不在数据目录下时，管理端建目录后用 `icacls` 把权限收到当前用户。
+改了立即生效（不用重启）。默认的备份目录和数据目录在同一块盘上，只防误删和数据库损坏，不防坏盘：建议把 `backup.dir` 改成另一块盘上的目录，比如 `E:\deepsea-backups`。备份目录不在数据目录下时，管理端建目录后用 `icacls` 把权限收到当前用户。
 
 每份备份是备份目录下一个 `<YYYY-MM-DD_HHmm>` 目录（同一分钟有第二份时后面加 `-2`），里面：
 
 | 文件 | 内容 |
 |---|---|
-| `moor.db` | 数据库的一致副本（从打开着的连接导出，没有 `-wal`、`-shm`） |
+| `deepsea.db` | 数据库的一致副本（从打开着的连接导出，没有 `-wal`、`-shm`） |
 | `ca.crt`、`ca.key`、`agent-entry.crt`、`agent-entry.key`、`client-entry.crt`、`client-entry.key` | CA 和两个入口的证书、私钥 |
 | `frp\token` | frp 的 token（配过公网入口才有） |
 | `audit\*.jsonl` | 审计记录。今天和昨天（UTC）的文件复制；更早的不会再变，备份目录和数据目录在同一个卷上时是硬链接，否则复制 |
@@ -305,7 +305,7 @@ VM 里的中转端经路由 VM 的 NAT 连宿主机的中转端口（默认 8443
 2. 选一份备份，先核对清单里的哈希，有不一致的就换一份：
 
    ```powershell
-   $b = 'E:\moor-backups\2026-12-24_0300'
+   $b = 'E:\deepsea-backups\2026-12-24_0300'
    $m = Get-Content (Join-Path $b 'manifest.json') -Raw | ConvertFrom-Json
    foreach ($f in $m.files) {
      $h = (Get-FileHash (Join-Path $b $f.name) -Algorithm SHA256).Hash.ToLower()
@@ -313,27 +313,27 @@ VM 里的中转端经路由 VM 的 NAT 连宿主机的中转端口（默认 8443
    }
    ```
 
-   没有输出就是全部对上（清单里的名字用 `/` 分隔，`Join-Path` 照样认；文件缺了时 `Get-FileHash` 报错，也会输出"不一致"）。默认的备份目录在数据目录里，这时 `$b` 是 `D:\moor-data\backups\<名字>`。
+   没有输出就是全部对上（清单里的名字用 `/` 分隔，`Join-Path` 照样认；文件缺了时 `Get-FileHash` 报错，也会输出"不一致"）。默认的备份目录在数据目录里，这时 `$b` 是 `D:\deepsea-data\backups\<名字>`。
 3. 把备份放回去。分两种情况：
 
    **数据目录还在**（数据库坏了、误删了数据，盘没坏）：只把备份里有的那几样挪开，再把备份复制进去。数据目录里的 `vms`、`images`、`backups`、`client-package` 不动，VM 照常开着也不要紧（它们的盘在 `vms`、`images` 里，不在要挪的文件里）。挪开的文件放在数据目录下的一个新目录里，权限和数据目录一样（里面有私钥），确认恢复好了再删：
 
    ```powershell
-   $d = 'D:\moor-data'
+   $d = 'D:\deepsea-data'
    $old = Join-Path $d 'before-restore'
    New-Item -ItemType Directory $old | Out-Null
-   Move-Item -Path (Join-Path $d 'moor.db*'), (Join-Path $d 'ca.*'), (Join-Path $d 'agent-entry.*'), (Join-Path $d 'client-entry.*'), (Join-Path $d 'audit'), (Join-Path $d 'frp') -Destination $old
+   Move-Item -Path (Join-Path $d 'deepsea.db*'), (Join-Path $d 'ca.*'), (Join-Path $d 'agent-entry.*'), (Join-Path $d 'client-entry.*'), (Join-Path $d 'audit'), (Join-Path $d 'frp') -Destination $old
    Copy-Item -Path (Join-Path $b '*') -Destination $d -Recurse -Exclude manifest.json
    ```
 
-   - `moor.db*` 把 `moor.db-wal`、`moor.db-shm` 一起挪走，这一步不能漏：留着旧的 `-wal`，打开数据库时可能会被套到恢复的数据库上；
+   - `deepsea.db*` 把 `deepsea.db-wal`、`deepsea.db-shm` 一起挪走，这一步不能漏：留着旧的 `-wal`，打开数据库时可能会被套到恢复的数据库上；
    - 没配过公网入口时 `frp` 目录不在，`Move-Item` 报"找不到路径"，不要紧，其余的照样挪了；
    - 备份里没有 `frp\token`（备份时还没配公网入口）时，恢复后也没有 token，公网入口要重新填。
 
    **数据目录没了**（盘坏了）：建一个空的数据目录，权限收到当前用户（和 `init` 做的一样），再把备份复制进去：
 
    ```powershell
-   $d = 'D:\moor-data'
+   $d = 'D:\deepsea-data'
    New-Item -ItemType Directory $d | Out-Null
    icacls $d /inheritance:r /grant:r "$env:USERDOMAIN\${env:USERNAME}:(OI)(CI)F"
    Copy-Item -Path (Join-Path $b '*') -Destination $d -Recurse -Exclude manifest.json
@@ -352,7 +352,7 @@ VM 里的中转端经路由 VM 的 NAT 连宿主机的中转端口（默认 8443
 1. 列出缓存里没有 VM 在用的 agent、router 镜像（只读）：
 
    ```powershell
-   $images = 'D:\moor-data\images'
+   $images = 'D:\deepsea-data\images'
    $used = @(Get-VM | Get-VMHardDiskDrive | Get-VHD | Where-Object ParentPath | ForEach-Object ParentPath)
    Get-ChildItem (Join-Path $images 'agent-*.vhdx'), (Join-Path $images 'router-*.vhdx') |
      Where-Object { $used -notcontains $_.FullName } |
@@ -365,14 +365,14 @@ VM 里的中转端经路由 VM 的 NAT 连宿主机的中转端口（默认 8443
 3. 剩下的每一个，连同它的清单一起删。产物和清单都是只读的，先去掉只读属性：
 
    ```powershell
-   $f = 'D:\moor-data\images\agent-<哈希>.vhdx'
+   $f = 'D:\deepsea-data\images\agent-<哈希>.vhdx'
    attrib -r $f
    attrib -r ($f -replace '\.vhdx$', '.manifest.json')
    Remove-Item $f, ($f -replace '\.vhdx$', '.manifest.json')
    ```
 
 4. `base-<哈希>.vhdx` 不是 VM 的父盘，只在构建 agent、router 镜像时用。留修改时间最新的那一个；更早的可以照上面删。删多了也不坏事，只是下次要用时重新构建，要 30 到 60 分钟。
-5. `downloads\` 里的 Ubuntu ISO 和 Node 包留着，删了下次构建要重新下载。`logs\` 里的串口日志（`<产物名>.serial.log`）可以随便删。没在构建时还留着的 `work\`（构建被强行结束留下的）可以删；同时留下的 `moor-build-` 开头的 VM 按 `docs/hyperv.md`「构建镜像」里的"清理"删。
+5. `downloads\` 里的 Ubuntu ISO 和 Node 包留着，删了下次构建要重新下载。`logs\` 里的串口日志（`<产物名>.serial.log`）可以随便删。没在构建时还留着的 `work\`（构建被强行结束留下的）可以删；同时留下的 `deepsea-build-` 开头的 VM 按 `docs/hyperv.md`「构建镜像」里的"清理"删。
 
 文件名的规则：产物是 `<种类>-<哈希>.vhdx`，清单是 `<种类>-<哈希>.manifest.json`，种类是 `base`、`agent`、`router`，哈希是输入哈希。两个都在才算缓存命中，只删一个等于删了这个镜像。
 
@@ -380,7 +380,7 @@ VM 里的中转端经路由 VM 的 NAT 连宿主机的中转端口（默认 8443
 
 ## 8. 中转端升级失败怎么看
 
-管理端的代码更新后，VM 里的中转端会被原地升级（决策 9）：管理端把新的中转端包分块传给中转端，中转端交给 VM 里的升级脚本 `/usr/local/sbin/moor-agent-upgrade`；脚本先把新版本装到 `/opt/moor/agent-<版本>/`，装好了才把 `/opt/moor/agent` 换过去、重启中转端，120 秒内新版本没连回管理端就换回旧版本。所以升级失败时旧版本照常在跑，对话不受影响。
+管理端的代码更新后，VM 里的中转端会被原地升级（决策 9）：管理端把新的中转端包分块传给中转端，中转端交给 VM 里的升级脚本 `/usr/local/sbin/deepsea-agent-upgrade`；脚本先把新版本装到 `/opt/deepsea/agent-<版本>/`，装好了才把 `/opt/deepsea/agent` 换过去、重启中转端，120 秒内新版本没连回管理端就换回旧版本。所以升级失败时旧版本照常在跑，对话不受影响。
 
 **在后台看**
 
@@ -408,11 +408,11 @@ VM 里的中转端经路由 VM 的 NAT 连宿主机的中转端口（默认 8443
 VM 不开 sshd，管理员没有直接进 VM 的入口。VM 里的命令要经使用端执行：请分到这台 VM 的子账号在使用端里执行下面几条，把输出发给你。
 
 ```bash
-cat /var/lib/moor/upgrade/last.json          # 最近一次升级的结果：{"version","ok","reason","at"}
-cat /opt/moor/agent/VERSION                  # 当前在跑的版本
-ls -l /opt/moor/                             # agent 指向哪个目录；留着当前和上一个版本
-sudo journalctl -u moor-agent-upgrade --no-pager | tail -n 100   # 升级脚本的输出（装依赖的报错在这里）
-sudo journalctl -u moor-agent --no-pager | tail -n 100           # 中转端自己的日志（新版本起不来的原因在这里）
+cat /var/lib/deepsea/upgrade/last.json          # 最近一次升级的结果：{"version","ok","reason","at"}
+cat /opt/deepsea/agent/VERSION                  # 当前在跑的版本
+ls -l /opt/deepsea/                             # agent 指向哪个目录；留着当前和上一个版本
+sudo journalctl -u deepsea-agent-upgrade --no-pager | tail -n 100   # 升级脚本的输出（装依赖的报错在这里）
+sudo journalctl -u deepsea-agent --no-pager | tail -n 100           # 中转端自己的日志（新版本起不来的原因在这里）
 ```
 
 ## 9. 给 `manager\vendor\frp` 加杀毒排除
@@ -422,7 +422,7 @@ frpc 是常见的内网穿透工具，经常被杀毒软件当成可疑程序删
 在装依赖之前（第 1.2 节）就加排除。Windows Defender（管理员）：
 
 ```powershell
-Add-MpPreference -ExclusionPath 'D:\moor\manager\vendor\frp'
+Add-MpPreference -ExclusionPath 'D:\deepsea\manager\vendor\frp'
 ```
 
 核对（管理员）：

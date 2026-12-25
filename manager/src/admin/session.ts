@@ -1,6 +1,6 @@
 // 后台会话（p2-manager design.md 决策 4、7）。
 //
-// - 凭据是 `moor_as_` 加 generateToken()，cookie `moor_admin=<凭据>; HttpOnly; SameSite=Strict; Path=/`（后台是
+// - 凭据是 `deepsea_as_` 加 generateToken()，cookie `deepsea_admin=<凭据>; HttpOnly; SameSite=Strict; Path=/`（后台是
 //   127.0.0.1 上的 HTTP，不加 Secure）。数据库 admin_sessions 只存整串的 SHA-256。
 // - 每次带会话的请求刷新 last_used_at；超过 IDLE_MS 没用，或签发满 MAX_AGE_MS，就作废（删掉这一行）。
 import type { Clock } from '../clock.ts';
@@ -8,15 +8,15 @@ import { generateToken, hashToken } from '../tokens.ts';
 import type { Store } from '../store/index.ts';
 import type { AdminPrincipal } from './http.ts';
 
-export const SESSION_PREFIX = 'moor_as_';
-export const COOKIE_NAME = 'moor_admin';
+export const SESSION_PREFIX = 'deepsea_as_';
+export const COOKIE_NAME = 'deepsea_admin';
 export const IDLE_MS = 30 * 60 * 1000;
 export const MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
 /** 凭据的样子：前缀加 43 个 base64url 字符（generateToken）。别的样子不查库。 */
-const TOKEN_PATTERN = /^moor_as_[A-Za-z0-9_-]{43}$/;
+const TOKEN_PATTERN = /^deepsea_as_[A-Za-z0-9_-]{43}$/;
 
-/** 从 Cookie 头里取出 moor_admin 的值；没有时为 undefined。同名的有多个时取第一个。 */
+/** 从 Cookie 头里取出 deepsea_admin 的值；没有时为 undefined。同名的有多个时取第一个。 */
 export function sessionTokenFromCookie(cookieHeader: string | undefined): string | undefined {
   if (cookieHeader === undefined) return undefined;
   for (const part of cookieHeader.split(';')) {

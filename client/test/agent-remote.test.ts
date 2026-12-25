@@ -1,10 +1,10 @@
-// AgentRemote 的单元测试（tasks 9.4）：用假的 MoorClient 记下每个方法发出的 RPC。
+// AgentRemote 的单元测试（tasks 9.4）：用假的 DeepSeaClient 记下每个方法发出的 RPC。
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { canonicalTmpdir } from '../../packages/test-kit/src/index.ts';
 import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { RpcCallError, type ClientStatus, type MoorClient } from '../../packages/client-core/src/index.ts';
+import { RpcCallError, type ClientStatus, type DeepSeaClient } from '../../packages/client-core/src/index.ts';
 import { AgentRemote, CLAUDE_PATH_PREFIX, TIMED_OUT_NOTE, TRUNCATED_NOTE, UnusableLocalNameError } from '../src/main/agent-remote.ts';
 
 interface Call {
@@ -105,13 +105,13 @@ class FakeClient {
 
 function make(): { fake: FakeClient; remote: AgentRemote } {
   const fake = new FakeClient();
-  const remote = new AgentRemote({ client: fake as unknown as MoorClient });
+  const remote = new AgentRemote({ client: fake as unknown as DeepSeaClient });
   return { fake, remote };
 }
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(path.join(canonicalTmpdir(), 'moor-test-agent-remote-'));
+  dir = mkdtempSync(path.join(canonicalTmpdir(), 'deepsea-test-agent-remote-'));
 });
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
@@ -214,7 +214,7 @@ describe('文件操作', () => {
     expect(await remote.homeDir()).toBe('/home/u');
     const other = new FakeClient();
     other.handlers['fs.realpath'] = () => ({ path: '/home/v' });
-    remote.setClient(other as unknown as MoorClient);
+    remote.setClient(other as unknown as DeepSeaClient);
     expect(await remote.homeDir()).toBe('/home/v');
   });
 

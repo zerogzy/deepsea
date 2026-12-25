@@ -18,7 +18,7 @@ const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
 /** 假凭据：只给这个测试里的假管理端看，它不校验。 */
-const FAKE_AGENT_TOKEN = 'moor-fake-agent-token-3b1d9e7c5a2f4e6d8c0b1a2f3e4d5c6b';
+const FAKE_AGENT_TOKEN = 'deepsea-fake-agent-token-3b1d9e7c5a2f4e6d8c0b1a2f3e4d5c6b';
 
 interface FakeManager {
   port: number;
@@ -30,7 +30,7 @@ interface FakeManager {
 }
 
 async function startFakeManager(): Promise<FakeManager> {
-  const ca = await generateCa({ commonName: 'Moor Test CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test CA' });
   const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
   const server = https.createServer({ cert: cert.certPem, key: cert.keyPem });
   const wss = new WebSocketServer({ server, path: '/agent' });

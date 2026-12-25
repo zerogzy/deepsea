@@ -28,7 +28,7 @@ import {
   STREAM_WINDOW_BYTES,
   MAX_STREAMS_PER_CONNECTION,
   streamEndFrame,
-} from '@moor/protocol';
+} from '@deepsea/protocol';
 import { Server as TlsServer } from 'node:tls';
 import type { TLSSocket } from 'node:tls';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest';
@@ -339,7 +339,7 @@ describe('gateway-routing / 使用端连接积压时通知中转端 / 积压没�
     // 打开 8 个下载
     let cid = '';
     for (let id = 1; id <= STREAMS; id++) {
-      sendRpc(c1, `dl-${id}`, 'fs.download', { streamId: id, path: `/tmp/moor-test-dl-${id}` });
+      sendRpc(c1, `dl-${id}`, 'fs.download', { streamId: id, path: `/tmp/deepsea-test-dl-${id}` });
       const req = await A.next((f) => isRequest(f) && f.method === 'fs.download' && f.params?.streamId === id);
       cid = req.cid as string;
       A.send({ ch: 'rpc', id: req.id, result: { size: PER_STREAM, mtimeMs: 0 } });

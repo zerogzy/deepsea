@@ -5,7 +5,7 @@ context: |
   All artifacts must be written in 简体中文.
   Keep OpenSpec structural headings and SHALL/MUST keywords in English.
 
-  项目：Moor。三端系统，让子账号通过客户端远程使用跑在隔离虚拟机里的 Claude Code。
+  项目：DeepSea。三端系统，让子账号通过客户端远程使用跑在隔离虚拟机里的 Claude Code。
   - 管理端（manager/）：Windows 上运行，TypeScript + Node。web 后台管理子账号和 Hyper-V VM，把 VM 分配给子账号；网关按分配关系转发使用端连接，明文转发并记审计日志；内置 frpc 对外暴露。
   - 中转端（agent/）：VM 内运行，TypeScript + Node。主动 WSS 连管理端；按 orca 的方式用 @anthropic-ai/claude-agent-sdk 的 query() 加消息队列驱动常驻 claude 进程；转发事件（带序号可补发）；提供 exec 和文件 RPC；记录模型和 token 用量；按 orca 的粘贴 code 方式完成 Claude 登录。
   - 使用端（client/）：以 claude-remote 为壳的 Electron 应用，纯 JS。必须用子账号登录，登录后直接连到分配给该子账号的 VM。

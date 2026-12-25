@@ -12,7 +12,7 @@ import { createFakeClock, startTestManager } from '../../../../packages/test-kit
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { adminCreate, ep, expectNotInDataDir, listUsernames, MINUTE } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 let mgr: TestManager | undefined;
 afterEach(async () => {
@@ -34,7 +34,7 @@ test('sub-accounts / 子账号的用户名和密码 / 建子账号', async () =>
   const r = await login(ep(mgr), { username: 'alice', password: PASSWORD });
   expect(r.ok).toBe(true);
 
-  // 数据目录下任何文件（含 moor.db-wal）里都找不到密码
+  // 数据目录下任何文件（含 deepsea.db-wal）里都找不到密码
   expectNotInDataDir(mgr, PASSWORD, '子账号密码');
 });
 
@@ -43,7 +43,7 @@ test('sub-accounts / 子账号的用户名和密码 / 用户名只差大小写',
   const s = await mgr.adminSession();
   await adminCreate(s, 'alice', PASSWORD);
 
-  const res = await s.post('/admin/api/sub-accounts', { username: 'Alice', password: 'moor-test-pass-other' });
+  const res = await s.post('/admin/api/sub-accounts', { username: 'Alice', password: 'deepsea-test-pass-other' });
   expect(res.status).toBe(409);
   expect(res.body).toEqual({ error: 'username_taken', message: ERROR_MESSAGES.username_taken });
   expect(await listUsernames(s)).toEqual(['alice']);
@@ -55,7 +55,7 @@ test('sub-accounts / 子账号的用户名和密码 / 用户名只差大小写',
 test('sub-accounts / 子账号的用户名和密码 / 密码太短', async () => {
   mgr = await startTestManager();
   const s = await mgr.adminSession();
-  const short = 'moor-te'; // 7 个字符
+  const short = 'deepsea'; // 7 个字符
   expect([...short].length).toBe(7);
 
   const res = await s.post('/admin/api/sub-accounts', { username: 'alice', password: short });
@@ -121,7 +121,7 @@ test('sub-accounts / 子账号的用户名和密码 / 建子账号（列表的�
   const aliceId = await adminCreate(s, 'alice', PASSWORD);
   const aliceAt = new Date(clock.now()).toISOString();
   clock.advance(MINUTE);
-  const bobId = await adminCreate(s, 'Bob', 'moor-test-pass-bob');
+  const bobId = await adminCreate(s, 'Bob', 'deepsea-test-pass-bob');
   const bobAt = new Date(clock.now()).toISOString();
 
   const list = await s.get('/admin/api/sub-accounts');

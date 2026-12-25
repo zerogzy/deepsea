@@ -25,7 +25,7 @@ async function start(): Promise<{ base: string; port: number; seen: ApiRequest[]
   const logs: string[] = [];
   const s = createAdminServer({
     logger: createLogger((l) => logs.push(l)),
-    authenticate: (cookie) => (cookie === 'moor_admin=ok' ? { adminId: 1, username: 'admin', sessionHash: 'h' } : undefined),
+    authenticate: (cookie) => (cookie === 'deepsea_admin=ok' ? { adminId: 1, username: 'admin', sessionHash: 'h' } : undefined),
   });
   s.register([
     { method: 'POST', pattern: '/admin/api/echo/:name', handler: (req) => (seen.push(req), { status: 200, body: { ok: true } }) },
@@ -33,8 +33,8 @@ async function start(): Promise<{ base: string; port: number; seen: ApiRequest[]
       method: 'GET',
       pattern: '/admin/api/boom',
       handler: () => {
-        const e = new Error('moor-test-secret-in-message');
-        e.name = 'MoorTestBoom';
+        const e = new Error('deepsea-test-secret-in-message');
+        e.name = 'DeepSeaTestBoom';
         throw e;
       },
     },
@@ -49,7 +49,7 @@ async function start(): Promise<{ base: string; port: number; seen: ApiRequest[]
 
 const mutating = (base: string, body: string | Uint8Array, extra: Record<string, string> = {}): RequestInit => ({
   method: 'POST',
-  headers: { origin: base, 'x-moor-admin': '1', cookie: 'moor_admin=ok', 'content-type': 'application/json', ...extra },
+  headers: { origin: base, 'x-deepsea-admin': '1', cookie: 'deepsea_admin=ok', 'content-type': 'application/json', ...extra },
   body,
 });
 
@@ -116,7 +116,7 @@ function chunkedRequest(
 
 test(`不带 Content-Length 分块发送超过 ${MAX_BODY_BYTES} 字节的请求体：收到 413 too_large，不调处理函数（第 1 轮审查 A5）`, async () => {
   const { base, port, seen } = await start();
-  const headers = { host: `127.0.0.1:${port}`, origin: base, 'x-moor-admin': '1', cookie: 'moor_admin=ok', 'content-type': 'application/json' };
+  const headers = { host: `127.0.0.1:${port}`, origin: base, 'x-deepsea-admin': '1', cookie: 'deepsea_admin=ok', 'content-type': 'application/json' };
   const res = await chunkedRequest(port, '/admin/api/echo/x', headers, MAX_BODY_BYTES * 4);
   expect(res.status).toBe(413);
   expect((JSON.parse(res.text) as { error: string }).error).toBe('too_large');
@@ -130,8 +130,8 @@ test('Content-Length 超限、客户端照样往下发请求体：收到 413 too
   const headers = {
     host: `127.0.0.1:${port}`,
     origin: base,
-    'x-moor-admin': '1',
-    cookie: 'moor_admin=ok',
+    'x-deepsea-admin': '1',
+    cookie: 'deepsea_admin=ok',
     'content-type': 'application/json',
     'content-length': String(total),
   };
@@ -157,27 +157,27 @@ test(`请求体超过 ${MAX_BODY_BYTES} 字节回 413 too_large，不调处理�
 
 test('处理函数抛异常回 500 internal，日志只记异常类型名', async () => {
   const { base, logs } = await start();
-  const res = await fetch(`${base}/admin/api/boom`, { headers: { cookie: 'moor_admin=ok' } });
+  const res = await fetch(`${base}/admin/api/boom`, { headers: { cookie: 'deepsea_admin=ok' } });
   expect(res.status).toBe(500);
   const text = await res.text();
   expect(JSON.parse(text)).toMatchObject({ error: 'internal' });
-  expect(text).not.toContain('moor-test-secret-in-message');
+  expect(text).not.toContain('deepsea-test-secret-in-message');
   const all = logs.join('\n');
-  expect(all).toContain('MoorTestBoom');
-  expect(all).not.toContain('moor-test-secret-in-message');
+  expect(all).toContain('DeepSeaTestBoom');
+  expect(all).not.toContain('deepsea-test-secret-in-message');
 });
 
 test('不要登录的路由不查会话；其余的没有会话回 401，不管路径存不存在', async () => {
   const { base } = await start();
   const noCookie = (p: string, method = 'POST'): Promise<Response> =>
-    fetch(`${base}${p}`, { method, headers: { origin: base, 'x-moor-admin': '1' } });
+    fetch(`${base}${p}`, { method, headers: { origin: base, 'x-deepsea-admin': '1' } });
   expect((await noCookie('/admin/api/open')).status).toBe(204);
   expect((await noCookie('/admin/api/echo/x')).status).toBe(401);
-  expect((await noCookie('/admin/api/moor-test-nothing')).status).toBe(401);
+  expect((await noCookie('/admin/api/deepsea-test-nothing')).status).toBe(401);
   // 不要登录的路径换了方法，也要登录
   expect((await noCookie('/admin/api/open', 'DELETE')).status).toBe(401);
   // /admin/api 以外、不是网页静态文件的路径 404（`/` 是网页，见下一个用例）
-  expect((await fetch(`${base}/moor-test-nothing`)).status).toBe(404);
+  expect((await fetch(`${base}/deepsea-test-nothing`)).status).toBe(404);
 });
 
 test('网页的静态文件：表里的路径回固定的 Content-Type 和安全头，不要登录；别的路径（含穿越、编码过的）404；别的方法 405', async () => {
@@ -216,7 +216,7 @@ test('网页的静态文件：表里的路径回固定的 Content-Type 和安全
   expect(head.status).toBe(200);
   // 静态文件也要过 Host 检查（防 DNS 重绑定）
   const rebound = await new Promise<number>((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, path: '/', headers: { host: `moor-test.example.invalid:${port}` } }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port, path: '/', headers: { host: `deepsea-test.example.invalid:${port}` } }, (res) => {
       res.resume();
       resolve(res.statusCode ?? 0);
     });

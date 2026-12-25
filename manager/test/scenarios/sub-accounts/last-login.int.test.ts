@@ -11,8 +11,8 @@ import type { AdminClient, TestManager } from '../../../../packages/test-kit/src
 import { MINUTE } from './helpers.ts';
 import { ADDR_A, ADDR_HOME, loginFrom, postFrom } from './ip-helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
-const NEW_PASSWORD = 'moor-test-pass-2';
+const PASSWORD = 'deepsea-test-pass-1';
+const NEW_PASSWORD = 'deepsea-test-pass-2';
 
 let mgr: TestManager | undefined;
 afterEach(async () => {
@@ -80,7 +80,7 @@ describe('sub-accounts / 最近登录的时间和来源地址', () => {
     expect((await loginFrom(mgr, ADDR_HOME, 'alice', PASSWORD)).status).toBe(200);
 
     clock.advance(5 * MINUTE);
-    const bad = await loginFrom(mgr, ADDR_A, 'alice', 'moor-test-wrong-pass');
+    const bad = await loginFrom(mgr, ADDR_A, 'alice', 'deepsea-test-wrong-pass');
     expect(bad.status, bad.text).toBe(401);
 
     const a = await listed(s, 'alice');
@@ -108,12 +108,12 @@ describe('sub-accounts / 最近登录的时间和来源地址 / 使用端入口�
     const second = await loginFrom(mgr, ADDR_HOME, 'alice', PASSWORD);
     expect(second.status).toBe(200);
     texts.push(['login 200（第二次）', second.text]);
-    texts.push(['login 401', (await loginFrom(mgr, ADDR_HOME, 'alice', 'moor-test-wrong-pass')).text]);
+    texts.push(['login 401', (await loginFrom(mgr, ADDR_HOME, 'alice', 'deepsea-test-wrong-pass')).text]);
     const refresh = second.json.refreshToken as string;
     const t = await postFrom(mgr, ADDR_HOME, '/client/api/ticket', {}, refresh);
     expect(t.status, t.text).toBe(200);
     texts.push(['ticket 200', t.text]);
-    texts.push(['ticket 401', (await postFrom(mgr, ADDR_HOME, '/client/api/ticket', {}, 'moor_rt_' + 'x'.repeat(43))).text]);
+    texts.push(['ticket 401', (await postFrom(mgr, ADDR_HOME, '/client/api/ticket', {}, 'deepsea_rt_' + 'x'.repeat(43))).text]);
     texts.push(['password 400', (await postFrom(mgr, ADDR_HOME, '/client/api/password', { oldPassword: PASSWORD, newPassword: 'x' }, refresh)).text]);
     const p = await postFrom(mgr, ADDR_HOME, '/client/api/password', { oldPassword: PASSWORD, newPassword: NEW_PASSWORD }, refresh);
     expect(p.status, p.text).toBe(200);

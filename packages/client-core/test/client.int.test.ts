@@ -12,15 +12,15 @@ import {
   encodeStreamFrame,
   streamEndFrame,
   streamErrorFrame,
-} from '@moor/protocol';
-import type { StreamFrame } from '@moor/protocol';
+} from '@deepsea/protocol';
+import type { StreamFrame } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import { generateCa, issueServerCert } from '../../../manager/src/tls.ts';
 import { startBadTlsServer } from '../../test-kit/src/net.ts';
 import { ClientError, RpcCallError, connectErrorReason, createClient } from '../src/client.ts';
-import type { ClientStatus, MoorClient } from '../src/client.ts';
+import type { ClientStatus, DeepSeaClient } from '../src/client.ts';
 
 const FAKE_TOKEN = 'fake-client-token-0000000000000000';
 const PEM = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
@@ -57,7 +57,7 @@ interface Server {
 }
 
 async function startServer(): Promise<Server> {
-  const ca = await generateCa({ commonName: 'Moor Test CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test CA' });
   const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
   const httpsServer = https.createServer({ cert: cert.certPem, key: cert.keyPem });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 });
@@ -108,7 +108,7 @@ async function startServer(): Promise<Server> {
   return s;
 }
 
-function client(s: Server, extra: Partial<Parameters<typeof createClient>[0]> = {}): { c: MoorClient; statuses: ClientStatus[] } {
+function client(s: Server, extra: Partial<Parameters<typeof createClient>[0]> = {}): { c: DeepSeaClient; statuses: ClientStatus[] } {
   const c = createClient({
     url: `wss://localhost:${s.port}/client`,
     ca: s.ca,
@@ -309,7 +309,7 @@ describe('RPC', () => {
     const s = await startServer();
     const { c } = client(s);
     await c.waitConnected(5000);
-    const item = { sid: 'a', state: 'idle', lastSeq: 0, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0, cwd: '/home/moor-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 };
+    const item = { sid: 'a', state: 'idle', lastSeq: 0, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0, cwd: '/home/deepsea-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 };
     s.reply = (req) => ({ ch: 'rpc', id: req.id, result: { sessions: [item] } });
     await expect(c.call('session.list', {})).resolves.toEqual({ sessions: [item] });
     s.reply = (req) => ({ ch: 'rpc', id: req.id, result: { sessions: [{ ...item, state: 'weird', lastSeq: -1 }] } });

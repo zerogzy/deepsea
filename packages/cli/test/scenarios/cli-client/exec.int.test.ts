@@ -29,19 +29,19 @@ describe('cli-client / 执行命令 / 执行一条命令', () => {
   test('远端标准输出和标准错误分别打印到本地的标准输出和标准错误', async () => {
     const { connArgs, env } = await setup(cleanups, { claude: loadRecording('single') });
 
-    // 参数用空格连接成一条命令："echo moor-out ; echo moor-err >&2"
-    const cli = runCli(['exec', ...connArgs, '--', 'echo', 'moor-out', ';', 'echo', 'moor-err', '>&2'], env, cleanups);
+    // 参数用空格连接成一条命令："echo deepsea-out ; echo deepsea-err >&2"
+    const cli = runCli(['exec', ...connArgs, '--', 'echo', 'deepsea-out', ';', 'echo', 'deepsea-err', '>&2'], env, cleanups);
     const exit = await cli.waitExit(15_000);
 
     expect(exit.code).toBe(0);
-    expect(cli.stdout).toBe('moor-out\n');
-    expect(cli.stderr).toContain('moor-err\n');
-    expect(cli.stdout).not.toContain('moor-err');
+    expect(cli.stdout).toBe('deepsea-out\n');
+    expect(cli.stderr).toContain('deepsea-err\n');
+    expect(cli.stdout).not.toContain('deepsea-err');
   }, 20_000);
 
-  test('地址、CA 由环境变量 MOOR_URL、MOOR_CA 给出也能执行', async () => {
+  test('地址、CA 由环境变量 DEEPSEA_URL、DEEPSEA_CA 给出也能执行', async () => {
     const { gw, caFile, token } = await setup(cleanups, { claude: loadRecording('single') });
-    const cli = runCli(['exec', '--', 'echo', 'via-env'], cliEnv({ MOOR_URL: `${gw.url}/client`, MOOR_CA: caFile, MOOR_TOKEN: token }), cleanups);
+    const cli = runCli(['exec', '--', 'echo', 'via-env'], cliEnv({ DEEPSEA_URL: `${gw.url}/client`, DEEPSEA_CA: caFile, DEEPSEA_TOKEN: token }), cleanups);
     const exit = await cli.waitExit(15_000);
     expect(exit.code).toBe(0);
     expect(cli.stdout).toBe('via-env\n');

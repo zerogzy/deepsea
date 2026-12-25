@@ -5,7 +5,7 @@
 // api-sub-accounts.ts 文件头（DELETE sub-accounts/:id {confirmName} 的响应）；tasks.md 9.1 清单第 11 条。
 //
 // 中转端用原始连接（tm.connectAgent）模拟，测试自己读 agent.logout、自己回，能看到"先断开使用端、再销毁 VM"的顺序。
-import { WS_CLOSE_CODES } from '@moor/protocol';
+import { WS_CLOSE_CODES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { login, ticket } from '../../../../packages/client-core/src/account-api.ts';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
@@ -14,8 +14,8 @@ import { createSubAccountAs, isRequest, isResponse, mustConnectAgent, mustConnec
 import { expectError, fakeOf, getVm } from '../vm-lifecycle/helpers.ts';
 import { ep, listUsernames } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
-const NEW_PASSWORD = 'moor-test-pass-2';
+const PASSWORD = 'deepsea-test-pass-1';
+const NEW_PASSWORD = 'deepsea-test-pass-2';
 /** 等连接关闭的期限（本机回环上的关闭握手）。 */
 const CLOSE_DEADLINE_MS = 1500;
 

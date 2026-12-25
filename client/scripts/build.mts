@@ -1,5 +1,5 @@
 // 打包使用端的主进程和 preload（p1c design.md 决策 2）：
-//   pnpm --filter @moor/client build
+//   pnpm --filter @deepsea/client build
 // 产物放在 out/main.js、out/preload.js，打包规则见 bundle.mts。
 // 出错时设 process.exitCode 后返回（lessons：不在模块加载阶段调 process.exit）。
 import { bundleClient } from './bundle.mts';

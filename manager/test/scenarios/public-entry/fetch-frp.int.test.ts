@@ -27,9 +27,9 @@ const CHILD_DEADLINE_MS = 20_000;
 
 const PREFIX = 'frp_0.72.1_windows_amd64';
 const CONTENTS: Record<string, Buffer> = {
-  'frpc.exe': Buffer.from('moor-test 假的 frpc.exe\n'),
-  'frps.exe': Buffer.from('moor-test 假的 frps.exe\n'),
-  LICENSE: Buffer.from('moor-test 假的 LICENSE（Apache-2.0）\n'),
+  'frpc.exe': Buffer.from('deepsea-test 假的 frpc.exe\n'),
+  'frps.exe': Buffer.from('deepsea-test 假的 frps.exe\n'),
+  LICENSE: Buffer.from('deepsea-test 假的 LICENSE（Apache-2.0）\n'),
 };
 const NAMES = Object.keys(CONTENTS).sort();
 
@@ -105,7 +105,7 @@ function options(over: Partial<FetchFrpOptions> & Pick<FetchFrpOptions, 'downloa
 describe('public-entry / frpc 是固定版本并经过校验', () => {
   test('public-entry / frpc 是固定版本并经过校验 / 下载的压缩包哈希不对', async () => {
     // 下载拿到的是另一个压缩包（内容不同），和写死的 SHA-256 对不上。
-    const other = makeZip(work, 'other', { ...CONTENTS, 'frpc.exe': Buffer.from('moor-test 被换掉的 frpc.exe\n') });
+    const other = makeZip(work, 'other', { ...CONTENTS, 'frpc.exe': Buffer.from('deepsea-test 被换掉的 frpc.exe\n') });
     expect(other.sha256).not.toBe(good.sha256);
     const fake = fakeDownload(other.zip);
 
@@ -134,7 +134,7 @@ describe('public-entry / frpc 是固定版本并经过校验', () => {
   test('已经装好的 frpc.exe 被换过时重新下载并换回正确的（"已经装好"的反例）', async () => {
     mkdirSync(dest, { recursive: true });
     for (const [name, data] of Object.entries(CONTENTS)) writeFileSync(path.join(dest, name), data);
-    writeFileSync(path.join(dest, 'frpc.exe'), 'moor-test 被换过的 frpc.exe\n');
+    writeFileSync(path.join(dest, 'frpc.exe'), 'deepsea-test 被换过的 frpc.exe\n');
     const fake = fakeDownload(good.zip);
 
     const code = await fetchFrp(options({ download: fake.download }));
@@ -145,7 +145,7 @@ describe('public-entry / frpc 是固定版本并经过校验', () => {
   });
 
   test('public-entry / frpc 是固定版本并经过校验 / 装依赖时下载失败不挡住安装', async () => {
-    const fake = fakeDownload(new Error('moor-test 模拟的下载失败'));
+    const fake = fakeDownload(new Error('deepsea-test 模拟的下载失败'));
 
     const code = await fetchFrp(options({ download: fake.download, bestEffort: true }));
 
@@ -156,7 +156,7 @@ describe('public-entry / frpc 是固定版本并经过校验', () => {
   });
 
   test('不带 --best-effort 时下载失败以非 0 退出（"装依赖时下载失败不挡住安装"的对照）', async () => {
-    const fake = fakeDownload(new Error('moor-test 模拟的下载失败'));
+    const fake = fakeDownload(new Error('deepsea-test 模拟的下载失败'));
 
     const code = await fetchFrp(options({ download: fake.download }));
 
@@ -188,10 +188,10 @@ describe('public-entry / frpc 是固定版本并经过校验', () => {
     for (const [name, data] of Object.entries(CONTENTS)) expect(readFileSync(path.join(dest, name))).toEqual(data);
   });
 
-  test('MOOR_SKIP_FRP=1 时退出 0，不下载', async () => {
+  test('DEEPSEA_SKIP_FRP=1 时退出 0，不下载', async () => {
     const fake = fakeDownload(good.zip);
 
-    const code = await fetchFrp(options({ download: fake.download, env: { MOOR_SKIP_FRP: '1' } }));
+    const code = await fetchFrp(options({ download: fake.download, env: { DEEPSEA_SKIP_FRP: '1' } }));
 
     expect(code).toBe(0);
     expect(fake.calls).toEqual([]);
@@ -218,11 +218,11 @@ describe('fetch-frp 的命令行参数', () => {
     expect(parseFetchFrpArgs(['--best-effort', 'extra'])).toBeUndefined();
   });
 
-  /** 跑 node scripts/fetch-frp.ts <args>，返回退出码。带 MOOR_SKIP_FRP=1：即使参数检查漏了也不会联网。 */
+  /** 跑 node scripts/fetch-frp.ts <args>，返回退出码。带 DEEPSEA_SKIP_FRP=1：即使参数检查漏了也不会联网。 */
   async function runCli(args: string[]): Promise<{ code: number | null; stderr: string }> {
     const child: ChildProcess = spawnTracked(process.execPath, [FETCH_FRP_SCRIPT, ...args], {
       cwd: REPO_ROOT,
-      env: { ...process.env, MOOR_SKIP_FRP: '1' },
+      env: { ...process.env, DEEPSEA_SKIP_FRP: '1' },
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: true,
     });

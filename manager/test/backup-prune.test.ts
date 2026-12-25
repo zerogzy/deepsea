@@ -15,7 +15,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 function dirWith(root: string, name: string, manifestName?: string): string {
   const dir = path.join(root, name);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, 'moor-test-file'), 'x');
+  writeFileSync(path.join(dir, 'deepsea-test-file'), 'x');
   if (manifestName !== undefined) {
     const m: BackupManifest = { version: 1, at: new Date(0).toISOString(), name: manifestName, dbUserVersion: 1, files: [] };
     writeFileSync(path.join(dir, MANIFEST_FILE), JSON.stringify(m));
@@ -50,7 +50,7 @@ describe('备份目录的清理只碰本程序写的东西', () => {
     const root = makeTempDir('backup-tmp');
     const own = `.tmp-${backupName(Date.now())}-0123abcd`;
     dirWith(root, own);
-    const others = ['.tmp-photos', `.tmp-${backupName(Date.now())}-moortest`, `.tmp-${backupName(Date.now())}-0123abcd-x`, '.tmp-2026-13-01_0300-0123abcd'];
+    const others = ['.tmp-photos', `.tmp-${backupName(Date.now())}-deeptest`, `.tmp-${backupName(Date.now())}-0123abcd-x`, '.tmp-2026-13-01_0300-0123abcd'];
     for (const n of others) dirWith(root, n);
 
     expect(cleanTempDirs(root)).toEqual([own]);

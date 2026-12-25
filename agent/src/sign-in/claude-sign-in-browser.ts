@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 /** 临时目录名的前缀。 */
-export const BROWSER_DIR_PREFIX = 'moor-sign-in-';
+export const BROWSER_DIR_PREFIX = 'deepsea-sign-in-';
 const SCRIPT_NAME = 'browser';
 const LINKS_NAME = 'links';
 /** claude 把要打开的地址作为第一个参数交给 BROWSER；脚本只记下来，不打开浏览器。 */

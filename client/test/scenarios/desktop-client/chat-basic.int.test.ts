@@ -19,7 +19,7 @@ const env = bridgeEnv();
 test('新建对话 / 选好设置后发第一条消息', async () => {
   const script = recording('single');
   const c = env.begin([script], { quietMs: FAST_QUIET_MS });
-  const d = path.join(c.be.sandbox.home, 'moor-work');
+  const d = path.join(c.be.sandbox.home, 'deepsea-work');
   mkdirSync(d, { recursive: true });
   const text = userInputText(script);
   const r = await c.run({ prompt: text, cwd: d, model: 'haiku', effort: 'low', perm: 'manual', plan: false });

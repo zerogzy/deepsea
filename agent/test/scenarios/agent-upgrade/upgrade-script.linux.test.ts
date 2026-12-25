@@ -1,12 +1,12 @@
 // 场景测试（Linux 层）：agent-upgrade / VM 里先装好再切换，连不回就退回
 // 依据：openspec/changes/p3b-vm-access/specs/agent-upgrade/spec.md「VM 里先装好再切换，连不回就退回」的"升级成功""装依赖失败"
-// "新版本连不回""版本参数不合规"；design.md 决策 9「VM 里的布局」（install-agent.sh、moor-agent-upgrade 的步骤）。
+// "新版本连不回""版本参数不合规"；design.md 决策 9「VM 里的布局」（install-agent.sh、deepsea-agent-upgrade 的步骤）。
 // "真实的 VM 上升级和退回"是端到端，放第 23 组的全链路。
 //
-// 做法：`MOOR_UPGRADE_ROOT` 指向 makeTempDir 建的临时根，脚本的所有路径都在它下面；`systemctl`、`pnpm` 用 PATH 最前面的替身，
-// 只记录调用，不碰真实的服务和网络。systemctl 的替身在"能连上"的用例里把 `$ROOT/opt/moor/agent/VERSION` 写进连上标记，
-// 模拟新版本的中转端连回管理端。等新版本连上的时间用 `MOOR_UPGRADE_WAIT_SEC` 缩短（脚本里默认 120 秒）。
-// 装包脚本 install-agent.sh 从仓库复制到 `$ROOT/usr/local/lib/moor/`；包用 buildTar 造一个小 tar。
+// 做法：`DEEPSEA_UPGRADE_ROOT` 指向 makeTempDir 建的临时根，脚本的所有路径都在它下面；`systemctl`、`pnpm` 用 PATH 最前面的替身，
+// 只记录调用，不碰真实的服务和网络。systemctl 的替身在"能连上"的用例里把 `$ROOT/opt/deepsea/agent/VERSION` 写进连上标记，
+// 模拟新版本的中转端连回管理端。等新版本连上的时间用 `DEEPSEA_UPGRADE_WAIT_SEC` 缩短（脚本里默认 120 秒）。
+// 装包脚本 install-agent.sh 从仓库复制到 `$ROOT/usr/local/lib/deepsea/`；包用 buildTar 造一个小 tar。
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -29,7 +29,7 @@ import { buildTar } from '../../../../manager/src/hyperv/image/tar.ts';
 import { makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 
 const GUEST = path.join(HYPERV_DIR, 'guest', 'agent');
-const UPGRADE = path.join(GUEST, 'moor-agent-upgrade');
+const UPGRADE = path.join(GUEST, 'deepsea-agent-upgrade');
 const INSTALL = path.join(GUEST, 'install-agent.sh');
 
 const OLDER = '1111111111111111';
@@ -42,10 +42,10 @@ const TEST_MS = 45_000;
 
 /** 小 tar：几个文件，路径和真实的中转端包一样相对仓库根目录。 */
 const PACKAGE_FILES: Record<string, string> = {
-  'package.json': '{"name":"moor-test-root","private":true}\n',
+  'package.json': '{"name":"deepsea-test-root","private":true}\n',
   'pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
-  'agent/package.json': '{"name":"@moor/agent","private":true}\n',
-  'agent/src/main.ts': "console.log('moor-test');\n",
+  'agent/package.json': '{"name":"@deepsea/agent","private":true}\n',
+  'agent/src/main.ts': "console.log('deepsea-test');\n",
 };
 
 type Connect = 'new' | 'never' | 'old';
@@ -61,11 +61,11 @@ interface Env {
 }
 
 const at = (e: Env, rel: string): string => path.join(e.root, ...rel.split('/'));
-const verDir = (e: Env, v: string): string => at(e, `opt/moor/agent-${v}`);
+const verDir = (e: Env, v: string): string => at(e, `opt/deepsea/agent-${v}`);
 
 /**
  * 建临时根：已装好的 agent-OLDER、agent-OLD，链接 agent → agent-OLD（当前版本）；暂存目录里放新版本的 tar；
- * 子账号的家目录里放几个文件；运行时目录 run/moor-agent 里是旧版本留下的连上标记。
+ * 子账号的家目录里放几个文件；运行时目录 run/deepsea-agent 里是旧版本留下的连上标记。
  * connect：systemctl 替身被调用 restart 时往连上标记里写什么（new：链接当前指向的版本，即新中转端连上；never：不写；
  * old：总写旧版本）。pnpmFails：pnpm 替身以 1 退出。
  */
@@ -75,27 +75,27 @@ function setup(opts: { connect: Connect; pnpmFails?: boolean; waitSec?: number }
   const bin = path.join(outer, 'bin');
   const calls = path.join(outer, 'calls.log');
   mkdirSync(bin);
-  for (const d of ['opt/moor', 'var/lib/moor/upgrade', 'run/moor-agent', 'usr/local/lib/moor', 'home/moor/.claude/projects/-home-moor-work', 'home/moor/work']) {
+  for (const d of ['opt/deepsea', 'var/lib/deepsea/upgrade', 'run/deepsea-agent', 'usr/local/lib/deepsea', 'home/deepsea/.claude/projects/-home-deepsea-work', 'home/deepsea/work']) {
     mkdirSync(path.join(root, ...d.split('/')), { recursive: true });
   }
   for (const v of [OLDER, OLD]) {
-    const d = path.join(root, 'opt', 'moor', `agent-${v}`);
+    const d = path.join(root, 'opt', 'deepsea', `agent-${v}`);
     mkdirSync(path.join(d, 'agent', 'src'), { recursive: true });
     writeFileSync(path.join(d, 'VERSION'), `${v}\n`);
     writeFileSync(path.join(d, 'agent', 'src', 'main.ts'), `// ${v}\n`);
   }
-  const link = path.join(root, 'opt', 'moor', 'agent');
+  const link = path.join(root, 'opt', 'deepsea', 'agent');
   symlinkSync(`agent-${OLD}`, link);
-  writeFileSync(path.join(root, 'opt', 'moor', 'notes.txt'), 'not a version directory\n');
-  writeFileSync(path.join(root, 'run', 'moor-agent', 'connected'), OLD);
-  writeFileSync(path.join(root, 'home', 'moor', 'work', 'notes.txt'), 'moor-test user file\n');
-  writeFileSync(path.join(root, 'home', 'moor', '.claude', 'projects', '-home-moor-work', 's1.jsonl'), '{"type":"user"}\n');
+  writeFileSync(path.join(root, 'opt', 'deepsea', 'notes.txt'), 'not a version directory\n');
+  writeFileSync(path.join(root, 'run', 'deepsea-agent', 'connected'), OLD);
+  writeFileSync(path.join(root, 'home', 'deepsea', 'work', 'notes.txt'), 'deepsea-test user file\n');
+  writeFileSync(path.join(root, 'home', 'deepsea', '.claude', 'projects', '-home-deepsea-work', 's1.jsonl'), '{"type":"user"}\n');
 
-  const tar = path.join(root, 'var', 'lib', 'moor', 'upgrade', `${NEW}.tar`);
+  const tar = path.join(root, 'var', 'lib', 'deepsea', 'upgrade', `${NEW}.tar`);
   writeFileSync(tar, buildTar(Object.entries(PACKAGE_FILES).map(([p, data]) => ({ path: p, data: Buffer.from(data) }))));
 
   // 装包脚本照镜像里的位置放（仓库里没有这个文件时这里就失败）
-  const installAt = path.join(root, 'usr', 'local', 'lib', 'moor', 'install-agent.sh');
+  const installAt = path.join(root, 'usr', 'local', 'lib', 'deepsea', 'install-agent.sh');
   copyFileSync(INSTALL, installAt);
   chmodSync(installAt, 0o755);
 
@@ -104,10 +104,10 @@ function setup(opts: { connect: Connect; pnpmFails?: boolean; waitSec?: number }
     writeFileSync(p, `#!/bin/bash\n${body}\n`);
     chmodSync(p, 0o755);
   };
-  const marker = '"$MOOR_UPGRADE_ROOT/run/moor-agent/connected"';
+  const marker = '"$DEEPSEA_UPGRADE_ROOT/run/deepsea-agent/connected"';
   const write =
     opts.connect === 'new'
-      ? `cat "$MOOR_UPGRADE_ROOT/opt/moor/agent/VERSION" | tr -d '\\n' > ${marker}.tmp && mv -f ${marker}.tmp ${marker}`
+      ? `cat "$DEEPSEA_UPGRADE_ROOT/opt/deepsea/agent/VERSION" | tr -d '\\n' > ${marker}.tmp && mv -f ${marker}.tmp ${marker}`
       : opts.connect === 'old'
         ? `printf '%s' '${OLD}' > ${marker}.tmp && mv -f ${marker}.tmp ${marker}`
         : 'true';
@@ -116,7 +116,7 @@ function setup(opts: { connect: Connect; pnpmFails?: boolean; waitSec?: number }
     'systemctl',
     [
       `if [ -e ${marker} ]; then m=present; else m=absent; fi`,
-      `printf 'systemctl %s | link=%s | marker=%s\\n' "$*" "$(readlink -f "$MOOR_UPGRADE_ROOT/opt/moor/agent")" "$m" >> '${calls}'`,
+      `printf 'systemctl %s | link=%s | marker=%s\\n' "$*" "$(readlink -f "$DEEPSEA_UPGRADE_ROOT/opt/deepsea/agent")" "$m" >> '${calls}'`,
       `if [ "$1" = restart ]; then ${write}; fi`,
       'exit 0',
     ].join('\n'),
@@ -139,8 +139,8 @@ function setup(opts: { connect: Connect; pnpmFails?: boolean; waitSec?: number }
     env: {
       ...process.env,
       PATH: `${bin}:${process.env.PATH ?? ''}`,
-      MOOR_UPGRADE_ROOT: root,
-      MOOR_UPGRADE_WAIT_SEC: String(opts.waitSec ?? 3),
+      DEEPSEA_UPGRADE_ROOT: root,
+      DEEPSEA_UPGRADE_WAIT_SEC: String(opts.waitSec ?? 3),
     },
   };
 }
@@ -169,7 +169,7 @@ interface LastJson {
 }
 
 function readLast(e: Env): LastJson {
-  return JSON.parse(readFileSync(at(e, 'var/lib/moor/upgrade/last.json'), 'utf8')) as LastJson;
+  return JSON.parse(readFileSync(at(e, 'var/lib/deepsea/upgrade/last.json'), 'utf8')) as LastJson;
 }
 
 /** last.json 的 at：ISO 8601 时间，落在这次运行的前后（秒级精度，前面放宽 1 秒）。 */
@@ -238,18 +238,18 @@ describe('agent-upgrade / VM 里先装好再切换，连不回就退回 / 升级
     for (const [rel, data] of Object.entries(PACKAGE_FILES)) expect(readFileSync(path.join(nd, ...rel.split('/')), 'utf8'), rel).toBe(data);
     expect(readFileSync(path.join(nd, 'VERSION'), 'utf8')).toBe(`${NEW}\n`);
     const pnpm = callLines(e, 'pnpm');
-    expect(pnpm).toEqual([`pnpm install --prod --frozen-lockfile --filter @moor/agent... | cwd=${realpathSync(nd)} | files=extracted`]);
-    // 安装目录对 moor（组、其他用户）不可写
+    expect(pnpm).toEqual([`pnpm install --prod --frozen-lockfile --filter @deepsea/agent... | cwd=${realpathSync(nd)} | files=extracted`]);
+    // 安装目录对 deepsea（组、其他用户）不可写
     expectNotWritableByOthers(nd);
 
     // 当前版本指向新目录；链接仍是符号链接，没有留下 agent.new
     expect(lstatSync(e.link).isSymbolicLink()).toBe(true);
     expect(current(e)).toBe(realpathSync(nd));
     expect(readFileSync(path.join(e.link, 'VERSION'), 'utf8')).toBe(`${NEW}\n`);
-    expect(existsSync(at(e, 'opt/moor/agent.new'))).toBe(false);
+    expect(existsSync(at(e, 'opt/deepsea/agent.new'))).toBe(false);
 
     // 只重启了一次：重启时链接已经指向新目录，旧的连上标记已经删掉
-    expect(callLines(e, 'systemctl')).toEqual([`systemctl restart moor-agent.service | link=${realpathSync(nd)} | marker=absent`]);
+    expect(callLines(e, 'systemctl')).toEqual([`systemctl restart deepsea-agent.service | link=${realpathSync(nd)} | marker=absent`]);
 
     // 结果记为成功
     const last = readLast(e);
@@ -259,7 +259,7 @@ describe('agent-upgrade / VM 里先装好再切换，连不回就退回 / 升级
     // 上一个版本的目录还在，更早的版本目录被删掉；别的文件不动
     expect(readFileSync(path.join(verDir(e, OLD), 'VERSION'), 'utf8')).toBe(`${OLD}\n`);
     expect(existsSync(verDir(e, OLDER))).toBe(false);
-    expect(readFileSync(at(e, 'opt/moor/notes.txt'), 'utf8')).toBe('not a version directory\n');
+    expect(readFileSync(at(e, 'opt/deepsea/notes.txt'), 'utf8')).toBe('not a version directory\n');
 
     // 子账号的文件和会话记录没被改动
     expect(snapshot(at(e, 'home'))).toEqual(home);
@@ -290,11 +290,11 @@ describe('agent-upgrade / VM 里先装好再切换，连不回就退回 / 装依
     expect(lstatSync(e.link).isSymbolicLink()).toBe(true);
     expect(readlinkSync(e.link)).toBe(linkBefore);
     expect(current(e)).toBe(realpathSync(verDir(e, OLD)));
-    expect(existsSync(at(e, 'opt/moor/agent.new'))).toBe(false);
+    expect(existsSync(at(e, 'opt/deepsea/agent.new'))).toBe(false);
     // 中转端没被重启：systemctl 一次都没调
     expect(callLines(e, 'systemctl')).toEqual([]);
     // 旧版本的连上标记还在（没走到删标记那一步）
-    expect(readFileSync(at(e, 'run/moor-agent/connected'), 'utf8')).toBe(OLD);
+    expect(readFileSync(at(e, 'run/deepsea-agent/connected'), 'utf8')).toBe(OLD);
 
     const last = readLast(e);
     expect({ version: last.version, ok: last.ok, reason: last.reason }).toEqual({ version: NEW, ok: false, reason: 'install_failed' });
@@ -315,17 +315,17 @@ describe('agent-upgrade / VM 里先装好再切换，连不回就退回 / 新版
     const started = Date.now();
     const r = run(e, UPGRADE, [e.tar, NEW]);
     expect(r.status, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(1);
-    // 等了 MOOR_UPGRADE_WAIT_SEC 这么久才放弃（每秒查一次，前面放宽 1 秒）
+    // 等了 DEEPSEA_UPGRADE_WAIT_SEC 这么久才放弃（每秒查一次，前面放宽 1 秒）
     expect(r.ms).toBeGreaterThanOrEqual((waitSec - 1) * 1000);
 
     // 第一次重启时链接指向新目录、旧标记已删；第二次重启时已经切回原目录
     expect(callLines(e, 'systemctl')).toEqual([
-      `systemctl restart moor-agent.service | link=${realpathSync(verDir(e, NEW))} | marker=absent`,
-      `systemctl restart moor-agent.service | link=${realpathSync(verDir(e, OLD))} | marker=absent`,
+      `systemctl restart deepsea-agent.service | link=${realpathSync(verDir(e, NEW))} | marker=absent`,
+      `systemctl restart deepsea-agent.service | link=${realpathSync(verDir(e, OLD))} | marker=absent`,
     ]);
     expect(lstatSync(e.link).isSymbolicLink()).toBe(true);
     expect(current(e)).toBe(realpathSync(verDir(e, OLD)));
-    expect(existsSync(at(e, 'opt/moor/agent.new'))).toBe(false);
+    expect(existsSync(at(e, 'opt/deepsea/agent.new'))).toBe(false);
 
     const last = readLast(e);
     expect({ version: last.version, ok: last.ok, reason: last.reason }).toEqual({ version: NEW, ok: false, reason: 'no_connect' });
@@ -409,7 +409,7 @@ describe('agent-upgrade / VM 里先装好再切换，连不回就退回 / 版本
   test('install-agent.sh 单独调用、版本 ../../tmp/x：以 2 退出，什么都没建，没调 pnpm', () => {
     const e = setup({ connect: 'new' });
     const before = snapshot(e.outer);
-    const r = run(e, at(e, 'usr/local/lib/moor/install-agent.sh'), [e.tar, '../../tmp/x']);
+    const r = run(e, at(e, 'usr/local/lib/deepsea/install-agent.sh'), [e.tar, '../../tmp/x']);
     expect(r.status, `stdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(2);
     expect(callLines(e, 'pnpm')).toEqual([]);
     expect(snapshot(e.outer)).toEqual(before);

@@ -12,7 +12,7 @@ import { createFakeClock, startTestManager } from '../../../../packages/test-kit
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { clientRaw, ep, headersWithoutDate, jsonOf, MINUTE, SECOND } from './helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 let mgr: TestManager | undefined;
 afterEach(async () => {
@@ -41,8 +41,8 @@ test('sub-accounts / 连续输错后锁定 / 第 5 次输错后锁定', async ()
   mgr = await startTestManager();
   await mgr.createSubAccount('alice', PASSWORD);
 
-  for (let i = 1; i <= 4; i++) expectBadCredentials(await subLogin(mgr, 'alice', `moor-test-wrong-${i}`), `第 ${i} 次`);
-  expectLocked(await subLogin(mgr, 'alice', 'moor-test-wrong-5'), '第 5 次');
+  for (let i = 1; i <= 4; i++) expectBadCredentials(await subLogin(mgr, 'alice', `deepsea-test-wrong-${i}`), `第 ${i} 次`);
+  expectLocked(await subLogin(mgr, 'alice', 'deepsea-test-wrong-5'), '第 5 次');
   // 第 6 次密码对也 423
   expectLocked(await subLogin(mgr, 'alice', PASSWORD), '第 6 次（密码正确）');
   // 按不分大小写的用户名计数
@@ -54,7 +54,7 @@ test('sub-accounts / 连续输错后锁定 / 锁定期满后可以登录', async
   mgr = await startTestManager({ clock });
   await mgr.createSubAccount('alice', PASSWORD);
 
-  for (let i = 1; i <= 5; i++) await subLogin(mgr, 'alice', `moor-test-wrong-${i}`);
+  for (let i = 1; i <= 5; i++) await subLogin(mgr, 'alice', `deepsea-test-wrong-${i}`);
   const locked = await subLogin(mgr, 'alice', PASSWORD);
   expectLocked(locked, '刚锁定');
   // 假时钟没动：剩余正好 15 分钟
@@ -76,11 +76,11 @@ test('sub-accounts / 连续输错后锁定 / 成功后清零', async () => {
   mgr = await startTestManager();
   await mgr.createSubAccount('alice', PASSWORD);
 
-  for (let i = 1; i <= 4; i++) expectBadCredentials(await subLogin(mgr, 'alice', `moor-test-wrong-a${i}`), `前 4 次的第 ${i} 次`);
+  for (let i = 1; i <= 4; i++) expectBadCredentials(await subLogin(mgr, 'alice', `deepsea-test-wrong-a${i}`), `前 4 次的第 ${i} 次`);
   expect((await subLogin(mgr, 'alice', PASSWORD)).ok).toBe(true);
-  for (let i = 1; i <= 4; i++) expectBadCredentials(await subLogin(mgr, 'alice', `moor-test-wrong-b${i}`), `后 4 次的第 ${i} 次`);
+  for (let i = 1; i <= 4; i++) expectBadCredentials(await subLogin(mgr, 'alice', `deepsea-test-wrong-b${i}`), `后 4 次的第 ${i} 次`);
   // 对照：清零后再错一次就是连续第 5 次，锁定
-  expectLocked(await subLogin(mgr, 'alice', 'moor-test-wrong-b5'), '清零后的第 5 次');
+  expectLocked(await subLogin(mgr, 'alice', 'deepsea-test-wrong-b5'), '清零后的第 5 次');
 });
 
 test('sub-accounts / 连续输错后锁定 / 不存在的用户名同样锁定', async () => {
@@ -91,11 +91,11 @@ test('sub-accounts / 连续输错后锁定 / 不存在的用户名同样锁定',
 
   const post = (username: string, password: string) => clientRaw(mgr!, '/client/api/login', { body: { username, password } });
   for (let i = 1; i <= 4; i++) {
-    expect((await post('nobody', `moor-test-wrong-${i}`)).status, `nobody 第 ${i} 次`).toBe(401);
-    expect((await post('alice', `moor-test-wrong-${i}`)).status, `alice 第 ${i} 次`).toBe(401);
+    expect((await post('nobody', `deepsea-test-wrong-${i}`)).status, `nobody 第 ${i} 次`).toBe(401);
+    expect((await post('alice', `deepsea-test-wrong-${i}`)).status, `alice 第 ${i} 次`).toBe(401);
   }
-  const ghost = await post('nobody', 'moor-test-wrong-5');
-  const real = await post('alice', 'moor-test-wrong-5');
+  const ghost = await post('nobody', 'deepsea-test-wrong-5');
+  const real = await post('alice', 'deepsea-test-wrong-5');
   expect(ghost.status).toBe(423);
   expect(real.status).toBe(423);
   expect(Object.keys(jsonOf(ghost) ?? {}).sort()).toEqual(['error', 'retryAfterSec']);
@@ -110,7 +110,7 @@ test('sub-accounts / 连续输错后锁定 / 第 5 次输错后锁定（子账�
   expect(mgr.admin.username).toBe('admin');
   await mgr.createSubAccount('admin', PASSWORD);
 
-  for (let i = 1; i <= 5; i++) await subLogin(mgr, 'admin', `moor-test-wrong-${i}`);
+  for (let i = 1; i <= 5; i++) await subLogin(mgr, 'admin', `deepsea-test-wrong-${i}`);
   expectLocked(await subLogin(mgr, 'admin', PASSWORD), '子账号 admin');
 
   const adminLogin = await mgr.adminRequest('POST', '/admin/api/login', { body: mgr.admin });
@@ -122,7 +122,7 @@ test('sub-accounts / 连续输错后锁定 / 第 5 次输错后锁定（管理�
   await mgr.createSubAccount('admin', PASSWORD);
 
   for (let i = 1; i <= 5; i++) {
-    await mgr.adminRequest('POST', '/admin/api/login', { body: { username: 'admin', password: `moor-test-wrong-${i}` } });
+    await mgr.adminRequest('POST', '/admin/api/login', { body: { username: 'admin', password: `deepsea-test-wrong-${i}` } });
   }
   const adminLocked = await mgr.adminRequest('POST', '/admin/api/login', { body: mgr.admin });
   expect(adminLocked.status).toBe(423);

@@ -1,7 +1,7 @@
 // 场景测试：agent-session / 轮次的开始和结束
 // 依据：openspec/changes/p1c-desktop-client/specs/agent-session/spec.md「轮次的开始和结束」；
 // design.md 决策 6「轮次判定」（send、system/init 开始一轮，result 结束一轮）、决策 14（midturn、bg-after 录制）。
-// 接口：session.list 的 state；休眠事件 {"type":"moor_session_state","state":"dormant","reason":"idle"}；
+// 接口：session.list 的 state；休眠事件 {"type":"deepsea_session_state","state":"dormant","reason":"idle"}；
 // session.interrupt 返回 {}。
 //
 // 用到的录制（packages/test-kit/recordings/README.md）：
@@ -99,7 +99,7 @@ describe('agent-session / 轮次的开始和结束 / 一轮进行中再发一条
 
     // 之后再没有活动，满 T 后休眠
     const dormant = await waitForEvent(client, sid, isDormant(), { timeoutMs: 3000 });
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' });
     // 休眠不早于 result 之后 T（最后一次活动不早于 result）
     const gap = arrivals.timeOf(sid, isDormant()) - arrivals.timeOf(sid, (e) => e.seq === result.seq);
     expect(gap).toBeGreaterThanOrEqual(T - ARRIVAL_SLACK_MS);

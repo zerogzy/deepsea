@@ -9,7 +9,7 @@
 // - 直接调 caps.ts 的函数（接口见 caps-api.ts），ExecRemote 用 new AgentRemote({ client }) 构造，不启动 Electron；
 // - 假 claude 的参数和 stdin 看 claude-calls.jsonl；中转端收到的 exec、fs.* 看 RPC 记录；
 // - 读列表要 python：先断言沙箱里 python3 的 ~ 在沙箱里（assertSandboxPython）；
-// - 凭据都是假的（moor-mcp-secret、moor-mcp-header）。
+// - 凭据都是假的（deepsea-mcp-secret、deepsea-mcp-header）。
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -32,7 +32,7 @@ import {
   MCP_HTTP_URL,
   MCP_NAME,
   MCP_SECRET,
-  moorMcpConfig,
+  deepseaMcpConfig,
   placeMcpServers,
   PLUGINS,
   readMcpServers,
@@ -79,7 +79,7 @@ async function failure(p: Promise<unknown>, what: string): Promise<Error> {
 }
 
 /** 注入用的标记文件名：被当成命令执行时会建出这个文件。 */
-const MARKER = 'moor-injected';
+const MARKER = 'deepsea-injected';
 
 /** 沙箱里、测试进程的当前目录里有没有标记文件。 */
 function markers(dirs: string[]): string[] {
@@ -98,7 +98,7 @@ function markers(dirs: string[]): string[] {
 
 // ---------- MCP 凭据不经命令行、不回传 ----------
 
-test('MCP 凭据不经命令行、不回传 / 添加带 env 的 MCP 服务器：claude 以 mcp add-json 被调用，参数里有 moor-mcp、没有 moor-mcp-secret；stdin 的 JSON 里有 API_KEY 的值', async () => {
+test('MCP 凭据不经命令行、不回传 / 添加带 env 的 MCP 服务器：claude 以 mcp add-json 被调用，参数里有 deepsea-mcp、没有 deepsea-mcp-secret；stdin 的 JSON 里有 API_KEY 的值', async () => {
   const fx = cliFixture('mcp-add');
   // 录制的形态：mcp add-json -s user -- moor-mcp -，配置走 stdin
   expect(fx.args).toEqual(['mcp', 'add-json', '-s', 'user', '--', MCP_NAME, '-']);
@@ -138,7 +138,7 @@ test('MCP 凭据不经命令行、不回传 / 添加带 env 的 MCP 服务器：
 
   const cs = calls();
   expect(cs.length).toBe(1);
-  expect(cs[0]!.fixture).toBe('moor-test-mcp-add-http.jsonl');
+  expect(cs[0]!.fixture).toBe('deepsea-test-mcp-add-http.jsonl');
   const args = cs[0]!.args;
   expect(args.slice(0, 2)).toEqual(['mcp', 'add-json']);
   expect(args).toContain(MCP_HTTP_NAME);
@@ -165,17 +165,17 @@ test('MCP 凭据不经命令行、不回传 / 添加带 env 的 MCP 服务器：
   // 确实走到了失败的那份录制
   const cs = calls();
   expect(cs.length).toBe(1);
-  expect(cs[0]!.fixture).toBe('moor-test-mcp-add-fail.jsonl');
+  expect(cs[0]!.fixture).toBe('deepsea-test-mcp-add-fail.jsonl');
   expect(cs[0]!.code).toBe(1);
   expect(err.message.trim()).not.toBe('');
   expect(secretsIn(err.message)).toEqual([]);
   expect(secretsIn(String(err.stack ?? ''))).toEqual([]);
 });
 
-test('MCP 凭据不经命令行、不回传 / 列出带 env 的 MCP 配置：列表里有 moor-mcp 和 env 名 API_KEY、header 名 Authorization；exec 的输出和返回值里都没有值', async () => {
+test('MCP 凭据不经命令行、不回传 / 列出带 env 的 MCP 配置：列表里有 deepsea-mcp 和 env 名 API_KEY、header 名 Authorization；exec 的输出和返回值里都没有值', async () => {
   const sb = env.be.sandbox;
   assertSandboxPython(sb);
-  placeMcpServers(sb, { [MCP_NAME]: moorMcpConfig() });
+  placeMcpServers(sb, { [MCP_NAME]: deepseaMcpConfig() });
   // 前提：VM 上的配置里确实有这两个值
   expect(JSON.stringify(readMcpServers(sb)[MCP_NAME])).toContain(MCP_SECRET);
   expect(JSON.stringify(readMcpServers(sb)[MCP_NAME])).toContain(MCP_HEADER_SECRET);
@@ -197,17 +197,17 @@ test('MCP 凭据不经命令行、不回传 / 列出带 env 的 MCP 配置：列
 
 // ---------- Skill、MCP 和插件管理 ----------
 
-test('Skill、MCP 和插件管理 / 删除一个 MCP 服务器：claude 以 mcp remove 和 moor-mcp 被调用；之后列表里没有它', async () => {
+test('Skill、MCP 和插件管理 / 删除一个 MCP 服务器：claude 以 mcp remove 和 deepsea-mcp 被调用；之后列表里没有它', async () => {
   const sb = env.be.sandbox;
   assertSandboxPython(sb);
   const fx = cliFixture('mcp-remove');
   expect(fx.args).toEqual(['mcp', 'remove', '-s', 'user', MCP_NAME]);
   // 前提：沙箱里的 claude 删除之后，配置里确实没有它了（假 claude 加上 caps-claude-effects.mjs）
-  placeMcpServers(sb, { [MCP_NAME]: moorMcpConfig() });
+  placeMcpServers(sb, { [MCP_NAME]: deepseaMcpConfig() });
   const probe = runInSandbox(sb, `claude ${fx.args.join(' ')}`);
   expect(probe.status, probe.stderr).toBe(0);
   expect(readMcpServers(sb)[MCP_NAME]).toBeUndefined();
-  placeMcpServers(sb, { [MCP_NAME]: moorMcpConfig() });
+  placeMcpServers(sb, { [MCP_NAME]: deepseaMcpConfig() });
   const api = await capsApi();
   // 前提：列表里有它
   expect((await api.globalCaps(remote(), sb.home)).mcp.map((x) => x.name)).toContain(MCP_NAME);
@@ -235,39 +235,39 @@ test('Skill、MCP 和插件管理 / 列出插件：返回的列表和 claude plu
   expect(cs[0]!.fixture).toBe('plugin-list.jsonl');
 });
 
-test('Skill、MCP 和插件管理 / 添加一个 Skill：选中的文件夹逐个文件传到 ~/.claude/skills/moor-skill/，列表里出现 moor-skill', async () => {
+test('Skill、MCP 和插件管理 / 添加一个 Skill：选中的文件夹逐个文件传到 ~/.claude/skills/deepsea-skill/，列表里出现 deepsea-skill', async () => {
   const sb = env.be.sandbox;
   assertSandboxPython(sb);
-  const src = localSkillDir('moor-skill');
+  const src = localSkillDir('deepsea-skill');
   mkdirSync(path.join(src, 'refs'));
-  writeFileSync(path.join(src, 'refs', 'notes.md'), 'moor-skill-notes\n');
+  writeFileSync(path.join(src, 'refs', 'notes.md'), 'deepsea-skill-notes\n');
   const api = await capsApi();
   const rpcs = rpcsFrom();
 
   const r = await api.skillAdd(remote(), src);
 
-  expect(r.name).toBe('moor-skill');
-  const dest = path.join(sb.claudeConfigDir, 'skills', 'moor-skill');
+  expect(r.name).toBe('deepsea-skill');
+  const dest = path.join(sb.claudeConfigDir, 'skills', 'deepsea-skill');
   expect(readFileSync(path.join(dest, 'SKILL.md'), 'utf8')).toBe(readFileSync(path.join(src, 'SKILL.md'), 'utf8'));
-  expect(readFileSync(path.join(dest, 'refs', 'notes.md'), 'utf8')).toBe('moor-skill-notes\n');
+  expect(readFileSync(path.join(dest, 'refs', 'notes.md'), 'utf8')).toBe('deepsea-skill-notes\n');
   expect(rpcs('fs.upload').length).toBe(2);
-  expect((await api.globalCaps(remote(), sb.home)).skills.map((s) => s.name)).toContain('moor-skill');
+  expect((await api.globalCaps(remote(), sb.home)).skills.map((s) => s.name)).toContain('deepsea-skill');
 });
 
 test('Skill、MCP 和插件管理 / 添加一个 Skill：文件夹名或 SKILL.md 里的 name 是 ..、以 . 开头时拒绝，VM 的 ~/.claude 下没有写入（13.0 的 S4）', async () => {
   const sb = env.be.sandbox;
   const api = await capsApi();
   // 前提：合法的 Skill 能加上（函数本身是好的，下面的失败是名字检查造成的）
-  expect((await api.skillAdd(remote(), localSkillDir('moor-skill-ok'))).name).toBe('moor-skill-ok');
+  expect((await api.skillAdd(remote(), localSkillDir('deepsea-skill-ok'))).name).toBe('deepsea-skill-ok');
 
   // 1. 文件夹名以 . 开头（SKILL.md 里的 name 也是）
-  const dotDir = localSkillDir('.moor-hidden-skill', skillMd('.moor-hidden-skill'));
-  // 2. 文件夹名是 ..：<临时目录>/moor-sub/..，解析后是临时目录本身，那里有 SKILL.md（name 也是 ..）
+  const dotDir = localSkillDir('.deepsea-hidden-skill', skillMd('.deepsea-hidden-skill'));
+  // 2. 文件夹名是 ..：<临时目录>/deepsea-sub/..，解析后是临时目录本身，那里有 SKILL.md（name 也是 ..）
   const parent = makeTempDir('skilldotdot');
   writeFileSync(path.join(parent, 'SKILL.md'), skillMd('..'));
-  writeFileSync(path.join(parent, 'moor-escaped.txt'), 'moor-escaped\n');
-  mkdirSync(path.join(parent, 'moor-sub'));
-  const dotDot = `${path.join(parent, 'moor-sub')}${path.sep}..`;
+  writeFileSync(path.join(parent, 'deepsea-escaped.txt'), 'deepsea-escaped\n');
+  mkdirSync(path.join(parent, 'deepsea-sub'));
+  const dotDot = `${path.join(parent, 'deepsea-sub')}${path.sep}..`;
   expect(path.basename(dotDot)).toBe('..');
   // 3～5. 单个 SKILL.md，name 为 ..、以 . 开头、带路径
   const single = (name: string): string => {
@@ -279,8 +279,8 @@ test('Skill、MCP 和插件管理 / 添加一个 Skill：文件夹名或 SKILL.m
     ['文件夹名以 . 开头', dotDir],
     ['文件夹名是 ..', dotDot],
     ['SKILL.md 的 name 是 ..', single('..')],
-    ['SKILL.md 的 name 以 . 开头', single('.moor-dot')],
-    ['SKILL.md 的 name 带 ../', single('../moor-escape')],
+    ['SKILL.md 的 name 以 . 开头', single('.deepsea-dot')],
+    ['SKILL.md 的 name 带 ../', single('../deepsea-escape')],
   ];
   const before = snapshot(sb.claudeConfigDir);
   const rpcs = rpcsFrom();
@@ -288,7 +288,7 @@ test('Skill、MCP 和插件管理 / 添加一个 Skill：文件夹名或 SKILL.m
   for (const [what, src] of cases) await failure(api.skillAdd(remote(), src), what);
 
   expect(snapshot(sb.claudeConfigDir)).toEqual(before);
-  expect(existsSync(path.join(sb.claudeConfigDir, 'moor-escaped.txt'))).toBe(false);
+  expect(existsSync(path.join(sb.claudeConfigDir, 'deepsea-escaped.txt'))).toBe(false);
   expect(existsSync(path.join(sb.claudeConfigDir, 'SKILL.md'))).toBe(false);
   expect(rpcs('fs.upload')).toEqual([]);
   expect(rpcs('fs.mkdir')).toEqual([]);
@@ -297,7 +297,7 @@ test('Skill、MCP 和插件管理 / 添加一个 Skill：文件夹名或 SKILL.m
 test('Skill、MCP 和插件管理 / MCP 名、插件名含 ;、$(...)、引号、空格时在 exec 之前拒绝，claude 没被调用（13.0 的 S6）', async () => {
   const sb = env.be.sandbox;
   const api = await capsApi();
-  const bad = [`moor;touch ${MARKER}`, `$(touch ${MARKER})`, `moor\`touch ${MARKER}\``, "moor'x", 'moor"x', 'moor x', 'moor|x', 'moor&x', 'moor\nx'];
+  const bad = [`deepsea;touch ${MARKER}`, `$(touch ${MARKER})`, `deepsea\`touch ${MARKER}\``, "deepsea'x", 'deepsea"x', 'deepsea x', 'deepsea|x', 'deepsea&x', 'deepsea\nx'];
   const calls = callsFrom(env.be.claudeCalls);
   const rpcs = rpcsFrom();
 
@@ -305,7 +305,7 @@ test('Skill、MCP 和插件管理 / MCP 名、插件名含 ;、$(...)、引号�
     await failure(api.mcpAdd(remote(), { name, transport: 'stdio', command: 'node', args: ['server.js'] }), `添加 MCP ${JSON.stringify(name)}`);
     await failure(api.mcpRemove(remote(), name, 'user', sb.home), `删除 MCP ${JSON.stringify(name)}`);
     await failure(api.pluginAction(remote(), { action: 'uninstall', id: name }), `卸载插件 ${JSON.stringify(name)}`);
-    await failure(api.pluginAction(remote(), { action: 'install', id: `${name}@moor-market` }), `安装插件 ${JSON.stringify(name)}`);
+    await failure(api.pluginAction(remote(), { action: 'install', id: `${name}@deepsea-market` }), `安装插件 ${JSON.stringify(name)}`);
   }
 
   expect(calls()).toEqual([]);
@@ -316,7 +316,7 @@ test('Skill、MCP 和插件管理 / MCP 名、插件名含 ;、$(...)、引号�
 test('Skill、MCP 和插件管理 / 工作目录含单引号和 $(...) 时，起标题、/context、旁问、MCP 列表照常跑，命令没有被注入（13.0 的 S6）', async () => {
   const sb = env.be.sandbox;
   assertSandboxPython(sb);
-  const name = `moor-test-q'$(touch ${MARKER})'x`;
+  const name = `deepsea-test-q'$(touch ${MARKER})'x`;
   // 前提：这个名字不加引号拼进命令时确实会建出标记文件
   const probe = makeTempDir('injectprobe');
   const p = runInSandbox(sb, `cd ${JSON.stringify(probe.replace(/\\/g, '/'))} && echo "${name}"`);
@@ -329,14 +329,14 @@ test('Skill、MCP 和插件管理 / 工作目录含单引号和 $(...) 时，起
   const api = await capsApi();
 
   // 起标题
-  const title = await exec.genTitle(remote(), { wd, user: 'moor-inject-user', reply: 'moor-inject-reply' });
+  const title = await exec.genTitle(remote(), { wd, user: 'deepsea-inject-user', reply: 'deepsea-inject-reply' });
   expect(title).toBe(String(cliResult(cliFixture('title')).result));
   // /context
   const ctx = await exec.readContext(remote(), { wd, claudeId: randomUUID() });
   expect(ctx.text).toBe(String(cliResult(cliFixture('context')).result));
   // 旁问
   const events: BtwEvent[] = [];
-  const handle = await exec.startBtw(remote(), { wd, claudeId: randomUUID(), started: true, question: 'moor-inject-question', model: 'haiku' }, (e) => events.push(e));
+  const handle = await exec.startBtw(remote(), { wd, claudeId: randomUUID(), started: true, question: 'deepsea-inject-question', model: 'haiku' }, (e) => events.push(e));
   await expect.poll(() => (events.some((e) => e.type === 'closed') ? 'ok' : `还没收到 closed：${JSON.stringify(events)}`), { timeout: BRIDGE_WAIT_MS, interval: 20 }).toBe('ok');
   handle.close();
   const answer = cliOuts(cliFixture('btw'))

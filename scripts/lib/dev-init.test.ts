@@ -16,7 +16,7 @@ const SCRIPT = fileURLToPath(new URL('../dev-init.ts', import.meta.url));
 describe('devInit', () => {
   test('写出全部文件，manager.json 能被管理端读取，哈希和 token 文件对得上', async () => {
     const dir = makeTempDir('devinit');
-    await devInit({ dir, extraHosts: ['moor-host.mshome.net'] });
+    await devInit({ dir, extraHosts: ['deepsea-host.mshome.net'] });
     expect(readdirSync(dir).filter((f) => f !== PID_FILE).sort()).toEqual([...DEV_INIT_FILES].sort());
 
     const config = loadConfig(path.join(dir, 'manager.json'));
@@ -35,13 +35,13 @@ describe('devInit', () => {
 
   test('服务器证书由生成的 CA 签发，SAN 包含 localhost、127.0.0.1 和额外的主机名', async () => {
     const dir = makeTempDir('devinit');
-    await devInit({ dir, extraHosts: ['moor-host.mshome.net', '172.20.0.1'] });
+    await devInit({ dir, extraHosts: ['deepsea-host.mshome.net', '172.20.0.1'] });
     const ca = new X509Certificate(readFileSync(path.join(dir, 'ca.crt')));
     const cert = new X509Certificate(readFileSync(path.join(dir, 'server.crt')));
     expect(cert.checkIssued(ca)).toBe(true);
     expect(cert.verify(ca.publicKey)).toBe(true);
     expect(cert.checkHost('localhost')).toBe('localhost');
-    expect(cert.checkHost('moor-host.mshome.net')).toBe('moor-host.mshome.net');
+    expect(cert.checkHost('deepsea-host.mshome.net')).toBe('deepsea-host.mshome.net');
     expect(cert.checkIP('127.0.0.1')).toBe('127.0.0.1');
     expect(cert.checkIP('172.20.0.1')).toBe('172.20.0.1');
   });
@@ -70,7 +70,7 @@ describe('scripts/dev-init.ts 命令行', () => {
 
   test('--dir 下生成文件，输出里没有 token', () => {
     const dir = makeTempDir('devinit');
-    const r = run(['--dir', dir, '--host', 'moor-host.mshome.net', '--port', '9443']);
+    const r = run(['--dir', dir, '--host', 'deepsea-host.mshome.net', '--port', '9443']);
     expect(r.status).toBe(0);
     const token = readFileSync(path.join(dir, 'agent.token'), 'utf8').trim();
     expect(r.stdout + r.stderr).not.toContain(token);

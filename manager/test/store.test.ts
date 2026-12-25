@@ -12,7 +12,7 @@ afterEach(() => {
   for (const s of opened.splice(0)) s.close();
 });
 
-function open(file = path.join(makeTempDir('store'), 'moor.db')): Store {
+function open(file = path.join(makeTempDir('store'), 'deepsea.db')): Store {
   const s = openStore(file);
   opened.push(s);
   return s;
@@ -43,7 +43,7 @@ describe('迁移', () => {
   });
 
   test('再打开一次不重复迁移，数据还在', () => {
-    const file = path.join(makeTempDir('store'), 'moor.db');
+    const file = path.join(makeTempDir('store'), 'deepsea.db');
     const a = openStore(file);
     a.settings.setMany({ 'audit.retentionDays': 30 });
     a.close();
@@ -54,7 +54,7 @@ describe('迁移', () => {
 
   // 第 1 轮审查 B6 加了第 2 个迁移：已有的数据目录（版本 1）打开时补上 usage_counted，原有数据不动
   test('版本 1 的库打开时补上 usage_counted，原有数据还在', () => {
-    const file = path.join(makeTempDir('store'), 'moor.db');
+    const file = path.join(makeTempDir('store'), 'deepsea.db');
     const raw = new DatabaseSync(file);
     raw.exec(MIGRATIONS[0]!);
     raw.exec('PRAGMA user_version = 1');
@@ -69,25 +69,25 @@ describe('迁移', () => {
 
   // 第 1 轮审查 B11 加了第 3 个迁移：版本 2 的库打开时 vms 补上 account_key，原有的 VM 为 null
   test('版本 2 的库打开时 vms 补上 account_key，原有的 VM 为 null', () => {
-    const file = path.join(makeTempDir('store'), 'moor.db');
+    const file = path.join(makeTempDir('store'), 'deepsea.db');
     const raw = new DatabaseSync(file);
     raw.exec(MIGRATIONS[0]!);
     raw.exec(MIGRATIONS[1]!);
     raw.exec('PRAGMA user_version = 2');
     raw.exec(
-      `INSERT INTO vms (id, name, cpu_count, memory_mib, disk_gib, state, created_at) VALUES ('vm-000000000001', 'moor-test-a', 1, 1024, 16, 'ready', 1)`,
+      `INSERT INTO vms (id, name, cpu_count, memory_mib, disk_gib, state, created_at) VALUES ('vm-000000000001', 'deepsea-test-a', 1, 1024, 16, 'ready', 1)`,
     );
     raw.close();
     const s = open(file);
     expect(s.version).toBe(SCHEMA_VERSION);
-    expect(s.vms.get('vm-000000000001')).toMatchObject({ name: 'moor-test-a', accountKey: null });
+    expect(s.vms.get('vm-000000000001')).toMatchObject({ name: 'deepsea-test-a', accountKey: null });
     s.vms.update('vm-000000000001', { accountKey: 'org\na@b' });
     expect(s.vms.get('vm-000000000001')!.accountKey).toBe('org\na@b');
   });
 
   // p3b-vm-access 加了第 4 个迁移：版本 3 的库打开时子账号补上最近登录、VM 补上中转端包版本和最近一次升级，原有的为 null
   test('版本 3 的库打开时补上最近登录和中转端版本的列，原有的子账号为 null，之后能写', () => {
-    const file = path.join(makeTempDir('store'), 'moor.db');
+    const file = path.join(makeTempDir('store'), 'deepsea.db');
     const raw = new DatabaseSync(file);
     for (const m of MIGRATIONS.slice(0, 3)) raw.exec(m);
     raw.exec('PRAGMA user_version = 3');
@@ -107,7 +107,7 @@ describe('迁移', () => {
   // 已初始化过的库（有管理员）迁移时写入 any；已有值的不动；还没初始化的空库不写（init 随后写 vm-network）
   test('版本 3 的已初始化库迁移后 agentEntry.allowFrom 为 any，已有的值不动，没有管理员的库不写', () => {
     const setup = (extra: string): string => {
-      const file = path.join(makeTempDir('store'), 'moor.db');
+      const file = path.join(makeTempDir('store'), 'deepsea.db');
       const raw = new DatabaseSync(file);
       for (const m of MIGRATIONS.slice(0, 3)) raw.exec(m);
       raw.exec('PRAGMA user_version = 3');
@@ -128,7 +128,7 @@ describe('迁移', () => {
   });
 
   test('user_version 比代码新时拒绝打开，库不变', () => {
-    const file = path.join(makeTempDir('store'), 'moor.db');
+    const file = path.join(makeTempDir('store'), 'deepsea.db');
     const raw = new DatabaseSync(file);
     raw.exec(`PRAGMA user_version = ${SCHEMA_VERSION + 1}`);
     raw.close();

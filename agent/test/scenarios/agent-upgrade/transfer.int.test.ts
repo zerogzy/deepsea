@@ -20,7 +20,7 @@ import { mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { RESERVED_CID } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { generateCa, issueServerCert } from '../../../../manager/src/tls.ts';
@@ -35,7 +35,7 @@ const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
 /** 假凭据：只给这个测试里的假管理端看，它不校验。 */
-const FAKE_AGENT_TOKEN = 'moor-fake-agent-token-8e1a3c5b7d9f2a4c6e8b0d1f3a5c7e9b';
+const FAKE_AGENT_TOKEN = 'deepsea-fake-agent-token-8e1a3c5b7d9f2a4c6e8b0d1f3a5c7e9b';
 
 /** 本层的期限：管理端断开 / idleMs 到期后，中转端删掉收到一半的包（真实时钟，本机文件操作）。 */
 const DISCARD_DEADLINE_MS = 2000;
@@ -45,7 +45,7 @@ const RECONNECT_DEADLINE_MS = 2500;
 const VERSION = '0123456789abcdef';
 const CHUNK = 256 * 1024;
 /** 包的开头放一段可辨认的内容，用来断言错误响应里不含包的内容。 */
-const MARKER = 'MOOR-TEST-UPGRADE-PACKAGE-CONTENT-MARKER';
+const MARKER = 'DEEPSEA-TEST-UPGRADE-PACKAGE-CONTENT-MARKER';
 
 function makePackage(size: number): Buffer {
   const head = Buffer.from(MARKER, 'utf8');
@@ -81,7 +81,7 @@ function fakeApply(staging: string, behavior: ApplyBehavior = 'ok'): FakeApply {
     release: () => release(),
     apply: async (tarPath, version) => {
       calls.push({ tarPath, version, content: readFileSync(tarPath), stagingFiles: readdirSync(staging).sort() });
-      if (behavior === 'throw') throw new Error('moor-test: upgrade script did not start');
+      if (behavior === 'throw') throw new Error('deepsea-test: upgrade script did not start');
       if (behavior === 'hang') await released;
     },
   };
@@ -101,7 +101,7 @@ interface UpEnv {
 }
 
 async function startDirectManager(): Promise<{ port: number; ca: string; links: AgentLink[] }> {
-  const ca = await generateCa({ commonName: 'Moor Test CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test CA' });
   const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
   const server = https.createServer({ cert: cert.certPem, key: cert.keyPem });
   const wss = new WebSocketServer({ server, path: '/agent' });

@@ -1,4 +1,4 @@
-# Moor 架构设计（草案）
+# DeepSea 架构设计（草案）
 
 > 状态：讨论中。标 **[待定]** 的地方还没拍板。
 
@@ -6,7 +6,7 @@
 
 | 决策 | 内容 |
 |---|---|
-| 产品名 | **Moor**（系泊：每台 VM 是拴在码头边的一条船） |
+| 产品名 | **DeepSea**（2026-12-25 由 Moor 改名为 DeepSea） |
 | 三端 | Windows 管理端、VM 中转端、使用端 |
 | 账号体系 | 管理员创建子账号；管理员建好装有 Claude 的 VM，再把 VM 分配给子账号 |
 | 隔离单位 | 一台 Hyper-V 虚拟机对应一个 Claude 订阅登录。VM 和子账号分开管理，靠分配关系关联 |
@@ -203,7 +203,7 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 | exec 和文件 | 使用端发起的每条 exec 命令，含流式执行；改名、删除、建目录记路径；上传下载每个流记一条：路径、大小和哈希。哈希由管理端按自己转发的数据计算，不用中转端报的。不存文件内容。列目录、stat、realpath 不记。 |
 
 - 来源：管理端以保留的 cid `mgr` 订阅每台 VM 的每个会话（中转端连上时订阅已有会话，转发的 `session.open` 成功后订阅新会话），按 `audit_cursors` 里的游标续订，使用端断开后的事件也记得到，同一序号只记一次。事件被挤出中转端的缓冲时记一条缺口记录。指令、exec 和文件操作在管理端转发时由路由的 observer 记下。
-- 打码：记录里所有字符串值按格式给 Moor 自己的凭据（`moor_at_`、`moor_rt_`、`moor_tk_`、`moor_as_`）和 Claude 凭据（`sk-ant-`）打码，日志模块再过一遍同样的规则（见 8.2）。
+- 打码：记录里所有字符串值按格式给 DeepSea 自己的凭据（`deepsea_at_`、`deepsea_rt_`、`deepsea_tk_`、`deepsea_as_`）和 Claude 凭据（`sk-ant-`）打码，日志模块再过一遍同样的规则（见 8.2）。
 - 外泄告警：对话、exec 的命令行和完整输入输出、文件路径、下载流里查到 Claude 凭据的格式或字面的 `.credentials.json` 时，在后台告警（见 8.1）。
 - 对话只记完整消息，不记 `stream_event` 增量：增量量太大，且完整消息已经包含全部内容。
 - 审计以管理端的记录为准。VM 里虽然也有会话记录，但 Claude 在 VM 里有 root，可以改也可以删。
@@ -212,16 +212,16 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 
 ### 4.4 其他
 
-- **用户 API**（使用端入口，经 frp 对公网）：`POST /client/api/login`（用户名和密码换记住登录的凭据 `moor_rt_`，30 天）、`ticket`（换 60 秒、只能用一次的连接票据 `moor_tk_`）、`logout`、`password`；WSS 网关 `/client` 校验票据后接到这个子账号此刻分到的 VM。
+- **用户 API**（使用端入口，经 frp 对公网）：`POST /client/api/login`（用户名和密码换记住登录的凭据 `deepsea_rt_`，30 天）、`ticket`（换 60 秒、只能用一次的连接票据 `deepsea_tk_`）、`logout`、`password`；WSS 网关 `/client` 校验票据后接到这个子账号此刻分到的 VM。
 - **管理后台**：只监听 127.0.0.1（HTTP），校验 Host 头防 DNS 重绑定，改数据的请求校验 Origin 和自定义头防 CSRF；v1 不做双因素认证，也不对内网开放。用量报表按子账号、VM、模型、日期统计输入、输出、缓存读、缓存写。
-- **中转端接入**：中转端入口只有 `/agent`。每台 VM 用独立的接入凭据 `moor_at_`（管理端只存哈希，原文只在建 VM 时交给建 VM 的接口），只能声明自己的身份；管理端把中转端视为不可信。
+- **中转端接入**：中转端入口只有 `/agent`。每台 VM 用独立的接入凭据 `deepsea_at_`（管理端只存哈希，原文只在建 VM 时交给建 VM 的接口），只能声明自己的身份；管理端把中转端视为不可信。
 - **Hyper-V 编排**（P3a 做模块，P3b 接到管理端；`manager/src/hyperv/`、`manager/hyperv/`、`manager/src/vm/hyperv-provider.ts`、`manager/src/infra/`）：
   - PowerShell 只是调 Hyper-V cmdlet 的薄层：TS 用固定的脚本路径启动它，操作名和参数编成一个 JSON 经 stdin 传入，不拼命令字符串；参数的计算和校验、seed 和路由规则的生成都在 TS 里，脚本侧按同一套规则再校验一次。
   - 黄金镜像 VHDX 由固定版本的 Ubuntu Server ISO 两阶段构建（autoinstall 装基础系统，再 provisioning 装 Node、中转端和 claude），按构建输入的内容哈希命名和缓存；每台 VM 用以它为父盘的差分盘。
-  - cloud-init 的 NoCloud seed ISO 由管理端自己生成（ISO9660 加 Joliet，不依赖外部工具），注入主机名、静态网络配置、中转端配置和凭据、`moor-manager` 的 hosts 记录和 CA 证书。
+  - cloud-init 的 NoCloud seed ISO 由管理端自己生成（ISO9660 加 Joliet，不依赖外部工具），注入主机名、静态网络配置、中转端配置和凭据、`deepsea-manager` 的 hosts 记录和 CA 证书。
   - seed 在中转端第一次连上后弹出并删除，配置和凭据此时已写在 VM 的磁盘上。
-  - P3b：Hyper-V 的 `VmProvider` 接到 P2 的 VM 状态机。VM 名只由 vmId 生成（`moor-<vmId>`），管理员填的名字不到 Hyper-V；VLAN 由管理端分配；中转端 VM 和路由 VM 的 trunk 只按对象接 Private 交换机。
-  - P3b：管理端启动时在后台准备镜像（缓存命中直接用，否则构建；没就绪时不能新建 VM，后台可以重新构建）和隔离网络（交换机 `moor-sw`、路由 VM `moor-router`，宿主机的公网地址进路由 VM 的丢弃名单）；防火墙只做只读检查，管理端不执行任何改防火墙的命令。
+  - P3b：Hyper-V 的 `VmProvider` 接到 P2 的 VM 状态机。VM 名只由 vmId 生成（`deepsea-<vmId>`），管理员填的名字不到 Hyper-V；VLAN 由管理端分配；中转端 VM 和路由 VM 的 trunk 只按对象接 Private 交换机。
+  - P3b：管理端启动时在后台准备镜像（缓存命中直接用，否则构建；没就绪时不能新建 VM，后台可以重新构建）和隔离网络（交换机 `deepsea-sw`、路由 VM `deepsea-router`，宿主机的公网地址进路由 VM 的丢弃名单）；防火墙只做只读检查，管理端不执行任何改防火墙的命令。
   - P3b：已分配的 VM 被关机后自动开机；和 Hyper-V 核对，对不上的只告警。
   - P3b：中转端在线升级：管理端把这份代码的中转端包分块传给中转端（`agent.upgrade.*`），VM 里的升级脚本装到新的版本目录、换符号链接、重启服务，连不回就退回；管理端只在没有对话在跑时自动升级，一次一台，连续失败 3 次告警。
 - **frpc**（P3b，`manager/src/frp/`）：frpc 0.72.1 在装依赖时下载并校验 SHA-256，放进 `manager\vendor\frp`，每次启动前再校验一次。管理端按后台填写的 frps 地址、端口、token 和对外端口生成配置，token 经环境变量传给 frpc，不进配置文件和命令行；托管进程（退出后退避重启），经 frpc 的本机管理接口读连通状态。frp 只穿透使用端入口，frpc 以 PROXY v2 带上真实的来源地址：公网入口启用时，使用端入口前面加一层只监听本机、只认 PROXY v2 头的前端，登录审计和按地址限制登录都用头里的地址。
@@ -243,13 +243,13 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 | 新增 | 登录页（必须登录才能用；P1c 用固定 token，token 用系统加密存储保存）、断线重连和补发。子账号登录、选择 VM 和票据刷新 P2 做 |
 | 删除 | 配置向导 `setup.js`、服务器列表（`servers.js` 改成只有一台 VM）、SSH（`ssh.js`、`hostexec.js`、`netpick.js`）、VPN（`vpn.js`、`vpn-ui.js`）、代理 `proxy.js`、本机模式 `localhost.js`、Claude 登录相关的 `setup:auth*`（改由管理员在后台完成）、快速输入、Webhook（`notify.js`）、预览插件和插件商店、软件更新（`updater.js`、`boot.js`）、额度显示（`usage.js`）、新手引导和更新说明（`tour.js`、`notes.js`）、汇率、防休眠、开机自启、读 OAuth token 的模型版本列表和额度探测。详见 p1c-desktop-client design.md 决策 11 |
 | 不做 | tmux 模式和终端视图（需要中转端提供 PTY RPC）、手机遥控（`mobile/`、`relay/`、`renderer/remote.js`）。原定放 P4，用户 2026-12-24、2026-12-25 决定都不做 |
-| 品牌 | 改名为 Moor、换图标，数据目录 `%APPDATA%\Moor`；只出 Windows 便携版 zip，不写注册表；不做自动更新：使用端要更新时，管理员在后台重新生成安装包再发（见 `docs/operations.md`） |
+| 品牌 | 改名为 DeepSea、换图标，数据目录 `%APPDATA%\DeepSea`；只出 Windows 便携版 zip，不写注册表；不做自动更新：使用端要更新时，管理员在后台重新生成安装包再发（见 `docs/operations.md`） |
 | 安全加固 | 渲染进程开 sandbox、contextIsolation，不允许新窗口和跳出应用页面；主进程只上传本次运行中经文件选择框、拖放或粘贴得到的本地路径（上传白名单）；外链只开 `http`、`https` |
 
 ## 6. 网络隔离
 
 - 所有 VM 接一个 **Private 交换机**，每台 VM 分一个独立 VLAN（`Set-VMNetworkAdapterVlan -Access -VlanId N`，VLAN 2–4094，最多 4093 台），VM 之间二层不通。VLAN 号由调用方分配（P3b）。
-- 地址按 VLAN 号 v 换算：子网是 `10.64.0.0` 加 4v 起的 /30，网络地址加 1 是路由 VM 在这个 VLAN 上的地址（VM 的网关、DNS 和 `moor-manager`），加 2 是 VM 的地址。全部子网都在 `10.64.0.0/18` 里，只在路由 VM 内部有意义。
+- 地址按 VLAN 号 v 换算：子网是 `10.64.0.0` 加 4v 起的 /30，网络地址加 1 是路由 VM 在这个 VLAN 上的地址（VM 的网关、DNS 和 `deepsea-manager`），加 2 是 VM 的地址。全部子网都在 `10.64.0.0/18` 里，只在路由 VM 内部有意义。
 - 一台**路由 VM**（Linux，用单独的路由镜像建），一张网卡 trunk 接 Private 交换机、放行 VLAN 2–4094，另一张上行网卡接 Default Switch、从它的 DHCP 取地址。不用管理员权限，不改宿主机的网卡、IP 和 NAT：
   - 做 NAT 出网；
   - 中转端口：VM 发往本 VLAN 网关地址中转端口的 TCP 连接 DNAT 到上行默认网关（宿主机）的同一端口。宿主机重启后 Default Switch 换网段，路由 VM 里的脚本每 10 秒查一次上行默认网关，变了就只替换这一个转发目标；
@@ -261,7 +261,7 @@ orca 给远程主机登录 Claude 用的就是这套：在远端跑登录命令�
 - 宿主不接入这个 Private 交换机。
 - 端口 ACL 方案（Internal 交换机加 Hyper-V 端口 ACL）不采用：要在宿主机上建带 IP 的虚拟网卡、配 NAT，都要管理员权限并改动宿主机网络，ACL 在 Windows 客户端版上的效果也没实测过（p3a-vm-infra design.md 决策 8）。
 - 管理端的中转端入口和使用端入口分开监听（P3b 做）：中转端入口只对 VM 网络开放，frp 只穿透使用端入口（见 8.4）。
-- VM 内的防火墙只算辅助：VM 里的 `moor` 用户有免密 sudo，Claude 能拿到 root（见 8.4）。
+- VM 内的防火墙只算辅助：VM 里的 `deepsea` 用户有免密 sudo，Claude 能拿到 root（见 8.4）。
 
 ## 7. 分阶段计划
 
@@ -297,7 +297,7 @@ P1b 合回 main 后，P1c、P2、P3a 并行开发；P3b 等 P2 合回后再做�
 
 审计记录完整的明文对话（见第 1 节）。子账号可以让 Claude 把凭据打印到对话里，按字段脱敏管不到这种情况。
 
-结论（用户 2026-12-23）：按格式打码。审计记录里所有的字符串值，`moor_at_`、`moor_rt_`、`moor_tk_`、`moor_as_` 加 43 个字符的换成 `[已打码:moor]`，`sk-ant-` 格式的 Claude 凭据换成 `[已打码:claude]`，代价是审计在这几处不再是完整原文。日志模块对字符串字段过同样的规则，作为第二道防线。exec 里 `mcp add-json` 的 stdin 按 JSON 解析，`env`、`headers` 下的值一律打码。
+结论（用户 2026-12-23）：按格式打码。审计记录里所有的字符串值，`deepsea_at_`、`deepsea_rt_`、`deepsea_tk_`、`deepsea_as_` 加 43 个字符的换成 `[已打码:deepsea]`，`sk-ant-` 格式的 Claude 凭据换成 `[已打码:claude]`，代价是审计在这几处不再是完整原文。日志模块对字符串字段过同样的规则，作为第二道防线。exec 里 `mcp add-json` 的 stdin 按 JSON 解析，`env`、`headers` 下的值一律打码。
 
 查不出来的：子账号的密码（只存 scrypt 哈希，没有固定格式）和其他没有固定格式的秘密。使用端登录页写明"会话内容会被记录"。
 
@@ -310,11 +310,11 @@ P0 只有一个使用端，下面几处只做了最小防护（p0-relay-poc desi
 - exec 的进程组在中转端被 SIGKILL 或崩溃时没人结束；命令自己 `setsid` 的话，超时也杀不到它。用 systemd 托管中转端时，默认的 `KillMode=control-group` 可以兜底。
 - 非法帧每丢一帧写一行日志，日志量没有限流。
 - RPC 响应不受流控（P1b）：使用端同时发出几个大输出的 `exec`，又在慢链路上，积压可能超过 32 MiB 被断开，重连后重试又断。大输出改用 `exec.stream`，P1c 的 `agent-remote.js` 对已知输出大的命令（历史记录、jsonl）用流式。
-- 上传的临时文件（P1b）：中转端被 SIGKILL 或崩溃时，上传的临时文件 `.*.moor-*.part` 留在目标目录。名字以点开头，使用端默认过滤隐藏文件。和上面"exec 的进程组没人结束"一样，以后由中转端启动时清理。
+- 上传的临时文件（P1b）：中转端被 SIGKILL 或崩溃时，上传的临时文件 `.*.deepsea-*.part` 留在目标目录。名字以点开头，使用端默认过滤隐藏文件。和上面"exec 的进程组没人结束"一样，以后由中转端启动时清理。
 
 ### 8.4 VM 里能读到中转端的接入 token（已定，2026-12-21）
 
-中转端、claude 和 exec 都以 VM 里同一个系统用户 `moor` 运行，`moor` 有免密 sudo。claude 跳过审批时能执行任意命令，`cat` 一下就能拿到中转端的接入 token。
+中转端、claude 和 exec 都以 VM 里同一个系统用户 `deepsea` 运行，`deepsea` 有免密 sudo。claude 跳过审批时能执行任意命令，`cat` 一下就能拿到中转端的接入 token。
 
 结论：不按系统用户隔离。VM 是分给这个子账号的沙箱，VM 里的一切都按"子账号读得到"对待，防护放在 VM 外面。拿到 token 能做的事逐条处理如下：
 

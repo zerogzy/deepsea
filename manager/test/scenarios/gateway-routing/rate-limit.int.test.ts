@@ -8,7 +8,7 @@
 // "读取速度不超过上限"的算法：t0 时桶里至多"最大积累量"，之后每秒最多补"每秒补充量"，所以到 t 时刻管理端至多处理
 // 最大积累量 + 补充量 × t。发出的总量为 total 时，最后一帧最早在 t0 + (total − 最大积累量) / 补充量 被处理，
 // 对应的响应不会更早到。
-import { MAX_FRAME_BYTES } from '@moor/protocol';
+import { MAX_FRAME_BYTES } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { CLOSE_CODES } from '../../../src/gateway.ts';
 import { startTestGateway } from '../../../../packages/test-kit/src/index.ts';

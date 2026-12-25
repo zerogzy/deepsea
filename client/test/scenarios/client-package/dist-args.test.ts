@@ -39,15 +39,15 @@ describe('parseDistArgs', () => {
   });
 
   test('dist.mts 的参数：--out、--connection 按当前目录解析成绝对路径，顺序不限', () => {
-    expect(parseDistArgs(['--out', 'moor-test-out'])).toEqual({ out: path.resolve('moor-test-out') });
-    expect(parseDistArgs(['--connection', 'moor-test-conn.json'])).toEqual({ connection: path.resolve('moor-test-conn.json') });
-    const abs = path.resolve('moor-test-abs', 'conn.json');
+    expect(parseDistArgs(['--out', 'deepsea-test-out'])).toEqual({ out: path.resolve('deepsea-test-out') });
+    expect(parseDistArgs(['--connection', 'deepsea-test-conn.json'])).toEqual({ connection: path.resolve('deepsea-test-conn.json') });
+    const abs = path.resolve('deepsea-test-abs', 'conn.json');
     expect(parseDistArgs(['--connection', abs, '--out', 'o'])).toEqual({ connection: abs, out: path.resolve('o') });
     expect(parseDistArgs(['--out', 'o', '--connection', abs])).toEqual({ connection: abs, out: path.resolve('o') });
   });
 
   test('dist.mts 的参数：不认识的参数报错，信息里写明是哪个', () => {
-    expect(() => parseDistArgs(['--moor-test-unknown'])).toThrow(/--moor-test-unknown/);
+    expect(() => parseDistArgs(['--deepsea-test-unknown'])).toThrow(/--deepsea-test-unknown/);
     expect(() => parseDistArgs(['stray'])).toThrow(/stray/);
     expect(() => parseDistArgs(['--out', 'o', '--conection', 'c.json'])).toThrow(/--conection/);
   });
@@ -69,9 +69,9 @@ describe('parseDistArgs', () => {
 // ---------- builderArgs ----------
 
 describe('builderArgs', () => {
-  const clientDir = path.resolve('moor-test-client');
-  const out = path.resolve('moor-test-out');
-  const staged = path.resolve('moor-test-stage', CONNECTION_FILE_NAME);
+  const clientDir = path.resolve('deepsea-test-client');
+  const out = path.resolve('deepsea-test-out');
+  const staged = path.resolve('deepsea-test-stage', CONNECTION_FILE_NAME);
   const BASE = ['--win', 'zip', '--x64', '--projectDir', clientDir];
 
   test('dist.mts 交给 electron-builder 的参数：不带 out、没有连接文件时就是 --win zip --x64 --projectDir', () => {
@@ -87,12 +87,12 @@ describe('builderArgs', () => {
   });
 
   test('dist.mts 交给 electron-builder 的参数：只给了 connection 选项、没有暂存的连接文件时也不打进包', () => {
-    const args = builderArgs(clientDir, { connection: path.resolve('moor-test-conn.json') }, null);
+    const args = builderArgs(clientDir, { connection: path.resolve('deepsea-test-conn.json') }, null);
     expect(args).toEqual(BASE);
   });
 
-  test('dist.mts 交给 electron-builder 的参数：有暂存的连接文件时作为 extraResources 打进 resources/moor-connection.json', () => {
-    const args = builderArgs(clientDir, { out, connection: path.resolve('moor-test-conn.json') }, staged);
+  test('dist.mts 交给 electron-builder 的参数：有暂存的连接文件时作为 extraResources 打进 resources/deepsea-connection.json', () => {
+    const args = builderArgs(clientDir, { out, connection: path.resolve('deepsea-test-conn.json') }, staged);
     expect(args.slice(0, BASE.length)).toEqual(BASE);
     const joined = args.join(' ');
     expect(joined).toContain('extraResources');
@@ -100,7 +100,7 @@ describe('builderArgs', () => {
     expect(args.some((a) => a.includes(CONNECTION_FILE_NAME) && !a.includes(staged))).toBe(true);
     expect(args.some((a) => a.includes(out))).toBe(true);
     // 交给 builder 的是暂存的那份，不是用户给的原文件
-    expect(joined).not.toContain(path.resolve('moor-test-conn.json'));
+    expect(joined).not.toContain(path.resolve('deepsea-test-conn.json'));
   });
 });
 

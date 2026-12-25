@@ -1,4 +1,4 @@
-/* Moor 管理后台的样式（p2-manager design.md 决策 7「网页」）。 */
+/* DeepSea 管理后台的样式（p2-manager design.md 决策 7「网页」）。 */
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.5 system-ui, "Microsoft YaHei", sans-serif; color: #1f2328; background: #f6f8fa; }
 [hidden] { display: none !important; }

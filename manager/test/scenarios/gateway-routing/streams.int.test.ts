@@ -15,8 +15,8 @@ import {
   parseStreamErrorPayload,
   streamEndFrame,
   streamErrorFrame,
-} from '@moor/protocol';
-import type { StreamFrame, StreamMethod } from '@moor/protocol';
+} from '@deepsea/protocol';
+import type { StreamFrame, StreamMethod } from '@deepsea/protocol';
 import { startTestGateway } from '../../../../packages/test-kit/src/index.ts';
 import type { ReceivedStreamFrame, TestConnection, TestGateway } from '../../../../packages/test-kit/src/index.ts';
 import { isRequest, isResponse, isStatus, sendRpc, waitFrameAfter } from '../helpers.ts';
@@ -35,9 +35,9 @@ function openParams(method: StreamMethod, streamId: number): Record<string, unkn
     case 'exec.stream':
       return { streamId, command: 'cat' };
     case 'fs.download':
-      return { streamId, path: '/tmp/moor-test-download' };
+      return { streamId, path: '/tmp/deepsea-test-download' };
     case 'fs.upload':
-      return { streamId, path: '/tmp/moor-test-upload' };
+      return { streamId, path: '/tmp/deepsea-test-upload' };
   }
 }
 
@@ -689,7 +689,7 @@ describe('设计决策 4 / 管理端：日志里不出现流的载荷', () => {
     const cid = await openStream(a, A, 'fs.upload', 1);
     await openStream(a, A, 'fs.download', 2);
 
-    const marker = 'MoorStreamMarker7f3aQZ';
+    const marker = 'DeepSeaStreamMarker7f3aQZ';
     const m = enc(marker);
     // 合法转发
     a.sendStream({ op: 'data', streamId: 1, data: m });

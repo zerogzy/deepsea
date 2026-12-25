@@ -21,10 +21,10 @@ import { sleep } from '../helpers.ts';
 import { jsonOverTls } from './proxy-helpers.ts';
 
 /** 规格里的假 token。 */
-export const FRP_TOKEN = 'moor-test-frp-token';
+export const FRP_TOKEN = 'deepsea-test-frp-token';
 /** 和 FRP_TOKEN 互不包含的另一个假 token（「token 不对」用）。 */
-export const OTHER_FRP_TOKEN = 'moor-test-wrong-frp-secret';
-export const PASSWORD = 'moor-test-pass-1';
+export const OTHER_FRP_TOKEN = 'deepsea-test-wrong-frp-secret';
+export const PASSWORD = 'deepsea-test-pass-1';
 export const PE_PATH = '/admin/api/public-entry';
 
 /** 等 frps 开始监听 bindPort 的期限（忙碌的宿主机上起一个 exe）。 */
@@ -99,7 +99,7 @@ const runningFrps = new Set<Frps>();
 
 /**
  * 起一个只听 127.0.0.1 的 frps：bindPort、auth.token，代理也只绑 127.0.0.1。
- * 配置文件写在 moor-test-* 临时目录里（不在管理端的数据目录里）。等到 bindPort 能连上才返回。
+ * 配置文件写在 deepsea-test-* 临时目录里（不在管理端的数据目录里）。等到 bindPort 能连上才返回。
  */
 export async function startFrps(opts: { token: string; bindPort?: number }): Promise<Frps> {
   const bindPort = opts.bindPort ?? (await freePort());
@@ -174,7 +174,7 @@ export interface ProcInfo {
 
 const PS_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
-  "$q = if ($env:MOOR_TEST_WMI_FILTER -eq 'all') { Get-CimInstance Win32_Process } else { Get-CimInstance Win32_Process -Filter $env:MOOR_TEST_WMI_FILTER }",
+  "$q = if ($env:DEEPSEA_TEST_WMI_FILTER -eq 'all') { Get-CimInstance Win32_Process } else { Get-CimInstance Win32_Process -Filter $env:DEEPSEA_TEST_WMI_FILTER }",
   '$list = @($q | ForEach-Object {',
   '  [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = [string]$_.Name;',
   '    path = [string]$_.ExecutablePath; cmd = [string]$_.CommandLine; ticks = [string]$_.CreationDate.ToUniversalTime().Ticks } })',
@@ -190,7 +190,7 @@ async function queryProcesses(filter: string): Promise<ProcInfo[]> {
   const child = spawnTracked('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', PS_SCRIPT], {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
-    env: { ...process.env, MOOR_TEST_WMI_FILTER: filter },
+    env: { ...process.env, DEEPSEA_TEST_WMI_FILTER: filter },
   });
   let out = '';
   let err = '';

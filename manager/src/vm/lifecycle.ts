@@ -8,7 +8,7 @@
 //      （有的话，p3b-vm-access 决策 2：Hyper-V 建不出来的规格），不合规也回 bad_spec 和它给的 field；
 //   2. 名字和未销毁的 VM 重复 → name_taken；建 VM 的接口不可用（UnavailableProvider）→ no_provider；provider.readiness()
 //      不是 ok（决策 3：镜像或网络没就绪）→ 它给的 error。这几种都不建记录、不调 provider.create；
-//   3. 生成 vmId（`vm-` 加 12 个小写十六进制字符）和接入凭据（`moor_at_` 加 generateToken()），插入 creating 的记录
+//   3. 生成 vmId（`vm-` 加 12 个小写十六进制字符）和接入凭据（`deepsea_at_` 加 generateToken()），插入 creating 的记录
 //      （只有凭据的 SHA-256）；
 //   4. 排进队列调 provider.create，把凭据原文交给它，之后不再持有。成功存 providerData；失败标 createFailed
 //      'provider_error'，日志 vm_create_failed 只记 vmId 和错误的类型名。
@@ -29,7 +29,7 @@
 // - 收回和删除（destroy）：步骤见 #destroy 的注释（决策 8）。网关由 app 用 attachAgents 接上。
 // - 在线状态只在内存里；last_seen_at 在内存里随收到的帧更新，有在线的中转端时每 LAST_SEEN_FLUSH_MS 和断开时写回。
 import { randomBytes } from 'node:crypto';
-import { MANAGER_METHOD_TIMEOUT_MS, WS_CLOSE_CODES } from '@moor/protocol';
+import { MANAGER_METHOD_TIMEOUT_MS, WS_CLOSE_CODES } from '@deepsea/protocol';
 import type { AuditSink } from '../audit/index.ts';
 import type { Clock, TimerHandle } from '../clock.ts';
 import type { Gateway } from '../gateway.ts';
@@ -41,7 +41,9 @@ import { UnavailableProvider } from './provider.ts';
 import type { NotReadyError } from './provider.ts';
 import type { VmCreateSpec, VmProvider } from './provider.ts';
 
-export const AGENT_TOKEN_PREFIX = 'moor_at_';
+export const AGENT_TOKEN_PREFIX = 'deepsea_at_';
+/** 接入凭据的格式：前缀加 generateToken() 的 43 个 base64url 字符（rename-to-deepsea 决策 10）。 */
+const AGENT_TOKEN_PATTERN = /^deepsea_at_[A-Za-z0-9_-]{43}$/;
 export const VM_NAME_MAX = 64;
 /** 内存里的 last_seen_at 每隔这么久写回数据库（决策 8）。 */
 export const LAST_SEEN_FLUSH_MS = 60_000;
@@ -400,8 +402,10 @@ export class VmLifecycle {
   /**
    * 中转端握手：按接入凭据原文查未销毁、凭据哈希还在的 VM（内存缓存：哈希 → vmId）。
    * 缓存命中后再对一遍数据库里的行：销毁时清空了哈希的、已销毁的都不认。
+   * 格式不对的（含旧前缀的）先拒，不求哈希、不查缓存：改名前的数据目录里登记过的旧前缀凭据也不认（rename-to-deepsea 决策 10）。
    */
   authenticateAgent(bearer: string): { agentId: string; label: string } | null {
+    if (!AGENT_TOKEN_PATTERN.test(bearer)) return null;
     const hash = hashToken(bearer);
     const vmId = this.#agentTokens.get(hash);
     if (vmId === undefined) return null;

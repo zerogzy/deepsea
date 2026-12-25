@@ -100,10 +100,10 @@ export interface BadTlsServer {
  * 用来验证客户端在证书校验失败时不发送 token。
  */
 export async function startBadTlsServer(kind: 'untrusted' | 'wrong-host'): Promise<BadTlsServer> {
-  const trusted = await generateCa({ commonName: 'Moor Test Trusted CA' });
+  const trusted = await generateCa({ commonName: 'DeepSea Test Trusted CA' });
   const cert =
     kind === 'untrusted'
-      ? await issueServerCert(await generateCa({ commonName: 'Moor Test Other CA' }), ['localhost', '127.0.0.1'])
+      ? await issueServerCert(await generateCa({ commonName: 'DeepSea Test Other CA' }), ['localhost', '127.0.0.1'])
       : await issueServerCert(trusted, ['other.invalid']);
   let handshakes = 0;
   let received = '';

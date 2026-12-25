@@ -6,8 +6,8 @@
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
-import { STREAM_WINDOW_BYTES, parseStreamEndPayload } from '@moor/protocol';
-import type { AgentStreamFrame } from '@moor/protocol';
+import { STREAM_WINDOW_BYTES, parseStreamEndPayload } from '@deepsea/protocol';
+import type { AgentStreamFrame } from '@deepsea/protocol';
 import { makeTempDir, testShell } from '../../packages/test-kit/src/index.ts';
 import { runExecStream } from '../src/exec-stream.ts';
 import { StreamManager } from '../src/streams.ts';

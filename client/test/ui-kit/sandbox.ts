@@ -1,8 +1,8 @@
 // 界面测试的沙箱（p1c design.md 决策 14）：test-kit 的 sandboxShell 之上，往 <沙箱>/bin 里放假的 claude 和 python3。
 //
 // - claude：一个 sh 脚本，转给 fake-claude.mjs（按参数回放 fixtures/claude-cli 的录制，调用记录写到 <沙箱>/claude-calls.jsonl）；
-// - python3：转给 MOOR_TEST_PYTHON 指定的解释器，没设时用 `py -3` 找到的那个（Linux 上用 PATH 里的 python3）；
-//   找不到时 python3 以 1 退出并提示设 MOOR_TEST_PYTHON，不跳过；
+// - python3：转给 DEEPSEA_TEST_PYTHON 指定的解释器，没设时用 `py -3` 找到的那个（Linux 上用 PATH 里的 python3）；
+//   找不到时 python3 以 1 退出并提示设 DEEPSEA_TEST_PYTHON，不跳过；
 // - 依赖 python 的用例先调 assertSandboxPython：宿主机上 Python 的 expanduser 看 USERPROFILE，要确认它落在沙箱里。
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -39,10 +39,10 @@ let pythonCache: { path: string } | { error: string } | undefined;
 /** 找宿主机上的 Python 解释器（绝对路径）。 */
 export function findHostPython(): { path: string } | { error: string } {
   if (pythonCache !== undefined) return pythonCache;
-  const hint = '找不到 Python 解释器：请设环境变量 MOOR_TEST_PYTHON 为 python 可执行文件的绝对路径';
-  const override = process.env.MOOR_TEST_PYTHON;
+  const hint = '找不到 Python 解释器：请设环境变量 DEEPSEA_TEST_PYTHON 为 python 可执行文件的绝对路径';
+  const override = process.env.DEEPSEA_TEST_PYTHON;
   if (override !== undefined && override !== '') {
-    pythonCache = existsSync(override) ? { path: override } : { error: `${hint}（MOOR_TEST_PYTHON=${override} 不存在）` };
+    pythonCache = existsSync(override) ? { path: override } : { error: `${hint}（DEEPSEA_TEST_PYTHON=${override} 不存在）` };
     return pythonCache;
   }
   try {
@@ -75,7 +75,7 @@ export function prepareSandbox(dir: string): UiSandbox {
   writeScript(
     path.join(sb.bin, 'claude'),
     [
-      `MOOR_FAKE_CLAUDE_FIXTURES=${shQuote(CLAUDE_CLI_FIXTURES)} MOOR_FAKE_CLAUDE_LOG=${shQuote(claudeCallsFile)} \\`,
+      `DEEPSEA_FAKE_CLAUDE_FIXTURES=${shQuote(CLAUDE_CLI_FIXTURES)} DEEPSEA_FAKE_CLAUDE_LOG=${shQuote(claudeCallsFile)} \\`,
       `MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' \\`,
       `exec ${shQuote(exePath(process.execPath))} ${shQuote(FAKE_CLAUDE)} "$@"`,
     ].join('\n'),
@@ -106,7 +106,7 @@ export function runInSandbox(sb: SandboxShell, command: string, input?: string):
 
 /**
  * 依赖 python 的用例先调它：沙箱里 python3 的 expanduser('~') 必须落在沙箱目录，否则判无效（抛错）。
- * 找不到 Python 时同样抛错，提示设 MOOR_TEST_PYTHON。
+ * 找不到 Python 时同样抛错，提示设 DEEPSEA_TEST_PYTHON。
  */
 export function assertSandboxPython(sb: SandboxShell): void {
   const r = runInSandbox(sb, `python3 -c "import os;print(os.path.expanduser('~'))"`);

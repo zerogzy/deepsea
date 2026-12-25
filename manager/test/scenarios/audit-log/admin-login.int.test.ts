@@ -114,7 +114,7 @@ describe('audit-log / 记录管理操作和登录 / 子账号登录失败', () =
     const m = (tm = await startTestManager());
     const s = await m.adminSession();
     const aliceId = await createSubAccountAs(s, 'alice', PASSWORD);
-    const wrong = 'moor-test-wrong-pass-93kd';
+    const wrong = 'deepsea-test-wrong-pass-93kd';
     const r1 = await login(ep(m), { username: 'alice', password: wrong, clientVersion: '1.2.3' });
     expect(r1.ok).toBe(false);
 
@@ -150,7 +150,7 @@ describe('audit-log / 记录管理操作和登录 / 子账号登录失败', () =
 describe('audit-log / 记录管理操作和登录 / 登录失败时不合格式的用户名（第 1 轮审查 B8）', () => {
   test('子账号和管理员登录时用户名框里填的是密码（不合用户名格式）：登录失败记录里的用户名是占位文字，审计里找不到这段文字；合格式的照记', async () => {
     const m = (tm = await startTestManager());
-    const typed = 'moor test pass 7Hq!x';
+    const typed = 'deepsea test pass 7Hq!x';
     const r1 = await login(ep(m), { username: typed, password: 'x', clientVersion: '1.2.3' });
     expect(r1.ok).toBe(false);
     const bad = await m.adminRequest('POST', '/admin/api/login', { body: { username: typed, password: 'x' } });
@@ -172,7 +172,7 @@ describe('audit-log / 记录管理操作和登录 / 登录失败时不合格式�
 describe('audit-log / 记录管理操作和登录（要求的其余部分）', () => {
   test('管理员登录失败、登录、登出各记一条；记录里没有密码', async () => {
     const m = (tm = await startTestManager());
-    const wrong = 'moor-test-admin-wrong-58xq';
+    const wrong = 'deepsea-test-admin-wrong-58xq';
     const bad = await m.adminRequest('POST', '/admin/api/login', { body: { username: 'admin', password: wrong } });
     expect(bad.status).toBe(401);
     const s = await m.adminSession();
@@ -189,7 +189,7 @@ describe('audit-log / 记录管理操作和登录（要求的其余部分）', (
     const text = await auditText(m);
     expect(text).not.toContain(wrong);
     expect(text).not.toContain(TEST_ADMIN_PASSWORD);
-    expect(text).not.toContain(s.cookie.slice('moor_admin='.length));
+    expect(text).not.toContain(s.cookie.slice('deepsea_admin='.length));
   });
 
   test('子账号的增、停用、启用、重置密码、删除，VM 的新建、分配、重启，设置的修改：各记一条管理操作，操作者是 admin；记录里没有密码', async () => {
@@ -198,7 +198,7 @@ describe('audit-log / 记录管理操作和登录（要求的其余部分）', (
     const bobId = await createSubAccountAs(s, 'bob', PASSWORD);
     expect((await s.post(`/admin/api/sub-accounts/${bobId}/disable`)).status).toBeLessThan(300);
     expect((await s.post(`/admin/api/sub-accounts/${bobId}/enable`)).status).toBeLessThan(300);
-    const newPass = 'moor-test-reset-pass-2w9e';
+    const newPass = 'deepsea-test-reset-pass-2w9e';
     expect((await s.post(`/admin/api/sub-accounts/${bobId}/reset-password`, { password: newPass })).status).toBeLessThan(300);
     const { vmId } = await createVmAs(m, s, 'vm-b');
     m.markReady(vmId);

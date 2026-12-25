@@ -7,8 +7,8 @@
 //    （取消、超时、成功）后整个目录删掉。依据 design.md 决策 12（claude-sign-in-browser.ts）、tasks.md 11.1 清单第 5 项；
 //    规格 claude-sign-in「开始授权」（BROWSER 指向一个只记录链接、不打开浏览器的脚本）。
 //
-// 做法：直接用 SignInManager，spawn 用真的 realSpawnClaudeCli，claudePath 指向测试在 moor-test- 临时目录里写的 sh 脚本
-// （假的 claude，不启动真的 claude），BROWSER 临时目录的父目录也是 moor-test- 临时目录，期限用短时长。
+// 做法：直接用 SignInManager，spawn 用真的 realSpawnClaudeCli，claudePath 指向测试在 deepsea-test- 临时目录里写的 sh 脚本
+// （假的 claude，不启动真的 claude），BROWSER 临时目录的父目录也是 deepsea-test- 临时目录，期限用短时长。
 // 假的 claude 把自己和子进程的 PID 先写临时文件再改名（测试以文件出现为信号，不读到半截）；afterEach 只按这些 PID 结束
 // 测试自己起的、还活着的进程。
 import { execFileSync } from 'node:child_process';
@@ -21,7 +21,7 @@ import type { SpawnClaudeCli } from '../src/claude-cli.ts';
 import { SignInManager } from '../src/sign-in/sign-in-manager.ts';
 import type { SignInTimeouts } from '../src/sign-in/sign-in-manager.ts';
 
-const LINK = 'https://claude.ai/oauth/authorize?moor-test-query';
+const LINK = 'https://claude.ai/oauth/authorize?deepsea-test-query';
 /** 等进程结束、目录删掉的期限。 */
 const DEADLINE_MS = 1500;
 /** 授权的短期限（代替 10 分钟）。 */
@@ -162,7 +162,7 @@ describe('授权进程组整组结束（决策 12，tasks 11.1 第 6 项）', ()
   test('claude-sign-in / 提交 code（补充第 1 轮审查 C3）：claude 读到 code 后以 0 退出，它留下的后台子进程也结束', async () => {
     const e = setup(exitingBody('read code\nexit 0'));
     const { self, child } = await startAndPids(e);
-    expect(await e.manager.submit('moor-test-AbCd#EfGh')).toEqual({});
+    expect(await e.manager.submit('deepsea-test-AbCd#EfGh')).toEqual({});
     await waitUntil(() => !isProcessAlive(self), 'fake claude exited');
     await waitUntil(() => !isProcessAlive(child), 'background child ended after success');
   });
@@ -170,7 +170,7 @@ describe('授权进程组整组结束（决策 12，tasks 11.1 第 6 项）', ()
   test('claude-sign-in / 提交 code（补充第 1 轮审查 C3）：claude 以非 0 退出（code 被拒），它留下的后台子进程也结束', async () => {
     const e = setup(exitingBody('read code\nexit 1'));
     const { self, child } = await startAndPids(e);
-    const err = (await e.manager.submit('moor-test-AbCd#EfGh').catch((x: unknown) => x)) as { error?: { data?: { reason?: string } } };
+    const err = (await e.manager.submit('deepsea-test-AbCd#EfGh').catch((x: unknown) => x)) as { error?: { data?: { reason?: string } } };
     expect(err.error?.data?.reason).toBe('code_rejected');
     await waitUntil(() => !isProcessAlive(self), 'fake claude exited');
     await waitUntil(() => !isProcessAlive(child), 'background child ended after rejection');
@@ -203,7 +203,7 @@ describe('BROWSER 脚本（决策 12，tasks 11.1 第 5 项）', () => {
     expect(statSync(script).mode & 0o777).toBe(0o700);
 
     // 以带 shell 元字符的参数调一次：原样追加成一行，命令替换没有执行
-    const arg = 'moor-test-arg $(touch pwned1) `touch pwned2`; touch pwned3 "x" \'y\'';
+    const arg = 'deepsea-test-arg $(touch pwned1) `touch pwned2`; touch pwned3 "x" \'y\'';
     execFileSync(script, [arg], { cwd: e.work, env: { PATH: process.env.PATH } });
     const others = readdirSync(dir).filter((n) => path.join(dir, n) !== script);
     const recorded = others.flatMap((n) => readFileSync(path.join(dir, n), 'utf8').split('\n'));
@@ -231,7 +231,7 @@ describe('BROWSER 脚本（决策 12，tasks 11.1 第 5 项）', () => {
     expect(await e.manager.start()).toEqual({ url: LINK });
     const dir = path.dirname(e.browsers[0]!);
     expect(existsSync(dir)).toBe(true);
-    expect(await e.manager.submit('moor-test-AbCd#EfGh')).toEqual({});
+    expect(await e.manager.submit('deepsea-test-AbCd#EfGh')).toEqual({});
     await waitUntil(() => !existsSync(dir), 'BROWSER dir removed after success');
   });
 });

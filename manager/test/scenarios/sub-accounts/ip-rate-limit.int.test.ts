@@ -18,8 +18,8 @@ import type { Rec } from '../audit-log/helpers.ts';
 import { refreshTokenRows, SECOND } from './helpers.ts';
 import { ADDR_A, ADDR_B, ADDR_HOME, DEFAULT_PER_MINUTE, isTooMany, loginFrom, postFrom, useUpLogins } from './ip-helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
-const WRONG = 'moor-test-wrong-pass-7';
+const PASSWORD = 'deepsea-test-pass-1';
+const WRONG = 'deepsea-test-wrong-pass-7';
 /**
  * 用例期限：用例各自要算 11 到 25 次 scrypt（N=2^15，空闲时约 100 毫秒，宿主机有负载时几百毫秒），超过默认的 5 秒。
  * 次数由规格的默认值（每分钟 10 次）决定，不能靠少发请求省掉。
@@ -39,13 +39,13 @@ describe('sub-accounts / 按来源地址限制登录尝试', { timeout: LOGIN_HE
     const clock = createFakeClock();
     mgr = await startTestManager({ clock });
     await useUpLogins(mgr, ADDR_A, DEFAULT_PER_MINUTE);
-    const r = await loginFrom(mgr, ADDR_A, 'moor-test-nobody-11', WRONG);
+    const r = await loginFrom(mgr, ADDR_A, 'deepsea-test-nobody-11', WRONG);
     expect(isTooMany(r)).toBeNull();
     // 时钟没动：下一个令牌正好 6 秒后补上
     expect(r.json.retryAfterSec).toBe(6);
     // 过 2 秒，剩下的等待随之减少
     clock.advance(2 * SECOND);
-    const later = await loginFrom(mgr, ADDR_A, 'moor-test-nobody-12', WRONG);
+    const later = await loginFrom(mgr, ADDR_A, 'deepsea-test-nobody-12', WRONG);
     expect(isTooMany(later)).toBeNull();
     expect(later.json.retryAfterSec).toBe(4);
   });
@@ -73,7 +73,7 @@ describe('sub-accounts / 按来源地址限制登录尝试', { timeout: LOGIN_HE
     const rowsBefore = refreshTokenRows(mgr);
     const r = await loginFrom(mgr, ADDR_A, 'alice', PASSWORD);
     expect(isTooMany(r)).toBeNull();
-    expect(r.text).not.toContain('moor_rt_');
+    expect(r.text).not.toContain('deepsea_rt_');
     expect(refreshTokenRows(mgr), '不签发记住登录的凭据').toBe(rowsBefore);
   });
 
@@ -100,8 +100,8 @@ describe('sub-accounts / 按来源地址限制登录尝试', { timeout: LOGIN_HE
     const r = await loginFrom(mgr, ADDR_A, 'alice', PASSWORD);
     expect(r.status, r.text).toBe(200);
     // 过了 60 秒桶是满的：再用 9 次（共 10 次）都不被限制，第 11 次才被限制
-    await useUpLogins(mgr, ADDR_A, DEFAULT_PER_MINUTE - 1, 'moor-test-after');
-    expect(isTooMany(await loginFrom(mgr, ADDR_A, 'moor-test-after-x', WRONG))).toBeNull();
+    await useUpLogins(mgr, ADDR_A, DEFAULT_PER_MINUTE - 1, 'deepsea-test-after');
+    expect(isTooMany(await loginFrom(mgr, ADDR_A, 'deepsea-test-after-x', WRONG))).toBeNull();
   });
 
   test('被限制的请求记审计', async () => {
@@ -110,8 +110,8 @@ describe('sub-accounts / 按来源地址限制登录尝试', { timeout: LOGIN_HE
     await mgr.createSubAccount('alice', PASSWORD);
     await useUpLogins(mgr, ADDR_A, DEFAULT_PER_MINUTE);
     // 被限制后的 5 次：用户名和密码都用审计里别处不会出现的串
-    const limitedUser = 'moor-test-limited-user';
-    const limitedPass = 'moor-test-limited-pass-Zq81';
+    const limitedUser = 'deepsea-test-limited-user';
+    const limitedPass = 'deepsea-test-limited-pass-Zq81';
     for (let i = 1; i <= 5; i++) {
       // 中间让时钟走一点，仍在同一分钟内
       if (i > 1) clock.advance(SECOND);
@@ -130,7 +130,7 @@ describe('sub-accounts / 按来源地址限制登录尝试', { timeout: LOGIN_HE
     expect(text).not.toContain(limitedPass);
 
     // 对照：另一个地址被限制，另记一条
-    await useUpLogins(mgr, ADDR_B, DEFAULT_PER_MINUTE, 'moor-test-b');
+    await useUpLogins(mgr, ADDR_B, DEFAULT_PER_MINUTE, 'deepsea-test-b');
     expect(isTooMany(await loginFrom(mgr, ADDR_B, limitedUser, limitedPass))).toBeNull();
     const both = rateLimited(await waitAudit(mgr, (r) => rateLimited(r).length >= 2, '第二个地址的 rate_limited'));
     expect(both.map((r) => r.remote).sort()).toEqual([ADDR_A, ADDR_B].sort());
@@ -152,7 +152,7 @@ describe('sub-accounts / 按来源地址限制登录尝试', { timeout: LOGIN_HE
     const eleventh = await postFrom(mgr, ADDR_A, '/client/api/password', { oldPassword: PASSWORD, newPassword: 'x' }, refresh);
     expect(isTooMany(eleventh)).toBeNull();
     // 被限制时改成合规的新密码也不放行，密码没变
-    const valid = await postFrom(mgr, ADDR_A, '/client/api/password', { oldPassword: PASSWORD, newPassword: 'moor-test-pass-2' }, refresh);
+    const valid = await postFrom(mgr, ADDR_A, '/client/api/password', { oldPassword: PASSWORD, newPassword: 'deepsea-test-pass-2' }, refresh);
     expect(isTooMany(valid)).toBeNull();
     expect((await loginFrom(mgr, ADDR_B, 'alice', PASSWORD)).status).toBe(200);
   });
@@ -192,7 +192,7 @@ describe('sub-accounts / 按来源地址限制登录尝试 / 改了设置立即�
     const s = await mgr.adminSession();
     expect((await s.put('/admin/api/settings', { 'login.ipAttemptsPerMinute': 2 })).status).toBe(200);
     await useUpLogins(mgr, ADDR_A, 2);
-    const r = await loginFrom(mgr, ADDR_A, 'moor-test-nobody-3', WRONG);
+    const r = await loginFrom(mgr, ADDR_A, 'deepsea-test-nobody-3', WRONG);
     expect(isTooMany(r, 1, 30)).toBeNull();
     expect(r.json.retryAfterSec).toBe(30);
   });

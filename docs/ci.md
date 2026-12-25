@@ -13,8 +13,8 @@
 - runner 固定 `windows-2025`、`ubuntu-24.04`，不用 latest。
 - Node：Windows 上 26.14.0（和宿主机一致），Ubuntu 上 24.24.0（和开发 VM 一致）。pnpm 用 `npm install -g pnpm@11.5.2`。
 - 依赖 `pnpm install --frozen-lockfile`，pnpm store 用 actions/cache 缓存，key 是操作系统加 `pnpm-lock.yaml` 的哈希。不需要 Electron 的 job 设 `ELECTRON_SKIP_BINARY_DOWNLOAD=1`。
-- frp（p3b-vm-access 决策 7）：`manager/package.json` 的 `postinstall` 带 `--best-effort` 跑 `scripts/fetch-frp.ts`（不放根 `package.json`：它在中转端包里，VM 里装依赖时会跑它），下载失败只警告。要跑 frp 集成测试的 host job 在装依赖之后再跑一次不带 `--best-effort` 的 `node scripts/fetch-frp.ts`，下载或校验失败在这一步就报出来；typecheck、linux、ui 这几个 job 用不到 frp，设 `MOOR_SKIP_FRP=1` 跳过下载（Linux 上脚本本来也什么都不做）。
-- 每个 job 设 `MOOR_CI=1`，不设 `MOOR_E2E`。
+- frp（p3b-vm-access 决策 7）：`manager/package.json` 的 `postinstall` 带 `--best-effort` 跑 `scripts/fetch-frp.ts`（不放根 `package.json`：它在中转端包里，VM 里装依赖时会跑它），下载失败只警告。要跑 frp 集成测试的 host job 在装依赖之后再跑一次不带 `--best-effort` 的 `node scripts/fetch-frp.ts`，下载或校验失败在这一步就报出来；typecheck、linux、ui 这几个 job 用不到 frp，设 `DEEPSEA_SKIP_FRP=1` 跳过下载（Linux 上脚本本来也什么都不做）。
+- 每个 job 设 `DEEPSEA_CI=1`，不设 `DEEPSEA_E2E`。
 - 同一分支有新推送时取消旧的运行，main 除外；每个 job 都有 `timeout-minutes`。
 
 job（一次运行共 8 个）：
@@ -23,11 +23,11 @@ job（一次运行共 8 个）：
 |---|---|---|---|---|
 | `secrets` | ubuntu | `pnpm scan:secrets`，`fetch-depth: 0` 扫全部历史 | 无 | 约 20 秒 |
 | `typecheck` | ubuntu | `pnpm typecheck` | 无 | 约 20 秒 |
-| `host` | windows | `pnpm test:host --shard=<i>/3`（`MOOR_MAX_WORKERS=2`） | 3 片 | 约 4 到 5 分钟（待新配置下实测） |
+| `host` | windows | `pnpm test:host --shard=<i>/3`（`DEEPSEA_MAX_WORKERS=2`） | 3 片 | 约 4 到 5 分钟（待新配置下实测） |
 | `ui` | windows | `pnpm test:ui --shard=<i>/2` | 2 片 | 约 4.5 分钟 |
 | `linux` | ubuntu | `pnpm test:linux` | 无 | 约 1 分钟 |
 
-host job 同时只跑 2 个测试文件（环境变量 `MOOR_MAX_WORKERS=2`，`vitest.config.ts` 取它和 CPU 数 - 1 中小的；只压 CI 的 host job，本机、开发 VM、ui 和 linux job 不变）。原因：p3b-vm-access 加了测试后，host (1) 这一片的文件耗时合计从 main 的约 300 秒涨到约 490 秒；4 核 runner 默认 3 个文件并发，运行 51666557154 和 51670128641 在这一片挂了 4 个不同的计时敏感用例（各自和不同的文件重叠，没有共同的肇事文件），同一片里只起很少东西的单元测试也慢了两三倍。为什么并发一高就出现 5 秒级的停顿没有查明，和上面 `maxWorkers` 注释里记的是同一类，按已有的做法压并发。
+host job 同时只跑 2 个测试文件（环境变量 `DEEPSEA_MAX_WORKERS=2`，`vitest.config.ts` 取它和 CPU 数 - 1 中小的；只压 CI 的 host job，本机、开发 VM、ui 和 linux job 不变）。原因：p3b-vm-access 加了测试后，host (1) 这一片的文件耗时合计从 main 的约 300 秒涨到约 490 秒；4 核 runner 默认 3 个文件并发，运行 51666557154 和 51670128641 在这一片挂了 4 个不同的计时敏感用例（各自和不同的文件重叠，没有共同的肇事文件），同一片里只起很少东西的单元测试也慢了两三倍。为什么并发一高就出现 5 秒级的停顿没有查明，和上面 `maxWorkers` 注释里记的是同一类，按已有的做法压并发。
 
 分片用 vitest 的 `--shard`，按文件数平均分。调分片数的原则：最慢的 job 不超过 10 分钟，一次运行的 job 总数不超过 8 个（几个变更同时推送时免得排队太久）；改分片数要同时改 `matrix.shard` 和命令里的分母。
 
@@ -72,7 +72,7 @@ gh workflow run test.yml -R zerogzy/deepsea --ref <分支>      # 手动再跑�
 
 ## 只在本地跑的测试
 
-目前没有：CI 上跑全部单元、集成、界面和 Linux 专有测试，没有因为 CI 环境缺条件而排除的测试文件。以后如果有，在 `scripts/lib/test-layers.ts` 里按 `MOOR_CI=1` 排除，在这里列出文件和原因，并加 `pnpm test:local-only` 只跑这些文件；合回之前在本地跑它。
+目前没有：CI 上跑全部单元、集成、界面和 Linux 专有测试，没有因为 CI 环境缺条件而排除的测试文件。以后如果有，在 `scripts/lib/test-layers.ts` 里按 `DEEPSEA_CI=1` 排除，在这里列出文件和原因，并加 `pnpm test:local-only` 只跑这些文件；合回之前在本地跑它。
 
 ## CI 和本机不同的地方（已经踩过的）
 

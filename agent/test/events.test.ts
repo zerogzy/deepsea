@@ -1,6 +1,6 @@
 // 事件编号、环形缓冲、占位事件、订阅的单元测试（tasks 8.3）。
-import { MAX_FRAME_BYTES, MAX_ID_LENGTH, MAX_JSON_DEPTH, encodeFrame } from '@moor/protocol';
-import type { AgentSessionEvent } from '@moor/protocol';
+import { MAX_FRAME_BYTES, MAX_ID_LENGTH, MAX_JSON_DEPTH, encodeFrame } from '@deepsea/protocol';
+import type { AgentSessionEvent } from '@deepsea/protocol';
 import { describe, expect, test } from 'vitest';
 import { RpcFailure } from '../src/connection.ts';
 import { EventRing, REPLAY_PAUSE_BYTES, SessionEvents, toEventMsg } from '../src/events.ts';
@@ -75,7 +75,7 @@ describe('toEventMsg', () => {
   test('msg 自身 63 层合格，64 层换成 too_deep，不带 bytes', () => {
     const ok = nested(MAX_JSON_DEPTH - 1);
     expect(toEventMsg(ok)).toBe(ok);
-    expect(toEventMsg(nested(MAX_JSON_DEPTH))).toEqual({ type: 'moor_event_omitted', reason: 'too_deep' });
+    expect(toEventMsg(nested(MAX_JSON_DEPTH))).toEqual({ type: 'deepsea_event_omitted', reason: 'too_deep' });
   });
 
   test('放进最长 cid 的事件帧后不超过上限的原样返回；超过的换成 too_large 并带原消息的 UTF-8 字节数', () => {
@@ -90,7 +90,7 @@ describe('toEventMsg', () => {
     expect(toEventMsg(fits)).toBe(fits);
     const over = { type: 'x', t: 'a'.repeat(MAX_FRAME_BYTES - base + 1) };
     expect(toEventMsg(over)).toEqual({
-      type: 'moor_event_omitted',
+      type: 'deepsea_event_omitted',
       reason: 'too_large',
       bytes: Buffer.byteLength(JSON.stringify(over), 'utf8'),
     });

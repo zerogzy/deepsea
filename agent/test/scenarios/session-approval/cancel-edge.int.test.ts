@@ -1,15 +1,15 @@
 // 场景测试：session-approval / 请求结束时通知所有订阅者（请求事件超过上限时作废、关闭途中的新请求直接拒绝）
 // 依据：openspec/changes/p1a-session-interaction/specs/session-approval/spec.md（「请求结束时通知所有订阅者」的
 // 两个场景）；design.md 决策 6（作废时交给 claude 的 deny 带 interrupt: true，让这一轮立即停下；合成的 control_request
-// 被换成 moor_event_omitted 时立即作废；关闭中 claude 又发来的审批请求不登记、不发事件，直接带 interrupt: true 拒绝）、
+// 被换成 deepsea_event_omitted 时立即作废；关闭中 claude 又发来的审批请求不登记、不发事件，直接带 interrupt: true 拒绝）、
 // 决策 11（回放核对审批回答的 behavior，inputMessages 记下 SDK 写入的每一行）；
-// 接口 @moor/protocol 的 EventOmittedEvent、RequestSettledEvent、SessionStateEvent、MAX_JSON_DEPTH。
+// 接口 @deepsea/protocol 的 EventOmittedEvent、RequestSettledEvent、SessionStateEvent、MAX_JSON_DEPTH。
 //
 // 两条测试都在真实录制 perm-deny 的基础上修改（属于"在真实录制基础上修改"），只在测试里构造，不另存故障脚本：
 //
 // 「请求事件超过上限时作废」：把 perm-deny 里 claude 发出的审批请求（can_use_tool 的 control_request）那一行的
-//   request.input 加一个嵌套 MAX_JSON_DEPTH + 4 层的字段 moor_test_nested，其余不变。中转端合成的 control_request
-//   把 input 原样放进事件，必然超过事件的深度上限（MAX_JSON_DEPTH），被换成 moor_event_omitted。
+//   request.input 加一个嵌套 MAX_JSON_DEPTH + 4 层的字段 deepsea_test_nested，其余不变。中转端合成的 control_request
+//   把 input 原样放进事件，必然超过事件的深度上限（MAX_JSON_DEPTH），被换成 deepsea_event_omitted。
 //   test-kit 现成的 too_deep 故障把嵌套字段加在消息顶层，不进合成事件的 input，所以这里自己改 input。
 //   中转端作废时交给 claude 的是 deny，和录制的回答 behavior 相同，回放之后照录制吐出这一轮剩下的输出并以 result 结束；
 //   "这一轮停下"在回放里体现为 deny 带 interrupt: true（真实 claude 据此停下这一轮）。
@@ -23,7 +23,7 @@
 //   SDK 带 canUseTool 时要等到第一个 result 才结束 claude 的标准输入，回放在标准输入结束后才退出；
 //   closeTimeoutMs 设成 10 秒，远长于这几步所需，保证第二个请求在进程退出前到达。
 import { afterEach, describe, expect, test } from 'vitest';
-import { ID_PATTERN, MAX_JSON_DEPTH } from '@moor/protocol';
+import { ID_PATTERN, MAX_JSON_DEPTH } from '@deepsea/protocol';
 import { loadRecording } from '../../../../packages/test-kit/src/index.ts';
 import type { RecordLine, ReplayScript } from '../../../../packages/test-kit/src/index.ts';
 import {
@@ -54,8 +54,8 @@ import type { Ev } from '../session-helpers.ts';
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
-const isOmitted = (e: Ev): boolean => e.msg?.type === 'moor_event_omitted';
-const isEnded = (e: Ev): boolean => e.msg?.type === 'moor_session_state' && e.msg?.state === 'ended';
+const isOmitted = (e: Ev): boolean => e.msg?.type === 'deepsea_event_omitted';
+const isEnded = (e: Ev): boolean => e.msg?.type === 'deepsea_session_state' && e.msg?.state === 'ended';
 
 /** 嵌套 depth 层的对象。 */
 function nested(depth: number): unknown {
@@ -89,14 +89,14 @@ function deepInputScript(): ReplayScript {
   const lines = base.lines.map((l) => {
     if (l !== request) return l;
     const o = parsed(l);
-    o.request.input = { ...o.request.input, moor_test_nested: nested(MAX_JSON_DEPTH + 4) };
+    o.request.input = { ...o.request.input, deepsea_test_nested: nested(MAX_JSON_DEPTH + 4) };
     return { ...l, line: JSON.stringify(o) };
   });
   return { ...base, name: 'perm-deny+deep-input', lines };
 }
 
 const SECOND_REQUEST_ID = '00000000-0000-4000-8000-0000000000f1';
-const SECOND_TOOL_USE_ID = 'toolu_REDACTED_moor_second';
+const SECOND_TOOL_USE_ID = 'toolu_REDACTED_deepsea_second';
 
 /** perm-deny，第一个回答之后插入第二个审批请求和对它的回答（见文件头）。行号按插入后的顺序重新编排。 */
 function secondRequestScript(): ReplayScript {
@@ -120,7 +120,7 @@ function secondRequestScript(): ReplayScript {
 }
 
 describe('session-approval / 请求结束时通知所有订阅者 / 请求事件超过上限时作废', () => {
-  test('审批请求的参数嵌套超过事件深度上限：出现 moor_event_omitted 而没有 control_request，接着是 cancelled 的 settled；pending 为 0；claude 收到带 interrupt 的拒绝', async () => {
+  test('审批请求的参数嵌套超过事件深度上限：出现 deepsea_event_omitted 而没有 control_request，接着是 cancelled 的 settled；pending 为 0；claude 收到带 interrupt 的拒绝', async () => {
     const script = deepInputScript();
     const recorded = recordedPermissionRequest(script);
     // 前提：改过的请求 input 确实超过深度上限
@@ -131,13 +131,13 @@ describe('session-approval / 请求结束时通知所有订阅者 / 请求事件
     await send(client, sid, 'run the command');
 
     const settled = await waitForEvent(client, sid, isSettled());
-    expect(settled.msg).toEqual({ type: 'moor_request_settled', request_id: expect.any(String), outcome: 'cancelled' });
+    expect(settled.msg).toEqual({ type: 'deepsea_request_settled', request_id: expect.any(String), outcome: 'cancelled' });
     expect(settled.msg.request_id).toMatch(ID_PATTERN);
     const evs = events(client, sid);
     // 合成的请求事件被换成占位事件，事件流里没有 control_request；占位事件在 settled 之前
     const omitted = evs.filter(isOmitted);
     expect(omitted).toHaveLength(1);
-    expect(omitted[0]!.msg).toStrictEqual({ type: 'moor_event_omitted', reason: 'too_deep' });
+    expect(omitted[0]!.msg).toStrictEqual({ type: 'deepsea_event_omitted', reason: 'too_deep' });
     expect(omitted[0]!.seq).toBeLessThan(settled.seq);
     expect(evs.filter(isControlRequest)).toEqual([]);
     expect(evs.filter(isSettled())).toHaveLength(1);
@@ -182,7 +182,7 @@ describe('session-approval / 请求结束时通知所有订阅者 / 关闭途中
 
     expect(await ok(client, 'session.close', { sid })).toEqual({});
     const ended = await waitForEvent(client, sid, isEnded);
-    expect(ended.msg).toEqual({ type: 'moor_session_state', state: 'ended', reason: 'closed' });
+    expect(ended.msg).toEqual({ type: 'deepsea_session_state', state: 'ended', reason: 'closed' });
 
     // 前提：第二个请求确实在关闭途中由 claude 发出，并且被回答过（claude 收到两次回答），进程随后退出
     await waitForAnswers(proc, 2, 8000);
@@ -201,7 +201,7 @@ describe('session-approval / 请求结束时通知所有订阅者 / 关闭途中
     const evs = events(client, sid);
     const settled = evs.filter(isSettled());
     expect(settled).toHaveLength(1);
-    expect(settled[0]!.msg).toEqual({ type: 'moor_request_settled', request_id: requestId, outcome: 'cancelled' });
+    expect(settled[0]!.msg).toEqual({ type: 'deepsea_request_settled', request_id: requestId, outcome: 'cancelled' });
     expect(settled[0]!.seq).toBeLessThan(ended.seq);
     expect(evs.filter(isControlRequest)).toEqual([req]);
     // 结束事件之后没有别的事件

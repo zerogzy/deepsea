@@ -15,7 +15,7 @@ import { lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { AccountApiError, accountApi, createClient } from '../../../../packages/client-core/src/index.ts';
-import type { AccountEndpoint, AccountResult, ClientOptions, MoorClient, TicketGrant } from '../../../../packages/client-core/src/index.ts';
+import type { AccountEndpoint, AccountResult, ClientOptions, DeepSeaClient, TicketGrant } from '../../../../packages/client-core/src/index.ts';
 import { generateCa } from '../../../../manager/src/tls.ts';
 import type { CertAndKey } from '../../../../manager/src/tls.ts';
 import type { SafeStorageLike } from '../../../src/main/auth-store.ts';
@@ -40,8 +40,8 @@ let pems: Promise<TestPems> | undefined;
 
 export function testPems(): Promise<TestPems> {
   pems ??= (async () => {
-    const caA = await generateCa({ commonName: 'moor-test bundle CA A' });
-    const caB = await generateCa({ commonName: 'moor-test bundle CA B' });
+    const caA = await generateCa({ commonName: 'deepsea-test bundle CA A' });
+    const caB = await generateCa({ commonName: 'deepsea-test bundle CA B' });
     const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
     const ecKey = privateKey.export({ format: 'pem', type: 'sec1' }).toString();
     const pkcs8Key = generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();
@@ -86,7 +86,7 @@ export function filesWithAnyLine(dir: string, lines: string[]): Array<{ file: st
 }
 
 /** 把连接文件写进 dir/name：对象按 JSON 写，字符串原样写。返回文件路径。 */
-export function writeConnectionFile(dir: string, content: string | Record<string, unknown>, name = 'moor-connection.json'): string {
+export function writeConnectionFile(dir: string, content: string | Record<string, unknown>, name = 'deepsea-connection.json'): string {
   const file = path.join(dir, name);
   writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content));
   return file;
@@ -146,8 +146,8 @@ export interface SwitchApi extends AccountApiLike {
 }
 
 /** 替身抛出的错误信息（不含任何凭据）。 */
-export const FAKE_TLS_MESSAGE = 'moor-test: fake certificate verification failure';
-export const FAKE_NETWORK_MESSAGE = 'moor-test: fake network failure';
+export const FAKE_TLS_MESSAGE = 'deepsea-test: fake certificate verification failure';
+export const FAKE_NETWORK_MESSAGE = 'deepsea-test: fake network failure';
 
 export function switchableApi(initial: TicketMode = 'pass'): SwitchApi {
   const calls = { login: 0, ticket: 0, logout: 0, changePassword: 0 };
@@ -192,7 +192,7 @@ export function switchableApi(initial: TicketMode = 'pass'): SwitchApi {
 
 export interface CountingCreateClient {
   readonly calls: Array<{ url: string; ca: string }>;
-  readonly create: (options: ClientOptions) => MoorClient;
+  readonly create: (options: ClientOptions) => DeepSeaClient;
 }
 
 /** 记下每次 createClient 的 url 和 ca，再交给真的 createClient。 */
@@ -207,7 +207,7 @@ export function countingCreateClient(): CountingCreateClient {
   };
 }
 
-const FAKE_ENC_PREFIX = 'moor-test-fake-enc:';
+const FAKE_ENC_PREFIX = 'deepsea-test-fake-enc:';
 
 /** 假的 safeStorage：加密 = 前缀 + 原文，再由 auth-store 存成 base64。 */
 export function fakeSafeStorage(): SafeStorageLike {
@@ -216,7 +216,7 @@ export function fakeSafeStorage(): SafeStorageLike {
     encryptString: (s) => Buffer.from(FAKE_ENC_PREFIX + s, 'utf8'),
     decryptString: (b) => {
       const s = b.toString('utf8');
-      if (!s.startsWith(FAKE_ENC_PREFIX)) throw new Error('moor-test: not encrypted by fakeSafeStorage');
+      if (!s.startsWith(FAKE_ENC_PREFIX)) throw new Error('deepsea-test: not encrypted by fakeSafeStorage');
       return s.slice(FAKE_ENC_PREFIX.length);
     },
   };

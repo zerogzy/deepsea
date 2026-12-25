@@ -1,16 +1,16 @@
 // 界面测试在主进程里替换 Electron 的几个方法（p1c design.md 决策 14）。
-// launchMoor 以 `electron -r stubs.cjs <应用目录>` 启动，本文件在应用的 main.js 之前运行；
-// 配置来自环境变量 MOOR_TEST_STUBS（JSON，见 launch.ts 的 MoorStubs），调用记在 globalThis.__moorTestStubCalls。
+// launchDeepSea 以 `electron -r stubs.cjs <应用目录>` 启动，本文件在应用的 main.js 之前运行；
+// 配置来自环境变量 DEEPSEA_TEST_STUBS（JSON，见 launch.ts 的 DeepSeaStubs），调用记在 globalThis.__deepseaTestStubCalls。
 // main.js 解构的是同一批模块对象，改这些对象上的方法就会生效。
 'use strict';
 const electron = require('electron');
 
-// 先记下 PID：应用加载出错、launch 没返回时，launchMoor 按它结束进程
-if (process.env.MOOR_TEST_PID_FILE) require('node:fs').writeFileSync(process.env.MOOR_TEST_PID_FILE, String(process.pid));
+// 先记下 PID：应用加载出错、launch 没返回时，launchDeepSea 按它结束进程
+if (process.env.DEEPSEA_TEST_PID_FILE) require('node:fs').writeFileSync(process.env.DEEPSEA_TEST_PID_FILE, String(process.pid));
 
-const config = JSON.parse(process.env.MOOR_TEST_STUBS || '{}');
+const config = JSON.parse(process.env.DEEPSEA_TEST_STUBS || '{}');
 const calls = [];
-globalThis.__moorTestStubCalls = calls;
+globalThis.__deepseaTestStubCalls = calls;
 
 function record(name, args) {
   try {
@@ -46,7 +46,7 @@ if (config.saveDialog !== undefined) {
 // 主进程出错时 Electron 会弹错误框、应用卡住不退出：测试里改为写到 stderr 并以 70 退出，让启动或用例尽快失败
 electron.dialog.showErrorBox = (title, content) => {
   record('dialog.showErrorBox', [title, content]);
-  process.stderr.write(`moor-test: error box: ${title}\n${content}\n`);
+  process.stderr.write(`deepsea-test: error box: ${title}\n${content}\n`);
   electron.app.exit(70);
 };
 
@@ -59,7 +59,7 @@ electron.shell.openExternal = async (...args) => {
 // notificationFails 时发出 failed 事件（模拟系统通知发不出来），否则发出 show 事件（模拟发出成功）
 electron.Notification.prototype.show = function show() {
   record('Notification.show', [{ title: this.title, body: this.body }]);
-  if (config.notificationFails === true) setImmediate(() => this.emit('failed', { sender: this }, 'moor-test: notification failed'));
+  if (config.notificationFails === true) setImmediate(() => this.emit('failed', { sender: this }, 'deepsea-test: notification failed'));
   else setImmediate(() => this.emit('show', { sender: this }));
 };
 
@@ -73,6 +73,6 @@ electron.BrowserWindow.prototype.flashFrame = function flashFrame(...args) {
 if (config.encryptionAvailable === false) {
   electron.safeStorage.isEncryptionAvailable = () => false;
   electron.safeStorage.encryptString = () => {
-    throw new Error('moor-test: encryption is not available');
+    throw new Error('deepsea-test: encryption is not available');
   };
 }

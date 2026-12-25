@@ -299,7 +299,7 @@ describe('数组校验遇到第一个不合格的元素就停', () => {
   });
 
   it('session.list 的结果只有最后一个会话不合格时仍然拒绝', () => {
-    const good = { sid: 's1', state: 'idle', lastSeq: 0, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0, cwd: '/home/moor-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 };
+    const good = { sid: 's1', state: 'idle', lastSeq: 0, claudeSessionId: '00000000-0000-4000-8000-000000000001', pending: 0, cwd: '/home/deepsea-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 };
     expect(parseResult('session.list', { sessions: [good, good] }).ok).toBe(true);
     expect(parseResult('session.list', { sessions: [good, { ...good, lastSeq: -1 }] }).ok).toBe(false);
   });

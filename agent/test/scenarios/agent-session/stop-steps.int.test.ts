@@ -3,7 +3,7 @@
 // 依据：openspec/changes/p2-manager/specs/agent-session/spec.md「停止时一并停掉后台任务」；
 // design.md 决策 15「停止（A2、F2）」：中断失败记 {reason, step:'interrupt'} 不抛出，stopTasks 为真时照样停全部后台任务，
 // 停任务的第一个失败记 {reason, step:'stop_task'}，有失败就回 CONTROL_FAILED、data 取第一个失败；只有 session.interrupt 带 step。
-// 接口：@moor/protocol 的 ControlFailedData（可省略的 step）、MethodSpec['session.interrupt']（stopTasks）；
+// 接口：@deepsea/protocol 的 ControlFailedData（可省略的 step）、MethodSpec['session.interrupt']（stopTasks）；
 // AgentOptions.interruptTimeoutMs（TestAgent 透传，中断等 claude 回应的期限）。
 //
 // 录制和写入顺序（packages/test-kit/recordings/README.md「SDK 依次写入」，回放只比 type 和控制请求的 subtype）：

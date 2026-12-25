@@ -10,7 +10,7 @@ import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { AdminHttpResponse, TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { ADDR_A, ADDR_B, ADDR_HOME, loginFrom } from '../sub-accounts/ip-helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 /** 等第一个请求进到 hold 的期限。 */
 const ENTER_WAIT_MS = 3_000;
 

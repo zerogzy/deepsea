@@ -7,7 +7,7 @@
 import { X509Certificate } from 'node:crypto';
 
 /** 连接文件在安装包 resources 目录下的文件名（和使用端的 CONNECTION_FILE_NAME 一致）。 */
-export const CONNECTION_FILE_NAME = 'moor-connection.json';
+export const CONNECTION_FILE_NAME = 'deepsea-connection.json';
 
 /** 一个 CERTIFICATE 块：BEGIN 行、正文（只有 base64 字符和空白，跨不进别的块）、END 行。同使用端的规则。 */
 const CERT_BLOCK_RE = /-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]*?-----END CERTIFICATE-----/g;

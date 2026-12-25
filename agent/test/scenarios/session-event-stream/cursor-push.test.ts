@@ -7,13 +7,13 @@
 // 暂停和恢复由测试手动触发，积压可以手动设置，也可以按已发字节累加、按时间减少。
 // onLost(cid, oldestSeq) 对应规格里的 subscription_lost：中转端由调用方把它发成
 // {"ch":"ctl","type":"subscription_lost","cid","sid","oldestSeq"}，sid 是构造 SessionEvents 时给的那个。
-import { encodeFrame } from '@moor/protocol';
-import type { AgentSessionEvent } from '@moor/protocol';
+import { encodeFrame } from '@deepsea/protocol';
+import type { AgentSessionEvent } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { REPLAY_PAUSE_BYTES, REPLAY_RETRY_MS, SessionEvents } from '../../../src/events.ts';
 import type { FlowControl } from '../../../src/flow-control.ts';
 
-const SID = 'moor-test-sid-cursor';
+const SID = 'deepsea-test-sid-cursor';
 
 /** 负面断言（"不发"）前等待的时间：远大于 REPLAY_RETRY_MS，给异步的游标足够的机会出错。 */
 const QUIET_MS = 20 * REPLAY_RETRY_MS;
@@ -105,7 +105,7 @@ function setup(capacity = 1000, onSend?: (e: AgentSessionEvent, flow: FakeFlow) 
 }
 
 function publishN(ev: SessionEvents, n: number): void {
-  for (let i = 0; i < n; i++) ev.publish({ type: 'moor_test', n: ev.lastSeq + 1 });
+  for (let i = 0; i < n; i++) ev.publish({ type: 'deepsea_test', n: ev.lastSeq + 1 });
 }
 
 const timers: ReturnType<typeof setInterval>[] = [];
@@ -138,14 +138,14 @@ describe('session-event-stream / 暂停的连接改为按游标推送', () => {
     expect(seqs('c1')).toEqual([]);
 
     flow.resume('c1');
-    ev.publish({ type: 'moor_test', n: 6 });
+    ev.publish({ type: 'deepsea_test', n: 6 });
     await waitUntil(() => seqs('c1').length >= 6, 'c1 收到 6 条事件');
     await sleep(QUIET_MS);
     expect(seqs('c1')).toEqual([1, 2, 3, 4, 5, 6]);
 
     // 追上之后恢复实时推送：新事件在 publish 时直接发出
     expect(ev.stateOf('c1')).toBe('live');
-    ev.publish({ type: 'moor_test', n: 7 });
+    ev.publish({ type: 'deepsea_test', n: 7 });
     expect(seqs('c1')).toEqual([1, 2, 3, 4, 5, 6, 7]);
   });
 
@@ -155,7 +155,7 @@ describe('session-event-stream / 暂停的连接改为按游标推送', () => {
     await ev.subscribe('c2', 0);
     flow.pause('c1');
 
-    ev.publish({ type: 'moor_test', n: 1 });
+    ev.publish({ type: 'deepsea_test', n: 1 });
     // "立即"：publish 返回时 c2 已经收到
     expect(seqs('c2')).toEqual([1]);
     publishN(ev, 2);
@@ -202,7 +202,7 @@ describe('session-event-stream / 暂停的连接改为按游标推送', () => {
     expect(seqsWhenDone).toEqual(range(1, 103));
     expect(ev.stateOf('c1')).toBe('live');
 
-    ev.publish({ type: 'moor_test', n: 104 });
+    ev.publish({ type: 'deepsea_test', n: 104 });
     expect(seqs('c1')).toEqual(range(1, 104));
   });
 });
@@ -233,7 +233,7 @@ describe('session-event-stream / 中转端自己积压时改为按游标推送',
 
     const big = { type: 'assistant', text: 'x'.repeat(4 * 1024 * 1024) };
     ev.publish(big);
-    ev.publish({ type: 'moor_test', n: 2 });
+    ev.publish({ type: 'deepsea_test', n: 2 });
 
     await waitUntil(() => cids.every((c) => seqs(c).length >= 2), '8 个订阅者都收到 2 条事件', 20000);
     await sleep(QUIET_MS);
@@ -251,13 +251,13 @@ describe('session-event-stream / 中转端自己积压时改为按游标推送',
     const { ev, flow, sent, seqs } = setup();
     await ev.subscribe('c1', 0);
     await ev.subscribe('c2', 0);
-    ev.publish({ type: 'moor_test', n: 1 });
+    ev.publish({ type: 'deepsea_test', n: 1 });
     expect(seqs('c1')).toEqual([1]);
     expect(seqs('c2')).toEqual([1]);
 
     flow.backlogBytes = REPLAY_PAUSE_BYTES; // 正好 1 MiB 也算"不低于"
-    ev.publish({ type: 'moor_test', n: 2 });
-    ev.publish({ type: 'moor_test', n: 3 });
+    ev.publish({ type: 'deepsea_test', n: 2 });
+    ev.publish({ type: 'deepsea_test', n: 3 });
     await sleep(QUIET_MS);
     expect(sent.map((e) => e.seq)).toEqual([1, 1]);
 
@@ -270,7 +270,7 @@ describe('session-event-stream / 中转端自己积压时改为按游标推送',
     // 追上后恢复实时推送
     expect(ev.stateOf('c1')).toBe('live');
     expect(ev.stateOf('c2')).toBe('live');
-    ev.publish({ type: 'moor_test', n: 4 });
+    ev.publish({ type: 'deepsea_test', n: 4 });
     expect(seqs('c1')).toEqual([1, 2, 3, 4]);
     expect(seqs('c2')).toEqual([1, 2, 3, 4]);
   });
@@ -317,7 +317,7 @@ describe('session-event-stream / 按游标推送时事件被挤出缓冲要通�
     expect(seqs('c1')).toEqual(range(6, 10));
     expect(ev.stateOf('c1')).toBe('live');
 
-    ev.publish({ type: 'moor_test', n: 16 });
+    ev.publish({ type: 'deepsea_test', n: 16 });
     expect(seqs('c1')).toEqual(range(6, 11));
     expect(lost).toEqual([['c1', 2]]);
   });

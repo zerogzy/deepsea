@@ -3,13 +3,13 @@
 // agent.upgrade.begin、chunk、commit、abort）；design.md 决策 9「协议」。
 // 做法同 p2-mgr-methods.int.test.ts：中转端用原始连接（mustConnectAgent）模拟，断言它没有收到任何请求；
 // 参数照各方法合规的给，排除"参数不对"的干扰；最后发一个普通请求作对照，确认连接还开着、照常转发。
-import { RESERVED_CID } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { TestConnection, TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { isRequest, isResponse, mustConnectAgent, mustConnectClient, sendRpc, subWithVm } from '../helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 let tm: TestManager | undefined;
 afterEach(async () => {

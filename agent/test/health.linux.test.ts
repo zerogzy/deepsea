@@ -5,7 +5,7 @@
 // /proc/meminfo 的 MemAvailable）、决策 18「场景放在哪一层」（/proc/meminfo 和 statfs 放 *.linux.test.ts）。
 //
 // 做法：直接用 HealthMonitor，claude 命令行换成空的回放（不启动真的 claude，两条命令都以 1 退出，只看 disk、memory），
-// 家目录用 moor-test- 临时目录，内存用默认的读法（真实的 /proc/meminfo）。另外自己读一遍 /proc/meminfo、statfs 对照
+// 家目录用 deepsea-test- 临时目录，内存用默认的读法（真实的 /proc/meminfo）。另外自己读一遍 /proc/meminfo、statfs 对照
 // 不随时间变的总量。
 import { chmodSync, existsSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -79,7 +79,7 @@ describe('vm-health / 健康信息 / 取健康信息（Linux 的真实数字）'
 });
 
 // 第 1 轮审查 C6：`claude mcp list` 超时时，claude 和它起的子进程（MCP 服务器）一起结束。
-// 假的 claude 是 moor-test- 临时目录里的 sh 脚本：起一个后台 sleep，先写临时文件再改名记下两个 PID，然后等着。
+// 假的 claude 是 deepsea-test- 临时目录里的 sh 脚本：起一个后台 sleep，先写临时文件再改名记下两个 PID，然后等着。
 describe('vm-health / 检测 claude.ai 连接器 / 检测超时（补充第 1 轮审查 C6：整个进程组结束）', () => {
   const pidFiles: string[] = [];
   afterEach(() => {

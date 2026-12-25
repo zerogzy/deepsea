@@ -13,8 +13,8 @@
 //
 // 一台 VM：CPU 2、内存 2048 MiB、磁盘 40 GiB、VLAN 100（规格"VM 的设置""磁盘扩到要的大小"给的值）。
 // 用例按顺序跑、共用这台 VM：先读设置和 VM 里的文件，再试同名重建，然后弹出 seed、重启、关机再开机，最后删除。
-// 读回 Hyper-V 设置用 runner 的 inspectVm（形状见 MoorHyperV.psm1 Get-MoorVmInfo）。
-// 准备和收尾见 ../hyperv-e2e.ts。只在 MOOR_E2E=1 时收集。
+// 读回 Hyper-V 设置用 runner 的 inspectVm（形状见 DeepSeaHyperV.psm1 Get-DeepSeaVmInfo）。
+// 准备和收尾见 ../hyperv-e2e.ts。只在 DEEPSEA_E2E=1 时收集。
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -153,11 +153,11 @@ describe('vm-provisioning：seed', () => {
   }, EXEC_MS + 10_000);
 
   test('VM 里的文件', async () => {
-    const st = await vmExec(env, VM, "stat -c '%U %a' /etc/moor/agent.token");
+    const st = await vmExec(env, VM, "stat -c '%U %a' /etc/deepsea/agent.token");
     expectExit0(st, 'stat agent.token');
-    expect(st.stdout.trim()).toBe('moor 600');
-    const h = await vmExec(env, VM, 'getent hosts moor-manager');
-    expectExit0(h, 'getent hosts moor-manager');
+    expect(st.stdout.trim()).toBe('deepsea 600');
+    const h = await vmExec(env, VM, 'getent hosts deepsea-manager');
+    expectExit0(h, 'getent hosts deepsea-manager');
     const addrs = h.stdout.split('\n').map((l) => l.trim().split(/\s+/)[0]).filter((a) => a !== undefined && a !== '');
     expect(addrs).toEqual([vlanAddresses(VLAN).gateway]);
   }, 2 * EXEC_MS + 10_000);

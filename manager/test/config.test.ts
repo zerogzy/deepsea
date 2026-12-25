@@ -1,7 +1,7 @@
 // 管理端配置的校验（design.md 决策 11）。哈希都是假值。
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { MAX_FRAME_BYTES } from '@moor/protocol';
+import { MAX_FRAME_BYTES } from '@deepsea/protocol';
 import { describe, expect, test } from 'vitest';
 import { makeTempDir } from '../../packages/test-kit/src/index.ts';
 import { ConfigError, DEFAULT_HEARTBEAT, DEFAULT_LIMITS, loadConfig, parseConfig, validateHeartbeat, validateLimits } from '../src/config.ts';
@@ -46,7 +46,7 @@ describe('parseConfig', () => {
   });
 
   test('tls 写绝对路径时原样保留', () => {
-    const abs = path.resolve('/etc/moor/server.crt');
+    const abs = path.resolve('/etc/deepsea/server.crt');
     const v = valid();
     v.tls = { cert: abs, key: 'k' };
     expect(parseConfig(v, BASE).tls.cert).toBe(abs);

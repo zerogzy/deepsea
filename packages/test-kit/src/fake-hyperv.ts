@@ -2,16 +2,16 @@
 // 不启动任何 PowerShell。
 //
 //   const hv = createFakeHyperV();
-//   hv.addSwitch('moor-sw', 'Private');
+//   hv.addSwitch('deepsea-sw', 'Private');
 //   await createVm(params, { runner: hv.runner });   // 或交给 startTestManager({ hyperv: { runner: hv.runner } })
-//   hv.vm('moor-vm-…')                              // { name, state, path, adapters, dvds }
+//   hv.vm('deepsea-vm-…')                              // { name, state, path, adapters, dvds }
 //   hv.failNext('createVm', 'timeout')               // 只让下一次 createVm 以 HyperVOpError(timeout) 失败
 //   const h = hv.hold('startVm');                    // 下一次 startVm 停住：await h.reached，h.release() 放行
 //   hv.calls                                         // 每次收到的操作名和参数（参数里的 token 不记）
 //
-// 照 MoorHyperV.psm1 的行为：
+// 照 DeepSeaHyperV.psm1 的行为：
 // - 参数先过 validateOpParams（和 runner.ps1 按 rules.json 的检查相同），不合格以 HyperVOpError(bad_param, param) 失败；
-// - VM 名区分大小写地查找（Find-MoorVm）；建 VM 时只差大小写的也算已存在（Assert-MoorVmAbsent）；同名的不止一台时以 exists 失败；
+// - VM 名区分大小写地查找（Find-DeepSeaVm）；建 VM 时只差大小写的也算已存在（Assert-DeepSeaVmAbsent）；同名的不止一台时以 exists 失败；
 // - 交换机名不分大小写：只差大小写算冲突（exists），同名不止一台也是 exists；
 // - 状态用 Hyper-V 的状态名（Running、Off），getVmState 回 { state: 名字 | null }。
 // 用 hold 不用延时赛跑（docs/lessons.md）。
@@ -119,7 +119,7 @@ export function createFakeHyperV(): FakeHyperV {
     return found[0];
   };
   const assertSwitchUnique = (op: string, name: string): FakeSwitch => findSwitch(op, name) ?? fail(op, 'not_found', 'switch not found');
-  /** Get-MoorPrivateSwitch：中转端 VM 和路由 VM 的 trunk 网卡只接 Private 交换机（p3b-vm-access 决策 14 的 R4-S-1）。 */
+  /** Get-DeepSeaPrivateSwitch：中转端 VM 和路由 VM 的 trunk 网卡只接 Private 交换机（p3b-vm-access 决策 14 的 R4-S-1）。 */
   const privateSwitch = (op: string, name: string): FakeSwitch => {
     const sw = assertSwitchUnique(op, name);
     if (sw.switchType !== 'Private') fail(op, 'exists', 'the switch exists and is not Private');
@@ -268,7 +268,7 @@ export function createFakeHyperV(): FakeHyperV {
       if (adaptersOn(sw).some((x) => x.vm !== except)) fail('checkSwitchFree', 'exists', 'switch still has network adapters of other vms connected');
       return null;
     },
-    // Get-MoorSwitchVlans：按对象取交换机（不在是 not_found），只算 access 模式、VLAN 非 0 的网卡
+    // Get-DeepSeaSwitchVlans：按对象取交换机（不在是 not_found），只算 access 模式、VLAN 非 0 的网卡
     listSwitchVlans(p) {
       const sw = assertSwitchUnique('listSwitchVlans', p.switchName);
       return adaptersOn(sw)

@@ -37,7 +37,7 @@ const LOG_DEADLINE_MS = 3_000;
 /** 切模式后已有连接被断开的期限。 */
 const DROP_DEADLINE_MS = 3_000;
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 const FORGED = '203.0.113.9';
 const LOOPBACK = /^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/;
 
@@ -297,7 +297,7 @@ describe('public-entry / 来源地址取自 PROXY 头 / proxy 模式下登录审
   test('proxy 模式下带来源 203.0.113.9 的合规头用错误的密码登录：登录失败的审计里来源地址也是 203.0.113.9', async () => {
     const { m, port } = await startProxyMode();
     await m.createSubAccount('alice', PASSWORD);
-    const r = await loginVia(m, port, goodIpv4Header(FORGED, 40002), 'alice', 'moor-test-wrong-pass-7');
+    const r = await loginVia(m, port, goodIpv4Header(FORGED, 40002), 'alice', 'deepsea-test-wrong-pass-7');
     expect(r.status).not.toBe(200);
     const recs = await waitAudit(m, (x) => loginRecs(x).some((y) => y.action === 'login_failed'), '子账号登录失败的记录');
     const fails = loginRecs(recs).filter((x) => x.action === 'login_failed');

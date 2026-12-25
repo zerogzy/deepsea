@@ -8,10 +8,10 @@
 
 ### Requirement: 连接参数和凭据来源
 
-客户端 SHALL 通过参数或环境变量取得管理端地址和 CA 证书路径，token 只从环境变量 `MOOR_TOKEN` 或指定的文件读取，MUST NOT 接受命令行参数传入 token（命令行参数在进程列表里对其他用户可见）。客户端 MUST 用指定的 CA 校验管理端证书，不提供关闭校验的选项。
+客户端 SHALL 通过参数或环境变量取得管理端地址和 CA 证书路径，token 只从环境变量 `DEEPSEA_TOKEN` 或指定的文件读取，MUST NOT 接受命令行参数传入 token（命令行参数在进程列表里对其他用户可见）。客户端 MUST 用指定的 CA 校验管理端证书，不提供关闭校验的选项。
 
 #### Scenario: 没有提供 token
-- **WHEN** 用户运行客户端，既没有设置 `MOOR_TOKEN`，也没有指定 token 文件
+- **WHEN** 用户运行客户端，既没有设置 `DEEPSEA_TOKEN`，也没有指定 token 文件
 - **THEN** 客户端提示缺少 token 并以非 0 退出码结束，不发起连接
 
 #### Scenario: 鉴权失败

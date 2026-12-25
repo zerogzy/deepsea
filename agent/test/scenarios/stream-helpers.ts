@@ -3,8 +3,8 @@
 // 测试拓扑：test-kit 的网关（真实 WSS）+ startTestAgent（真实中转端，exec 用 testShell）+ gw.connectClient 开的使用端连接。
 // 使用端发 exec.stream 打开流，收发的流帧都经过网关转发。claude 用不到，startTestAgent 要求的脚本给最小的 single 录制。
 import { expect } from 'vitest';
-import { STREAM_CREDIT_BATCH_BYTES, parseStreamEndPayload, parseStreamErrorPayload } from '@moor/protocol';
-import type { ParamsOf, RpcError } from '@moor/protocol';
+import { STREAM_CREDIT_BATCH_BYTES, parseStreamEndPayload, parseStreamErrorPayload } from '@deepsea/protocol';
+import type { ParamsOf, RpcError } from '@deepsea/protocol';
 import { loadRecording } from '../../../packages/test-kit/src/index.ts';
 import type { ReceivedFrame, ReceivedStreamFrame, TestConnection } from '../../../packages/test-kit/src/index.ts';
 import { isResponse, sendRpc } from '../../../manager/test/scenarios/helpers.ts';

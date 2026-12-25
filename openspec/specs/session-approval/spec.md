@@ -68,27 +68,27 @@ claude 请求批准一次工具调用时（包括提问工具 `AskUserQuestion` 
 
 ### Requirement: 请求结束时通知所有订阅者
 
-请求被回答或作废时，中转端 SHALL 在事件流里追加 `{"type":"moor_request_settled","request_id":<请求 ID>,"outcome":"answered"}` 或 `"outcome":"cancelled"`，每个请求恰好一条。作废的情况有：claude 撤回了请求（例如这一轮被中断）、会话被关闭、claude 进程退出、会话因无人值守被回收（见 session-idle-reclaim）、合成的请求事件超过事件的深度或大小上限而被换成 `moor_event_omitted`（使用端拿不到请求 ID，没法回答）。除 claude 撤回之外，作废时中转端 SHALL 让 claude 立即停下这一轮。会话关闭中或回收中（待回答的请求已经作废、正在等 claude 进程退出）claude 又发来的审批请求，中转端 SHALL 直接拒绝并让这一轮停下，不登记、不发事件。
+请求被回答或作废时，中转端 SHALL 在事件流里追加 `{"type":"deepsea_request_settled","request_id":<请求 ID>,"outcome":"answered"}` 或 `"outcome":"cancelled"`，每个请求恰好一条。作废的情况有：claude 撤回了请求（例如这一轮被中断）、会话被关闭、claude 进程退出、会话因无人值守被回收（见 session-idle-reclaim）、合成的请求事件超过事件的深度或大小上限而被换成 `deepsea_event_omitted`（使用端拿不到请求 ID，没法回答）。除 claude 撤回之外，作废时中转端 SHALL 让 claude 立即停下这一轮。会话关闭中或回收中（待回答的请求已经作废、正在等 claude 进程退出）claude 又发来的审批请求，中转端 SHALL 直接拒绝并让这一轮停下，不登记、不发事件。
 
 #### Scenario: 回答后通知
 - **WHEN** 两个使用端订阅同一个会话，其中一个回答了审批请求
-- **THEN** 两个使用端都收到这个请求的 `moor_request_settled`，`outcome` 为 `answered`
+- **THEN** 两个使用端都收到这个请求的 `deepsea_request_settled`，`outcome` 为 `answered`
 
 #### Scenario: 中断时作废
 - **WHEN** 会话有一个待回答的审批请求时，客户端调用 `session.interrupt`
-- **THEN** 事件流出现这个请求的 `moor_request_settled`，`outcome` 为 `cancelled`；这一轮以 `result` 结束；之后回答这个请求返回 `NO_SUCH_REQUEST`
+- **THEN** 事件流出现这个请求的 `deepsea_request_settled`，`outcome` 为 `cancelled`；这一轮以 `result` 结束；之后回答这个请求返回 `NO_SUCH_REQUEST`
 
 #### Scenario: 关闭时作废
 - **WHEN** 会话有一个待回答的审批请求时，客户端调用 `session.close`
-- **THEN** 事件流先出现这个请求的 `moor_request_settled`（`outcome` 为 `cancelled`），再出现 `{"type":"moor_session_state","state":"ended","reason":"closed"}`
+- **THEN** 事件流先出现这个请求的 `deepsea_request_settled`（`outcome` 为 `cancelled`），再出现 `{"type":"deepsea_session_state","state":"ended","reason":"closed"}`
 
 #### Scenario: claude 进程退出时作废
 - **WHEN** 会话有一个待回答的审批请求时，claude 进程意外退出
-- **THEN** 事件流先出现这个请求的 `moor_request_settled`（`outcome` 为 `cancelled`），再出现 `reason` 为 `claude_exited` 的结束事件
+- **THEN** 事件流先出现这个请求的 `deepsea_request_settled`（`outcome` 为 `cancelled`），再出现 `reason` 为 `claude_exited` 的结束事件
 
 #### Scenario: 请求事件超过上限时作废
 - **WHEN** claude 请求批准一次调用，参数嵌套得超过事件的深度上限
-- **THEN** 事件流里出现 `moor_event_omitted` 而没有这个请求的 `control_request`，接着出现 `outcome` 为 `cancelled` 的 `moor_request_settled`；`session.list` 里这个会话的 `pending` 为 0；claude 收到拒绝，这一轮停下
+- **THEN** 事件流里出现 `deepsea_event_omitted` 而没有这个请求的 `control_request`，接着出现 `outcome` 为 `cancelled` 的 `deepsea_request_settled`；`session.list` 里这个会话的 `pending` 为 0；claude 收到拒绝，这一轮停下
 
 #### Scenario: 关闭途中的新请求直接拒绝
 - **WHEN** 会话有一个待回答的审批请求时客户端调用 `session.close`，在 claude 进程退出之前 claude 又请求批准一次调用
@@ -99,8 +99,8 @@ claude 请求批准一次工具调用时（包括提问工具 `AskUserQuestion` 
 中转端的日志里，审批和提问相关的记录 SHALL 只包含会话 ID、请求 ID、工具名和结果（回答、作废），MUST NOT 包含工具参数和回答的内容。
 
 #### Scenario: 审批请求的日志
-- **WHEN** claude 请求批准一次 `Bash` 调用，客户端用一个 `message` 含有字符串 `moor-secret-marker` 的拒绝来回答
-- **THEN** 中转端这期间写出的日志里既不含这条命令的原文，也不含 `moor-secret-marker`；日志里有这个请求的请求 ID 和工具名 `Bash`
+- **WHEN** claude 请求批准一次 `Bash` 调用，客户端用一个 `message` 含有字符串 `deepsea-secret-marker` 的拒绝来回答
+- **THEN** 中转端这期间写出的日志里既不含这条命令的原文，也不含 `deepsea-secret-marker`；日志里有这个请求的请求 ID 和工具名 `Bash`
 
 ### Requirement: 列出待回答的请求
 
@@ -119,7 +119,7 @@ claude 请求批准一次工具调用时（包括提问工具 `AskUserQuestion` 
 
 #### Scenario: 没订阅过的使用端拿到请求并回答
 - **WHEN** 使用端 A 订阅着会话时出现了一个审批请求；使用端 B 之后才连上，没有订阅这个会话就调用 `session.pendingRequests`，再用返回的 `request_id` 调用 `session.answer`
-- **THEN** B 拿到的这一项和 A 收到的 `control_request` 相同；B 的回答返回 `{}`，A 收到这个请求 `outcome` 为 `answered` 的 `moor_request_settled`
+- **THEN** B 拿到的这一项和 A 收到的 `control_request` 相同；B 的回答返回 `{}`，A 收到这个请求 `outcome` 为 `answered` 的 `deepsea_request_settled`
 
 #### Scenario: 回答之后
 - **WHEN** 一个审批请求被回答之后，客户端调用 `session.pendingRequests`

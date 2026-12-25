@@ -59,17 +59,17 @@ describe('client-package / 生成任务的启动和关闭', () => {
       const built = await buildOk(tm, s);
       // 模拟上次生成到一半退出：一个临时目录（里面有东西）、一个已经移进来但 current.json 还没改的包
       const dir = pkgDir(tm);
-      const tmp = path.join(dir, `${TEMP_PREFIX}moor-test-left`);
+      const tmp = path.join(dir, `${TEMP_PREFIX}deepsea-test-left`);
       mkdirSync(path.join(tmp, 'out'), { recursive: true });
-      writeFileSync(path.join(tmp, 'out', 'half.zip'), 'moor-test-half');
-      const orphan = `Moor-${CLIENT_VERSION}-20000101-000000.zip`;
-      writeFileSync(path.join(dir, orphan), 'moor-test-orphan');
+      writeFileSync(path.join(tmp, 'out', 'half.zip'), 'deepsea-test-half');
+      const orphan = `DeepSea-${CLIENT_VERSION}-20000101-000000.zip`;
+      writeFileSync(path.join(dir, orphan), 'deepsea-test-orphan');
       // 不是包名的文件不动
-      writeFileSync(path.join(dir, 'moor-test-note.txt'), 'x');
-      expect(pkgEntries(tm)).toEqual([tmp, orphan, built.current.fileName, CURRENT_FILE, 'moor-test-note.txt'].map((n) => path.basename(n)).sort());
+      writeFileSync(path.join(dir, 'deepsea-test-note.txt'), 'x');
+      expect(pkgEntries(tm)).toEqual([tmp, orphan, built.current.fileName, CURRENT_FILE, 'deepsea-test-note.txt'].map((n) => path.basename(n)).sort());
 
       await tm.restart();
-      expect(pkgEntries(tm)).toEqual([built.current.fileName, CURRENT_FILE, 'moor-test-note.txt'].sort());
+      expect(pkgEntries(tm)).toEqual([built.current.fileName, CURRENT_FILE, 'deepsea-test-note.txt'].sort());
       const s2 = await tm.adminSession();
       const st = (await s2.get('/admin/api/client-package')).body;
       expect(st.current?.fileName).toBe(built.current.fileName);

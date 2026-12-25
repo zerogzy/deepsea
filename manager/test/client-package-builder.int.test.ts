@@ -61,7 +61,7 @@ function fakeScript(dir: string, detached: boolean): string {
   const script = path.join(dir, 'fake-dist.mjs');
   writeFileSync(
     script,
-    `// moor-test 假打包脚本：起一个孙进程后一直等着
+    `// deepsea-test 假打包脚本：起一个孙进程后一直等着
 import { spawn } from 'node:child_process';
 import { renameSync, writeFileSync } from 'node:fs';
 const gc = spawn(process.execPath, ['-e', ${JSON.stringify(
@@ -81,7 +81,7 @@ describe('生成安装包任务的关闭', () => {
       const dataDir = makeTempDir('pkg-kill');
       const ca = await generateCa();
       writeFileSync(path.join(dataDir, CA_CERT_FILE), ca.certPem);
-      const store = openStore(path.join(dataDir, 'moor.db'));
+      const store = openStore(path.join(dataDir, 'deepsea.db'));
       stores.push(store);
       const work = makeTempDir('pkg-kill-script');
       const builder = createClientPackageBuilder({
@@ -91,7 +91,7 @@ describe('生成安装包任务的关闭', () => {
         logger: createLogger(() => {}),
         buildScript: fakeScript(work, kind === 'detached'),
         electronDistDir: work,
-        clientEntryHostnames: () => ['moor.example.com'],
+        clientEntryHostnames: () => ['deepsea.example.com'],
         clientEntryPort: () => 8444,
       });
       builders.push(builder);

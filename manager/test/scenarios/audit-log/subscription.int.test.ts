@@ -6,7 +6,7 @@
 //
 // 中转端用原始连接模拟（传 answerAudit: false；helpers 的 MgrResponder 替测试回 mgr 的 session.list、session.subscribe 并记下 afterSeq），
 // 测试自己发 cid 为 mgr 的会话事件和 subscription_lost，能精确控制序号。
-import { RESERVED_CID } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';

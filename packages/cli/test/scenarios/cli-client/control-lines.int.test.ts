@@ -2,7 +2,7 @@
 // 依据：openspec/changes/p1a-session-interaction/specs/cli-client/spec.md（ADDED「控制指令行」）；
 // p1a design.md 决策 7（session.setModel → set_model、session.setEffort → apply_flag_settings 的 effortLevel、
 // session.setPermissionMode → set_permission_mode；claude 拒绝时回 CONTROL_FAILED）、决策 10（":model <模型>"、
-// ":effort <级别>"、":mode <模式>"、":stop <任务 ID>"；成功打印 "moor: ok"，失败打印 "moor: <错误码>"，不退出；
+// ":effort <级别>"、":mode <模式>"、":stop <任务 ID>"；成功打印 "deepsea: ok"，失败打印 "deepsea: <错误码>"，不退出；
 // "::" 开头的行去掉一个冒号后当作普通消息发送）、决策 11（inputMessages 记下 SDK 写入的每一行）。
 // 接口 packages/cli/src/main.ts 文件头（提示写标准错误）。
 //
@@ -12,7 +12,7 @@
 //   再依次输入 ":model sonnet"、":effort low"、":mode acceptEdits"，最后再发一轮。控制行如果被当成消息发出去，
 //   回放会在 set_model 的位置收到 user 而报错。
 // - controls-reject：initialize → user → set_model（claude 以 error 回应）→ user。录制里的模型名是
-//   moor-no-such-model，回放不比控制请求的内容，测试按规格输入 ":model no-such-model"，并断言交给 claude 的就是它。
+//   旧产品名开头的 …-no-such-model（录制保持改名前的写法），回放不比控制请求的内容，测试按规格输入 ":model no-such-model"，并断言交给 claude 的就是它。
 // 每条控制行都等上一条的结果（或上一轮的结束标记）出现后再输入，不依赖 CLI 在轮次进行中怎样排队控制行（决策 10 没写）。
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording } from '../../../../test-kit/src/index.ts';
@@ -112,7 +112,7 @@ describe('cli-client / 控制指令行 / 指令失败', () => {
     const proc = agent.claudes[0]!;
 
     cli.writeLine(':model no-such-model');
-    await cli.waitStderrLine('moor: CONTROL_FAILED', 5000);
+    await cli.waitStderrLine('deepsea: CONTROL_FAILED', 5000);
     expect(controlRequestsGiven(proc, 'set_model').map((r) => r.model)).toEqual(['no-such-model']);
     expect(cli.countStderr(OK_LINE)).toBe(0);
     expect(userTexts(proc)).toHaveLength(1);
@@ -146,7 +146,7 @@ describe('cli-client / 控制指令行 / 发送以冒号开头的消息', () => 
     const proc = agent.claudes[0]!;
     expect(userTexts(proc)).toEqual([':hello']);
     expect(controlRequestsGiven(proc).filter((r) => r.subtype !== 'initialize')).toEqual([]);
-    expect(cli.stderrLines().filter((l) => /^moor: (ok|[A-Z_]+)$/.test(l))).toEqual([]);
+    expect(cli.stderrLines().filter((l) => /^deepsea: (ok|[A-Z_]+)$/.test(l))).toEqual([]);
 
     cli.endInput();
     expect((await cli.waitExit(5000)).code).toBe(0);

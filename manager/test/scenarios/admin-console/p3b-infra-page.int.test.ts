@@ -36,7 +36,7 @@ import { getVm, healthWith, POLL_MS, waitVm } from '../vm-health/helpers.ts';
 const TEST_TIMEOUT_MS = 30_000;
 /** VM 上跑着的旧版本（16 个十六进制字符，和假包的版本不同）。 */
 const OLD_VERSION = '0123456789abcdef';
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 let env: InfraEnv | undefined;
 let tm: TestManager | undefined;

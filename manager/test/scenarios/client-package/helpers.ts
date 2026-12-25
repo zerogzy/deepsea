@@ -10,7 +10,7 @@
 // 假构建脚本：管理端以 process.execPath [buildScript, '--connection', <连接文件>, '--out', <输出目录>] 起它（cwd 是仓库根目录）。
 // 每次被起来时先把 argv、cwd、PID 和连接文件原文记进 <测试目录>/runs/run-<序号>-<PID>.json（先写临时文件再 renameSync），
 // 再按生成时写死的模式序列里的第 <序号> 个（序号是之前已有的记录数，超出时用最后一个）行事：
-//   ok   在输出目录里写一个 stored zip（resources/moor-connection.json 是连接文件原文，另有 Moor.exe、moor-test-run.txt），以 0 退出；
+//   ok   在输出目录里写一个 stored zip（resources/deepsea-connection.json 是连接文件原文，另有 DeepSea.exe、deepsea-test-run.txt），以 0 退出；
 //   fail 打印 30 行带编号的输出（01–25 在 stdout，隔一会儿 26–30 在 stderr，末尾一个空行），以 1 退出；
 //   hold 等 <测试目录>/release 出现再按 ok 完成；自己带期限，超时以 3 退出。
 // 参数形状不是正好 --connection <文件> --out <目录> 四个时，记下之后以 2 退出。
@@ -37,8 +37,8 @@ export const BUILD_PATH = '/admin/api/client-package/build';
 export const DOWNLOAD_PATH = '/admin/api/client-package/download';
 
 /** 假的 frp token（PUT public-entry 用）。 */
-export const FAKE_FRP_TOKEN = 'moor-test-frp-token-pkg-0123456789';
-export const SUB_PASSWORD = 'moor-test-pass-pkg-1';
+export const FAKE_FRP_TOKEN = 'deepsea-test-frp-token-pkg-0123456789';
+export const SUB_PASSWORD = 'deepsea-test-pass-pkg-1';
 
 /** 经测试管理端的用例的期限：起管理端（生成 CA 和入口证书）、后台登录（scrypt）、起一两次 node 子进程。 */
 export const MANAGER_TEST_MS = 40_000;
@@ -94,13 +94,13 @@ export interface FakeBuild {
 
 /** fail 模式打印的第 i 行（1–30）。 */
 export function failLine(i: number): string {
-  return `moor-test-build-line-${String(i).padStart(2, '0')}`;
+  return `deepsea-test-build-line-${String(i).padStart(2, '0')}`;
 }
 export const FAIL_LINE_COUNT = 30;
 
 function fakeScriptSource(modes: readonly FakeMode[], dir: string): string {
   // 生成时把模式和目录写死进脚本；脚本只用 Node 自带的模块
-  return `// moor-test 假构建脚本（client-package 场景测试生成）
+  return `// deepsea-test 假构建脚本（client-package 场景测试生成）
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync, writeSync } from 'node:fs';
 import path from 'node:path';
 import { crc32 } from 'node:zlib';
@@ -182,21 +182,21 @@ function writePackage() {
   const out = argv[3];
   mkdirSync(out, { recursive: true });
   const entries = [
-    ['Moor.exe', Buffer.from('MZ moor-test-fake-exe', 'utf8')],
-    ['moor-test-run.txt', Buffer.from('moor-test-run-' + index, 'utf8')],
+    ['DeepSea.exe', Buffer.from('MZ deepsea-test-fake-exe', 'utf8')],
+    ['deepsea-test-run.txt', Buffer.from('deepsea-test-run-' + index, 'utf8')],
   ];
-  if (connection !== null) entries.push(['resources/moor-connection.json', Buffer.from(connection, 'utf8')]);
-  const tmpZip = path.join(out, '.moor-test-partial');
+  if (connection !== null) entries.push(['resources/deepsea-connection.json', Buffer.from(connection, 'utf8')]);
+  const tmpZip = path.join(out, '.deepsea-test-partial');
   writeFileSync(tmpZip, zip(entries));
-  renameSync(tmpZip, path.join(out, 'Moor-moor-test-fake.zip'));
+  renameSync(tmpZip, path.join(out, 'DeepSea-deepsea-test-fake.zip'));
 }
 
 async function main() {
   if (mode === 'fail') {
-    for (let i = 1; i <= 25; i++) writeSync(1, 'moor-test-build-line-' + String(i).padStart(2, '0') + '\\n');
+    for (let i = 1; i <= 25; i++) writeSync(1, 'deepsea-test-build-line-' + String(i).padStart(2, '0') + '\\n');
     // 隔一会儿再写 stderr，管理端合起来收时先后是确定的
     await sleep(300);
-    for (let i = 26; i <= 30; i++) writeSync(2, 'moor-test-build-line-' + String(i).padStart(2, '0') + '\\n');
+    for (let i = 26; i <= 30; i++) writeSync(2, 'deepsea-test-build-line-' + String(i).padStart(2, '0') + '\\n');
     writeSync(2, '\\n');
     await sleep(300);
     process.exitCode = 1;
@@ -409,7 +409,7 @@ export function expectedCaPem(m: TestManager): string {
 /** 向后台发 GET，收原始字节（test-kit 的 text 是 utf8 解码，会坏字节）。 */
 export function rawGet(m: TestManager, urlPath: string, cookie?: string): Promise<{ status: number; headers: http.IncomingHttpHeaders; body: Buffer }> {
   const port = m.app.admin.port;
-  const headers: Record<string, string> = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, 'x-moor-admin': '1' };
+  const headers: Record<string, string> = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, 'x-deepsea-admin': '1' };
   if (cookie !== undefined) headers.cookie = cookie;
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, method: 'GET', path: urlPath, headers, setHost: false, agent: false }, (res) => {

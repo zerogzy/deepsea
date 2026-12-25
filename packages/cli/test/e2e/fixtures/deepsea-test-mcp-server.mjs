@@ -1,20 +1,20 @@
 // 端到端测试用的 stdio MCP 服务器（p1c-desktop-client tasks 16.1「disabledMcpServers」），在开发 VM 里由真实 claude 启动：
 // p1c-agent.e2e.test.ts 在工作目录的 .mcp.json 里配它（command 是 VM 上 node 的绝对路径，args 是本文件同步到
-// ~/moor-e2e/work 后的绝对路径）。
+// ~/deepsea-e2e/work 后的绝对路径）。
 //
 // 只实现 claude 列工具要用的最小部分，按行分隔的 JSON-RPC 2.0：
 //   initialize      回协议版本（照抄对方的）、tools 能力、服务器名；
-//   tools/list      一个工具 moor_echo（参数 text，原样返回）；
-//   tools/call      moor_echo 原样返回 text；
+//   tools/list      一个工具 deepsea_echo（参数 text，原样返回）；
+//   tools/call      deepsea_echo 原样返回 text；
 //   ping            回空结果；
 //   其他带 id 的请求回 -32601，通知（没有 id）一律忽略。
 // 标准输入结束就退出。不读写文件，不联网，不读环境变量。
 import { createInterface } from 'node:readline';
 
-const SERVER_NAME = 'moor-test-mcp';
+const SERVER_NAME = 'deepsea-test-mcp';
 const TOOL = {
-  name: 'moor_echo',
-  description: 'Echo the given text back (Moor end-to-end test tool).',
+  name: 'deepsea_echo',
+  description: 'Echo the given text back (DeepSea end-to-end test tool).',
   inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
 };
 

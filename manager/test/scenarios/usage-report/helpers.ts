@@ -8,7 +8,7 @@
 //   连上 5 分钟后第一次以 cid mgr 调 agent.usage，之后每小时一次。
 // - 报表 GET /admin/api/usage?from&to&groupBy&subAccountId&vmId&model，回 {rows, columns:{manager, reported}}；每行
 //   {day, subAccountId, subAccountName, vmId, vmName, model, manager:{input,output,cacheRead,cacheWrite,costUsd}, reported: 同形状|null}。
-import type { AgentUsageDay } from '@moor/protocol';
+import type { AgentUsageDay } from '@deepsea/protocol';
 import { expect } from 'vitest';
 import { createFakeClock, FAKE_CLOCK_START, startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { AdminClient, AdminHttpResponse, ConnectOptions, FakeClock, TestManager } from '../../../../packages/test-kit/src/index.ts';

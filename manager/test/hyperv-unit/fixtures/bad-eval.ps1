@@ -6,6 +6,6 @@ $sb = [scriptblock]::Create($Text)
 powershell -Command $Text
 pwsh -c $Text
 cmd /c $Text
-New-Module -Name moor-bad -ScriptBlock { }
+New-Module -Name deepsea-bad -ScriptBlock { }
 $ExecutionContext.InvokeCommand.ExpandString($Text)
 Get-VM -VMName $Name

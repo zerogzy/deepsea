@@ -36,8 +36,8 @@
 不合规返回 400，`error` 为 `bad_setting`，`field` 写明是哪一项。token 保存后 MUST NOT 再返回给页面，只能重填；不重填时沿用已有的。
 
 #### Scenario: 保存配置
-- **WHEN** 管理员填地址 `frps.example.com`、端口 7000、token `moor-test-frp-token`、对外端口 18444，点保存
-- **THEN** 返回 200；`GET /admin/api/public-entry` 里有这三个值、`tokenSet` 为 `true`、`publicUrl` 为 `wss://frps.example.com:18444/client`；响应里没有 `moor-test-frp-token`
+- **WHEN** 管理员填地址 `frps.example.com`、端口 7000、token `deepsea-test-frp-token`、对外端口 18444，点保存
+- **THEN** 返回 200；`GET /admin/api/public-entry` 里有这三个值、`tokenSet` 为 `true`、`publicUrl` 为 `wss://frps.example.com:18444/client`；响应里没有 `deepsea-test-frp-token`
 
 #### Scenario: 不重填 token
 - **WHEN** 已保存过 token，管理员只把对外端口改成 18445，不带 token 保存
@@ -60,12 +60,12 @@
 frp 的 token SHALL 只存在数据目录里一个单独的文件里，只经环境变量交给 frpc。它 MUST NOT 出现在：数据库、frpc 的配置文件、frpc 的命令行、管理端的日志、审计记录、后台的任何响应。
 
 #### Scenario: 配置文件和命令行
-- **WHEN** 用 token `moor-test-frp-token` 启用公网入口
-- **THEN** 管理端写出的 frpc 配置文件里没有 `moor-test-frp-token`；启动 frpc 的命令行参数里没有它；数据库文件里搜不到它
+- **WHEN** 用 token `deepsea-test-frp-token` 启用公网入口
+- **THEN** 管理端写出的 frpc 配置文件里没有 `deepsea-test-frp-token`；启动 frpc 的命令行参数里没有它；数据库文件里搜不到它
 
 #### Scenario: 日志和审计
-- **WHEN** 用 token `moor-test-frp-token` 保存配置、启用、等 frpc 连上、再停用
-- **THEN** 管理端这段时间的日志和审计文件里都搜不到 `moor-test-frp-token`；审计里有一条 `public_entry.update`，写着 token 改过，没有它的值
+- **WHEN** 用 token `deepsea-test-frp-token` 保存配置、启用、等 frpc 连上、再停用
+- **THEN** 管理端这段时间的日志和审计文件里都搜不到 `deepsea-test-frp-token`；审计里有一条 `public_entry.update`，写着 token 改过，没有它的值
 
 #### Scenario: token 文件的权限
 - **WHEN** 保存 token

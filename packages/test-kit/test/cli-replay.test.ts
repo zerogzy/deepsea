@@ -35,27 +35,27 @@ async function settle(): Promise<void> {
 describe('createCliReplay', () => {
   test('按 auth login --claudeai 选中 auth-login-rejected：写入一行 code 后才放出后面的输出，以录制里的退出码 1 结束', async () => {
     const replay = createCliReplay([loadCliRecording('auth-status'), loadCliRecording('auth-login-rejected')]);
-    const proc = replay.spawn(['auth', 'login', '--claudeai'], { env: { BROWSER: '/tmp/moor-test-browser.sh' } });
+    const proc = replay.spawn(['auth', 'login', '--claudeai'], { env: { BROWSER: '/tmp/deepsea-test-browser.sh' } });
     const { out, err, exited } = collect(proc);
     await settle();
     expect(out.at(-1)).toBe('https://claude.ai/oauth/authorize?moor-test-query');
     expect(err).toEqual([]);
     expect(proc.exitCode).toBeNull();
 
-    proc.stdin.write('moor-test-AbCd#EfGh\n');
+    proc.stdin.write('deepsea-test-AbCd#EfGh\n');
     expect(await exited).toEqual({ code: 1, signal: null });
     expect(err.join('\n')).toContain("Couldn't log in");
     expect(out.at(-1)).toBe('Paste code here if prompted > ');
-    expect(proc.inputs).toEqual(['moor-test-AbCd#EfGh']);
+    expect(proc.inputs).toEqual(['deepsea-test-AbCd#EfGh']);
     expect(proc.errors).toEqual([]);
     expect(replay.errors).toEqual([]);
   });
 
   test('env 里能读到启动时传入的 BROWSER', () => {
     const replay = createCliReplay([loadCliRecording('auth-login-rejected')]);
-    replay.spawn(['auth', 'login', '--claudeai'], { env: { BROWSER: '/tmp/moor-test-browser.sh', ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } });
+    replay.spawn(['auth', 'login', '--claudeai'], { env: { BROWSER: '/tmp/deepsea-test-browser.sh', ENABLE_CLAUDEAI_MCP_SERVERS: 'false' } });
     expect(replay.spawns).toHaveLength(1);
-    expect(replay.spawns[0]!.env?.BROWSER).toBe('/tmp/moor-test-browser.sh');
+    expect(replay.spawns[0]!.env?.BROWSER).toBe('/tmp/deepsea-test-browser.sh');
     expect(replay.spawns[0]!.env?.ENABLE_CLAUDEAI_MCP_SERVERS).toBe('false');
     expect(replay.spawns[0]!.args).toEqual(['auth', 'login', '--claudeai']);
   });
@@ -73,7 +73,7 @@ describe('createCliReplay', () => {
     const proc = replay.spawn(['auth', 'login', '--claudeai']);
     const { err, exited } = collect(proc);
     await settle();
-    proc.stdin.write('moor-test-incomplete\n');
+    proc.stdin.write('deepsea-test-incomplete\n');
     await settle();
     expect(err.join('\n')).toMatch(/doesn't look like the full code/);
     expect(proc.exitCode).toBeNull();

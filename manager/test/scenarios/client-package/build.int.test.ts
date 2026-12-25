@@ -62,11 +62,11 @@ function readCurrentJson(m: TestManager): CurrentPackage {
   return JSON.parse(readFileSync(path.join(pkgDir(m), CURRENT_FILE), 'utf8')) as CurrentPackage;
 }
 
-/** 包里的 moor-connection.json 原文。 */
+/** 包里的 deepsea-connection.json 原文。 */
 function packagedConnection(m: TestManager, fileName: string): string {
   const entries = readZip(readFileSync(path.join(pkgDir(m), fileName)));
-  const e = zipEntry(entries, 'resources/moor-connection.json');
-  expect(e, `包里应有 resources/moor-connection.json；实际：${entries.map((x) => x.name).join(', ')}`).toBeDefined();
+  const e = zipEntry(entries, 'resources/deepsea-connection.json');
+  expect(e, `包里应有 resources/deepsea-connection.json；实际：${entries.map((x) => x.name).join(', ')}`).toBeDefined();
   return e!.data.toString('utf8');
 }
 
@@ -100,7 +100,7 @@ describe('client-package / 在后台生成安装包', () => {
       expect(cur.clientVersion).toBe(CLIENT_VERSION);
       expect(new Date(cur.builtAt).toISOString()).toBe(cur.builtAt);
       expect(cur.fileName).toMatch(PACKAGE_NAME_RE);
-      expect(cur.fileName.startsWith(`Moor-${CLIENT_VERSION}-`), cur.fileName).toBe(true);
+      expect(cur.fileName.startsWith(`DeepSea-${CLIENT_VERSION}-`), cur.fileName).toBe(true);
       expect(cur.outdated).toBe(false);
       expect(st.failure).toBeNull();
       // current.json 和 GET 的一致
@@ -137,15 +137,15 @@ describe('client-package / 在后台生成安装包', () => {
   );
 
   test(
-    'client-package / 在后台生成安装包 / 公网入口没启用：使用端入口的主机名是 moor.lan（设好后重启生效），生成的包对应的地址是 wss://moor.lan:<使用端入口端口>/client',
+    'client-package / 在后台生成安装包 / 公网入口没启用：使用端入口的主机名是 deepsea.lan（设好后重启生效），生成的包对应的地址是 wss://deepsea.lan:<使用端入口端口>/client',
     async () => {
       // 规格里的端口 8444 在测试里是使用端入口实际监听的端口（测试管理端监听 0），重启后取新的
       const fake = fakeBuild(['ok']);
       tm = await startWithFake(fake);
       let s = await tm.adminSession();
       expect((await getPkg(s)).wouldUse, '前提：没有主机名、没启用公网入口时取不到地址').toBeNull();
-      s = await hostnamesAfterRestart(tm, s, ['moor.lan']);
-      const url = `wss://moor.lan:${tm.app.clientEntry.port}/client`;
+      s = await hostnamesAfterRestart(tm, s, ['deepsea.lan']);
+      const url = `wss://deepsea.lan:${tm.app.clientEntry.port}/client`;
       expect((await getPkg(s)).wouldUse).toEqual({ url });
 
       const st = await buildOk(tm, s);
@@ -159,15 +159,15 @@ describe('client-package / 在后台生成安装包', () => {
   );
 
   test(
-    'client-package / 在后台生成安装包 / 改了使用端入口的主机名但没重启：wouldUse.url 和生成出来的 current.url 仍是已生效的 moor.lan；重启后 wouldUse 变成 moor2.lan，current.outdated 为 true',
+    'client-package / 在后台生成安装包 / 改了使用端入口的主机名但没重启：wouldUse.url 和生成出来的 current.url 仍是已生效的 deepsea.lan；重启后 wouldUse 变成 deepsea2.lan，current.outdated 为 true',
     async () => {
       const fake = fakeBuild(['ok']);
       tm = await startWithFake(fake);
       let s = await tm.adminSession();
-      s = await hostnamesAfterRestart(tm, s, ['moor.lan']);
-      const oldUrl = `wss://moor.lan:${tm.app.clientEntry.port}/client`;
+      s = await hostnamesAfterRestart(tm, s, ['deepsea.lan']);
+      const oldUrl = `wss://deepsea.lan:${tm.app.clientEntry.port}/client`;
 
-      await setClientHostnames(s, ['moor2.lan']);
+      await setClientHostnames(s, ['deepsea2.lan']);
       expect((await getPkg(s)).wouldUse).toEqual({ url: oldUrl });
       const st = await buildOk(tm, s);
       expect(st.current.url).toBe(oldUrl);
@@ -177,7 +177,7 @@ describe('client-package / 在后台生成安装包', () => {
       await tm.restart();
       s = await tm.adminSession();
       const after = await getPkg(s);
-      expect(after.wouldUse).toEqual({ url: `wss://moor2.lan:${tm.app.clientEntry.port}/client` });
+      expect(after.wouldUse).toEqual({ url: `wss://deepsea2.lan:${tm.app.clientEntry.port}/client` });
       expect(after.current?.url).toBe(oldUrl);
       expect(after.current?.outdated).toBe(true);
     },
@@ -258,7 +258,7 @@ describe('client-package / 在后台生成安装包', () => {
       expect(readCurrentJson(tm).fileName).toBe(second.current.fileName);
       // 留下的是第二次构建的产物
       const entries = readZip(readFileSync(path.join(pkgDir(tm), second.current.fileName)));
-      expect(zipEntry(entries, 'moor-test-run.txt')?.data.toString('utf8')).toBe('moor-test-run-1');
+      expect(zipEntry(entries, 'deepsea-test-run.txt')?.data.toString('utf8')).toBe('deepsea-test-run-1');
       expect(fake.runs().length).toBe(2);
     },
     MANAGER_TEST_MS,
@@ -299,7 +299,7 @@ describe('client-package / 在后台生成安装包', () => {
     'client-package / 在后台生成安装包 / 打包用的依赖没装：使用端的 Electron 没有下载，点"生成"返回 409 client_build_unavailable，message 写明要先装依赖',
     async () => {
       const fake = fakeBuild(['ok']);
-      tm = await startWithFake(fake, { clientPackage: { electronDistDir: path.join(fake.dir, 'moor-test-no-electron', 'dist') } });
+      tm = await startWithFake(fake, { clientPackage: { electronDistDir: path.join(fake.dir, 'deepsea-test-no-electron', 'dist') } });
       const s = await tm.adminSession();
       // 地址是有的，拒绝只因为依赖没装
       await enablePublicEntry(s);

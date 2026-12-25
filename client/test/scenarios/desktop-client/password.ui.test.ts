@@ -13,8 +13,8 @@ import { accountApi } from '../../../../packages/client-core/src/index.ts';
 import { CONNECTION_STATE_TEXT, expectConnectionState, expectText, expectToast, ids } from './chat-helpers.ts';
 import { changePasswordInUi as changePassword, logCount, loginOk, savedRefreshToken, scenario, SETTLE_MS, sleep, SPEC_TEXT, waitDisconnectedWith } from './login-helpers.ts';
 
-const NEW_PASSWORD = 'moor-test-pass-new2';
-const WRONG_OLD_PASSWORD = 'moor-test-pass-wrong';
+const NEW_PASSWORD = 'deepsea-test-pass-new2';
+const WRONG_OLD_PASSWORD = 'deepsea-test-pass-wrong';
 
 async function expectPasswordError(w: Page, text: string): Promise<void> {
   await expectText(w.getByTestId(ids.password.error), (t) => t.includes(text), `改密码应提示"${text}"`);
@@ -22,10 +22,10 @@ async function expectPasswordError(w: Page, text: string): Promise<void> {
 
 test('改密码 / 改密码成功', async () => {
   await scenario(async ({ be, launch }) => {
-    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    await loginOk(moor, be);
-    const before = await savedRefreshToken(moor);
-    const w = moor.window;
+    const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+    await loginOk(deepsea, be);
+    const before = await savedRefreshToken(deepsea);
+    const w = deepsea.window;
 
     await changePassword(w, be.password, NEW_PASSWORD, NEW_PASSWORD);
     await expectToast(w, SPEC_TEXT.passwordChanged, `应提示"${SPEC_TEXT.passwordChanged}"`);
@@ -36,7 +36,7 @@ test('改密码 / 改密码成功', async () => {
     expect(await w.getByTestId(ids.login.page).isVisible()).toBe(false);
 
     // 保存的凭据是管理端返回的新凭据：和改之前的不一样，能换到票据；改之前的已经作废
-    const after = await savedRefreshToken(moor);
+    const after = await savedRefreshToken(deepsea);
     expect(after).not.toBe(before);
     const ep = { base: be.manager.clientApiBase, ca: be.ca };
     expect((await accountApi.ticket(ep, after)).ok, '保存的新凭据应能换到票据').toBe(true);
@@ -47,9 +47,9 @@ test('改密码 / 改密码成功', async () => {
 
 test('改密码 / 原密码不对', async () => {
   await scenario(async ({ be, launch }) => {
-    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    await loginOk(moor, be);
-    const w = moor.window;
+    const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+    await loginOk(deepsea, be);
+    const w = deepsea.window;
 
     await changePassword(w, WRONG_OLD_PASSWORD, NEW_PASSWORD, NEW_PASSWORD);
     await expectPasswordError(w, SPEC_TEXT.wrongOldPassword);
@@ -64,9 +64,9 @@ test('改密码 / 原密码不对', async () => {
 
 test('改密码 / 两次新密码不一致', async () => {
   await scenario(async ({ be, launch }) => {
-    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    await loginOk(moor, be);
-    const w = moor.window;
+    const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+    await loginOk(deepsea, be);
+    const w = deepsea.window;
     const bearerChecks = vi.spyOn(be.manager.store.refreshTokens, 'get');
     try {
       await changePassword(w, be.password, NEW_PASSWORD, `${NEW_PASSWORD}-other`);
@@ -78,7 +78,7 @@ test('改密码 / 两次新密码不一致', async () => {
       const ep = { base: be.manager.clientApiBase, ca: be.ca };
       expect((await accountApi.login(ep, { username: be.username, password: be.password })).ok, '原密码应仍能登录').toBe(true);
       // 对照：用保存的凭据直接换一次票据，计数增加
-      const refresh = await savedRefreshToken(moor);
+      const refresh = await savedRefreshToken(deepsea);
       expect((await accountApi.ticket(ep, refresh)).ok).toBe(true);
       expect(bearerChecks).toHaveBeenCalled();
     } finally {
@@ -89,13 +89,13 @@ test('改密码 / 两次新密码不一致', async () => {
 
 test('改密码 / 两次新密码不一致（第 1 轮审查 D4：超长的两次输入只差在末尾，不截断后再比较）', async () => {
   await scenario(async ({ be, launch }) => {
-    const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-    await loginOk(moor, be);
-    const w = moor.window;
+    const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+    await loginOk(deepsea, be);
+    const w = deepsea.window;
     const bearerChecks = vi.spyOn(be.manager.store.refreshTokens, 'get');
     try {
       // 主进程的密码参数上限是 1024 个字符：两次输入前 1100 个字符一样，只差最后一个
-      const common = 'moor-test-'.padEnd(1100, 'z');
+      const common = 'deepsea-test-'.padEnd(1100, 'z');
       await changePassword(w, be.password, `${common}a`, `${common}b`);
       await expectPasswordError(w, SPEC_TEXT.passwordMismatch);
       await sleep(SETTLE_MS);

@@ -12,14 +12,14 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { RESERVED_CID } from '@moor/protocol';
-import type { StreamFrame } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
+import type { StreamFrame } from '@deepsea/protocol';
 import { expect } from 'vitest';
 import type { Audit } from '../../../src/audit/index.ts';
 import type { AdminClient, AdminHttpResponse, ConnectOptions, ReceivedFrame, TestConnection, TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { isRequest, isResponse, mustConnectAgent, mustConnectClient, sendRpc, sleep, subWithVmAs } from '../helpers.ts';
 
-export const PASSWORD = 'moor-test-pass-1';
+export const PASSWORD = 'deepsea-test-pass-1';
 /** 等审计写进文件的期限（本机回环上的转发加一次文件追加）。 */
 export const AUDIT_WAIT_MS = 3_000;
 /** 等管理端以 mgr 订阅的期限。 */
@@ -127,7 +127,7 @@ export function sessionInfo(sid: string, lastSeq: number, claudeSessionId = UUID
     lastSeq,
     claudeSessionId,
     pending: 0,
-    cwd: '/home/moor',
+    cwd: '/home/deepsea',
     model: null,
     effort: null,
     permissionMode: 'auto',
@@ -366,7 +366,7 @@ export function fakeClaudeToken(seed: number, total = 80, prefix = 'sk-ant-oat01
   return prefix + fakeChars(total - prefix.length, seed);
 }
 
-/** 假的 moor 接入凭据格式：`moor_at_` 加 43 个字符。 */
-export function fakeMoorToken(seed: number, kind: 'at' | 'rt' | 'tk' | 'as' = 'at'): string {
-  return `moor_${kind}_${fakeChars(43, seed)}`;
+/** 假的 deepsea 接入凭据格式：`deepsea_at_` 加 43 个字符。 */
+export function fakeDeepSeaToken(seed: number, kind: 'at' | 'rt' | 'tk' | 'as' = 'at'): string {
+  return `deepsea_${kind}_${fakeChars(43, seed)}`;
 }

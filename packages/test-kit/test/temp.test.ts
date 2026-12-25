@@ -36,10 +36,10 @@ describe('isProcessAlive', () => {
 });
 
 describe('makeTempDir', () => {
-  test('目录名带 moor-test-<运行编号>- 前缀，pid 文件记录运行主进程', () => {
+  test('目录名带 deepsea-test-<运行编号>- 前缀，pid 文件记录运行主进程', () => {
     const dir = makeTempDir('Gate Way!');
     const name = path.basename(dir);
-    expect(name.startsWith(`moor-test-${getRunId()}-gateway-`)).toBe(true);
+    expect(name.startsWith(`deepsea-test-${getRunId()}-gateway-`)).toBe(true);
     const pid = Number(readFileSync(path.join(dir, PID_FILE), 'utf8'));
     expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
     expect(isProcessAlive(pid)).toBe(true);
@@ -58,8 +58,8 @@ describe('cleanupStaleTempDirs', () => {
     const root = makeTempDir('cleanup');
     const dead = await deadPid();
 
-    const staleDir = fakeDir(root, 'moor-test-aaaaaa1-x-1', dead);
-    const liveDir = fakeDir(root, 'moor-test-bbbbbb2-x-1', process.pid);
+    const staleDir = fakeDir(root, 'deepsea-test-aaaaaa1-x-1', dead);
+    const liveDir = fakeDir(root, 'deepsea-test-bbbbbb2-x-1', process.pid);
 
     const result = cleanupStaleTempDirs({ root });
 
@@ -70,11 +70,11 @@ describe('cleanupStaleTempDirs', () => {
     expect(result.kept).toContain(liveDir);
   });
 
-  test('没有 moor-test- 前缀的目录一律不碰，即使 pid 文件指向已退出的进程', async () => {
+  test('没有 deepsea-test- 前缀的目录一律不碰，即使 pid 文件指向已退出的进程', async () => {
     const root = makeTempDir('cleanup');
     const dead = await deadPid();
     const other = fakeDir(root, 'someone-else', dead);
-    const almost = fakeDir(root, 'moor-tes-xx', dead);
+    const almost = fakeDir(root, 'deepsea-tes-xx', dead);
 
     cleanupStaleTempDirs({ root });
 
@@ -84,9 +84,9 @@ describe('cleanupStaleTempDirs', () => {
 
   test('没有 pid 文件或 pid 文件内容不对的不碰（可能刚建好还没写入）', () => {
     const root = makeTempDir('cleanup');
-    const noPid = fakeDir(root, 'moor-test-cccccc3-x-1');
-    const badPid = fakeDir(root, 'moor-test-dddddd4-x-1', 'not-a-pid');
-    const zeroPid = fakeDir(root, 'moor-test-eeeeee5-x-1', '0');
+    const noPid = fakeDir(root, 'deepsea-test-cccccc3-x-1');
+    const badPid = fakeDir(root, 'deepsea-test-dddddd4-x-1', 'not-a-pid');
+    const zeroPid = fakeDir(root, 'deepsea-test-eeeeee5-x-1', '0');
 
     const result = cleanupStaleTempDirs({ root, isAlive: () => false });
 
@@ -98,7 +98,7 @@ describe('cleanupStaleTempDirs', () => {
 
   test('同名的普通文件不当作目录处理', () => {
     const root = makeTempDir('cleanup');
-    const file = path.join(root, 'moor-test-ffffff6-file');
+    const file = path.join(root, 'deepsea-test-ffffff6-file');
     writeFileSync(file, '123');
 
     cleanupStaleTempDirs({ root, isAlive: () => false });
@@ -108,8 +108,8 @@ describe('cleanupStaleTempDirs', () => {
 
   test('判断存活用的是 pid 文件里的 PID', () => {
     const root = makeTempDir('cleanup');
-    const a = fakeDir(root, 'moor-test-gggggg7-x-1', 111);
-    const b = fakeDir(root, 'moor-test-hhhhhh8-x-1', 222);
+    const a = fakeDir(root, 'deepsea-test-gggggg7-x-1', 111);
+    const b = fakeDir(root, 'deepsea-test-hhhhhh8-x-1', 222);
     const asked: number[] = [];
 
     cleanupStaleTempDirs({
@@ -129,10 +129,10 @@ describe('cleanupStaleTempDirs', () => {
 describe('链接不会把删除带到目录外', () => {
   // Windows 上建 junction 不需要管理员权限；其他平台上 'junction' 类型被忽略，建的是目录符号链接。
 
-  test('顶层是 moor-test-* 名字的链接时不删，也不删链接指向的目录', async () => {
+  test('顶层是 deepsea-test-* 名字的链接时不删，也不删链接指向的目录', async () => {
     const root = makeTempDir('link');
     const outside = fakeDir(root, 'outside', await deadPid());
-    const link = path.join(root, 'moor-test-iiiiii9-link-1');
+    const link = path.join(root, 'deepsea-test-iiiiii9-link-1');
     symlinkSync(outside, link, 'junction');
 
     cleanupStaleTempDirs({ root, isAlive: () => false });
@@ -148,7 +148,7 @@ describe('链接不会把删除带到目录外', () => {
     mkdirSync(sentinelDir);
     writeFileSync(path.join(sentinelDir, 'keep.txt'), 'keep');
 
-    const stale = fakeDir(root, 'moor-test-jjjjjj1-x-1', await deadPid());
+    const stale = fakeDir(root, 'deepsea-test-jjjjjj1-x-1', await deadPid());
     symlinkSync(sentinelDir, path.join(stale, 'escape'), 'junction');
     const staleRun = makeTempDir('x', { root, runId: 'kkkkkk2' });
     symlinkSync(sentinelDir, path.join(staleRun, 'escape'), 'junction');

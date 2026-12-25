@@ -20,8 +20,8 @@
 // code 和 claude 的输出（里面有授权链接）都不进日志；错误信息是固定的文字。授权结束（成功、失败、超时、取消）就删掉
 // BROWSER 的临时目录。结束进程只按 PID 和进程组（claude-command-process.ts）。
 import { StringDecoder } from 'node:string_decoder';
-import { rpcError } from '@moor/protocol';
-import type { SignInFailReason } from '@moor/protocol';
+import { rpcError } from '@deepsea/protocol';
+import type { SignInFailReason } from '@deepsea/protocol';
 import type { CliProcess, SpawnClaudeCli } from '../claude-cli.ts';
 import { RpcFailure } from '../connection.ts';
 import type { AgentLogger } from '../connection.ts';
@@ -56,7 +56,7 @@ export interface SignInManagerOptions {
   /** 中转端的子进程环境（每次 start 时取），再加上 BROWSER。 */
   env: () => Record<string, string | undefined>;
   timeouts?: Partial<SignInTimeouts>;
-  /** BROWSER 临时目录建在哪个目录下，默认系统临时目录。测试传 moor-test- 开头的临时目录。 */
+  /** BROWSER 临时目录建在哪个目录下，默认系统临时目录。测试传 deepsea-test- 开头的临时目录。 */
   browserParentDir?: string;
   logger?: AgentLogger;
 }

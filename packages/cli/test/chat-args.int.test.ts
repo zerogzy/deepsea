@@ -8,11 +8,11 @@ afterEach(() => cleanups.run());
 const PEM = '-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n';
 
 test.each([
-  ['非法的权限模式', ['--permission-mode', 'moor-bogus-mode'], 'moor-bogus-mode', 'moor: --permission-mode must be one of'],
-  ['非法的 effort', ['--effort', 'moor-bogus-level'], 'moor-bogus-level', 'moor: --effort must be one of'],
+  ['非法的权限模式', ['--permission-mode', 'deepsea-bogus-mode'], 'deepsea-bogus-mode', 'deepsea: --permission-mode must be one of'],
+  ['非法的 effort', ['--effort', 'deepsea-bogus-level'], 'deepsea-bogus-level', 'deepsea: --effort must be one of'],
 ])('%s：退出码 2，错误信息不回显取值', async (_n, extra, value, hint) => {
   // 连接参数齐全，退出码 2 只能来自这个参数
-  const env = cliEnv({ MOOR_TOKEN: 'fake-cli-token-1234567890', MOOR_URL: 'wss://127.0.0.1:1/client', MOOR_CA: writeCaFile(PEM) });
+  const env = cliEnv({ DEEPSEA_TOKEN: 'fake-cli-token-1234567890', DEEPSEA_URL: 'wss://127.0.0.1:1/client', DEEPSEA_CA: writeCaFile(PEM) });
   const cli = runCli(['chat', ...extra], env, cleanups);
   cli.endInput();
   const exit = await cli.waitExit(10_000);

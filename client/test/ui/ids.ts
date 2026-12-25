@@ -35,7 +35,7 @@ export const ATTRS = {
 
 export const ids = {
   /** 主窗口根元素（冒烟测试、渲染进程隔离）。 */
-  app: 'moor-app',
+  app: 'deepsea-app',
 
   /** 必须用子账号登录、记住登录的凭据加密保存（p2-manager）。 */
   login: {

@@ -78,9 +78,9 @@ export function loginFrom(m: TestManager, from: string, username: string, passwo
  * 从 from 用 n 个各不相同、都不存在的用户名登录（每个用户名一次，不会让哪个用户名被锁定），把这个地址的次数用掉。
  * 每次都断言回 401（还没被限制）。前缀 prefix 让不同用例、不同地址的用户名互不相同。
  */
-export async function useUpLogins(m: TestManager, from: string, n: number, prefix = 'moor-test-nobody'): Promise<void> {
+export async function useUpLogins(m: TestManager, from: string, n: number, prefix = 'deepsea-test-nobody'): Promise<void> {
   for (let i = 1; i <= n; i++) {
-    const r = await loginFrom(m, from, `${prefix}-${i}`, 'moor-test-wrong-pass');
+    const r = await loginFrom(m, from, `${prefix}-${i}`, 'deepsea-test-wrong-pass');
     if (r.status !== 401) throw new Error(`用掉次数时 ${from} 的第 ${i} 次登录回 ${r.status}（${r.text}），应为 401`);
   }
 }

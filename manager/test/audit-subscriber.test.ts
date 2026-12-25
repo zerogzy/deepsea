@@ -23,7 +23,7 @@ type Call = { vmId: string; method: string; params: Record<string, unknown> };
 
 function setup(o: { sessions?: string[]; subscribeFails?: boolean } = {}) {
   const root = makeTempDir('audit-sub');
-  const store = openStore(path.join(root, 'moor.db'));
+  const store = openStore(path.join(root, 'deepsea.db'));
   stores.push(store);
   store.vms.insert({ id: VM, name: 'vm-a', cpuCount: 1, memoryMib: 1024, diskGib: 16, state: 'ready', agentTokenHash: null, createdAt: 1 });
   const clock = createFakeClock();

@@ -9,10 +9,10 @@
 // （archive/2026-12-21-p0-relay-poc/design.md，用量百分比换成 0），里面键名含 utilization、percent 的数值都是 0。
 // 规格要的 42%、10% 由 quotaBody42And10() 从它派生，"先取 utilization_precise"用的两字段不同的回应由
 // quotaBodyPreciseDiffers() 派生，见那里的注释。
-// 测试一律注入请求函数，不连外网。claudeConfigDir 是测试自己的 moor-test- 临时目录，里面写假的 .credentials.json。
+// 测试一律注入请求函数，不连外网。claudeConfigDir 是测试自己的 deepsea-test- 临时目录，里面写假的 .credentials.json。
 import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { AgentHealth } from '@moor/protocol';
+import type { AgentHealth } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { createCliReplay, loadCliRecording, makeTempDir, MANAGER_CLI_FIXTURES_DIR } from '../../../../packages/test-kit/src/index.ts';
 import type { QuotaFetch, QuotaResponse } from '../../../src/quota.ts';
@@ -24,7 +24,7 @@ const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
 /** 注入的假 access token（tasks 12.1 第 1 项）。 */
-const FAKE_TOKEN = 'moor-test-oauth-token';
+const FAKE_TOKEN = 'deepsea-test-oauth-token';
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 
 /** 录制 quota.json 的回应正文。 */
@@ -77,7 +77,7 @@ function recordingFetch(answer: () => Promise<QuotaResponse>): { fetch: QuotaFet
   };
 }
 
-/** 一个 moor-test- 临时的 claude 配置目录，里面写给定内容的 .credentials.json（undefined 时不写）。 */
+/** 一个 deepsea-test- 临时的 claude 配置目录，里面写给定内容的 .credentials.json（undefined 时不写）。 */
 function configDirWith(credentials: string | undefined): string {
   const dir = makeTempDir('claude-config');
   if (credentials !== undefined) writeFileSync(path.join(dir, '.credentials.json'), credentials);

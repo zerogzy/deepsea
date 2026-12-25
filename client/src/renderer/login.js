@@ -53,7 +53,7 @@
   }
 
   function render(view) {
-    document.body.classList.remove('moor-booting');
+    document.body.classList.remove('deepsea-booting');
     // 状态文字由主进程拼好（connectionStateText），这里原样显示
     connStatus.textContent = view.stateText;
     connStatus.dataset.state = view.state;
@@ -71,7 +71,7 @@
       brokenPage.classList.remove('hidden');
       // 和登录页一样：只在显示时带 data-testid
       brokenPage.setAttribute('data-testid', 'bundle-broken-page');
-      document.body.classList.add('moor-login');
+      document.body.classList.add('deepsea-login');
       phase = view.phase;
       return;
     }
@@ -84,20 +84,20 @@
       showLogin(true);
       noVmPage.classList.add('hidden');
       showMain(false);
-      document.body.classList.add('moor-login');
+      document.body.classList.add('deepsea-login');
     } else if (view.phase === 'no_vm') {
       showError('');
       showLogin(false);
       noVmReclaimed.classList.toggle('hidden', !view.reclaimed);
       noVmPage.classList.remove('hidden');
       showMain(false);
-      document.body.classList.add('moor-login');
+      document.body.classList.add('deepsea-login');
     } else {
       showError('');
       showLogin(false);
       noVmPage.classList.add('hidden');
       showMain(true);
-      document.body.classList.remove('moor-login');
+      document.body.classList.remove('deepsea-login');
     }
     phase = view.phase;
   }

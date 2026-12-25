@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 function open(): Store {
-  const s = openStore(path.join(makeTempDir('admin-unit'), 'moor.db'));
+  const s = openStore(path.join(makeTempDir('admin-unit'), 'deepsea.db'));
   opened.push(s);
   return s;
 }
@@ -33,11 +33,11 @@ function call(routes: Route[], method: string, pattern: string, req: Partial<Api
 }
 
 describe('sessionTokenFromCookie', () => {
-  test('从多个 cookie 里取出 moor_admin，同名取第一个；没有时 undefined', () => {
-    expect(sessionTokenFromCookie('a=1; moor_admin=x; b=2')).toBe('x');
-    expect(sessionTokenFromCookie('moor_admin=x;moor_admin=y')).toBe('x');
-    expect(sessionTokenFromCookie('xmoor_admin=x; moor_adminx=y')).toBeUndefined();
-    expect(sessionTokenFromCookie('moor_admin')).toBeUndefined();
+  test('从多个 cookie 里取出 deepsea_admin，同名取第一个；没有时 undefined', () => {
+    expect(sessionTokenFromCookie('a=1; deepsea_admin=x; b=2')).toBe('x');
+    expect(sessionTokenFromCookie('deepsea_admin=x;deepsea_admin=y')).toBe('x');
+    expect(sessionTokenFromCookie('xdeepsea_admin=x; deepsea_adminx=y')).toBeUndefined();
+    expect(sessionTokenFromCookie('deepsea_admin')).toBeUndefined();
     expect(sessionTokenFromCookie(undefined)).toBeUndefined();
   });
 });
@@ -53,20 +53,20 @@ describe('AdminSessions', () => {
   test('库里只存 SHA-256；凭据前缀和长度不对的不查库', () => {
     const { store, sessions, adminId } = setup();
     const token = sessions.create(adminId);
-    expect(token).toMatch(/^moor_as_[A-Za-z0-9_-]{43}$/);
+    expect(token).toMatch(/^deepsea_as_[A-Za-z0-9_-]{43}$/);
     expect(store.adminSessions.get(hashToken(token))?.adminId).toBe(adminId);
-    expect(sessions.authenticate(`moor_admin=${token}`)).toEqual({ adminId, username: 'admin', sessionHash: hashToken(token) });
-    expect(sessions.authenticate(`moor_admin=${token.slice('moor_as_'.length)}`)).toBeUndefined();
-    expect(sessions.authenticate(`moor_admin=${token}x`)).toBeUndefined();
+    expect(sessions.authenticate(`deepsea_admin=${token}`)).toEqual({ adminId, username: 'admin', sessionHash: hashToken(token) });
+    expect(sessions.authenticate(`deepsea_admin=${token.slice('deepsea_as_'.length)}`)).toBeUndefined();
+    expect(sessions.authenticate(`deepsea_admin=${token}x`)).toBeUndefined();
   });
 
   test('空闲正好 30 分钟还能用，超过就作废并删掉', () => {
     const { store, clock, sessions, adminId } = setup();
     const token = sessions.create(adminId);
     clock.advance(IDLE_MS);
-    expect(sessions.authenticate(`moor_admin=${token}`)).toBeDefined();
+    expect(sessions.authenticate(`deepsea_admin=${token}`)).toBeDefined();
     clock.advance(IDLE_MS + 1);
-    expect(sessions.authenticate(`moor_admin=${token}`)).toBeUndefined();
+    expect(sessions.authenticate(`deepsea_admin=${token}`)).toBeUndefined();
     expect(store.adminSessions.get(hashToken(token))).toBeUndefined();
   });
 
@@ -78,12 +78,12 @@ describe('AdminSessions', () => {
     while (t + step < MAX_AGE_MS) {
       clock.advance(step);
       t += step;
-      expect(sessions.authenticate(`moor_admin=${token}`), `${t}`).toBeDefined();
+      expect(sessions.authenticate(`deepsea_admin=${token}`), `${t}`).toBeDefined();
     }
     clock.advance(MAX_AGE_MS - t - 1);
-    expect(sessions.authenticate(`moor_admin=${token}`)).toBeDefined();
+    expect(sessions.authenticate(`deepsea_admin=${token}`)).toBeDefined();
     clock.advance(1);
-    expect(sessions.authenticate(`moor_admin=${token}`)).toBeUndefined();
+    expect(sessions.authenticate(`deepsea_admin=${token}`)).toBeUndefined();
   });
 
   test('destroyOthers 保留当前会话；删管理员后会话失效', () => {
@@ -91,10 +91,10 @@ describe('AdminSessions', () => {
     const a = sessions.create(adminId);
     const b = sessions.create(adminId);
     sessions.destroyOthers(adminId, hashToken(a));
-    expect(sessions.authenticate(`moor_admin=${a}`)).toBeDefined();
-    expect(sessions.authenticate(`moor_admin=${b}`)).toBeUndefined();
+    expect(sessions.authenticate(`deepsea_admin=${a}`)).toBeDefined();
+    expect(sessions.authenticate(`deepsea_admin=${b}`)).toBeUndefined();
     store.admins.delete(adminId);
-    expect(sessions.authenticate(`moor_admin=${a}`)).toBeUndefined();
+    expect(sessions.authenticate(`deepsea_admin=${a}`)).toBeUndefined();
   });
 });
 
@@ -146,11 +146,11 @@ describe('管理员 API', () => {
     store.admins.insert({ username: 'a', passwordHash: 'x', createdAt: 0 });
     const routes = routesFor(store);
     const me = principal(store, 'a');
-    for (const body of [undefined, null, [], 'x', { username: 'a' }, { username: 1, password: 'moor-test-pass' }]) {
+    for (const body of [undefined, null, [], 'x', { username: 'a' }, { username: 1, password: 'deepsea-test-pass' }]) {
       expect((await call(routes, 'POST', '/admin/api/login', { body })).status).toBe(400);
       expect((await call(routes, 'POST', '/admin/api/admins', { body, admin: me })).status).toBe(400);
     }
-    for (const body of [undefined, { oldPassword: 'x' }, { oldPassword: 1, newPassword: 'moor-test-pass' }]) {
+    for (const body of [undefined, { oldPassword: 'x' }, { oldPassword: 1, newPassword: 'deepsea-test-pass' }]) {
       expect((await call(routes, 'POST', '/admin/api/password', { body, admin: me })).status).toBe(400);
     }
   });
@@ -190,28 +190,28 @@ describe('scrypt 期间管理员账号变了（第 1 轮审查 A2）', () => {
         },
       },
     });
-    const adminId = store.admins.insert({ username: 'admin', passwordHash: 'fake:moor-test-pass-1', createdAt: 0 }).id;
+    const adminId = store.admins.insert({ username: 'admin', passwordHash: 'fake:deepsea-test-pass-1', createdAt: 0 }).id;
     return { store, routes, sessions, adminId, hold };
   };
   const login = (h: H, password: string): Promise<ApiResponse> =>
     call(h.routes, 'POST', '/admin/api/login', { body: { username: 'admin', password } });
   const signedIn = (h: H): AdminPrincipal => ({ adminId: h.adminId, username: 'admin', sessionHash: hashToken(h.sessions.create(h.adminId)) });
-  const change = (h: H, me: AdminPrincipal, oldPassword: string, newPassword = 'moor-test-pass-9'): Promise<ApiResponse> =>
+  const change = (h: H, me: AdminPrincipal, oldPassword: string, newPassword = 'deepsea-test-pass-9'): Promise<ApiResponse> =>
     call(h.routes, 'POST', '/admin/api/password', { body: { oldPassword, newPassword }, admin: me });
   const sessionRows = (h: H): unknown => h.store.db.prepare('SELECT COUNT(*) AS n FROM admin_sessions').get();
   /** 再错 n 次登录，返回最后一次的状态码。 */
   const failTimes = async (h: H, n: number): Promise<number> => {
     let s = 0;
-    for (let i = 0; i < n; i++) s = (await login(h, `moor-test-wrong-${i}`)).status;
+    for (let i = 0; i < n; i++) s = (await login(h, `deepsea-test-wrong-${i}`)).status;
     return s;
   };
 
   test('登录在 scrypt 中时密码被改了：401 并计数，不签发会话', async () => {
     const h = setup();
     h.hold.verify = true;
-    const p = login(h, 'moor-test-pass-1');
+    const p = login(h, 'deepsea-test-pass-1');
     expect(h.hold.held).toHaveLength(1);
-    h.store.admins.setPassword(h.adminId, 'fake:moor-test-pass-2');
+    h.store.admins.setPassword(h.adminId, 'fake:deepsea-test-pass-2');
     h.hold.verify = false;
     h.hold.held.shift()!();
     expect((await p).status).toBe(401);
@@ -223,7 +223,7 @@ describe('scrypt 期间管理员账号变了（第 1 轮审查 A2）', () => {
     const h = setup();
     h.store.admins.insert({ username: 'other', passwordHash: 'x', createdAt: 0 });
     h.hold.verify = true;
-    const p = login(h, 'moor-test-pass-1');
+    const p = login(h, 'deepsea-test-pass-1');
     h.store.admins.delete(h.adminId);
     h.hold.held.shift()!();
     expect((await p).status).toBe(401);
@@ -233,8 +233,8 @@ describe('scrypt 期间管理员账号变了（第 1 轮审查 A2）', () => {
   test('同一用户名并发 5 次错误密码加 1 次正确密码：锁定后正确密码也回 423', async () => {
     const h = setup();
     h.hold.verify = true;
-    const wrong = [0, 1, 2, 3, 4].map((i) => login(h, `moor-test-wrong-${i}`));
-    const right = login(h, 'moor-test-pass-1');
+    const wrong = [0, 1, 2, 3, 4].map((i) => login(h, `deepsea-test-wrong-${i}`));
+    const right = login(h, 'deepsea-test-pass-1');
     expect(h.hold.held).toHaveLength(6);
     for (let i = 0; i < 5; i++) h.hold.held.shift()!();
     expect((await Promise.all(wrong))[4]!.status).toBe(423);
@@ -247,14 +247,14 @@ describe('scrypt 期间管理员账号变了（第 1 轮审查 A2）', () => {
     const h = setup();
     const me = signedIn(h);
     h.hold.verify = true;
-    const p = change(h, me, 'moor-test-pass-1');
-    h.store.admins.setPassword(h.adminId, 'fake:moor-test-pass-2');
+    const p = change(h, me, 'deepsea-test-pass-1');
+    h.store.admins.setPassword(h.adminId, 'fake:deepsea-test-pass-2');
     h.hold.verify = false;
     h.hold.held.shift()!();
     const r = await p;
     expect(r.status).toBe(401);
     expect((r.body as { error: string }).error).toBe('bad_credentials');
-    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:moor-test-pass-2');
+    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:deepsea-test-pass-2');
     expect(await failTimes(h, 4)).toBe(423);
   });
 
@@ -262,54 +262,54 @@ describe('scrypt 期间管理员账号变了（第 1 轮审查 A2）', () => {
     const h = setup();
     const me = signedIn(h);
     h.hold.hash = true;
-    const p = change(h, me, 'moor-test-pass-1');
+    const p = change(h, me, 'deepsea-test-pass-1');
     await new Promise((r) => setImmediate(r));
     expect(h.hold.held).toHaveLength(1);
     h.sessions.destroy(me.sessionHash);
     h.hold.held.shift()!();
     expect((await p).status).toBe(401);
-    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:moor-test-pass-1');
+    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:deepsea-test-pass-1');
   });
 
   test('改密码在算新哈希时哈希被换了：401，不覆盖', async () => {
     const h = setup();
     const me = signedIn(h);
     h.hold.hash = true;
-    const p = change(h, me, 'moor-test-pass-1');
+    const p = change(h, me, 'deepsea-test-pass-1');
     await new Promise((r) => setImmediate(r));
     expect(h.hold.held).toHaveLength(1);
-    h.store.admins.setPassword(h.adminId, 'fake:moor-test-pass-2');
+    h.store.admins.setPassword(h.adminId, 'fake:deepsea-test-pass-2');
     h.hold.held.shift()!();
     expect((await p).status).toBe(401);
-    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:moor-test-pass-2');
+    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:deepsea-test-pass-2');
   });
 
   test('并发 5 次旧密码不对加 1 次对的改密码：锁定后对的也回 423', async () => {
     const h = setup();
     const me = signedIn(h);
     h.hold.verify = true;
-    const wrong = [0, 1, 2, 3, 4].map((i) => change(h, me, `moor-test-wrong-${i}`));
-    const right = change(h, me, 'moor-test-pass-1');
+    const wrong = [0, 1, 2, 3, 4].map((i) => change(h, me, `deepsea-test-wrong-${i}`));
+    const right = change(h, me, 'deepsea-test-pass-1');
     expect(h.hold.held).toHaveLength(6);
     for (let i = 0; i < 5; i++) h.hold.held.shift()!();
     expect((await Promise.all(wrong))[4]!.status).toBe(423);
     h.hold.held.shift()!();
     expect((await right).status).toBe(423);
-    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:moor-test-pass-1');
+    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:deepsea-test-pass-1');
   });
 
   test('没有并发时登录、改密码照常成功', async () => {
     const h = setup();
-    expect((await login(h, 'moor-test-pass-1')).status).toBe(200);
-    expect((await change(h, signedIn(h), 'moor-test-pass-1')).status).toBe(204);
-    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:moor-test-pass-9');
+    expect((await login(h, 'deepsea-test-pass-1')).status).toBe(200);
+    expect((await change(h, signedIn(h), 'deepsea-test-pass-1')).status).toBe(204);
+    expect(h.store.admins.get(h.adminId)?.passwordHash).toBe('fake:deepsea-test-pass-9');
   });
 });
 
 describe('设置 API', () => {
   /** 每个键一个不合规的值。 */
   const BAD: Record<SettingKey, unknown> = {
-    'agentEntry.host': 'moor-manager',
+    'agentEntry.host': 'deepsea-manager',
     'agentEntry.port': 65536,
     'agentEntry.extraHostnames': ['bad host'],
     'agentEntry.allowFrom': 'lan',
@@ -353,7 +353,7 @@ describe('设置 API', () => {
   test('不认识的键、__proto__ 回 400；请求体不是对象回 400 bad_request', async () => {
     const store = open();
     const routes = settingsRoutes({ store, running: { ...DEFAULT_SETTINGS }, caPem: 'pem' });
-    for (const k of ['moor.nothing', '__proto__', 'constructor', 'toString']) {
+    for (const k of ['deepsea.nothing', '__proto__', 'constructor', 'toString']) {
       const body = JSON.parse(`{${JSON.stringify(k)}: 1}`) as unknown;
       const res = await call(routes, 'PUT', '/admin/api/settings', { body });
       expect(res.body, k).toMatchObject({ error: 'bad_setting', field: k });
@@ -382,10 +382,10 @@ describe('设置 API', () => {
   });
 
   test('ca.crt 原样回 PEM', async () => {
-    const routes = settingsRoutes({ store: open(), running: { ...DEFAULT_SETTINGS }, caPem: 'moor-test-pem' });
+    const routes = settingsRoutes({ store: open(), running: { ...DEFAULT_SETTINGS }, caPem: 'deepsea-test-pem' });
     expect(await call(routes, 'GET', '/admin/api/ca.crt', {})).toEqual({
       status: 200,
-      text: { contentType: 'application/x-pem-file', content: 'moor-test-pem' },
+      text: { contentType: 'application/x-pem-file', content: 'deepsea-test-pem' },
     });
   });
 });

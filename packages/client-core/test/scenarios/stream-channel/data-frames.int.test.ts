@@ -4,7 +4,7 @@
 //
 // 做法：真实的 test-kit 网关；中转端用测试连接模拟，读打开请求、回结果、发流帧；使用端是 client-core。
 import { afterEach, describe, expect, test } from 'vitest';
-import { STREAM_CREDIT_BATCH_BYTES, STREAM_WINDOW_BYTES, streamEndFrame } from '@moor/protocol';
+import { STREAM_CREDIT_BATCH_BYTES, STREAM_WINDOW_BYTES, streamEndFrame } from '@deepsea/protocol';
 import {
   agentSendData,
   collect,
@@ -36,7 +36,7 @@ describe('stream-channel / 流帧是二进制消息 / 合法的数据帧', () =>
     const env = await startGatewayEnv();
     const total = 10 + STREAM_WINDOW_BYTES + 100 * 1024; // 超过一个窗口，必须等使用端补额度才能发完
     const content = pattern(total, 7);
-    const { handle, streamId, cid, result } = await openDownload(env, '/tmp/moor-test-dl-valid', total);
+    const { handle, streamId, cid, result } = await openDownload(env, '/tmp/deepsea-test-dl-valid', total);
     expect(handle.size).toBe(total);
     const got = collect(handle.data);
 
@@ -73,7 +73,7 @@ describe('stream-channel / 流帧是二进制消息 / 合法的数据帧', () =>
   test('额度在数据被读走后才补：不读时收满一个窗口也不发 CREDIT、不判违规；开始读后收到 CREDIT，补回总量不超过收到的字节数', async () => {
     const env = await startGatewayEnv();
     const content = pattern(STREAM_WINDOW_BYTES, 3);
-    const { handle, streamId, cid, result } = await openDownload(env, '/tmp/moor-test-dl-credit', STREAM_WINDOW_BYTES);
+    const { handle, streamId, cid, result } = await openDownload(env, '/tmp/deepsea-test-dl-credit', STREAM_WINDOW_BYTES);
     ignoreErrors(handle.data);
 
     agentSendData(env.agent, cid, streamId, content);

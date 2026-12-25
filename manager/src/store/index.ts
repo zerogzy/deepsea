@@ -1,4 +1,4 @@
-// 管理端的数据库（p2-manager design.md 决策 3）：node:sqlite 的 DatabaseSync，文件 moor.db。
+// 管理端的数据库（p2-manager design.md 决策 3）：node:sqlite 的 DatabaseSync，文件 deepsea.db。
 //
 // - 打开时开 journal_mode=WAL、foreign_keys=ON、busy_timeout=5000，按 PRAGMA user_version 在一个事务里补上
 //   schema.ts 里缺的迁移；数据库的版本比代码新时抛 StoreVersionError（serve 以退出码 2 结束）。

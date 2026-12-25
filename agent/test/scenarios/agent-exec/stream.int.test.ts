@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { EXEC_MAX_OUTPUT_BYTES, EXEC_MAX_TIMEOUT_MS } from '@moor/protocol';
+import { EXEC_MAX_OUTPUT_BYTES, EXEC_MAX_TIMEOUT_MS } from '@deepsea/protocol';
 import { makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 import type { ReceivedStreamFrame } from '../../../../packages/test-kit/src/index.ts';
 import { isResponse } from '../../../../manager/test/scenarios/helpers.ts';

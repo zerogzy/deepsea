@@ -12,13 +12,13 @@
 //
 // - 后端：startUiBackend（测试管理端、进程内中转端、claude 回放），每个用例用 useClaude 换自己的回放；
 // - 桥接直接构造：new SessionBridge({ emit })，emit 收进数组（记下收到的时间）；不启动 Electron；
-// - 桥接用的 MoorClient 经 be.url（appLink 代理）连管理端，token 是 be.ticketFn()（每次连接换新票据，票据直连管理端取），
+// - 桥接用的 DeepSeaClient 经 be.url（appLink 代理）连管理端，token 是 be.ticketFn()（每次连接换新票据，票据直连管理端取），
 //   断线的用例用 be.appLink 断开、恢复；"另一个使用端"用 be.connectOtherClient()，直连管理端；
 // - 中转端收到的参数看 be.manager.rpcs（从本用例开始算）；
 // - 用例结束时（afterEach）：桥接 setClient(null)，结束本用例的假 claude（会话随之结束）。
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 import { createClient } from '../../../../packages/client-core/src/index.ts';
-import type { ClientStatus, MoorClient } from '../../../../packages/client-core/src/index.ts';
+import type { ClientStatus, DeepSeaClient } from '../../../../packages/client-core/src/index.ts';
 import type { ReplayScript } from '../../../../packages/test-kit/src/index.ts';
 import { SessionBridge } from '../../../src/main/session-bridge.ts';
 import type { BridgeOutput, RunArgs, RunResult } from '../../../src/main/session-bridge.ts';
@@ -43,7 +43,7 @@ export interface BridgeOut extends BridgeOutput {
 export interface BridgeCase {
   readonly be: UiBackend;
   /** 桥接用的连接（经 appLink）。 */
-  readonly client: MoorClient;
+  readonly client: DeepSeaClient;
   readonly bridge: SessionBridge;
   readonly replay: TrackedReplay;
   /** 本用例的本机对话 ID。 */
@@ -59,12 +59,12 @@ export interface BridgeCase {
   /** 等第 n 条（从 1 数）满足条件、发给本对话的输出，返回它。 */
   waitEv(match: (ev: Json) => boolean, what: string, n?: number, timeoutMs?: number): Promise<BridgeOut>;
   /** 第二个使用端（直连网关，第一次调用时连上）。 */
-  other(): Promise<MoorClient>;
+  other(): Promise<DeepSeaClient>;
 }
 
 export interface BridgeEnv {
   readonly be: UiBackend;
-  readonly client: MoorClient;
+  readonly client: DeepSeaClient;
   /** client 的状态变化记录（断线的用例用）。 */
   readonly statuses: ClientStatus[];
   /** 开始一个用例：换回放，新建一个桥接。 */
@@ -79,8 +79,8 @@ export interface BridgeEnvOptions {
 /** 注册 beforeAll、afterEach、afterAll：同一个测试文件共用一套后端和一个连接。 */
 export function bridgeEnv(options: BridgeEnvOptions = {}): BridgeEnv {
   let be: UiBackend | undefined;
-  let client: MoorClient | undefined;
-  let other: MoorClient | undefined;
+  let client: DeepSeaClient | undefined;
+  let other: DeepSeaClient | undefined;
   let current: BridgeCase | undefined;
   let n = 0;
   const statuses: ClientStatus[] = [];
@@ -125,7 +125,7 @@ export function bridgeEnv(options: BridgeEnvOptions = {}): BridgeEnv {
       const out: BridgeOut[] = [];
       const bridge = new SessionBridge({ emit: (o) => out.push({ ...o, at: Date.now() }), ...(options.quietMs !== undefined ? { quietMs: options.quietMs } : {}) });
       bridge.setClient(client!);
-      const conv = `moor-test-conv-${++n}`;
+      const conv = `deepsea-test-conv-${++n}`;
       const rpcs: RpcSource = (method) =>
         backend.manager.rpcs
           .slice(from)

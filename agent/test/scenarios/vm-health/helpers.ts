@@ -7,8 +7,8 @@
 // 依据（故障脚本必须注明它基于哪份真实录制、改了什么、为什么）：各函数的注释。
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { RESERVED_CID } from '@moor/protocol';
-import type { AgentHealth } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
+import type { AgentHealth } from '@deepsea/protocol';
 import { expect } from 'vitest';
 import { loadCliRecording, loadRecording, MANAGER_CLI_FIXTURES_DIR, parseRecording } from '../../../../packages/test-kit/src/index.ts';
 import type { CliReplay, ReplayScript, TestAgent, TestAgentOptions } from '../../../../packages/test-kit/src/index.ts';
@@ -59,7 +59,7 @@ export function authStatusErrorScript(): ReplayScript {
   return {
     ...base,
     name: 'auth-status-error（基于 auth-status）',
-    lines: [{ fileLine: 2, t: first.t, dir: 'err', line: 'Error: moor-test simulated failure' }],
+    lines: [{ fileLine: 2, t: first.t, dir: 'err', line: 'Error: deepsea-test simulated failure' }],
     exit: { code: 1, signal: null },
   };
 }

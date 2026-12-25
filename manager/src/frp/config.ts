@@ -18,9 +18,9 @@ export const TOKEN_RE = /^[A-Za-z0-9_.~+/=-]{1,256}$/;
 export const FRP_TOKEN_ENV = 'FRP_TOKEN';
 export const FRP_ADMIN_PASSWORD_ENV = 'FRP_ADMIN_PASSWORD';
 /** frpc 状态接口的用户名。 */
-export const FRP_ADMIN_USER = 'moor';
+export const FRP_ADMIN_USER = 'deepsea';
 /** frpc 配置里代理的名字。 */
-export const FRP_PROXY_NAME = 'moor-client';
+export const FRP_PROXY_NAME = 'deepsea-client';
 
 /** 存起来的配置（没填过的项为 null）。 */
 export interface PublicEntryConfig {

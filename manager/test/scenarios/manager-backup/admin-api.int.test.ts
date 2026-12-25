@@ -161,7 +161,7 @@ it(
     // 备份目录的上一级是普通文件：mkdir 必然失败（不靠改权限）
     const root = makeTempDir('bk-blocker');
     extraDirs.push(root);
-    const blocker = path.join(root, 'moor-test-blocker');
+    const blocker = path.join(root, 'deepsea-test-blocker');
     writeFileSync(blocker, 'not a directory');
     const dir = path.join(blocker, 'backups');
     const s1 = await tm.adminSession();

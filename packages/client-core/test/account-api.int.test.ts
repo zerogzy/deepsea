@@ -16,7 +16,7 @@ afterEach(async () => {
 
 /** 起一个由自己的 CA 签发、主机名 localhost 的 HTTPS 服务器，每个请求按 reply 回。 */
 async function startServer(reply: (req: IncomingMessage, body: string) => { status: number; body?: string }): Promise<{ base: string; ca: string; seen: Array<{ url: string; auth?: string; body: string }> }> {
-  const ca = await generateCa({ commonName: 'Moor Test Account CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test Account CA' });
   const cert = await issueServerCert(ca, ['localhost']);
   const seen: Array<{ url: string; auth?: string; body: string }> = [];
   const server = https.createServer({ cert: cert.certPem, key: cert.keyPem }, (req, res) => {
@@ -43,7 +43,7 @@ async function startServer(reply: (req: IncomingMessage, body: string) => { stat
 
 describe('accountApiBase', () => {
   test('wss://h:p/client → https://h:p/client/api/', () => {
-    expect(accountApiBase('wss://moor.example.invalid:8444/client')).toBe('https://moor.example.invalid:8444/client/api/');
+    expect(accountApiBase('wss://deepsea.example.invalid:8444/client')).toBe('https://deepsea.example.invalid:8444/client/api/');
     expect(accountApiBase('wss://127.0.0.1:1/client')).toBe('https://127.0.0.1:1/client/api/');
   });
 
@@ -58,11 +58,11 @@ describe('证书校验', () => {
       const bad = await startBadTlsServer(kind);
       closers.push(() => bad.close());
       const ep = { base: `https://localhost:${bad.port}/client/api/`, ca: bad.trustedCa };
-      const err = await login(ep, { username: 'alice', password: 'moor-test-pass-1' }).catch((e: unknown) => e);
+      const err = await login(ep, { username: 'alice', password: 'deepsea-test-pass-1' }).catch((e: unknown) => e);
       expect(err).toBeInstanceOf(AccountApiError);
       expect((err as AccountApiError).kind).toBe('tls');
-      expect(String((err as Error).message)).not.toContain('moor-test-pass-1');
-      await expect(ticket(ep, `moor_rt_${'a'.repeat(43)}`)).rejects.toMatchObject({ kind: 'tls' });
+      expect(String((err as Error).message)).not.toContain('deepsea-test-pass-1');
+      await expect(ticket(ep, `deepsea_rt_${'a'.repeat(43)}`)).rejects.toMatchObject({ kind: 'tls' });
       expect(bad.received()).toBe('');
     });
   }
@@ -72,7 +72,7 @@ describe('证书校验', () => {
   });
 
   test('连不上抛 network', async () => {
-    const ca = await generateCa({ commonName: 'Moor Test Unused CA' });
+    const ca = await generateCa({ commonName: 'DeepSea Test Unused CA' });
     // 起一个服务器拿到端口再关掉，这个端口上没人监听
     const s = https.createServer();
     await new Promise<void>((r) => s.listen(0, '127.0.0.1', r));
@@ -91,11 +91,11 @@ describe('请求和响应', () => {
         case '/client/api/login':
           return { status: 423, body: JSON.stringify({ error: 'locked', retryAfterSec: 30 }) };
         case '/client/api/ticket':
-          return { status: 200, body: JSON.stringify({ ticket: 'moor_tk_x', expiresInMs: 60000, vm: { name: 'vm-a' } }) };
+          return { status: 200, body: JSON.stringify({ ticket: 'deepsea_tk_x', expiresInMs: 60000, vm: { name: 'vm-a' } }) };
         case '/client/api/logout':
           return { status: 204 };
         default:
-          return { status: 200, body: JSON.stringify({ refreshToken: 'moor_rt_new', expiresAt: '2027-01-23T00:00:00.000Z' }) };
+          return { status: 200, body: JSON.stringify({ refreshToken: 'deepsea_rt_new', expiresAt: '2027-01-23T00:00:00.000Z' }) };
       }
     });
     const ep = { base: srv.base, ca: srv.ca };
@@ -105,18 +105,18 @@ describe('请求和响应', () => {
       error: 'locked',
       retryAfterSec: 30,
     });
-    expect(await ticket(ep, 'moor_rt_a')).toEqual({ ok: true, ticket: 'moor_tk_x', expiresInMs: 60000, vm: { name: 'vm-a' } });
-    expect(await logout(ep, 'moor_rt_a')).toEqual({ ok: true });
-    expect(await changePassword(ep, 'moor_rt_a', { oldPassword: 'o', newPassword: 'n' })).toEqual({
+    expect(await ticket(ep, 'deepsea_rt_a')).toEqual({ ok: true, ticket: 'deepsea_tk_x', expiresInMs: 60000, vm: { name: 'vm-a' } });
+    expect(await logout(ep, 'deepsea_rt_a')).toEqual({ ok: true });
+    expect(await changePassword(ep, 'deepsea_rt_a', { oldPassword: 'o', newPassword: 'n' })).toEqual({
       ok: true,
-      refreshToken: 'moor_rt_new',
+      refreshToken: 'deepsea_rt_new',
       expiresAt: '2027-01-23T00:00:00.000Z',
     });
     expect(srv.seen).toEqual([
       { url: '/client/api/login', body: JSON.stringify({ username: 'alice', password: 'p', clientVersion: '1.2.3' }) },
-      { url: '/client/api/ticket', auth: 'Bearer moor_rt_a', body: '{}' },
-      { url: '/client/api/logout', auth: 'Bearer moor_rt_a', body: '{}' },
-      { url: '/client/api/password', auth: 'Bearer moor_rt_a', body: JSON.stringify({ oldPassword: 'o', newPassword: 'n' }) },
+      { url: '/client/api/ticket', auth: 'Bearer deepsea_rt_a', body: '{}' },
+      { url: '/client/api/logout', auth: 'Bearer deepsea_rt_a', body: '{}' },
+      { url: '/client/api/password', auth: 'Bearer deepsea_rt_a', body: JSON.stringify({ oldPassword: 'o', newPassword: 'n' }) },
     ]);
   });
 
@@ -134,11 +134,11 @@ describe('请求和响应', () => {
       await expect(login(ep, { username: 'a', password: 'b' }), JSON.stringify(r)).rejects.toMatchObject({ kind: 'bad_response' });
     }
     next = { status: 200, body: JSON.stringify({ ticket: 't', expiresInMs: 1, vm: { name: 2 } }) };
-    await expect(ticket(ep, 'moor_rt_a')).rejects.toMatchObject({ kind: 'bad_response' });
+    await expect(ticket(ep, 'deepsea_rt_a')).rejects.toMatchObject({ kind: 'bad_response' });
   });
 
   test('超过期限没有响应抛 network', async () => {
-    const ca = await generateCa({ commonName: 'Moor Test Slow CA' });
+    const ca = await generateCa({ commonName: 'DeepSea Test Slow CA' });
     const cert = await issueServerCert(ca, ['localhost']);
     // 收下请求但一直不回
     const server = https.createServer({ cert: cert.certPem, key: cert.keyPem }, () => {});

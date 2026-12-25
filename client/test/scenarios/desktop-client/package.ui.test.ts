@@ -4,11 +4,11 @@
 // 打包放在 beforeAll 里只跑一次，期限 DIST_TIMEOUT_MS；两个用例都检查这一次的产物。
 //
 // 造数据和检查：
-// - 运行 `node client/scripts/dist.mts --out <dir>`，dir 是 moor-test- 前缀的临时目录（tasks 15.0 定的接口）；
+// - 运行 `node client/scripts/dist.mts --out <dir>`，dir 是 deepsea-test- 前缀的临时目录（tasks 15.0 定的接口）；
 // - zip 用 Windows 自带的 tar（%SystemRoot%\System32\tar.exe，bsdtar，能解 zip）解到另一个临时目录，不用 Git 带的 GNU tar；
 // - exe 的图标：用 resedit 读出 exe 的第一个图标组（应用图标）里的各个图标，和 client/build/icon.ico 里的各个图标比较：
 //   两边都按 resedit 的方式取出每个图标的数据（PNG 原样、BMP 重新生成），排序后逐个相同；
-// - 产品名：exe 的版本信息里的 ProductName，以及 asar 里 package.json 的 productName，都是 Moor；
+// - 产品名：exe 的版本信息里的 ProductName，以及 asar 里 package.json 的 productName，都是 DeepSea；
 // - asar：格式简单（头部是 Chromium pickle 包着的 JSON 目录），这里自己解析，不加依赖；
 //   在 out/ 下的主进程和 preload 的 bundle（out/*.js）里搜规格列出的标识符。
 import { execFileSync } from 'node:child_process';
@@ -25,7 +25,7 @@ const REPO_ROOT = path.resolve(CLIENT_ROOT, '..');
 const DIST_SCRIPT = path.join(CLIENT_ROOT, 'scripts', 'dist.mts');
 const ICON = path.join(CLIENT_ROOT, 'build', 'icon.ico');
 const SYSTEM_TAR = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
-const PRODUCT_NAME = 'Moor';
+const PRODUCT_NAME = 'DeepSea';
 /** 规格「不调写注册表的接口」列出的标识符。 */
 const FORBIDDEN = ['setLoginItemSettings', 'setAsDefaultProtocolClient', 'writeShortcutLink', 'setJumpList', 'setUserTasks', 'HKEY_', 'HKCU', 'HKLM', 'reg.exe', 'regedit', 'winreg'];
 
@@ -176,7 +176,7 @@ function readAsar(file: string): { read(rel: string): Buffer; list(): string[] }
 
 test('便携版 / 打包产物', async () => {
   const { zips, unpacked } = distResult();
-  // 输出目录里有一个 zip，里面（解压后的根目录）有 Moor.exe
+  // 输出目录里有一个 zip，里面（解压后的根目录）有 DeepSea.exe
   expect(zips.length, `输出目录里的 zip：${JSON.stringify(zips)}`).toBe(1);
   const exePath = path.join(unpacked, `${PRODUCT_NAME}.exe`);
   expect(existsSync(exePath), `zip 的根目录里没有 ${PRODUCT_NAME}.exe：${JSON.stringify(readdirSync(unpacked))}`).toBe(true);
@@ -189,7 +189,7 @@ test('便携版 / 打包产物', async () => {
   const { icons, productNames } = exeResources(ResEdit, exePath);
   expect([...icons].sort(), 'exe 的应用图标和 icon.ico 不同').toEqual(want);
 
-  // 产品名为 Moor：exe 的版本信息和应用的 package.json
+  // 产品名为 DeepSea：exe 的版本信息和应用的 package.json
   expect(productNames.length, 'exe 的版本信息里没有 ProductName').toBeGreaterThan(0);
   for (const name of productNames) expect(name).toBe(PRODUCT_NAME);
   const asar = readAsar(path.join(unpacked, 'resources', 'app.asar'));

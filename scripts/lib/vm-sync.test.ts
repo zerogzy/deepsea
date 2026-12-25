@@ -72,25 +72,25 @@ describe('finalOutcome', () => {
   });
 });
 
-// p1b-followups design.md 决策 4：每个 worktree 在开发 VM 里用自己的目录 ~/moor-vm/<slug>。
+// p1b-followups design.md 决策 4：每个 worktree 在开发 VM 里用自己的目录 ~/deepsea-vm/<slug>。
 describe('vmSlug', () => {
   const sha8 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex').slice(0, 8);
 
   test('普通目录名：名字部分是目录名，哈希是绝对路径 SHA-256 的前 8 位', () => {
-    expect(vmSlug('/home/u/moor-p1b-followups', 'linux')).toBe(`moor-p1b-followups-${sha8('/home/u/moor-p1b-followups')}`);
+    expect(vmSlug('/home/u/deepsea-p1b-followups', 'linux')).toBe(`deepsea-p1b-followups-${sha8('/home/u/deepsea-p1b-followups')}`);
   });
 
   test('Windows 路径：哈希按转小写后的绝对路径算', () => {
-    const slug = vmSlug('C:\\Users\\12953\\Desktop\\moor-p1b-followups', 'win32');
-    expect(slug).toBe(`moor-p1b-followups-${sha8('c:\\users\\12953\\desktop\\moor-p1b-followups')}`);
+    const slug = vmSlug('C:\\Users\\12953\\Desktop\\deepsea-p1b-followups', 'win32');
+    expect(slug).toBe(`deepsea-p1b-followups-${sha8('c:\\users\\12953\\desktop\\deepsea-p1b-followups')}`);
   });
 
   test.each([
-    ['大写', '/w/Moor-P1C', 'moor-p1c'],
+    ['大写', '/w/DeepSea-P1C', 'deepsea-p1c'],
     ['空格', '/w/my  work tree', 'my-work-tree'],
-    ['中文', '/w/工作区moor二', 'moor'],
-    ['点', '/w/moor.v2..x', 'moor-v2-x'],
-    ['首尾的非法字符', '/w/__moor__', 'moor'],
+    ['中文', '/w/工作区deepsea二', 'deepsea'],
+    ['点', '/w/deepsea.v2..x', 'deepsea-v2-x'],
+    ['首尾的非法字符', '/w/__deepsea__', 'deepsea'],
     ['引号、$、反引号、分号', '/w/a"b$c`d;e', 'a-b-c-d-e'],
   ])('含%s的目录名：转小写，非法字符换成 -，连续的合成一个，去掉首尾', (_what, dir, name) => {
     const slug = vmSlug(dir, 'linux');
@@ -122,21 +122,21 @@ describe('vmSlug', () => {
   });
 
   test('不同父目录下的同名目录：名字部分相同，slug 不同', () => {
-    const a = vmSlug('/x/moor', 'linux');
-    const b = vmSlug('/y/moor', 'linux');
-    expect(a.startsWith('moor-')).toBe(true);
-    expect(b.startsWith('moor-')).toBe(true);
+    const a = vmSlug('/x/deepsea', 'linux');
+    const b = vmSlug('/y/deepsea', 'linux');
+    expect(a.startsWith('deepsea-')).toBe(true);
+    expect(b.startsWith('deepsea-')).toBe(true);
     expect(a).not.toBe(b);
   });
 
   test('Windows 上只差大小写的两个路径：slug 相同；Linux 上不同', () => {
-    expect(vmSlug('C:\\Work\\Moor', 'win32')).toBe(vmSlug('c:\\work\\moor', 'win32'));
-    expect(vmSlug('/Work/Moor', 'linux')).not.toBe(vmSlug('/work/moor', 'linux'));
+    expect(vmSlug('C:\\Work\\DeepSea', 'win32')).toBe(vmSlug('c:\\work\\deepsea', 'win32'));
+    expect(vmSlug('/Work/DeepSea', 'linux')).not.toBe(vmSlug('/work/deepsea', 'linux'));
   });
 
   test('末尾带分隔符和不带的是同一个目录', () => {
-    expect(vmSlug('/w/moor/', 'linux')).toBe(vmSlug('/w/moor', 'linux'));
-    expect(vmSlug('C:\\w\\moor\\', 'win32')).toBe(vmSlug('C:\\w\\moor', 'win32'));
+    expect(vmSlug('/w/deepsea/', 'linux')).toBe(vmSlug('/w/deepsea', 'linux'));
+    expect(vmSlug('C:\\w\\deepsea\\', 'win32')).toBe(vmSlug('C:\\w\\deepsea', 'win32'));
   });
 
   test('默认按本机平台算，结果符合格式', () => {
@@ -146,15 +146,15 @@ describe('vmSlug', () => {
 });
 
 describe('vmScript', () => {
-  test('第一行设 MOOR_VM_ROOT 为 $HOME/moor-vm/<slug>，后面是原脚本', () => {
-    const slug = vmSlug('/w/moor', 'linux');
+  test('第一行设 DEEPSEA_VM_ROOT 为 $HOME/deepsea-vm/<slug>，后面是原脚本', () => {
+    const slug = vmSlug('/w/deepsea', 'linux');
     const out = vmScript(slug, 'echo hi\n');
-    expect(out).toBe(`export MOOR_VM_ROOT="$HOME/moor-vm/${slug}"\necho hi\n`);
+    expect(out).toBe(`export DEEPSEA_VM_ROOT="$HOME/deepsea-vm/${slug}"\necho hi\n`);
   });
 
   test('不给脚本时用 test-vm-remote.sh', () => {
-    const slug = vmSlug('/w/moor', 'linux');
-    expect(vmScript(slug)).toBe(`export MOOR_VM_ROOT="$HOME/moor-vm/${slug}"\n${readRemoteScript()}`);
+    const slug = vmSlug('/w/deepsea', 'linux');
+    expect(vmScript(slug)).toBe(`export DEEPSEA_VM_ROOT="$HOME/deepsea-vm/${slug}"\n${readRemoteScript()}`);
   });
 
   test.each([
@@ -167,17 +167,17 @@ describe('vmScript', () => {
     ['末尾换行', 'ab-0123abcd\n'],
     ['非 ASCII', 'é-0123abcd'],
     ['斜杠', '../x-0123abcd'],
-    ['大写', 'Moor-0123abcd'],
-    ['没有哈希', 'moor'],
-    ['哈希不是 8 位', 'moor-0123abc'],
-    ['哈希含非十六进制', 'moor-0123abcg'],
+    ['大写', 'DeepSea-0123abcd'],
+    ['没有哈希', 'deepsea'],
+    ['哈希不是 8 位', 'deepsea-0123abc'],
+    ['哈希含非十六进制', 'deepsea-0123abcg'],
     ['work', 'work'],
     ['空', ''],
   ])('<slug> 含%s或格式不对：抛错', (_what, slug) => {
     expect(() => vmScript(slug, 'echo hi\n')).toThrow(/VM 目录名不合格/);
   });
 
-  test('vmDirLabel：~/moor-vm/<slug>', () => {
-    expect(vmDirLabel('moor-0123abcd')).toBe('~/moor-vm/moor-0123abcd');
+  test('vmDirLabel：~/deepsea-vm/<slug>', () => {
+    expect(vmDirLabel('deepsea-0123abcd')).toBe('~/deepsea-vm/deepsea-0123abcd');
   });
 });

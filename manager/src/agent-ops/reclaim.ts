@@ -4,7 +4,7 @@
 // - 管理员改了这两项设置时，向所有在线的中转端各发一次；
 // - 失败（中转端回错误、不在线、超时）只记日志 reclaim_push_failed，不重试：下次连上时会再发。
 //   成功记 reclaim_pushed。日志只有 vmId、两个时长和结果类别。
-import { MANAGER_METHOD_TIMEOUT_MS } from '@moor/protocol';
+import { MANAGER_METHOD_TIMEOUT_MS } from '@deepsea/protocol';
 import type { Gateway } from '../gateway.ts';
 import type { Logger } from '../log.ts';
 

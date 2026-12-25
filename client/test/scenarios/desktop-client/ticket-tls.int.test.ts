@@ -102,7 +102,7 @@ function expectSavedKept(h: Harness, refreshToken: string): void {
 /** 测试直接对管理端（不经 appLink）用 be 的子账号登录，拿到真的记住登录的凭据。 */
 async function realRefresh(b: UiBackend): Promise<{ refreshToken: string; expiresAt: string }> {
   const r = await accountApi.login({ base: b.manager.clientApiBase, ca: b.ca }, { username: b.username, password: b.password });
-  if (!r.ok) throw new Error(`moor-test: 准备凭据时登录失败（${r.status} ${r.error}）`);
+  if (!r.ok) throw new Error(`deepsea-test: 准备凭据时登录失败（${r.status} ${r.error}）`);
   return { refreshToken: r.refreshToken, expiresAt: r.expiresAt };
 }
 

@@ -5,7 +5,7 @@
 // - 登录：地址必须以 wss:// 开头，路径为空或 / 时补成 /client；调 account-api 的 login，成功后保存地址、CA、用户名、
 //   expiresAt 和加密的记住登录的凭据（密码不保存），再用取票据的函数连接（client-core 每次连接前调一次）；
 // - 取票据：401 → TokenError('auth')；vm 为 null → TokenError('no_vm')；网络错误 → TokenError('network')；拿到票据时
-//   记下 vm.name（主窗口标题 "Moor - <名字>"）；
+//   记下 vm.name（主窗口标题 "DeepSea - <名字>"）；
 // - token_unavailable no_vm：显示没有分配 VM 的页面（上一次关闭码是 4002 时 reclaimed 为 true），每 noVmRetryMs 自动重试；
 //   token_unavailable auth：删掉保存的凭据，回登录页提示"登录已失效，请重新登录"；closed_by_manager 4001：删掉保存的凭据，
 //   回登录页提示"账号已停用"；
@@ -28,7 +28,7 @@
 //   状态文字只在 connectionStateText 一处拼。
 import { EventEmitter } from 'node:events';
 import { AccountApiError, accountApi, accountApiBase, createClient, TokenError } from '../../../packages/client-core/src/index.ts';
-import type { AccountEndpoint, ClientOptions, ClientStatus, MoorClient } from '../../../packages/client-core/src/index.ts';
+import type { AccountEndpoint, ClientOptions, ClientStatus, DeepSeaClient } from '../../../packages/client-core/src/index.ts';
 import type { AuthStore } from './auth-store.ts';
 import { certificateBlocks } from './bundled-connection.ts';
 import type { BundledConnection, BundledState } from './bundled-connection.ts';
@@ -90,7 +90,7 @@ export interface ConnectionManagerOptions {
   /** 测试注入，默认 client-core 的 account-api。 */
   accountApi?: AccountApiLike;
   /** 测试注入，默认 client-core 的 createClient。 */
-  createClient?: (options: ClientOptions) => MoorClient;
+  createClient?: (options: ClientOptions) => DeepSeaClient;
   /** 传给 createClient 的其余选项（测试里调快重连）。 */
   clientOptions?: Partial<Omit<ClientOptions, 'url' | 'token' | 'ca'>>;
   /** 没有分配 VM 时自动重试的间隔，默认 NO_VM_RETRY_MS。 */
@@ -127,7 +127,7 @@ const MAX_PASSWORD_LENGTH = 128;
 export class ConnectionManager extends EventEmitter {
   private readonly store: AuthStore;
   private readonly api: AccountApiLike;
-  private readonly create: (options: ClientOptions) => MoorClient;
+  private readonly create: (options: ClientOptions) => DeepSeaClient;
   private readonly clientOptions: Partial<Omit<ClientOptions, 'url' | 'token' | 'ca'>>;
   private readonly noVmRetryMs: number;
   private readonly addSecret: (secret: string) => void;
@@ -154,7 +154,7 @@ export class ConnectionManager extends EventEmitter {
   private ticketDisabled = false;
   /** 连续几次握手回 401（连上一次就清零）。 */
   private authFailures = 0;
-  private current: MoorClient | null = null;
+  private current: DeepSeaClient | null = null;
   private offStatus: (() => void) | null = null;
   private noVmTimer: NodeJS.Timeout | null = null;
   private busy = false;
@@ -196,7 +196,7 @@ export class ConnectionManager extends EventEmitter {
     this.changed();
   }
 
-  get client(): MoorClient | null {
+  get client(): DeepSeaClient | null {
     return this.current;
   }
 
@@ -471,7 +471,7 @@ export class ConnectionManager extends EventEmitter {
   }
 
   /**
-   * 票据过了有效期再过宽限时间，移出脱敏层的精确替换集合（第 1 轮审查 D5）；`moor_tk_` 仍有格式规则兜底。
+   * 票据过了有效期再过宽限时间，移出脱敏层的精确替换集合（第 1 轮审查 D5）；`deepsea_tk_` 仍有格式规则兜底。
    * 有效期不是有限的非负数时按 0 算（只等宽限时间）；计时器 unref，不拖住应用退出。
    */
   private forgetTicketLater(ticket: string, expiresInMs: number): void {
@@ -482,7 +482,7 @@ export class ConnectionManager extends EventEmitter {
 
   /** 用保存的凭据建客户端（client-core 立即开始连接）。地址或 CA 不合格时返回 false。 */
   private connect(): boolean {
-    let client: MoorClient;
+    let client: DeepSeaClient;
     try {
       client = this.create({ ...this.clientOptions, url: this.url, token: () => this.fetchTicket(), ca: trustedCa(this.caPem) });
     } catch {

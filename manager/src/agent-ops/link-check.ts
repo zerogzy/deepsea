@@ -10,7 +10,7 @@
 //   （不认 `/x/../oauth/authorize` 这类要规范化才相等的写法）；
 // - 查询里的 redirect_uri 最多一个；有的话它能解析，主机不是本机（见 isLoopbackHost，第 1 轮审查 B7 前半、C5）。
 import { BlockList, isIP } from 'node:net';
-import { MAX_SIGN_IN_URL_LENGTH } from '@moor/protocol';
+import { MAX_SIGN_IN_URL_LENGTH } from '@deepsea/protocol';
 
 const ORIGINS = ['https://claude.ai', 'https://claude.com'];
 const PATHS = ['/oauth/authorize', '/cai/oauth/authorize'];

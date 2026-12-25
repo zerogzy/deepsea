@@ -63,7 +63,7 @@ const chat = sharedChat({ findConversation: async () => true, findMessage: async
 let dirs = 0;
 /** 沙箱里新建一个工作目录。 */
 function workDir(home: string, name: string): string {
-  const d = path.join(home, `moor-test-${name}-${++dirs}`);
+  const d = path.join(home, `deepsea-test-${name}-${++dirs}`);
   mkdirSync(d, { recursive: true });
   return d;
 }
@@ -302,7 +302,7 @@ test('回退和编辑 / 回退后下一条消息从分叉点开新会话，不�
 
 test('回退和编辑 / 编辑第一条消息后开全新的会话，不再发进原会话', async () => {
   const script = recording('single');
-  const edited = `${userInputText(script)} moor-test-edited`;
+  const edited = `${userInputText(script)} deepsea-test-edited`;
   await chat([script, recording('single')], async (ctx) => {
     const { replay, rpcs, w } = ctx;
     await newChat(w);
@@ -450,7 +450,7 @@ for (const cmd of ['fork', 'subtask'] as const) {
         const sid = await originalConversation(ctx, script, '说明一');
         await setAppendPrompt(w, '说明二');
         await byAttr(w, ids.conversations.item, ATTRS.sid, sid).first().click({ timeout: UI_WAIT_MS });
-        await send(w, `/${cmd} moor-test-${cmd}-task`);
+        await send(w, `/${cmd} deepsea-test-${cmd}-task`);
         const open = await secondOpen(ctx);
         expect(open.forkAt).toBeDefined();
         expect(open.appendSystemPrompt).toBe('说明一');

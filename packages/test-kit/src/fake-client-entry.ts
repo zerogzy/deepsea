@@ -33,7 +33,7 @@ const defaultOnRpc = (method: string): unknown => (method === 'session.list' ? {
 
 export async function startFakeClientEntry(options: FakeClientEntryOptions = {}): Promise<FakeClientEntry> {
   const onRpc = options.onRpc ?? defaultOnRpc;
-  const ca = await generateCa({ commonName: 'Moor Test CA' });
+  const ca = await generateCa({ commonName: 'DeepSea Test CA' });
   const cert = await issueServerCert(ca, ['localhost', '127.0.0.1']);
   const server = https.createServer({ cert: cert.certPem, key: cert.keyPem });
   const wss = new WebSocketServer({ noServer: true });

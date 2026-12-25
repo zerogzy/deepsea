@@ -8,10 +8,10 @@
 // - 沙箱的 bin/claude 换成 useCapsFixtures 的（多一个插件；add-json、remove 之后改沙箱里 claude 的配置，和真实 claude 一样），
 //   第一个用例里装上，整个文件共用；
 // - VM 上的 MCP 配置、Skill 直接写进沙箱（placeMcpServers、placeSkill）；读列表要 python，先 assertSandboxPython；
-// - 文件选择框在主进程里换掉（setDialogs），调用记进 moor.stubCalls()；
+// - 文件选择框在主进程里换掉（setDialogs），调用记进 deepsea.stubCalls()；
 // - 主进程推给渲染进程的数据用 watchPushes 记下凭据出现的地方；渲染层拿到的列表数据经 window.api.capsGlobal、
 //   capsMcpStatus 取（和设置页用的是同一个接口）；
-// - 凭据都是假的（moor-mcp-secret、moor-mcp-header）。
+// - 凭据都是假的（deepsea-mcp-secret、deepsea-mcp-header）。
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
@@ -44,7 +44,7 @@ import {
   MCP_HEADER_SECRET,
   MCP_NAME,
   MCP_SECRET,
-  moorMcpConfig,
+  deepseaMcpConfig,
   placeMcpServers,
   placeSkill,
   PLUGINS,
@@ -92,28 +92,28 @@ async function waitTurns(w: Page, n: number): Promise<void> {
 // ---------- Skill、MCP 和插件管理 ----------
 
 test('Skill、MCP 和插件管理 / 添加一个 Skill', async () => {
-  await chat([recording('single')], async ({ be, moor, w }) => {
+  await chat([recording('single')], async ({ be, deepsea, w }) => {
     prepare(be);
-    const src = localSkillDir('moor-skill');
-    await setDialogs(moor, { open: [src] });
-    const stubsFrom = (await moor.stubCalls()).length;
+    const src = localSkillDir('deepsea-skill');
+    await setDialogs(deepsea, { open: [src] });
+    const stubsFrom = (await deepsea.stubCalls()).length;
     await openSettings(w, 'skills');
     await w.getByTestId(ids.settings.skillAdd).click({ timeout: UI_WAIT_MS });
 
-    await visible(byAttr(w.getByTestId(ids.settings.skillList), ids.settings.skillItem, ATTRS.name, 'moor-skill'));
-    const dest = path.join(be.sandbox.claudeConfigDir, 'skills', 'moor-skill', 'SKILL.md');
+    await visible(byAttr(w.getByTestId(ids.settings.skillList), ids.settings.skillItem, ATTRS.name, 'deepsea-skill'));
+    const dest = path.join(be.sandbox.claudeConfigDir, 'skills', 'deepsea-skill', 'SKILL.md');
     expect(readFileSync(dest, 'utf8')).toBe(readFileSync(path.join(src, 'SKILL.md'), 'utf8'));
     // 文件夹来自主进程自己的选择框（13.0 的 S2）
-    expect((await moor.stubCalls()).slice(stubsFrom).filter((c) => c.name === 'dialog.showOpenDialog').length).toBe(1);
+    expect((await deepsea.stubCalls()).slice(stubsFrom).filter((c) => c.name === 'dialog.showOpenDialog').length).toBe(1);
     await closeSettings(w);
   });
 });
 
 test('MCP 凭据不经命令行、不回传 / 添加带 env 的 MCP 服务器', async () => {
-  await chat([recording('single')], async ({ be, moor, userData, w }) => {
+  await chat([recording('single')], async ({ be, deepsea, userData, w }) => {
     prepare(be);
     const calls = callsFrom(be.claudeCalls);
-    const pushes = await watchPushes(moor, [MCP_SECRET, MCP_HEADER_SECRET]);
+    const pushes = await watchPushes(deepsea, [MCP_SECRET, MCP_HEADER_SECRET]);
     await openSettings(w, 'mcp');
     await w.getByTestId(ids.settings.mcpAdd).click({ timeout: UI_WAIT_MS });
     await w.getByTestId(ids.settings.mcpAddName).fill(MCP_NAME, { timeout: UI_WAIT_MS });
@@ -144,17 +144,17 @@ test('MCP 凭据不经命令行、不回传 / 添加带 env 的 MCP 服务器', 
 });
 
 test('MCP 凭据不经命令行、不回传 / 列出带 env 的 MCP 配置', async () => {
-  await chat([recording('single')], async ({ be, moor, userData, w }) => {
+  await chat([recording('single')], async ({ be, deepsea, userData, w }) => {
     prepare(be);
-    placeMcpServers(be.sandbox, { [MCP_NAME]: moorMcpConfig() });
+    placeMcpServers(be.sandbox, { [MCP_NAME]: deepseaMcpConfig() });
     // 前提：VM 上的配置里有这两个值
     const stored = JSON.stringify(readMcpServers(be.sandbox)[MCP_NAME]);
     expect(stored).toContain(MCP_SECRET);
     expect(stored).toContain(MCP_HEADER_SECRET);
-    const pushes = await watchPushes(moor, [MCP_SECRET, MCP_HEADER_SECRET]);
+    const pushes = await watchPushes(deepsea, [MCP_SECRET, MCP_HEADER_SECRET]);
     await openSettings(w, 'mcp');
 
-    // 列表里显示 moor-mcp 和 env 名、header 名
+    // 列表里显示 deepsea-mcp 和 env 名、header 名
     const item = mcpItem(w, MCP_NAME).first();
     await visible(item);
     await expectText(item.getByTestId(ids.settings.mcpEnvName), (t) => norm(t).includes(ENV_NAME), `应显示 env 名 ${ENV_NAME}`);
@@ -168,7 +168,7 @@ test('MCP 凭据不经命令行、不回传 / 列出带 env 的 MCP 配置', asy
     await w.keyboard.press('Escape');
     await hidden(detail);
     expect(secretsIn(await w.getByTestId(ids.settings.page).innerHTML({ timeout: UI_WAIT_MS }))).toEqual([]);
-    // 渲染层经接口拿到的列表数据里没有值（确实拿到了 moor-mcp）
+    // 渲染层经接口拿到的列表数据里没有值（确实拿到了 deepsea-mcp）
     const data = JSON.stringify([await callApi(w, 'capsGlobal'), await callApi(w, 'capsMcpStatus')]);
     expect(data).toContain(MCP_NAME);
     expect(secretsIn(data)).toEqual([]);
@@ -183,7 +183,7 @@ test('MCP 凭据不经命令行、不回传 / 列出带 env 的 MCP 配置', asy
 test('Skill、MCP 和插件管理 / 删除一个 MCP 服务器', async () => {
   await chat([recording('single')], async ({ be, w }) => {
     prepare(be);
-    placeMcpServers(be.sandbox, { [MCP_NAME]: moorMcpConfig() });
+    placeMcpServers(be.sandbox, { [MCP_NAME]: deepseaMcpConfig() });
     const calls = callsFrom(be.claudeCalls);
     await openSettings(w, 'mcp');
     const item = mcpItem(w, MCP_NAME).first();
@@ -194,7 +194,7 @@ test('Skill、MCP 和插件管理 / 删除一个 MCP 服务器', async () => {
 
     // MCP 列表里没有它
     await expect.poll(async () => mcpItem(w, MCP_NAME).count(), { timeout: UI_WAIT_MS }).toBe(0);
-    // VM 上的 claude 命令行以 mcp remove 和 moor-mcp 被调用
+    // VM 上的 claude 命令行以 mcp remove 和 deepsea-mcp 被调用
     const removes = calls().filter((c) => c.args[0] === 'mcp' && c.args[1] === 'remove');
     expect(removes.length).toBe(1);
     expect(removes[0]!.args).toContain(MCP_NAME);
@@ -225,7 +225,7 @@ test('按对话禁用 Skill 和 MCP 服务器 / 禁用后开对话', async () =>
   await chat([script], async ({ be, rpcs, w }) => {
     prepare(be);
     placeSkill(be.sandbox, 'pdf');
-    placeMcpServers(be.sandbox, { [MCP_NAME]: moorMcpConfig() });
+    placeMcpServers(be.sandbox, { [MCP_NAME]: deepseaMcpConfig() });
     await newChat(w);
     await w.getByTestId(ids.newChat.capsToggle).click({ timeout: UI_WAIT_MS });
     const skill = byAttr(w, ids.newChat.skillCheckbox, ATTRS.name, 'pdf').first();
@@ -251,7 +251,7 @@ test('按对话禁用 Skill 和 MCP 服务器 / 对话开始后不能改', async
   await chat([script], async ({ be, w }) => {
     prepare(be);
     placeSkill(be.sandbox, 'pdf');
-    placeMcpServers(be.sandbox, { [MCP_NAME]: moorMcpConfig() });
+    placeMcpServers(be.sandbox, { [MCP_NAME]: deepseaMcpConfig() });
     await newChat(w);
     await send(w, userInputText(script));
     await waitTurnEnd(w);

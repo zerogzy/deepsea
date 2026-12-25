@@ -2,7 +2,7 @@
 
 ## Purpose
 
-规定管理端怎样在 Hyper-V 上按参数建出 Moor 的 VM，怎样把主机名、网络、中转端配置和接入凭据经 seed 注入进去，以及开机、关机、重启、查状态、弹出 seed、删除这些操作的结果。参数一律以结构化数据交给 PowerShell，凭据不进命令行和日志。
+规定管理端怎样在 Hyper-V 上按参数建出 DeepSea 的 VM，怎样把主机名、网络、中转端配置和接入凭据经 seed 注入进去，以及开机、关机、重启、查状态、弹出 seed、删除这些操作的结果。参数一律以结构化数据交给 PowerShell，凭据不进命令行和日志。
 
 ## Requirements
 
@@ -14,7 +14,7 @@
 - 内存：1024 以上的整数，单位 MiB；
 - 磁盘：不小于黄金镜像的虚拟大小，单位 GiB；
 - VLAN 号：2 到 4094 的整数；
-- managerUrl：`wss://moor-manager:<端口>/agent`；
+- managerUrl：`wss://deepsea-manager:<端口>/agent`；
 - CA：PEM 证书；
 - token：`^[A-Za-z0-9_-]{1,512}$`；
 - 黄金镜像、VM 根目录：已存在的绝对路径。
@@ -36,7 +36,7 @@
 - **THEN** 每一种都以参数错误失败，错误信息指出是 token，里面没有 token 的任何部分；没有写出 seed
 
 #### Scenario: 管理端签发的接入凭据合规
-- **WHEN** 用 `moor_at_` 加 43 个 base64url 字符的 token 建 VM
+- **WHEN** 用 `deepsea_at_` 加 43 个 base64url 字符的 token 建 VM
 - **THEN** 参数校验通过
 
 ### Requirement: 参数经结构化数据传给 PowerShell
@@ -119,23 +119,23 @@ seed SHALL 是卷标为 `cidata` 的 ISO9660 镜像，带能表示 `user-data`�
 
 每台 VM 的 seed SHALL 包含以下内容：
 - 主机名；
-- `/etc/moor/agent.json`：格式照中转端配置，`managerUrl`、`ca`、`tokenFile`、`claudePath` 为 `/home/moor/.local/bin/claude`；
-- `/etc/moor/ca.crt`；
-- `/etc/moor/agent.token`：属主 moor，权限 0600；
-- `/etc/hosts` 里一行，把 `moor-manager` 指到本 VLAN 的网关地址；
+- `/etc/deepsea/agent.json`：格式照中转端配置，`managerUrl`、`ca`、`tokenFile`、`claudePath` 为 `/home/deepsea/.local/bin/claude`；
+- `/etc/deepsea/ca.crt`；
+- `/etc/deepsea/agent.token`：属主 deepsea，权限 0600；
+- `/etc/hosts` 里一行，把 `deepsea-manager` 指到本 VLAN 的网关地址；
 - 静态网络配置：地址、网关、DNS 都按 VLAN 号算出（见 vm-network-isolation）。
 
 #### Scenario: 生成的 seed
 - **WHEN** 用 VLAN 号 100、端口 8443 生成 seed，解析其中的 cloud-init 文件
 - **THEN**
-  - `agent.json` 的 `managerUrl` 是 `wss://moor-manager:8443/agent`，`claudePath` 是 `/home/moor/.local/bin/claude`；
-  - token 文件的属主是 `moor:moor`，权限是 `0600`；
-  - hosts 那一行把 `moor-manager` 指到 VLAN 100 的网关地址；
+  - `agent.json` 的 `managerUrl` 是 `wss://deepsea-manager:8443/agent`，`claudePath` 是 `/home/deepsea/.local/bin/claude`；
+  - token 文件的属主是 `deepsea:deepsea`，权限是 `0600`；
+  - hosts 那一行把 `deepsea-manager` 指到 VLAN 100 的网关地址；
   - 网络配置里的地址、网关和 DNS 等于 VLAN 100 算出的值。
 
 #### Scenario: VM 里的文件
-- **WHEN** VM 起来、中转端连上后，经 exec 执行 `stat -c '%U %a' /etc/moor/agent.token` 和 `getent hosts moor-manager`
-- **THEN** 输出 `moor 600`；moor-manager 解析到本 VLAN 的网关地址
+- **WHEN** VM 起来、中转端连上后，经 exec 执行 `stat -c '%U %a' /etc/deepsea/agent.token` 和 `getent hosts deepsea-manager`
+- **THEN** 输出 `deepsea 600`；deepsea-manager 解析到本 VLAN 的网关地址
 
 ### Requirement: 弹出 seed
 

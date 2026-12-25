@@ -14,8 +14,8 @@ import { expect, test } from 'vitest';
 import { accountApi } from '../../../../packages/client-core/src/index.ts';
 import { createFakeClock, makeTempDir, startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { TestManager } from '../../../../packages/test-kit/src/index.ts';
-import { launchMoor } from '../../ui-kit/index.ts';
-import type { MoorApp } from '../../ui-kit/index.ts';
+import { launchDeepSea } from '../../ui-kit/index.ts';
+import type { DeepSeaApp } from '../../ui-kit/index.ts';
 import { expectLoginError, expectOnLoginPage, savedAuth, scenario, submitBackendLogin, submitLogin } from './login-helpers.ts';
 
 /** 规格「登录尝试太频繁」「管理端忙」的提示原文。 */
@@ -29,7 +29,7 @@ const PER_MINUTE = 10;
 const REFILL_MS = 6_000;
 /** 等第一个登录请求进到 hold 的期限。 */
 const ENTER_WAIT_MS = 5_000;
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 test('必须用子账号登录 / 登录尝试太频繁', async () => {
   const clock = createFakeClock();
@@ -37,7 +37,7 @@ test('必须用子账号登录 / 登录尝试太频繁', async () => {
     async ({ be, launch, close }) => {
       const ep = { base: be.manager.clientApiBase, ca: be.ca };
       for (let i = 1; i <= PER_MINUTE; i++) {
-        const r = await accountApi.login(ep, { username: `moor-test-nobody-${i}`, password: 'moor-test-wrong-pass' });
+        const r = await accountApi.login(ep, { username: `deepsea-test-nobody-${i}`, password: 'deepsea-test-wrong-pass' });
         expect(r, `用掉次数的第 ${i} 次`).toMatchObject({ ok: false, status: 401 });
       }
       await clock.advanceAsync(REFILL_MS - RETRY_AFTER_SEC * 1000);
@@ -49,12 +49,12 @@ test('必须用子账号登录 / 登录尝试太频繁', async () => {
         retryAfterSec: RETRY_AFTER_SEC,
       });
 
-      const moor = await launch({ stubs: { openDialog: [be.caPath] } });
-      await submitBackendLogin(moor, be);
-      await expectLoginError(moor, TOO_MANY_TEXT);
-      await expectOnLoginPage(moor);
-      await close(moor);
-      expect(savedAuth(moor.userData), '数据目录里不应保存登录信息').toBeNull();
+      const deepsea = await launch({ stubs: { openDialog: [be.caPath] } });
+      await submitBackendLogin(deepsea, be);
+      await expectLoginError(deepsea, TOO_MANY_TEXT);
+      await expectOnLoginPage(deepsea);
+      await close(deepsea);
+      expect(savedAuth(deepsea.userData), '数据目录里不应保存登录信息').toBeNull();
     },
     { withVm: false, managerClock: clock },
   );
@@ -73,32 +73,32 @@ test('必须用子账号登录 / 管理端忙', async () => {
   };
 
   let m: TestManager | undefined;
-  let moor: MoorApp | undefined;
+  let deepsea: DeepSeaApp | undefined;
   let first: Promise<unknown> | undefined;
   try {
     m = await startTestManager({ scryptGates: { sub: { maxConcurrent: 1, maxQueue: 0, hold } } });
-    await m.createSubAccount('moor-test-alice', PASSWORD);
-    const caPath = path.join(makeTempDir('uica'), 'moor-test-ca.pem');
+    await m.createSubAccount('deepsea-test-alice', PASSWORD);
+    const caPath = path.join(makeTempDir('uica'), 'deepsea-test-ca.pem');
     writeFileSync(caPath, m.ca);
     const ep = { base: m.clientApiBase, ca: m.ca };
 
     armed = true;
-    first = accountApi.login(ep, { username: 'moor-test-alice', password: PASSWORD }).catch((err: unknown) => err);
+    first = accountApi.login(ep, { username: 'deepsea-test-alice', password: PASSWORD }).catch((err: unknown) => err);
     let timer: NodeJS.Timeout | undefined;
     await Promise.race([
       entered,
       new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error(`第一个登录请求 ${ENTER_WAIT_MS} 毫秒内没进到 hold`)), ENTER_WAIT_MS))),
     ]).finally(() => clearTimeout(timer));
     // 前提：管理端对新的登录回 503 busy
-    expect(await accountApi.login(ep, { username: 'moor-test-alice', password: PASSWORD })).toMatchObject({ ok: false, status: 503, error: 'busy' });
+    expect(await accountApi.login(ep, { username: 'deepsea-test-alice', password: PASSWORD })).toMatchObject({ ok: false, status: 503, error: 'busy' });
 
-    moor = await launchMoor({ stubs: { openDialog: [caPath] } });
-    await submitLogin(moor, { url: m.clientUrl, username: 'moor-test-alice', password: PASSWORD, caPath });
-    await expectLoginError(moor, BUSY_TEXT);
-    await expectOnLoginPage(moor);
-    const userData = moor.userData;
-    const app = moor;
-    moor = undefined;
+    deepsea = await launchDeepSea({ stubs: { openDialog: [caPath] } });
+    await submitLogin(deepsea, { url: m.clientUrl, username: 'deepsea-test-alice', password: PASSWORD, caPath });
+    await expectLoginError(deepsea, BUSY_TEXT);
+    await expectOnLoginPage(deepsea);
+    const userData = deepsea.userData;
+    const app = deepsea;
+    deepsea = undefined;
     await app.close();
     expect(savedAuth(userData), '数据目录里不应保存登录信息').toBeNull();
 
@@ -108,7 +108,7 @@ test('必须用子账号登录 / 管理端忙', async () => {
   } finally {
     release();
     try {
-      if (moor !== undefined) await moor.close();
+      if (deepsea !== undefined) await deepsea.close();
     } finally {
       await first;
       await m?.stop();

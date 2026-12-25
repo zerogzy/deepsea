@@ -5,13 +5,13 @@
 // - 计划（ExitPlanMode）：y 允许，n 拒绝（message 为 "plan rejected by user"）；
 // - 提问（AskUserQuestion）：逐题读一行。输入编号就选那个选项的 label，多选题用逗号分隔几个编号，
 //   其他内容当作自己写的回答；全部题目读完后以 {...input, answers: {题目: 回答}} 允许。
-// 别处回答或作废了的请求（moor_request_settled）移出队列。
+// 别处回答或作废了的请求（deepsea_request_settled）移出队列。
 //
-// 显示的内容都来自 claude，可能被提示注入：写进 `moor:` 行的按 cleanLine 过滤；计划正文和参数 JSON 是多行的，
-// 每行缩进两格，免得某一行伪造成 `moor:` 提示。参数完整显示、不截短（用户要看全才能决定），末尾再打一次审批提示，
+// 显示的内容都来自 claude，可能被提示注入：写进 `deepsea:` 行的按 cleanLine 过滤；计划正文和参数 JSON 是多行的，
+// 每行缩进两格，免得某一行伪造成 `deepsea:` 提示。参数完整显示、不截短（用户要看全才能决定），末尾再打一次审批提示，
 // 保证最后一行一定是真的；JSON 里 JSON.stringify 不转义的 DEL、C1 和不可见的字符（sanitize.ts 的 INVISIBLE），以及字符串里
 // 连续超过 8 个的空白字符（含盲文空白 U+2800、组合符号、未分配的码位）写成 \uXXXX，免得借终端折行伪造顶格的提示（p1a design.md 决策 10）。
-import type { PermissionAnswer } from '@moor/protocol';
+import type { PermissionAnswer } from '@deepsea/protocol';
 import { INVISIBLE, cleanLine, cleanText } from './sanitize.ts';
 
 /** JSON.stringify 不转义的 DEL 和 C1 控制字符。 */
@@ -155,16 +155,16 @@ export class RequestQueue {
     this.inflight.clear();
   }
 
-  /** 队首请求现在要打印的内容（每项一行，不带 "moor: " 的由调用方原样写）。队列空时为空数组。 */
+  /** 队首请求现在要打印的内容（每项一行，不带 "deepsea: " 的由调用方原样写）。队列空时为空数组。 */
   prompt(): string[] {
     const p = this.queue[0];
     if (p === undefined) return [];
     if (p.questions !== undefined) return questionLines(p.questions[p.index]!);
     if (p.tool === 'ExitPlanMode') {
       const plan = cleanText(str(p.input['plan']));
-      return [...plan.split('\n').map((l) => `  ${l}`), 'moor: approve plan? [y/n]'];
+      return [...plan.split('\n').map((l) => `  ${l}`), 'deepsea: approve plan? [y/n]'];
     }
-    const ask = `moor: allow ${cleanLine(p.tool)}? [y/n]`;
+    const ask = `deepsea: allow ${cleanLine(p.tool)}? [y/n]`;
     return [ask, ...inputJson(p.input).split('\n').map((l) => `  ${l}`), ask];
   }
 
@@ -173,7 +173,7 @@ export class RequestQueue {
     const p = this.queue[0]!;
     const text = line.trim();
     if (p.questions === undefined) {
-      if (text !== 'y' && text !== 'n') return { kind: 'more', lines: ['moor: please answer y or n', ...this.prompt()] };
+      if (text !== 'y' && text !== 'n') return { kind: 'more', lines: ['deepsea: please answer y or n', ...this.prompt()] };
       this.queue.shift();
       this.inflight.set(p.id, p);
       if (text === 'y') return { kind: 'answer', requestId: p.id, response: { behavior: 'allow' } };
@@ -191,10 +191,10 @@ export class RequestQueue {
 }
 
 function questionLines(q: Question): string[] {
-  const lines = [`moor: ${cleanLine(q.question)}${q.multiSelect ? ' (numbers separated by commas)' : ''}`];
+  const lines = [`deepsea: ${cleanLine(q.question)}${q.multiSelect ? ' (numbers separated by commas)' : ''}`];
   q.labels.forEach((label, i) => {
     const d = q.descriptions[i];
-    lines.push(`moor:   ${i + 1}. ${cleanLine(label)}${d ? ` - ${cleanLine(d)}` : ''}`);
+    lines.push(`deepsea:   ${i + 1}. ${cleanLine(label)}${d ? ` - ${cleanLine(d)}` : ''}`);
   });
   return lines;
 }

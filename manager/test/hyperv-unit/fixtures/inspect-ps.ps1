@@ -4,7 +4,7 @@
 #   evaluators: names of commands that run strings as code (Invoke-Expression and friends)
 #   evaluators also covers starting another shell (powershell, pwsh, cmd) and New-Module
 #   members: text of method calls that build script blocks from strings or expand strings as code
-#   vmNameParams: names of commands called with -VMName (MoorHyperV.psm1 must act on VM objects, not names)
+#   vmNameParams: names of commands called with -VMName (DeepSeaHyperV.psm1 must act on VM objects, not names)
 # ASCII only (Windows PowerShell 5.1 reads BOM-less files in the ANSI code page).
 param([Parameter(Mandatory)][string]$Path)
 $ErrorActionPreference = 'Stop'
@@ -37,7 +37,7 @@ foreach ($m in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Lan
 
 $calls = @()
 foreach ($c in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true)) {
-  if ($c.GetCommandName() -eq 'Invoke-MoorBuild') {
+  if ($c.GetCommandName() -eq 'Invoke-DeepSeaBuild') {
     $last = $c.CommandElements[$c.CommandElements.Count - 1]
     $calls += ($last -is [System.Management.Automation.Language.ScriptBlockExpressionAst])
   }

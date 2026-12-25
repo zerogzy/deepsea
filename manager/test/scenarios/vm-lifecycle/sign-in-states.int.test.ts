@@ -27,7 +27,7 @@ afterEach(async () => {
 
 /** 创建超时（规格「创建超时」：15 分钟）。 */
 const CREATE_TIMEOUT_MS = 15 * 60_000;
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 
 async function setup(opts: TestManagerOptions = {}): Promise<{ m: TestManager; s: AdminClient }> {
   const m = await startTestManager(opts);

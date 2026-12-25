@@ -132,7 +132,7 @@ test('后台任务 / 查看任务输出', async () => {
   const script = recording('background-stop');
   const [task] = backgroundTasks(script);
   expect(task).toBeDefined();
-  const marker = 'moor-task-output';
+  const marker = 'deepsea-task-output';
   await chat([script], async (ctx) => {
     const { be, rpcs, w } = ctx;
     const tmp = path.join(be.sandbox.home, 'tmp');
@@ -149,7 +149,7 @@ test('后台任务 / 查看任务输出', async () => {
       const { sessions } = await (await ctx.other()).call('session.list', {});
       const info = sessions.find((s) => s.sid === sid);
       expect(info).toBeDefined();
-      const file = path.join(tmp, 'claude-1000', 'moor-test-project', info!.claudeSessionId, 'tasks', `${task!.task_id}.output`);
+      const file = path.join(tmp, 'claude-1000', 'deepsea-test-project', info!.claudeSessionId, 'tasks', `${task!.task_id}.output`);
       mkdirSync(path.dirname(file), { recursive: true });
       writeFileSync(file, `${marker}\n`);
       // 前提：沙箱 shell 按约定的路径找得到这个文件（否则用例无效）

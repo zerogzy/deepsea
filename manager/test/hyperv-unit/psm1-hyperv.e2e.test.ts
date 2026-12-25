@@ -1,4 +1,4 @@
-// 端到端（真实 Hyper-V）：MoorHyperV.psm1 按名字定位 VM、删交换机时的保护（审查 A2、A6、A7）。
+// 端到端（真实 Hyper-V）：DeepSeaHyperV.psm1 按名字定位 VM、删交换机时的保护（审查 A2、A6、A7）。
 // - 同名的 VM 有两台：按名字的操作一律以 exists 失败，两台都不动；
 // - 有一台只差大小写的 VM：建 VM 以 exists 失败，什么都不建；
 // - 建到一半失败（审查 A10）：删掉的是 New-VM 建出的那台；
@@ -7,8 +7,8 @@
 // - 交换机上还接着 VM 的网卡：removeSwitch 以 exists 失败，交换机还在；先删 VM 再删就成功；
 // - checkSwitchFree（审查 R2-F-3）：除了 exceptVm 还有别的 VM 的网卡就以 exists 失败，只剩 exceptVm 的就通过。
 // 重名和大写名字的 VM 只能绕开 runner 直接用 PowerShell 建（runner 的名字规则不收大写，也不会建出重名），
-// 不带磁盘（-NoVHD），不开机。名字都带 `moor-test-<运行编号>-` 前缀；收尾按名字（不分大小写）把它们删掉。
-// 只在 MOOR_E2E=1 时收集；跑之前和其他 Hyper-V 端到端测试一样先拿宿主机级的锁。
+// 不带磁盘（-NoVHD），不开机。名字都带 `deepsea-test-<运行编号>-` 前缀；收尾按名字（不分大小写）把它们删掉。
+// 只在 DEEPSEA_E2E=1 时收集；跑之前和其他 Hyper-V 端到端测试一样先拿宿主机级的锁。
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -91,7 +91,7 @@ function buildParams(name: string, switchName: string, work: string): Record<str
     parentDisk: '',
     diskGiB: 16,
     dvdPaths: [path.join(work, 'seed.iso')],
-    pipeName: `moor-build-${name}`,
+    pipeName: `deepsea-build-${name}`,
     cpus: 1,
     memoryMiB: 1024,
     switchName,
@@ -120,7 +120,7 @@ afterAll(async () => {
     // 重名的交换机 runner 也删不了
     ps(`Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ceq '${DUP_SW}' } | Hyper-V\\Remove-VMSwitch -Force -Confirm:$false`);
     // 大写名字的交换机 runner 同样删不了（不分大小写比较只删这一个名字）。它和大写名字的 VM（CASE）一样只靠这里删：
-    // 残留清理按区分大小写的 `moor-test-` 前缀列资源，列不出它们，进程在这之前被杀就要手动删（审查 R4-F-3、R4-S-2）
+    // 残留清理按区分大小写的 `deepsea-test-` 前缀列资源，列不出它们，进程在这之前被杀就要手动删（审查 R4-F-3、R4-S-2）
     ps(`Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ieq '${CASE_SW}' } | Hyper-V\\Remove-VMSwitch -Force -Confirm:$false`);
     await teardownRun(run);
   } finally {
@@ -128,7 +128,7 @@ afterAll(async () => {
   }
 }, 10 * 60_000);
 
-describe('MoorHyperV.psm1：同名的 VM 有不止一台', () => {
+describe('DeepSeaHyperV.psm1：同名的 VM 有不止一台', () => {
   test('按名字的操作以 exists 失败，两台 VM 都还在', async () => {
     ps(`Hyper-V\\New-VM -Name '${DUP}' -NoVHD -Generation 2 -Path '${path.join(root, 'a')}' | Out-Null`);
     ps(`Hyper-V\\New-VM -Name '${DUP}' -NoVHD -Generation 2 -Path '${path.join(root, 'b')}' | Out-Null`);
@@ -143,7 +143,7 @@ describe('MoorHyperV.psm1：同名的 VM 有不止一台', () => {
   }, 8 * OP_MS);
 });
 
-describe('MoorHyperV.psm1：有一台只差大小写的 VM', () => {
+describe('DeepSeaHyperV.psm1：有一台只差大小写的 VM', () => {
   test('建 VM 以 exists 失败，什么都没建', async () => {
     ps(`Hyper-V\\New-VM -Name '${CASE.toUpperCase()}' -NoVHD -Generation 2 -Path '${path.join(root, 'upper')}' | Out-Null`);
     expect(countVms(CASE), '前提：一台大写名字的 VM').toBe(1);
@@ -156,7 +156,7 @@ describe('MoorHyperV.psm1：有一台只差大小写的 VM', () => {
         parentDisk: '',
         diskGiB: 16,
         dvdPaths: [path.join(work, 'seed.iso')],
-        pipeName: `moor-build-${CASE}`,
+        pipeName: `deepsea-build-${CASE}`,
         cpus: 1,
         memoryMiB: 1024,
         switchName: 'Default Switch',
@@ -170,7 +170,7 @@ describe('MoorHyperV.psm1：有一台只差大小写的 VM', () => {
   }, 3 * OP_MS);
 });
 
-describe('MoorHyperV.psm1：建到一半失败', () => {
+describe('DeepSeaHyperV.psm1：建到一半失败', () => {
   test('New-VM 之后的一步出错：建出的那台 VM 被删掉，抛原来的错误', async () => {
     const work = path.join(root, 'half');
     // DVD 的 ISO 不存在：Add-VMDvdDrive 在 New-VM 之后失败
@@ -182,7 +182,7 @@ describe('MoorHyperV.psm1：建到一半失败', () => {
         parentDisk: '',
         diskGiB: 16,
         dvdPaths: [path.join(work, 'missing.iso')],
-        pipeName: `moor-build-${HALF}`,
+        pipeName: `deepsea-build-${HALF}`,
         cpus: 1,
         memoryMiB: 1024,
         switchName: 'Default Switch',
@@ -195,7 +195,7 @@ describe('MoorHyperV.psm1：建到一半失败', () => {
 });
 
 // 审查 R2-S-4：交换机按 Id 区分，名字也可以重复
-describe('MoorHyperV.psm1：同名的交换机有不止一台', () => {
+describe('DeepSeaHyperV.psm1：同名的交换机有不止一台', () => {
   test('getSwitch、removeSwitch、建 VM 以 exists 失败，两台交换机都还在，没有建出 VM', async () => {
     ps(`Hyper-V\\New-VMSwitch -Name '${DUP_SW}' -SwitchType Private | Out-Null`);
     ps(`Hyper-V\\New-VMSwitch -Name '${DUP_SW}' -SwitchType Private | Out-Null`);
@@ -215,7 +215,7 @@ describe('MoorHyperV.psm1：同名的交换机有不止一台', () => {
         parentDisk: '',
         diskGiB: 16,
         dvdPaths: [path.join(work, 'seed.iso')],
-        pipeName: `moor-build-${ON_DUP_SW}`,
+        pipeName: `deepsea-build-${ON_DUP_SW}`,
         cpus: 1,
         memoryMiB: 1024,
         switchName: DUP_SW,
@@ -249,7 +249,7 @@ describe('MoorHyperV.psm1：同名的交换机有不止一台', () => {
 
 // 审查 R3-H-1：Hyper-V 的 -SwitchName 不分大小写（review.md 第 52 条），只差大小写的另一台交换机在时，
 // 建 VM 不能接到它上面（它可能是 External 交换机，绕开路由 VM）
-describe('MoorHyperV.psm1：有一台只差大小写的交换机', () => {
+describe('DeepSeaHyperV.psm1：有一台只差大小写的交换机', () => {
   test('按名字的操作、建交换机、建 VM 以 exists 失败，没有建出 VM，交换机还在且没有网卡', async () => {
     ps(`Hyper-V\\New-VMSwitch -Name '${CASE_SW.toUpperCase()}' -SwitchType Private | Out-Null`);
     const upper = (): number => Number(ps(`@(Hyper-V\\Get-VMSwitch | Where-Object { $_.Name -ceq '${CASE_SW.toUpperCase()}' }).Count`));
@@ -292,7 +292,7 @@ describe('MoorHyperV.psm1：有一台只差大小写的交换机', () => {
   }, 5 * OP_MS);
 });
 
-describe('MoorHyperV.psm1：交换机上还接着网卡', () => {
+describe('DeepSeaHyperV.psm1：交换机上还接着网卡', () => {
   test('removeSwitch 以 exists 失败，交换机还在；删掉 VM 后再删成功', async () => {
     await run('createSwitch', { switchName: SW });
     ps(`Hyper-V\\New-VM -Name '${ON_SW}' -NoVHD -Generation 2 -Path '${path.join(root, 'onsw')}' -SwitchName '${SW}' | Out-Null`);

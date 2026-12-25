@@ -6,17 +6,17 @@
 // - 打包脚本（client/scripts/dist.mts --connection）和使用端主进程都用 parseConnectionFile 校验；
 // - 错误信息只写哪个字段不合规，不回显字段的内容（caPem 里可能混进了私钥）；
 // - 取 CERTIFICATE 块的 certificateBlocks 也给登录页选 CA 文件用：只把证书块交给 ConnectionManager，私钥等其他内容丢掉；
-// - 文件位置：打包后是 process.resourcesPath 下的 moor-connection.json；没打包时只认环境变量 MOOR_CONNECTION_FILE（测试用），
+// - 文件位置：打包后是 process.resourcesPath 下的 deepsea-connection.json；没打包时只认环境变量 DEEPSEA_CONNECTION_FILE（测试用），
 //   没设就当作没有连接文件。
 import { X509Certificate } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 /** 连接文件在安装包 resources 目录下的文件名。 */
-export const CONNECTION_FILE_NAME = 'moor-connection.json';
+export const CONNECTION_FILE_NAME = 'deepsea-connection.json';
 
 /** 没打包时指定连接文件位置的环境变量（只给测试用；打包后不认）。 */
-export const CONNECTION_FILE_ENV = 'MOOR_CONNECTION_FILE';
+export const CONNECTION_FILE_ENV = 'DEEPSEA_CONNECTION_FILE';
 
 /** 连接文件的大小上限：再大的不是正常的连接文件，按损坏处理，不读进内存。 */
 export const MAX_CONNECTION_FILE_BYTES = 1024 * 1024;

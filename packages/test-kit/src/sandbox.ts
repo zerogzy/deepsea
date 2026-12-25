@@ -42,7 +42,7 @@ function posixPathList(value: string): string[] {
 }
 
 /** 沙箱里默认的 claude：不调用真实的 claude。 */
-export const PLACEHOLDER_CLAUDE = '#!/bin/sh\necho "moor-test sandbox: no fake claude installed (args: $*)" >&2\nexit 2\n';
+export const PLACEHOLDER_CLAUDE = '#!/bin/sh\necho "deepsea-test sandbox: no fake claude installed (args: $*)" >&2\nexit 2\n';
 
 /** 建 `<dir>/bin`、`<dir>/.claude`，返回在 dir 里跑命令的 shell 和 shellArgs。 */
 export function sandboxShell(dir: string): SandboxShell {

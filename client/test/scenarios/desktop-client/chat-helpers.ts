@@ -11,11 +11,11 @@ import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, expect } from 'vitest';
 import type { Locator, Page } from 'playwright';
-import type { MoorClient } from '../../../../packages/client-core/src/index.ts';
+import type { DeepSeaClient } from '../../../../packages/client-core/src/index.ts';
 import type { ReplayScript } from '../../../../packages/test-kit/src/index.ts';
 import { CONNECTION_STATE_TEXT } from '../../../src/main/agent-remote.ts';
-import { launchMoor, loginMoor, startSharedUi, startUiBackend } from '../../ui-kit/index.ts';
-import type { LaunchOptions, MoorApp, SharedUi, UiBackend, UiBackendOptions } from '../../ui-kit/index.ts';
+import { launchDeepSea, loginDeepSea, startSharedUi, startUiBackend } from '../../ui-kit/index.ts';
+import type { LaunchOptions, DeepSeaApp, SharedUi, UiBackend, UiBackendOptions } from '../../ui-kit/index.ts';
 import { ATTRS, ids } from '../../ui/ids.ts';
 import { expectReplayClean, norm, recording, trackedReplay, waitEmitted as waitEmittedWithin, waitEmittedNth as waitEmittedNthWithin, waitRpc as waitRpcWithin } from './chat-recording.ts';
 import type { Emitted, Json, Rpc, RpcSource, TrackedReplay } from './chat-recording.ts';
@@ -32,26 +32,26 @@ export const TURN_QUIET_MS = 3_000;
 export interface UiCtx {
   be: UiBackend;
   replay: TrackedReplay;
-  /** 应用（主进程里换文件选择框、保存框时用：moor.app.evaluate）。 */
-  moor: MoorApp;
+  /** 应用（主进程里换文件选择框、保存框时用：deepsea.app.evaluate）。 */
+  deepsea: DeepSeaApp;
   w: Page;
-  /** 应用的数据目录（MOOR_USERDATA）。 */
+  /** 应用的数据目录（DEEPSEA_USERDATA）。 */
   userData: string;
   /** 本用例中转端收到的 RPC。 */
   rpcs: RpcSource;
   /** 第二个使用端（client-core，直连网关），第一次调用时连上。 */
-  other(): Promise<MoorClient>;
+  other(): Promise<DeepSeaClient>;
 }
 
 export interface ChatCtx extends UiCtx {
-  moor: MoorApp;
-  /** 关掉应用（之后 moor 不能再用）；finally 里不会再关一次。 */
+  deepsea: DeepSeaApp;
+  /** 关掉应用（之后 deepsea 不能再用）；finally 里不会再关一次。 */
   closeApp(): Promise<void>;
   /**
    * 重启应用：当前的应用还开着时先关掉，再用同一个数据目录启动，等到"已连接"（保存的登录信息自动连接，不再登录）。
-   * 返回新的应用（ctx.moor、ctx.w 仍是第一次启动的那个）；finally 里关掉最后一次启动的。
+   * 返回新的应用（ctx.deepsea、ctx.w 仍是第一次启动的那个）；finally 里关掉最后一次启动的。
    */
-  relaunch(): Promise<MoorApp>;
+  relaunch(): Promise<DeepSeaApp>;
 }
 
 /**
@@ -66,31 +66,31 @@ export async function chatScenario(
 ): Promise<void> {
   const replay = trackedReplay(scripts);
   const be = await startUiBackend({ ...backend, claude: replay.seq });
-  let moor: MoorApp | undefined;
-  let otherClient: MoorClient | undefined;
+  let deepsea: DeepSeaApp | undefined;
+  let otherClient: DeepSeaClient | undefined;
   try {
-    moor = await launchMoor({ ...launch, stubs: { openDialog: [be.caPath] } });
-    const app = moor;
-    await loginMoor(app, be);
+    deepsea = await launchDeepSea({ ...launch, stubs: { openDialog: [be.caPath] } });
+    const app = deepsea;
+    await loginDeepSea(app, be);
     await body({
       be,
       replay,
-      moor: app,
+      deepsea: app,
       w: app.window,
       userData: app.userData,
       rpcs: (method) => be.manager.rpcs.filter((r) => method === undefined || r.method === method).map((r): Rpc => ({ method: r.method, params: (r.params ?? {}) as Json })),
       async closeApp() {
-        moor = undefined;
+        deepsea = undefined;
         await app.close();
       },
       async relaunch() {
-        const open = moor;
-        moor = undefined;
+        const open = deepsea;
+        deepsea = undefined;
         if (open !== undefined) await open.close();
-        moor = await launchMoor({ ...launch, userData: app.userData, stubs: { openDialog: [be.caPath] } });
-        await visible(moor.window.getByTestId(ids.main.shell));
-        await expectConnectionState(moor.window, CONNECTION_STATE_TEXT.connected);
-        return moor;
+        deepsea = await launchDeepSea({ ...launch, userData: app.userData, stubs: { openDialog: [be.caPath] } });
+        await visible(deepsea.window.getByTestId(ids.main.shell));
+        await expectConnectionState(deepsea.window, CONNECTION_STATE_TEXT.connected);
+        return deepsea;
       },
       async other() {
         otherClient ??= await be.connectOtherClient();
@@ -100,7 +100,7 @@ export async function chatScenario(
     expectReplayClean(replay);
   } finally {
     try {
-      if (moor !== undefined) await moor.close();
+      if (deepsea !== undefined) await deepsea.close();
     } finally {
       await be.close();
     }
@@ -114,7 +114,7 @@ export async function chatScenario(
  */
 export function sharedChat(backend: Omit<UiBackendOptions, 'claude'> = {}): (scripts: ReplayScript[], body: (ctx: UiCtx) => Promise<void>) => Promise<void> {
   let ui: SharedUi | undefined;
-  let otherClient: MoorClient | undefined;
+  let otherClient: DeepSeaClient | undefined;
   beforeAll(async () => {
     // 起应用时的回放不会被用到：每个用例换成自己的；backend 是后端的其他选项，整个文件共用
     ui = await startSharedUi({ ...backend, claude: recording('single') });
@@ -129,9 +129,9 @@ export function sharedChat(backend: Omit<UiBackendOptions, 'claude'> = {}): (scr
     await body({
       be: shared.be,
       replay,
-      moor: shared.moor,
+      deepsea: shared.deepsea,
       w: shared.w,
-      userData: shared.moor.userData,
+      userData: shared.deepsea.userData,
       rpcs: (method) => shared.rpcs(method) as Rpc[],
       async other() {
         otherClient ??= await shared.be.connectOtherClient();
@@ -266,7 +266,7 @@ export async function sessionSid(rpcs: RpcSource): Promise<string> {
 }
 
 /** 用第二个使用端查会话当前待回答的请求（中转端发布时的原样）。等到至少有一个。 */
-export async function pendingRequests(other: MoorClient, sid: string): Promise<Json[]> {
+export async function pendingRequests(other: DeepSeaClient, sid: string): Promise<Json[]> {
   let requests: Json[] = [];
   await expect
     .poll(async () => {
@@ -352,7 +352,7 @@ export function listFiles(dir: string): string[] {
 }
 
 /**
- * 应用运行时 Chromium 锁着、读会 EBUSY 的文件（相对数据目录）：LevelDB 的锁文件，Chromium 自己建、Moor 的代码不写，
+ * 应用运行时 Chromium 锁着、读会 EBUSY 的文件（相对数据目录）：LevelDB 的锁文件，Chromium 自己建、DeepSea 的代码不写，
  * 内容总是空的。只有这几个、而且大小为 0 时才跳过；别的文件读不了一律报错。
  */
 const CHROMIUM_LOCKED_FILES: readonly string[] = [path.join('Local Storage', 'leveldb', 'LOCK'), path.join('Session Storage', 'LOCK')];

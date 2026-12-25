@@ -1,5 +1,5 @@
 // 中转端连接场景测试共用的小工具（不是测试文件）。只依赖接口定义、测试脚手架和协议包，不依赖中转端实现。
-import type { SessionState } from '@moor/protocol';
+import type { SessionState } from '@deepsea/protocol';
 import { startAgentConnection } from '../../../src/connection.ts';
 import type { AgentConnection, AgentConnectionOptions, AgentLogger, MethodHandlers } from '../../../src/connection.ts';
 
@@ -79,7 +79,7 @@ export class LogCollector {
 
 /** P1a 起 session.open 和 session.list 的结果带 Claude 对话 ID；这里的假会话按 sid 编一个固定的。 */
 /** 假会话表在 session.list 里每项都带的 P1c 字段（p1c design.md 决策 7），取固定值。 */
-export const FAKE_LISTED_SETTINGS = { cwd: '/home/moor-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 } as const;
+export const FAKE_LISTED_SETTINGS = { cwd: '/home/deepsea-test', model: null, effort: null, permissionMode: 'auto', backgroundTasks: 0 } as const;
 
 export function fakeClaudeSessionId(sid: string): string {
   return `00000000-0000-4000-8000-${sid.replace(/\D/g, '').padStart(12, '0').slice(-12)}`;
@@ -143,7 +143,7 @@ export async function waitUntil(cond: () => boolean, timeoutMs: number, what: st
 }
 
 /** 假凭据：格式像 token，但不对任何网关有效。 */
-export const FAKE_WRONG_TOKEN = 'moor-fake-wrong-token-7f3c9a1e5b2d4c6f8a0b1c2d3e4f5a6b';
+export const FAKE_WRONG_TOKEN = 'deepsea-fake-wrong-token-7f3c9a1e5b2d4c6f8a0b1c2d3e4f5a6b';
 
 /** 计时余量：定时器和本机握手的抖动。 */
 export const TIMING_SLACK_MS = 300;

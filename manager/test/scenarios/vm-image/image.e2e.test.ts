@@ -2,20 +2,20 @@
 // 依据：openspec/changes/p3a-vm-infra/specs/vm-image/spec.md
 //       「镜像按构建输入的内容哈希命名和缓存」（镜像是只读的：单元层已测，这里看一次真实镜像）、
 //       「镜像里的软件」（登录 shell 找得到运行时、Node 版本）、
-//       「moor 用户和登录方式」（没有对外监听的端口、没有 sshd、密码锁定、免密 sudo）、
-//       「中转端作为系统服务运行」（起机后自动连回管理端、以 moor 运行、中转端进程被杀后自动重启、停止服务时结束 exec 留下的进程）、
+//       「deepsea 用户和登录方式」（没有对外监听的端口、没有 sshd、密码锁定、免密 sudo）、
+//       「中转端作为系统服务运行」（起机后自动连回管理端、以 deepsea 运行、中转端进程被杀后自动重启、停止服务时结束 exec 留下的进程）、
 //       「claude 自动更新」（timer 已启用、claude update 不用交互、没有关闭自动更新）；
 //       tasks.md 10.1；design.md 决策 9（服务）、决策 10（测试网关、资源、锁、前提检查、期限）。
 //       p3b 加：openspec/changes/p3b-vm-access/specs/vm-image/spec.md「claude 走 stable 通道」「自动装安全补丁，不自动重启」
 //       （p3b 的 tasks.md 5.1、design.md 决策 10）。
 //
 // 拓扑：宿主机上跑测试网关（vm-gateway.ts，假 token）；网络安装建 Private 交换机和路由 VM；用 agent 黄金镜像建一台 VM，
-// VLAN 200。VM 里的命令都经网关的 exec 执行（moor 用户的 bash -lc），正式 VM 没有别的入口。
-// 准备和收尾见 ../hyperv-e2e.ts。只在 MOOR_E2E=1 时收集（scripts/lib/test-layers.ts）。
+// VLAN 200。VM 里的命令都经网关的 exec 执行（deepsea 用户的 bash -lc），正式 VM 没有别的入口。
+// 准备和收尾见 ../hyperv-e2e.ts。只在 DEEPSEA_E2E=1 时收集（scripts/lib/test-layers.ts）。
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import type { AgentHealth } from '@moor/protocol';
+import type { AgentHealth } from '@deepsea/protocol';
 import { agentPackageEntries } from '../../../src/hyperv/image/agent-package.ts';
 import { BUILD_DISK_GIB } from '../../../src/hyperv/image/build.ts';
 import { buildTar } from '../../../src/hyperv/image/tar.ts';
@@ -52,13 +52,13 @@ const EXEC_OVERHEAD_MS = 10_000 + EXEC_REPLY_MARGIN_MS;
 
 /**
  * 打印 ~/.claude.json 里 installMethod、autoUpdates、autoUpdatesProtectedForNative 三项组成的 JSON 对象（没有的项是 null），
- * 文件不在时打印 MOOR-TEST-ABSENT。文件里可能有账号信息，不打印别的内容。
+ * 文件不在时打印 DEEPSEA-TEST-ABSENT。文件里可能有账号信息，不打印别的内容。
  */
 const CLAUDE_JSON_AUTO_UPDATES_PY = `
 import json, os
 p = os.path.expanduser('~/.claude.json')
 if not os.path.exists(p):
-    print('MOOR-TEST-ABSENT')
+    print('DEEPSEA-TEST-ABSENT')
 else:
     with open(p) as f:
         c = json.load(f)
@@ -122,10 +122,10 @@ describe('vm-image：中转端作为系统服务运行', () => {
     expect(st.exitCode, `cloud-init status --long:\n${st.stdout}`).not.toBe(1);
   }, 2 * EXEC_MS + 10_000);
 
-  test('以 moor 运行', async () => {
+  test('以 deepsea 运行', async () => {
     const r = await vmExec(env, VM, 'id -un');
     expectExit0(r, 'id -un');
-    expect(r.stdout.trim()).toBe('moor');
+    expect(r.stdout.trim()).toBe('deepsea');
   }, EXEC_MS + 10_000);
 });
 
@@ -136,7 +136,7 @@ describe('vm-image：镜像里的软件', () => {
     const lines = r.stdout.split('\n').map((l) => l.trim()).filter((l) => l !== '');
     expect(lines).toHaveLength(3);
     for (const l of lines) expect(l.startsWith('/'), `${l} should be an absolute path`).toBe(true);
-    expect(lines[1]!.startsWith('/home/moor/.local/bin/'), `claude is at ${lines[1]}`).toBe(true);
+    expect(lines[1]!.startsWith('/home/deepsea/.local/bin/'), `claude is at ${lines[1]}`).toBe(true);
   }, EXEC_MS + 10_000);
 
   test('Node 版本', async () => {
@@ -186,7 +186,7 @@ function listensOnLoopbackOnly(line: string): boolean {
   return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) || host === '::1';
 }
 
-describe('vm-image：moor 用户和登录方式', () => {
+describe('vm-image：deepsea 用户和登录方式', () => {
   test('没有对外监听的端口', async () => {
     const r = await vmExec(env, VM, 'ss -ltnH');
     expectExit0(r, 'ss -ltnH');
@@ -200,7 +200,7 @@ describe('vm-image：moor 用户和登录方式', () => {
     const r = await vmExec(env, VM, 'command -v sshd');
     expect(r.exitCode, `command -v sshd printed ${r.stdout}`).not.toBe(0);
     expect(r.exitCode).not.toBeNull();
-    // moor 的 PATH 可能不含 sbin：对照证明加上 sbin 后找得到 sbin 里的程序，再用同样的 PATH 查 sshd
+    // deepsea 的 PATH 可能不含 sbin：对照证明加上 sbin 后找得到 sbin 里的程序，再用同样的 PATH 查 sshd
     const sbinPath = 'PATH=$PATH:/usr/sbin:/sbin';
     const control = await vmExec(env, VM, `${sbinPath} command -v useradd`);
     expectExit0(control, 'control: command -v useradd with sbin in PATH');
@@ -222,8 +222,8 @@ describe('vm-image：moor 用户和登录方式', () => {
   }, 5 * EXEC_MS + 10_000);
 
   test('密码锁定、免密 sudo', async () => {
-    const p = await vmExec(env, VM, 'passwd -S moor');
-    expectExit0(p, 'passwd -S moor');
+    const p = await vmExec(env, VM, 'passwd -S deepsea');
+    expectExit0(p, 'passwd -S deepsea');
     expect(p.stdout.trim().split(/\s+/)[1]).toBe('L');
     const s = await vmExec(env, VM, 'sudo -n true');
     expectExit0(s, 'sudo -n true');
@@ -232,8 +232,8 @@ describe('vm-image：moor 用户和登录方式', () => {
 
 describe('vm-image：claude 自动更新', () => {
   test('timer 已启用', async () => {
-    const r = await vmExec(env, VM, 'systemctl is-enabled moor-claude-update.timer');
-    expectExit0(r, 'systemctl is-enabled moor-claude-update.timer');
+    const r = await vmExec(env, VM, 'systemctl is-enabled deepsea-claude-update.timer');
+    expectExit0(r, 'systemctl is-enabled deepsea-claude-update.timer');
     expect(r.stdout.trim()).toBe('enabled');
   }, EXEC_MS + 10_000);
 
@@ -241,10 +241,10 @@ describe('vm-image：claude 自动更新', () => {
     const e = await vmExec(env, VM, `bash -lc 'echo "\${DISABLE_AUTOUPDATER-unset}"'`);
     expectExit0(e, 'echo DISABLE_AUTOUPDATER');
     expect(e.stdout.trim()).toBe('unset');
-    const f = await vmExec(env, VM, 'if [ -e /home/moor/.claude/settings.json ]; then cat /home/moor/.claude/settings.json; else echo MOOR-TEST-ABSENT; fi');
+    const f = await vmExec(env, VM, 'if [ -e /home/deepsea/.claude/settings.json ]; then cat /home/deepsea/.claude/settings.json; else echo DEEPSEA-TEST-ABSENT; fi');
     expectExit0(f, 'read settings.json');
     const text = f.stdout.trim();
-    if (text !== 'MOOR-TEST-ABSENT') {
+    if (text !== 'DEEPSEA-TEST-ABSENT') {
       expect(text).not.toContain('DISABLE_AUTOUPDATER');
       const settings = JSON.parse(text) as Record<string, unknown>;
       expect(settings.autoUpdates).not.toBe(false);
@@ -257,7 +257,7 @@ describe('vm-image：claude 自动更新', () => {
     const g = await vmExec(env, VM, 'python3 -', { stdin: CLAUDE_JSON_AUTO_UPDATES_PY });
     expectExit0(g, 'read auto-update keys from ~/.claude.json');
     const out = g.stdout.trim();
-    if (out !== 'MOOR-TEST-ABSENT') {
+    if (out !== 'DEEPSEA-TEST-ABSENT') {
       const keys = JSON.parse(out) as { installMethod: unknown; autoUpdates: unknown; autoUpdatesProtectedForNative: unknown };
       const enabled =
         keys.autoUpdates !== false || (keys.installMethod === 'native' && keys.autoUpdatesProtectedForNative === true);
@@ -274,11 +274,11 @@ describe('vm-image：claude 自动更新', () => {
 });
 
 // p3b：openspec/changes/p3b-vm-access/specs/vm-image/spec.md「claude 走 stable 通道」「自动装安全补丁，不自动重启」；
-// design.md 决策 10；tasks.md 5.1。exec 本身就是 moor 用户的 bash -lc（见「以 moor 运行」），所以"以 moor 执行"直接跑。
+// design.md 决策 10；tasks.md 5.1。exec 本身就是 deepsea 用户的 bash -lc（见「以 deepsea 运行」），所以"以 deepsea 执行"直接跑。
 describe('vm-image / claude 走 stable 通道', () => {
   test('vm-image / claude 走 stable 通道 / 设置里是 stable 通道', async () => {
-    const r = await vmExec(env, VM, 'cat /home/moor/.claude/settings.json');
-    expectExit0(r, 'cat /home/moor/.claude/settings.json');
+    const r = await vmExec(env, VM, 'cat /home/deepsea/.claude/settings.json');
+    expectExit0(r, 'cat /home/deepsea/.claude/settings.json');
     const settings = JSON.parse(r.stdout) as Record<string, unknown>;
     expect(settings.autoUpdatesChannel, `settings.json:\n${r.stdout}`).toBe('stable');
   }, EXEC_MS + 10_000);
@@ -286,7 +286,7 @@ describe('vm-image / claude 走 stable 通道', () => {
   test('vm-image / claude 走 stable 通道 / 更新时查的是 stable 通道', async () => {
     const who = await vmExec(env, VM, 'id -un');
     expectExit0(who, 'id -un');
-    expect(who.stdout.trim(), '前提：exec 以 moor 执行').toBe('moor');
+    expect(who.stdout.trim(), '前提：exec 以 deepsea 执行').toBe('deepsea');
     const r = await vmExec(env, VM, 'claude update', { stdin: '', timeoutMs: CLAUDE_UPDATE_MS + EXEC_OVERHEAD_MS });
     expect(r.timedOut, `claude update did not finish within ${CLAUDE_UPDATE_MS} ms\nstdout: ${r.stdout}\nstderr: ${r.stderr}`).toBe(false);
     expectExit0(r, 'claude update');
@@ -337,19 +337,19 @@ describe('vm-image / 自动装安全补丁，不自动重启', () => {
   test('vm-image / 自动装安全补丁，不自动重启 / 装补丁后不重启中转端', async () => {
     const r = await vmExec(env, VM, 'cat /etc/needrestart/conf.d/*.conf');
     expectExit0(r, 'cat /etc/needrestart/conf.d/*.conf');
-    // 形如 `$nrconf{override_rc}{qr(^moor-agent\.service$)} = 0;`：没注释掉、提到 override_rc 和 moor-agent、值是 0（不重启）。
+    // 形如 `$nrconf{override_rc}{qr(^deepsea-agent\.service$)} = 0;`：没注释掉、提到 override_rc 和 deepsea-agent、值是 0（不重启）。
     const lines = r.stdout
       .split('\n')
       .map((l) => l.trim())
-      .filter((l) => !l.startsWith('#') && l.includes('override_rc') && l.includes('moor-agent'));
+      .filter((l) => !l.startsWith('#') && l.includes('override_rc') && l.includes('deepsea-agent'));
     expect(lines.length, `/etc/needrestart/conf.d:\n${r.stdout}`).toBeGreaterThan(0);
-    expect(lines.some((l) => /=\s*0\s*;/.test(l)), `override_rc for moor-agent should be 0:\n${lines.join('\n')}`).toBe(true);
+    expect(lines.some((l) => /=\s*0\s*;/.test(l)), `override_rc for deepsea-agent should be 0:\n${lines.join('\n')}`).toBe(true);
   }, EXEC_MS + 10_000);
 });
 
 /** systemd 记的中转端主进程号。 */
 async function agentMainPid(): Promise<number> {
-  const r = await vmExec(env, VM, 'systemctl show -p MainPID --value moor-agent');
+  const r = await vmExec(env, VM, 'systemctl show -p MainPID --value deepsea-agent');
   expectExit0(r, 'systemctl show MainPID');
   const pid = Number(r.stdout.trim());
   expect(Number.isInteger(pid) && pid > 0, `MainPID is ${r.stdout.trim()}`).toBe(true);
@@ -372,7 +372,7 @@ describe('vm-image：中转端进程被杀和服务重启', () => {
   }, AGENT_OFFLINE_MS + AGENT_RESTART_MS + 3 * EXEC_MS + 10_000);
 
   test('停止服务时结束 exec 留下的进程', async () => {
-    const marker = `moor-test-marker-${Math.random().toString(16).slice(2, 10)}`;
+    const marker = `deepsea-test-marker-${Math.random().toString(16).slice(2, 10)}`;
     // 用 [m] 开头的模式：pgrep 不会匹配到自己这条命令行
     const pattern = `[m]${marker.slice(1)}`;
     const start = await vmExec(env, VM, `setsid -f bash -c 'exec -a ${marker} sleep 86400' </dev/null >/dev/null 2>&1`);
@@ -382,7 +382,7 @@ describe('vm-image：中转端进程被杀和服务重启', () => {
     expectExit0(seen, 'pgrep before restart');
 
     const since = Date.now();
-    const restart = await vmExec(env, VM, `setsid -f bash -c 'sleep 1; sudo systemctl restart moor-agent' </dev/null >/dev/null 2>&1`);
+    const restart = await vmExec(env, VM, `setsid -f bash -c 'sleep 1; sudo systemctl restart deepsea-agent' </dev/null >/dev/null 2>&1`);
     expectExit0(restart, 'schedule restart');
     const offlineAt = await env.gateway.waitOffline(VM, AGENT_OFFLINE_MS, since);
     await env.gateway.waitOnline(VM, AGENT_RESTART_MS, offlineAt);
@@ -393,7 +393,7 @@ describe('vm-image：中转端进程被杀和服务重启', () => {
 });
 
 // p3b：openspec/changes/p3b-vm-access/specs/vm-image/spec.md「中转端按版本放目录」；design.md 决策 9「版本」「VM 里的布局」、
-// 决策 10；tasks.md 6.3。exec 是 moor 用户的 bash -lc（见「以 moor 运行」），`test -w` 判的就是 moor 的权限。
+// 决策 10；tasks.md 6.3。exec 是 deepsea 用户的 bash -lc（见「以 deepsea 运行」），`test -w` 判的就是 deepsea 的权限。
 // 放在文件最后：上一组重启过中转端，那里已经等它重新上线。
 
 /** agent.health 的期限：中转端要现跑 claude --version、claude auth status。 */
@@ -419,23 +419,23 @@ async function agentHealth(): Promise<AgentHealth> {
 
 describe('vm-image / 中转端按版本放目录', () => {
   test('vm-image / 中转端按版本放目录 / 目录布局', async () => {
-    const link = await vmExec(env, VM, 'readlink /opt/moor/agent');
-    expectExit0(link, 'readlink /opt/moor/agent');
+    const link = await vmExec(env, VM, 'readlink /opt/deepsea/agent');
+    expectExit0(link, 'readlink /opt/deepsea/agent');
     const target = link.stdout.trim();
-    // 链接指向 agent-<版本>：相对的 agent-<版本>，或绝对的 /opt/moor/agent-<版本>
-    const m = /^(?:\/opt\/moor\/)?agent-([0-9a-f]{16})$/.exec(target);
-    expect(m, `readlink /opt/moor/agent printed ${link.stdout}`).not.toBeNull();
+    // 链接指向 agent-<版本>：相对的 agent-<版本>，或绝对的 /opt/deepsea/agent-<版本>
+    const m = /^(?:\/opt\/deepsea\/)?agent-([0-9a-f]{16})$/.exec(target);
+    expect(m, `readlink /opt/deepsea/agent printed ${link.stdout}`).not.toBeNull();
     const version = m![1]!;
 
-    const ver = await vmExec(env, VM, 'cat /opt/moor/agent/VERSION');
-    expectExit0(ver, 'cat /opt/moor/agent/VERSION');
+    const ver = await vmExec(env, VM, 'cat /opt/deepsea/agent/VERSION');
+    expectExit0(ver, 'cat /opt/deepsea/agent/VERSION');
     // 一行，16 个十六进制字符，和链接指向的目录名是同一个版本
     expect(ver.stdout, `VERSION: ${JSON.stringify(ver.stdout)}`).toMatch(/^[0-9a-f]{16}\n?$/);
     expect(ver.stdout.trim()).toBe(version);
 
-    // /opt/moor/agent 是符号链接，指向的版本目录是真实目录
-    const kinds = await vmExec(env, VM, `test -L /opt/moor/agent && test -d /opt/moor/agent-${version} && test ! -L /opt/moor/agent-${version}`);
-    expectExit0(kinds, 'test -L /opt/moor/agent && test -d the version directory');
+    // /opt/deepsea/agent 是符号链接，指向的版本目录是真实目录
+    const kinds = await vmExec(env, VM, `test -L /opt/deepsea/agent && test -d /opt/deepsea/agent-${version} && test ! -L /opt/deepsea/agent-${version}`);
+    expectExit0(kinds, 'test -L /opt/deepsea/agent && test -d the version directory');
   }, 3 * EXEC_MS + 10_000);
 
   test('vm-image / 中转端按版本放目录 / 管理端看到的版本', async () => {
@@ -446,21 +446,21 @@ describe('vm-image / 中转端按版本放目录', () => {
     // 镜像里还没升级过
     expect(h.lastUpgrade).toBeNull();
     // 和 VM 里的版本文件是同一个
-    const ver = await vmExec(env, VM, 'cat /opt/moor/agent/VERSION');
-    expectExit0(ver, 'cat /opt/moor/agent/VERSION');
+    const ver = await vmExec(env, VM, 'cat /opt/deepsea/agent/VERSION');
+    expectExit0(ver, 'cat /opt/deepsea/agent/VERSION');
     expect(ver.stdout.trim()).toBe(want);
   }, HEALTH_MS + EXEC_MS + 10_000);
 
   test('vm-image / 中转端按版本放目录 / 升级脚本和权限', async () => {
     const who = await vmExec(env, VM, 'id -un');
     expectExit0(who, 'id -un');
-    expect(who.stdout.trim(), '前提：exec 以 moor 执行').toBe('moor');
+    expect(who.stdout.trim(), '前提：exec 以 deepsea 执行').toBe('deepsea');
 
-    const st = await vmExec(env, VM, "stat -c '%U %a' /usr/local/sbin/moor-agent-upgrade /opt/moor");
-    expectExit0(st, 'stat moor-agent-upgrade /opt/moor');
+    const st = await vmExec(env, VM, "stat -c '%U %a' /usr/local/sbin/deepsea-agent-upgrade /opt/deepsea");
+    expectExit0(st, 'stat deepsea-agent-upgrade /opt/deepsea');
     const lines = st.stdout.split('\n').map((l) => l.trim()).filter((l) => l !== '');
     expect(lines, `stat printed:\n${st.stdout}`).toHaveLength(2);
-    for (const [i, what] of ['/usr/local/sbin/moor-agent-upgrade', '/opt/moor'].entries()) {
+    for (const [i, what] of ['/usr/local/sbin/deepsea-agent-upgrade', '/opt/deepsea'].entries()) {
       const [owner, mode] = lines[i]!.split(/\s+/);
       expect(owner, `${what}: ${lines[i]}`).toBe('root');
       expect(mode, `${what}: ${lines[i]}`).toMatch(/^[0-7]{3,4}$/);
@@ -468,15 +468,15 @@ describe('vm-image / 中转端按版本放目录', () => {
       expect(parseInt(mode!, 8) & 0o022, `${what}: ${lines[i]}`).toBe(0);
     }
     // 升级脚本能执行
-    const x = await vmExec(env, VM, 'test -x /usr/local/sbin/moor-agent-upgrade');
-    expectExit0(x, 'test -x /usr/local/sbin/moor-agent-upgrade');
+    const x = await vmExec(env, VM, 'test -x /usr/local/sbin/deepsea-agent-upgrade');
+    expectExit0(x, 'test -x /usr/local/sbin/deepsea-agent-upgrade');
 
-    // 暂存目录对 moor 可写
-    const w = await vmExec(env, VM, 'test -w /var/lib/moor/upgrade');
-    expectExit0(w, 'test -w /var/lib/moor/upgrade');
+    // 暂存目录对 deepsea 可写
+    const w = await vmExec(env, VM, 'test -w /var/lib/deepsea/upgrade');
+    expectExit0(w, 'test -w /var/lib/deepsea/upgrade');
 
-    // 安装目录 moor 不可写（需求正文：安装目录属 root，moor 用户不可写）：当前版本的目录和里面的代码
-    const nw = await vmExec(env, VM, 'd=$(readlink -f /opt/moor/agent); test -w "$d" || test -w "$d/VERSION" || test -w /opt/moor');
-    expect(nw.exitCode, `moor can write into the install directory\nstdout: ${nw.stdout}\nstderr: ${nw.stderr}`).toBe(1);
+    // 安装目录 deepsea 不可写（需求正文：安装目录属 root，deepsea 用户不可写）：当前版本的目录和里面的代码
+    const nw = await vmExec(env, VM, 'd=$(readlink -f /opt/deepsea/agent); test -w "$d" || test -w "$d/VERSION" || test -w /opt/deepsea');
+    expect(nw.exitCode, `deepsea can write into the install directory\nstdout: ${nw.stdout}\nstderr: ${nw.stderr}`).toBe(1);
   }, 5 * EXEC_MS + 10_000);
 });

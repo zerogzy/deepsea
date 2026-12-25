@@ -2,13 +2,13 @@
 //
 // 路由 VM 用路由镜像建，镜像里带着不依赖中转端口的东西（见 manager/hyperv/guest/router/）：
 // - /etc/nftables.conf：开机最早加载的"全部丢弃"规则集，seed 里的规则集加载之前路由 VM 什么都不转发、不回应；
-// - moor-router.service：cloud-init 写完 seed 的文件之后，加载 seed 里的 nftables 规则集、用 `ip -batch` 建 VLAN 子接口、
+// - deepsea-router.service：cloud-init 写完 seed 的文件之后，加载 seed 里的 nftables 规则集、用 `ip -batch` 建 VLAN 子接口、
 //   跑一次网关跟踪；
-// - moor-router-gateway 脚本和每 10 秒一次的 timer；
+// - deepsea-router-gateway 脚本和每 10 秒一次的 timer；
 // - dnsmasq（只在 vl* 上服务）。
 // 这个模块生成依赖中转端口和网卡 MAC 的部分，经路由 VM 自己的 seed 写进去。
 //
-// nftables 的结构（table inet moor，IPv4 和 IPv6 都过它）：
+// nftables 的结构（table inet deepsea，IPv4 和 IPv6 都过它）：
 // - 集合 vm_addr（ifname . ipv4_addr）：每个 VLAN 子接口 vl<v> 和它的 VM 地址；
 // - 集合 gw_addr（ifname . ipv4_addr）：每个 vl<v> 和它的网关地址；
 // - 集合 private（ipv4_addr，区间）：10/8、172.16/12、192.168/16、169.254/16、100.64/10；
@@ -22,20 +22,20 @@
 //   去 private 的丢弃，去 host_target 的丢弃，其余 IPv4 放行；
 // - 链 postrouting（nat）：出 uplink0 的 masquerade。
 //
-// 网关跟踪脚本 manager/hyperv/guest/router/moor-router-gateway（bash）的约定：
-// - 从环境变量 MOOR_ROUTER_CONF 指的文件（默认 /etc/moor-router/relay.env）读 `RELAY_PORT=<端口>`；
+// 网关跟踪脚本 manager/hyperv/guest/router/deepsea-router-gateway（bash）的约定：
+// - 从环境变量 DEEPSEA_ROUTER_CONF 指的文件（默认 /etc/deepsea-router/relay.env）读 `RELAY_PORT=<端口>`；
 //   文件不存在、没有这一项、不是 1–65535 的数字：不调用 ip 和 nft，退出码非 0；
 // - 运行 `ip -4 route show default dev uplink0`，取第一行 `via` 后面的地址作为新网关 B（多条默认路由只看第一行）；
-// - 运行 `nft list set inet moor host_target`，取 `elements = { A }` 里的地址作为当前值 A（没有 elements 就是空）；
+// - 运行 `nft list set inet deepsea host_target`，取 `elements = { A }` 里的地址作为当前值 A（没有 elements 就是空）；
 // - B 等于 A：不再调用 nft，退出码 0；
 // - 没有默认路由：不改，退出码 0；
 // - B 不是合法的点分十进制 IPv4 地址（含某段带前导零、大于 255）：不改，退出码非 0；
 // - `nft -f -` 失败：退出码非 0；
 // - B 不等于 A：只调用一次 `nft -f -`，stdin 是一个事务，正好这四行（顺序不变）：
-//     flush chain inet moor relay_target
-//     add rule inet moor relay_target meta l4proto tcp dnat ip to <B>:<端口>
-//     flush set inet moor host_target
-//     add element inet moor host_target { <B> }
+//     flush chain inet deepsea relay_target
+//     add rule inet deepsea relay_target meta l4proto tcp dnat ip to <B>:<端口>
+//     flush set inet deepsea host_target
+//     add element inet deepsea host_target { <B> }
 //   成功退出码 0。
 import { createHash } from 'node:crypto';
 import { HyperVParamError } from './errors.ts';
@@ -63,11 +63,11 @@ export interface RouterConfig {
   vlanBatch: string;
   /** 完整的 nftables 规则集（`nft -f` 的输入），中转端口已写进去。 */
   nftRuleset: string;
-  /** dnsmasq 的配置片段（/etc/dnsmasq.d/moor.conf）。 */
+  /** dnsmasq 的配置片段（/etc/dnsmasq.d/deepsea.conf）。 */
   dnsmasqConf: string;
   /** 路由 VM 的 network-config v2（JSON）：按 MAC 匹配两张网卡，命名为 trunk0、uplink0；uplink0 用 DHCP，trunk0 不配地址。 */
   networkConfig: string;
-  /** /etc/moor-router/relay.env：`RELAY_PORT=<端口>`。 */
+  /** /etc/deepsea-router/relay.env：`RELAY_PORT=<端口>`。 */
   relayEnv: string;
 }
 
@@ -137,7 +137,7 @@ export function nftRuleset(relayPort: number, dropAddresses?: readonly string[])
 # 由 manager/src/hyperv/router-config.ts 生成，不要手改。中转端口 ${relayPort}。
 flush ruleset
 
-table inet moor {
+table inet deepsea {
   set vm_addr {
     type ifname . ipv4_addr
     elements = {
@@ -164,12 +164,12 @@ table inet moor {
     elements = { ${drops.join(', ')} }`}
   }
 
-  # 上行的默认网关（宿主机），只放一个元素，由 moor-router-gateway 维护
+  # 上行的默认网关（宿主机），只放一个元素，由 deepsea-router-gateway 维护
   set host_target {
     type ipv4_addr
   }
 
-  # 只有一条规则：meta l4proto tcp dnat ip to <host_target>:${relayPort}，由 moor-router-gateway 整条替换
+  # 只有一条规则：meta l4proto tcp dnat ip to <host_target>:${relayPort}，由 deepsea-router-gateway 整条替换
   chain relay_target {
   }
 
@@ -265,10 +265,10 @@ export interface RouterSeed extends RouterConfig {
 
 /** 路由 VM 里 seed 写的文件。 */
 export const ROUTER_FILES = {
-  vlanBatch: '/etc/moor-router/vlans.batch',
-  nftRuleset: '/etc/moor-router/nftables.conf',
-  dnsmasqConf: '/etc/dnsmasq.d/moor.conf',
-  relayEnv: '/etc/moor-router/relay.env',
+  vlanBatch: '/etc/deepsea-router/vlans.batch',
+  nftRuleset: '/etc/deepsea-router/nftables.conf',
+  dnsmasqConf: '/etc/dnsmasq.d/deepsea.conf',
+  relayEnv: '/etc/deepsea-router/relay.env',
 } as const;
 
 /** 生成路由 VM 的 seed。name 是路由 VM 名（也是主机名）。 */
@@ -300,7 +300,7 @@ export function routerSeed(name: string, params: RouterConfigParams): RouterSeed
 /** 由路由 VM 名算出两张网卡的固定 MAC（本地管理位为 1、单播），同一个名字每次得到同样的值。 */
 export function routerMacs(name: string): { trunkMac: string; uplinkMac: string } {
   const mac = (role: string): string => {
-    const h = createHash('sha256').update(`moor-router:${name}:${role}`).digest();
+    const h = createHash('sha256').update(`deepsea-router:${name}:${role}`).digest();
     h[0] = (h[0]! & 0xfc) | 0x02; // 本地管理、单播
     return h.subarray(0, 6).toString('hex').toUpperCase();
   };

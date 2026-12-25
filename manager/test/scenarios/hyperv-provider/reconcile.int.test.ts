@@ -1,7 +1,7 @@
 // 场景测试：hyperv-provider / 和 Hyper-V 对不上时只告警
 // 依据：openspec/changes/p3b-vm-access/specs/hyperv-provider/spec.md「和 Hyper-V 对不上时只告警」；design.md 决策 4
 // （infra/reconcile.ts：基础设施就绪后跑一次，之后每 RECONCILE_MS 一次；库里未销毁、有 providerData 的 VM 在 Hyper-V 上
-// 是 missing 的告警 vm_missing，每台一次；Hyper-V 上 moor-vm- 开头、库里没有对应未销毁记录的告警 vm_orphan，带名字，
+// 是 missing 的告警 vm_missing，每台一次；Hyper-V 上 deepsea-vm- 开头、库里没有对应未销毁记录的告警 vm_orphan，带名字，
 // 每个名字一次；都不自动处理）。
 //
 // 时钟是注入的假时钟。注入的基础设施一开始就是就绪的，第一次核对在启动时还是在第一个 RECONCILE_READY_POLL_MS 到点时不规定：
@@ -20,8 +20,8 @@ const FIRST_RECONCILE_MS = RECONCILE_MS + RECONCILE_READY_POLL_MS + 60_000;
 /** 两次断言之间推进的时长：中间至少核对过一次。 */
 const NEXT_RECONCILE_MS = RECONCILE_MS + 60_000;
 
-const ORPHAN = 'moor-vm-ffffffffffff';
-const ORPHAN_2 = 'moor-vm-eeeeeeeeeeee';
+const ORPHAN = 'deepsea-vm-ffffffffffff';
+const ORPHAN_2 = 'deepsea-vm-eeeeeeeeeeee';
 
 let env: HvEnv | undefined;
 afterEach(async () => {
@@ -113,7 +113,7 @@ describe('hyperv-provider / 和 Hyper-V 对不上时只告警', () => {
     async () => {
       const { env, clock } = await start();
       const { s, hv } = env;
-      const others = ['moor-router', 'moor-dev', 'win11'];
+      const others = ['deepsea-router', 'moor-dev', 'win11'];
       for (const name of others) hv.addVm({ name });
       // 对照：同时放一台孤儿 VM，它的告警出现说明核对确实跑过
       hv.addVm({ name: ORPHAN });
@@ -129,7 +129,7 @@ describe('hyperv-provider / 和 Hyper-V 对不上时只告警', () => {
         expect(destructiveCalls(hv, name)).toEqual([]);
       }
       // 告警列表的全部内容（所有种类）都不提到这几台
-      expect(JSON.stringify(await alertList(s))).not.toMatch(/moor-router|moor-dev|win11/);
+      expect(JSON.stringify(await alertList(s))).not.toMatch(/deepsea-router|moor-dev|win11/);
     },
     POWER_TEST_TIMEOUT_MS,
   );

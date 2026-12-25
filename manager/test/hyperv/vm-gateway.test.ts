@@ -18,29 +18,29 @@ afterEach(async () => {
 });
 
 describe('token 和证书', () => {
-  test('接入 token 是 moor_at_ 格式，每次不同', () => {
+  test('接入 token 是 deepsea_at_ 格式，每次不同', () => {
     const a = newAgentToken();
     expect(a).toMatch(TEST_AGENT_TOKEN_PATTERN);
     expect(newAgentToken()).not.toBe(a);
   });
 
-  test('网关的服务器证书 SAN 有 moor-manager 和 localhost，由给出的 CA 签', async () => {
-    const gw = await startVmGateway({ vms: ['moor-test-unit-a'], host: '127.0.0.1' });
+  test('网关的服务器证书 SAN 有 deepsea-manager 和 localhost，由给出的 CA 签', async () => {
+    const gw = await startVmGateway({ vms: ['deepsea-test-unit-a'], host: '127.0.0.1' });
     opened.gw = gw;
     const cert = new X509Certificate(readFileSync(path.join(gw.dir, 'server.crt')));
-    expect(cert.subjectAltName).toContain('DNS:moor-manager');
+    expect(cert.subjectAltName).toContain('DNS:deepsea-manager');
     expect(cert.subjectAltName).toContain('DNS:localhost');
     expect(cert.verify(new X509Certificate(gw.caPem).publicKey)).toBe(true);
-    expect(gw.managerUrl).toBe(`wss://moor-manager:${gw.port}/agent`);
-    expect(gw.agentToken('moor-test-unit-a')).toMatch(TEST_AGENT_TOKEN_PATTERN);
+    expect(gw.managerUrl).toBe(`wss://deepsea-manager:${gw.port}/agent`);
+    expect(gw.agentToken('deepsea-test-unit-a')).toMatch(TEST_AGENT_TOKEN_PATTERN);
     expect(() => gw.agentToken('other')).toThrow(/unknown vm/);
   });
 });
 
 describe('连真的中转端', () => {
   test('上线、exec、下线', async () => {
-    const vm = 'moor-test-unit-b';
-    const gw = await startVmGateway({ vms: [vm, 'moor-test-unit-c'], host: '127.0.0.1' });
+    const vm = 'deepsea-test-unit-b';
+    const gw = await startVmGateway({ vms: [vm, 'deepsea-test-unit-c'], host: '127.0.0.1' });
     opened.gw = gw;
     const sh = testShell();
     const t0 = Date.now();
@@ -56,11 +56,11 @@ describe('连真的中转端', () => {
     const at = await gw.waitOnline(vm, 10_000, t0);
     expect(at).toBeGreaterThanOrEqual(t0);
     expect(gw.isOnline(vm)).toBe(true);
-    expect(gw.isOnline('moor-test-unit-c')).toBe(false);
+    expect(gw.isOnline('deepsea-test-unit-c')).toBe(false);
 
-    const r = await gw.exec(vm, 'echo moor-$((1+2))', { timeoutMs: 10_000 });
+    const r = await gw.exec(vm, 'echo deepsea-$((1+2))', { timeoutMs: 10_000 });
     expect(r.exitCode).toBe(0);
-    expect(r.stdout.trim()).toBe('moor-3');
+    expect(r.stdout.trim()).toBe('deepsea-3');
     const r2 = await gw.exec(vm, 'cat', { stdin: 'from-stdin' });
     expect(r2.stdout).toBe('from-stdin');
     // timeoutMs 是总期限：命令比它长时由中转端按剩下的时间结束，整次调用不超过总期限
@@ -79,9 +79,9 @@ describe('连真的中转端', () => {
   }, 30_000);
 
   test('waitOnline 超时：信息里有 VM 名', async () => {
-    const gw = await startVmGateway({ vms: ['moor-test-unit-d'], host: '127.0.0.1' });
+    const gw = await startVmGateway({ vms: ['deepsea-test-unit-d'], host: '127.0.0.1' });
     opened.gw = gw;
-    await expect(gw.waitOnline('moor-test-unit-d', 100)).rejects.toThrow(/moor-test-unit-d/);
+    await expect(gw.waitOnline('deepsea-test-unit-d', 100)).rejects.toThrow(/deepsea-test-unit-d/);
   });
 });
 

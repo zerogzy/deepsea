@@ -54,7 +54,7 @@ describe('hyperv-provider / VLAN 号的分配', () => {
       env = await startHvEnv();
       const vmId = await createVmApi(env.s, 'vm-a');
       expect(await vlanOf(env, vmId)).toBe(2);
-      // 建之前现查了 Moor 交换机上的 VLAN
+      // 建之前现查了 DeepSea 交换机上的 VLAN
       const listIdx = env.hv.calls.findIndex((c) => c.op === 'listSwitchVlans');
       const createIdx = env.hv.calls.findIndex((c) => c.op === 'createVm');
       expect(listIdx, '调了 listSwitchVlans').toBeGreaterThanOrEqual(0);
@@ -78,7 +78,7 @@ describe('hyperv-provider / VLAN 号的分配', () => {
       expect(await vlanOf(env, c)).toBe(4);
       const d = await destroyVm(s, b, 'vm-b');
       expect(d.status, `销毁 vm-b（error=${String(d.body?.error)}）`).toBe(200);
-      const onSwitch = hv.vms.flatMap((v) => v.adapters.filter((x) => x.switchName === 'moor-sw').map((x) => x.accessVlan));
+      const onSwitch = hv.vms.flatMap((v) => v.adapters.filter((x) => x.switchName === 'deepsea-sw').map((x) => x.accessVlan));
       expect(onSwitch.sort(), '前提：交换机上是 VLAN 2 和 4').toEqual([2, 4]);
 
       const e = await createVmApi(s, 'vm-d');
@@ -117,7 +117,7 @@ describe('hyperv-provider / VLAN 号的分配', () => {
     async () => {
       env = await startHvEnv();
       const { m, s, hv } = env;
-      const orphan = 'moor-vm-ffffffffffff';
+      const orphan = 'deepsea-vm-ffffffffffff';
       hv.addVm({ name: orphan, adapters: [accessAdapter(2)] });
       expect(m.store.vms.get('vm-ffffffffffff'), '前提：数据库里没有这台').toBeUndefined();
 
@@ -135,14 +135,14 @@ describe('hyperv-provider / VLAN 号的分配', () => {
       // 一台数据库里没有的 VM，网卡占满 2 到 4094
       const adapters: FakeAdapter[] = [];
       for (let v = 2; v <= 4094; v++) adapters.push(accessAdapter(v));
-      hv.addVm({ name: 'moor-vm-eeeeeeeeeeee', adapters });
+      hv.addVm({ name: 'deepsea-vm-eeeeeeeeeeee', adapters });
 
       const vmId = await createVmApi(s, 'vm-a');
       await waitCreateFailed(m, vmId);
       expect(m.store.vms.get(vmId)!.createFailed).toBe('provider_error');
       // Hyper-V 上没有建出新的 VM
       expect(hv.count('createVm')).toBe(0);
-      expect(hv.vms.map((v) => v.name)).toEqual(['moor-vm-eeeeeeeeeeee']);
+      expect(hv.vms.map((v) => v.name)).toEqual(['deepsea-vm-eeeeeeeeeeee']);
       expect(hv.vm(vmNameOf(vmId))).toBeUndefined();
     },
     HV_TEST_TIMEOUT_MS,

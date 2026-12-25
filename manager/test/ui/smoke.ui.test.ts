@@ -17,7 +17,7 @@ test('打开后台首页：出现登录表单，登录后的框架是隐藏的�
   expect(await ui.page.locator(tid(IDS.loginUsername)).isVisible()).toBe(true);
   expect(await ui.page.locator(tid(IDS.loginPassword)).getAttribute('type')).toBe('password');
   expect(await ui.page.locator(tid(IDS.app)).isVisible()).toBe(false);
-  expect(await ui.page.title()).toBe('Moor 管理后台');
+  expect(await ui.page.title()).toBe('DeepSea 管理后台');
   // 脚本确实跑起来了（登录表单是 app.js 查过没有会话之后才显示的）
   expect(await ui.page.locator(tid(IDS.loginForm)).isVisible()).toBe(true);
 });

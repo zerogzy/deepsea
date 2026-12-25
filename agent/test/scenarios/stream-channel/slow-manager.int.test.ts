@@ -9,7 +9,7 @@ import { randomBytes } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
-import { MAX_FRAME_BYTES, MAX_STREAMS_PER_CONNECTION, STREAM_MAX_DATA_BYTES } from '@moor/protocol';
+import { MAX_FRAME_BYTES, MAX_STREAMS_PER_CONNECTION, STREAM_MAX_DATA_BYTES } from '@deepsea/protocol';
 import { isResponse } from '../../../../manager/test/scenarios/helpers.ts';
 import { Cleanups } from '../session-helpers.ts';
 import { sendFsRpc, setupFiles } from '../file-helpers.ts';

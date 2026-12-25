@@ -278,14 +278,14 @@ export interface StreamGapData {
 /** claude 的消息超过帧上限或嵌套过深时，中转端发出的占位事件（放在会话事件的 msg 里），序号照常占用。 */
 export type EventOmittedEvent =
   | {
-      type: 'moor_event_omitted';
+      type: 'deepsea_event_omitted';
       reason: 'too_large';
       /** 原消息编码成 JSON 后按 UTF-8 的字节数。 */
       bytes: number;
     }
   | {
       /** 嵌套过深的消息中转端不编码，算不出字节数，所以不带 bytes。 */
-      type: 'moor_event_omitted';
+      type: 'deepsea_event_omitted';
       reason: 'too_deep';
     };
 
@@ -301,12 +301,12 @@ export interface ControlFailedData {
 }
 
 /**
- * 中转端追加的会话状态事件（放在会话事件的 msg 里）。中转端自己的事件 type 都以 moor_ 开头
+ * 中转端追加的会话状态事件（放在会话事件的 msg 里）。中转端自己的事件 type 都以 deepsea_ 开头
  * （例外是按线上格式合成的 control_request）。
  */
 export type SessionStateEvent =
-  | { type: 'moor_session_state'; state: 'ended'; reason: 'closed' | 'claude_exited' }
-  | { type: 'moor_session_state'; state: 'dormant'; reason: 'idle' | 'unattended' };
+  | { type: 'deepsea_session_state'; state: 'ended'; reason: 'closed' | 'claude_exited' }
+  | { type: 'deepsea_session_state'; state: 'dormant'; reason: 'idle' | 'unattended' };
 
 /**
  * 中转端按 claude stream-json 线上格式合成的审批请求事件（规格 session-approval）。
@@ -328,7 +328,7 @@ export interface ControlRequestEvent {
 
 /** 审批请求被回答或作废时追加的事件，每个请求恰好一条。 */
 export interface RequestSettledEvent {
-  type: 'moor_request_settled';
+  type: 'deepsea_request_settled';
   request_id: string;
   outcome: 'answered' | 'cancelled';
 }

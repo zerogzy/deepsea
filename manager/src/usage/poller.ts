@@ -2,8 +2,8 @@
 // 之后每 USAGE_POLL_INTERVAL_MS 一次；断开时停。对返回的每个（VM、日期、模型）整格替换，没返回的格子不动。
 // 取失败（离线、超时、出错、结果不合格式）只记 usage_poll_failed（vmId、错误类别），不改数据库。上一次还没回来时这一次跳过。
 // 结果来自 VM：模型名超过 MAX_MODEL_NAME 个字符的截断（和管理端统计一致），截断后撞在一起的以后一条为准。
-import { MANAGER_METHOD_TIMEOUT_MS } from '@moor/protocol';
-import type { AgentUsageDay } from '@moor/protocol';
+import { MANAGER_METHOD_TIMEOUT_MS } from '@deepsea/protocol';
+import type { AgentUsageDay } from '@deepsea/protocol';
 import type { Clock, TimerHandle } from '../clock.ts';
 import type { Gateway } from '../gateway.ts';
 import type { Logger } from '../log.ts';

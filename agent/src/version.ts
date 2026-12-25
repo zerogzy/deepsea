@@ -1,22 +1,22 @@
 // 中转端的版本和最近一次升级的结果（p3b-vm-access design.md 决策 9；agent-upgrade「中转端报告自己的版本」）。
 //
-// - 版本：包的根目录下的 VERSION 文件，一行 16 个小写十六进制字符。VM 里包装在 /opt/moor/agent-<版本>/，这个文件在
+// - 版本：包的根目录下的 VERSION 文件，一行 16 个小写十六进制字符。VM 里包装在 /opt/deepsea/agent-<版本>/，这个文件在
 //   agent/src/ 的上两级；从源码目录运行时那里没有这个文件，版本为 null。内容不合规（路径、太长、大写）也为 null。
-// - 最近一次升级：VM 里升级脚本写的 /var/lib/moor/upgrade/last.json，形如
+// - 最近一次升级：VM 里升级脚本写的 /var/lib/deepsea/upgrade/last.json，形如
 //   {"version":"<16 位>","ok":true|false,"reason":null|"<原因码>","at":"<ISO 时间>"}；没有或读不懂为 null。
 // 这些值只用来显示和决定要不要升级，不参与任何安全判断：VM 里的文件子账号都能改。
 import { closeSync, fstatSync, openSync, readSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGENT_VERSION_PATTERN } from '@moor/protocol';
-import type { LastUpgrade } from '@moor/protocol';
+import { AGENT_VERSION_PATTERN } from '@deepsea/protocol';
+import type { LastUpgrade } from '@deepsea/protocol';
 
 /** 包根目录下的 VERSION（相对本文件 ../../VERSION）。 */
 export const DEFAULT_VERSION_FILE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../VERSION');
 /** 升级脚本写结果的位置。 */
-export const DEFAULT_LAST_UPGRADE_FILE = '/var/lib/moor/upgrade/last.json';
+export const DEFAULT_LAST_UPGRADE_FILE = '/var/lib/deepsea/upgrade/last.json';
 /** 握手成功后写自己版本的文件（升级脚本据此判断新版本连上了）。目录由 systemd 的 RuntimeDirectory 建。 */
-export const DEFAULT_CONNECTED_FILE = '/run/moor-agent/connected';
+export const DEFAULT_CONNECTED_FILE = '/run/deepsea-agent/connected';
 
 /** 读版本文件。文件不在、读不了或内容不是 16 个小写十六进制字符（可带一个结尾换行）时返回 null。 */
 export function readAgentVersion(file: string = DEFAULT_VERSION_FILE): string | null {

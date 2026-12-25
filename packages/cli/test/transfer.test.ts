@@ -41,7 +41,7 @@ describe('placeDownloaded（下载放到目标，统一审查第 1 轮 S-client-
   const setup = () => {
     const dir = makeTempDir('place');
     dirs.push(dir);
-    const tmp = path.join(dir, '.t.moor-00000000.part');
+    const tmp = path.join(dir, '.t.deepsea-00000000.part');
     const target = path.join(dir, 't');
     writeFileSync(tmp, 'new');
     return { tmp, target };

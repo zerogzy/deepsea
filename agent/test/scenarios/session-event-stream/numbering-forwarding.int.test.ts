@@ -11,7 +11,7 @@ import {
   expectNoReplayErrors,
   getSession,
   isDelta,
-  isMoor,
+  isDeepSea,
   isResult,
   openSession,
   send,
@@ -55,7 +55,7 @@ describe('session-event-stream / 事件原样转发 / 转发 claude 的消息', 
 
     const evs = events(client, sid);
     expectConsecutive(evs, 1);
-    expect(evs.some(isMoor)).toBe(false);
+    expect(evs.some(isDeepSea)).toBe(false);
     expect(evs.map((e) => e.msg)).toEqual(claudeMessages(agent.claudes[0]!));
     expectNoReplayErrors(agent);
   });
@@ -69,21 +69,21 @@ describe('session-event-stream / 事件原样转发 / 超过上限的消息换�
     await send(client, sid, 'ping');
     await waitForResults(client, sid, 1, { timeoutMs: 15_000 });
 
-    // 原消息：模拟 claude 吐出的那一行（加了 moor_test_padding 的 assistant 消息），解析后重新编码
+    // 原消息：模拟 claude 吐出的那一行（加了 deepsea_test_padding 的 assistant 消息），解析后重新编码
     const proc = agent.claudes[0]!;
-    const bigLine = proc.outputs.find((l) => l.includes('"moor_test_padding"'));
+    const bigLine = proc.outputs.find((l) => l.includes('"deepsea_test_padding"'));
     expect(bigLine).toBeDefined();
     const bytes = Buffer.byteLength(JSON.stringify(JSON.parse(bigLine!)), 'utf8');
 
     const evs = events(client, sid);
     expectConsecutive(evs, 1);
-    const omitted = evs.filter(isMoor);
+    const omitted = evs.filter(isDeepSea);
     expect(omitted).toHaveLength(1);
-    expect(omitted[0]!.msg).toStrictEqual({ type: 'moor_event_omitted', reason: 'too_large', bytes });
+    expect(omitted[0]!.msg).toStrictEqual({ type: 'deepsea_event_omitted', reason: 'too_large', bytes });
     // 除了被换掉的那条，其余照常原样送达，包括之后的 result
-    const expected = claudeMessages(proc).map((m) => (m.moor_test_padding === undefined ? m : omitted[0]!.msg));
+    const expected = claudeMessages(proc).map((m) => (m.deepsea_test_padding === undefined ? m : omitted[0]!.msg));
     expect(evs.map((e) => e.msg)).toEqual(expected);
-    expect(evs.findIndex(isMoor)).toBeLessThan(evs.findIndex(isResult));
+    expect(evs.findIndex(isDeepSea)).toBeLessThan(evs.findIndex(isResult));
 
     // 中转端和管理端的连接没有断开
     expect(agent.agent.connection.connected).toBe(true);
@@ -111,11 +111,11 @@ describe('session-event-stream / 事件原样转发 / 嵌套过深的消息换�
 
     const evs = events(client, sid);
     expectConsecutive(evs, 1);
-    const omitted = evs.filter(isMoor);
+    const omitted = evs.filter(isDeepSea);
     expect(omitted).toHaveLength(1);
-    expect(omitted[0]!.msg).toStrictEqual({ type: 'moor_event_omitted', reason: 'too_deep' });
+    expect(omitted[0]!.msg).toStrictEqual({ type: 'deepsea_event_omitted', reason: 'too_deep' });
     expect(Object.keys(omitted[0]!.msg)).not.toContain('bytes');
-    const expected = claudeMessages(agent.claudes[0]!).map((m) => (m.moor_test_nested === undefined ? m : omitted[0]!.msg));
+    const expected = claudeMessages(agent.claudes[0]!).map((m) => (m.deepsea_test_nested === undefined ? m : omitted[0]!.msg));
     expect(evs.map((e) => e.msg)).toEqual(expected);
 
     expect(agent.agent.connection.connected).toBe(true);

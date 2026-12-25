@@ -81,7 +81,7 @@
 
 #### Scenario: 关闭休眠的会话
 - **WHEN** 客户端关闭一个已休眠的会话
-- **THEN** RPC 返回成功，事件流追加 `{"type":"moor_session_state","state":"ended","reason":"closed"}`，会话状态为 `ended`，期间不启动 claude 进程
+- **THEN** RPC 返回成功，事件流追加 `{"type":"deepsea_session_state","state":"ended","reason":"closed"}`，会话状态为 `ended`，期间不启动 claude 进程
 
 ### Requirement: claude 进程意外退出时会话结束
 
@@ -89,7 +89,7 @@ claude 进程意外退出时，中转端 SHALL 把该会话标为已结束，在
 
 #### Scenario: claude 进程崩溃
 - **WHEN** 一个会话的 claude 进程在回复过程中意外退出
-- **THEN** 该会话的事件流出现 `{"type":"moor_session_state","state":"ended","reason":"<原因>"}`；再向它发消息返回 `SESSION_ENDED`；同一中转端上的其他会话照常工作
+- **THEN** 该会话的事件流出现 `{"type":"deepsea_session_state","state":"ended","reason":"<原因>"}`；再向它发消息返回 `SESSION_ENDED`；同一中转端上的其他会话照常工作
 
 ### Requirement: 已结束的会话最多保留 16 个
 
@@ -174,7 +174,7 @@ claude 进程意外退出时，中转端 SHALL 把该会话标为已结束，在
 
 #### Scenario: 一轮进行中再发一条消息
 - **WHEN** 空闲时长配置为 T，会话的一轮进行中客户端又发了一条消息，claude 把两条消息合进同一轮，只发出一个 `result`
-- **THEN** 这个 `result` 之后 `session.list` 里会话的状态为 `idle`；之后再没有活动，满 T 后会话休眠，事件流出现 `{"type":"moor_session_state","state":"dormant","reason":"idle"}`
+- **THEN** 这个 `result` 之后 `session.list` 里会话的状态为 `idle`；之后再没有活动，满 T 后会话休眠，事件流出现 `{"type":"deepsea_session_state","state":"dormant","reason":"idle"}`
 
 #### Scenario: claude 自己开的新一轮
 - **WHEN** 一轮结束时 claude 还有一个后台任务在跑；任务完成后 claude 发出初始化消息，自己开了新的一轮

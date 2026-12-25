@@ -3,7 +3,7 @@
 // runBackup 的步骤（step 是 BackupStep，失败时报在哪一步）：
 //   mkdir     建备份目录（recursive），再建 `.tmp-<名字>-<随机>`；备份目录不在数据目录下时，Windows 上用 icacls 把
 //             备份目录和这个 .tmp- 目录（写任何文件之前）的权限都收到当前用户（参数数组，不经 shell；skipAcl 跳过）；
-//   database  moor.db：node:sqlite 的 backup() 从打开着的连接导出一致的副本，读它的 user_version，改成 DELETE 日志
+//   database  deepsea.db：node:sqlite 的 backup() 从打开着的连接导出一致的副本，读它的 user_version，改成 DELETE 日志
 //             模式（备份里不留 -wal、-shm）；
 //   certs     ca.*、agent-entry.*、client-entry.* 六个文件复制，私钥 chmod 0600；
 //   frp_token frp/token 有的话复制到 frp/token，chmod 0600；
@@ -62,7 +62,7 @@ export type BackupErrorCategory = 'no_space' | 'permission' | 'acl' | 'io';
 export type BackupStep = 'mkdir' | 'database' | 'certs' | 'frp_token' | 'audit' | 'manifest' | 'rename';
 
 export interface BackupFileEntry {
-  /** 相对备份根目录的路径，用 / 分隔，例如 moor.db、audit/2026-12-24.jsonl、frp/token。 */
+  /** 相对备份根目录的路径，用 / 分隔，例如 deepsea.db、audit/2026-12-24.jsonl、frp/token。 */
   name: string;
   size: number;
   /** 小写十六进制。 */

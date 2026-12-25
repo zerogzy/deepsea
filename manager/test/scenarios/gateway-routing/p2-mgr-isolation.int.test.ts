@@ -7,14 +7,14 @@
 // 做法：中转端用原始连接（tm.connectAgent）模拟，测试自己读请求、手写回应，精确控制它发出的帧。
 // "不投递"类断言都配一个对照：同一条中转端连接上、在被丢弃的帧之后发出的、发给 a 的帧确实到了
 // （同一条连接上管理端按顺序处理、按顺序转发，对照帧到了就说明前面那帧如果被转发也早该到了）。
-import { RESERVED_CID } from '@moor/protocol';
-import type { StreamFrame } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
+import type { StreamFrame } from '@deepsea/protocol';
 import { afterEach, describe, expect, test } from 'vitest';
 import { startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type { ReceivedFrame, TestConnection, TestManager } from '../../../../packages/test-kit/src/index.ts';
 import { isEvent, isRequest, isResponse, mustConnectAgent, mustConnectClient, sendRpc, subscribe, subWithVmAs } from '../helpers.ts';
 
-const PASSWORD = 'moor-test-pass-1';
+const PASSWORD = 'deepsea-test-pass-1';
 /** requestAgent 的期限（真实时钟；中转端是本机回环上的测试连接，回得很快）。 */
 const MGR_TIMEOUT_MS = 5000;
 

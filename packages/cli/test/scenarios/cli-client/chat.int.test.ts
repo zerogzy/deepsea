@@ -2,8 +2,8 @@
 // 依据：openspec/changes/p1a-session-interaction/specs/cli-client/spec.md（MODIFIED「交互式对话」）；
 // p0 design.md 决策 14（以 text_delta 为准，按消息 ID 去重）；p1a design.md 决策 1（sid 和 claudeSessionId 分开、
 // resume 接上未结束的会话时 attached）、决策 3（findConversation）、决策 4（休眠）、决策 10（CLI 的参数和提示：
-// --resume、--permission-mode；会话提示 "moor: session <sid> conversation <claudeSessionId>"，接上已有会话时末尾加
-// " (attached)"；休眠提示 "moor: session dormant (<reason>)"）、决策 11（createReplaySpawnSequence 记下启动参数，
+// --resume、--permission-mode；会话提示 "deepsea: session <sid> conversation <claudeSessionId>"，接上已有会话时末尾加
+// " (attached)"；休眠提示 "deepsea: session dormant (<reason>)"）、决策 11（createReplaySpawnSequence 记下启动参数，
 // SDK 写成 --name=<值>）。
 // 接口 packages/cli/src/main.ts 文件头（标准输出只放回复文字和结束标记 "[end]"，提示写在标准错误）。
 //
@@ -58,7 +58,7 @@ describe('cli-client / 交互式对话 / 发一条消息', () => {
     expect(listedSession).toBeDefined();
     expect(prompt.claudeSessionId).toBe(listedSession!.claudeSessionId);
 
-    cli.writeLine('hello moor');
+    cli.writeLine('hello deepsea');
 
     // 边生成边显示：文字出现时这一轮还没结束（result 还没产生），也还没有结束标记
     await cli.waitStdout((s) => s.includes(text!), 5000, 'reply text on stdout');
@@ -74,7 +74,7 @@ describe('cli-client / 交互式对话 / 发一条消息', () => {
     expect(argValue(proc.args, '--session-id')).toBe(prompt.claudeSessionId);
 
     // 发出去的就是输入的这一行
-    expect(received(proc, (m) => m.type === 'user' && JSON.stringify(m.message).includes('hello moor'))).toBe(true);
+    expect(received(proc, (m) => m.type === 'user' && JSON.stringify(m.message).includes('hello deepsea'))).toBe(true);
 
     // 等待下一行输入：没有退出
     await sleep(300);
@@ -287,11 +287,11 @@ describe('cli-client / 交互式对话 / 会话休眠', () => {
     await cli.waitEndMarks(1, 5000);
 
     // 前提：第一轮结束前没有休眠过，只启动过一次 claude
-    expect(cli.stderrLines().some((l) => l.startsWith('moor: session dormant')), 'session went dormant before its first turn ended').toBe(false);
+    expect(cli.stderrLines().some((l) => l.startsWith('deepsea: session dormant')), 'session went dormant before its first turn ended').toBe(false);
     expect(seq.spawns, 'claude was spawned more than once before the first turn ended').toHaveLength(1);
 
     // 空闲满 T 后休眠：提示会话已休眠和原因，不退出
-    await cli.waitStderrLine('moor: session dormant (idle)', T + 5000);
+    await cli.waitStderrLine('deepsea: session dormant (idle)', T + 5000);
     expect((await listSessions(client)).find((s) => s.sid === prompt.sid)?.state).toBe('dormant');
     await sleep(200);
     expect(cli.running).toBe(true);

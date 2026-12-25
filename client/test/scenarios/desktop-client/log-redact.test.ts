@@ -32,9 +32,9 @@ async function logRedact(): Promise<LogRedactApi> {
 }
 
 const REDACTED = '[REDACTED]';
-const TOKEN = 'moor-test-token-plain';
-const WRONG_TOKEN = 'moor-test-token-wrong';
-const MCP_SECRET = 'moor-mcp-secret';
+const TOKEN = 'deepsea-test-token-plain';
+const WRONG_TOKEN = 'deepsea-test-token-wrong';
+const MCP_SECRET = 'deepsea-mcp-secret';
 
 /** 建一个 writer，返回它和 sink 收到的各段。 */
 function capture(r: Redactor): { w: LogWriter; chunks: string[] } {
@@ -54,13 +54,13 @@ test('凭据不进日志和数据文件 / 脱敏层：按已知 token 精确替�
   expect(r.redact(`auth failed for ${WRONG_TOKEN}`)).toBe(`auth failed for ${REDACTED}`);
   expect(r.redact(`{"env":{"API_KEY":"${MCP_SECRET}"}}`)).toBe(`{"env":{"API_KEY":"${REDACTED}"}}`);
   // 只差一个字符的不是这个秘密，原样保留
-  expect(r.redact('moor-test-token-plai moor-test-token-plaim')).toBe('moor-test-token-plai moor-test-token-plaim');
+  expect(r.redact('deepsea-test-token-plai deepsea-test-token-plaim')).toBe('deepsea-test-token-plai deepsea-test-token-plaim');
   // 秘密里的字符按原文比较，不当正则
-  const special = 'moor-test.sec+ret(1)';
+  const special = 'deepsea-test.sec+ret(1)';
   r.addSecret(special);
-  expect(r.redact('moor-testXsecccret(1) moor-test.sec+ret(1)')).toBe(`moor-testXsecccret(1) ${REDACTED}`);
+  expect(r.redact('deepsea-testXsecccret(1) deepsea-test.sec+ret(1)')).toBe(`deepsea-testXsecccret(1) ${REDACTED}`);
   // 没有加进来的串不替换
-  expect(r.redact('moor-test-token-other')).toBe('moor-test-token-other');
+  expect(r.redact('deepsea-test-token-other')).toBe('deepsea-test-token-other');
 });
 
 test('凭据不进日志和数据文件 / 脱敏层：跨两次写入拼起来的 token 也被替换', async () => {
@@ -69,7 +69,7 @@ test('凭据不进日志和数据文件 / 脱敏层：跨两次写入拼起来�
   r.addSecret(TOKEN);
 
   // 切在 token 中间的两次写入
-  const cut = 'Authorization: Bearer moor-test-tok'.length;
+  const cut = 'Authorization: Bearer deepsea-test-tok'.length;
   const line = `Authorization: Bearer ${TOKEN} rejected\n`;
   const a = capture(r);
   a.w.write(line.slice(0, cut));
@@ -77,11 +77,11 @@ test('凭据不进日志和数据文件 / 脱敏层：跨两次写入拼起来�
   a.w.flush();
   expect(a.chunks.join('')).toBe(`Authorization: Bearer ${REDACTED} rejected\n`);
   // 写出的任何一段里都没有 token 的前半截
-  for (const c of a.chunks) expect(c).not.toContain('moor-test-tok');
+  for (const c of a.chunks) expect(c).not.toContain('deepsea-test-tok');
 
   // 切成三段，最后一段只是 token 的结尾，之后 flush
   const b = capture(r);
-  b.w.write('x moor-');
+  b.w.write('x deepsea-');
   b.w.write('test-token-pl');
   b.w.write('ain');
   b.w.flush();
@@ -96,7 +96,7 @@ test('凭据不进日志和数据文件 / 脱敏层：不含 token 的文字原�
   r.addSecret(MCP_SECRET);
 
   // 普通日志、中文、换行，以及末尾像是 token 开头但后面接不上的写入：flush 之后拼起来和输入一样
-  const inputs = ['2026-12-23T00:00:00.000Z uncaughtException: Error: boom\n', '连接断开，正在重连 moor-', 'test-xyz\n', 'trailing moor-test-tok'];
+  const inputs = ['2026-12-23T00:00:00.000Z uncaughtException: Error: boom\n', '连接断开，正在重连 deepsea-', 'test-xyz\n', 'trailing deepsea-test-tok'];
   const c = capture(r);
   for (const s of inputs) c.w.write(s);
   c.w.flush();
@@ -108,7 +108,7 @@ test('凭据不进日志和数据文件 / 脱敏层：不含 token 的文字原�
   // 没有加任何秘密时同样原样
   const empty = createRedactor();
   const d = capture(empty);
-  d.w.write('moor-test-token-plain is not registered\n');
+  d.w.write('deepsea-test-token-plain is not registered\n');
   d.w.flush();
-  expect(d.chunks.join('')).toBe('moor-test-token-plain is not registered\n');
+  expect(d.chunks.join('')).toBe('deepsea-test-token-plain is not registered\n');
 });

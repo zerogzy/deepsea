@@ -2,16 +2,16 @@
 //
 // 直接用 main 上的 startGateway 和 parseConfig，配置文件模式：证书和私钥写进本次运行的临时目录，配置对象经 parseConfig
 // 校验后交给 startGateway（等同于写一份配置文件再 loadConfig）。监听 0.0.0.0 的端口 0：VM 里的中转端经路由 VM 的
-// DNAT 连宿主机在 Default Switch 上的地址。证书由测试 CA 签，SAN 有 moor-manager 和 localhost。
+// DNAT 连宿主机在 Default Switch 上的地址。证书由测试 CA 签，SAN 有 deepsea-manager 和 localhost。
 //
-// 每台测试 VM 一个中转端 ID（就用 VM 名）和一个现生成的 `moor_at_` 开头的假 token，另配一个绑定它的使用端 token。
-// 测试用 @moor/client-core 连 /client，调 exec 在 VM 里执行命令（正式 VM 没有 sshd，exec 是唯一的入口）。
+// 每台测试 VM 一个中转端 ID（就用 VM 名）和一个现生成的 `deepsea_at_` 开头的假 token，另配一个绑定它的使用端 token。
+// 测试用 @deepsea/client-core 连 /client，调 exec 在 VM 里执行命令（正式 VM 没有 sshd，exec 是唯一的入口）。
 // token 只在内存里，只对这个测试网关有效。
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createClient } from '../../../packages/client-core/src/index.ts';
-import type { MoorClient } from '../../../packages/client-core/src/index.ts';
+import type { DeepSeaClient } from '../../../packages/client-core/src/index.ts';
 import type { ExecResult } from '../../../packages/protocol/src/index.ts';
 import { makeTempDir } from '../../../packages/test-kit/src/index.ts';
 import { parseConfig } from '../../src/config.ts';
@@ -22,14 +22,14 @@ import { createLogger } from '../../src/log.ts';
 import { generateCa, issueServerCert } from '../../src/tls.ts';
 import { generateToken, hashToken } from '../../src/tokens.ts';
 
-/** 测试用接入 token 的格式：`moor_at_` 加 43 个 base64url 字符。 */
-export const TEST_AGENT_TOKEN_PATTERN = /^moor_at_[A-Za-z0-9_-]{43}$/;
-export const SERVER_CERT_HOSTS = ['moor-manager', 'localhost'] as const;
+/** 测试用接入 token 的格式：`deepsea_at_` 加 43 个 base64url 字符。 */
+export const TEST_AGENT_TOKEN_PATTERN = /^deepsea_at_[A-Za-z0-9_-]{43}$/;
+export const SERVER_CERT_HOSTS = ['deepsea-manager', 'localhost'] as const;
 /** exec 的总期限里留给"命令结束到回应到达"的时间。 */
 export const EXEC_REPLY_MARGIN_MS = 3_000;
 
 export function newAgentToken(): string {
-  return `moor_at_${generateToken()}`;
+  return `deepsea_at_${generateToken()}`;
 }
 
 /** 网关日志里中转端上线、下线的事件。 */
@@ -44,7 +44,7 @@ export interface VmGateway {
   readonly port: number;
   /** 测试 CA 的证书 PEM：写进 VM 的 seed，使用端也用它。 */
   readonly caPem: string;
-  /** VM 里中转端连的地址：wss://moor-manager:<端口>/agent。 */
+  /** VM 里中转端连的地址：wss://deepsea-manager:<端口>/agent。 */
   readonly managerUrl: string;
   /** 放证书和私钥的临时目录。 */
   readonly dir: string;
@@ -58,7 +58,7 @@ export interface VmGateway {
   waitOnline(vm: string, timeoutMs: number, since?: number): Promise<number>;
   waitOffline(vm: string, timeoutMs: number, since?: number): Promise<number>;
   /** 这台 VM 的使用端（第一次调用时建立）。 */
-  client(vm: string): MoorClient;
+  client(vm: string): DeepSeaClient;
   /**
    * 经使用端在 VM 里执行命令。timeoutMs（默认 30 秒）是总期限：等连上、命令本身、等回应都算在里面，
    * 交给中转端的命令期限是剩下的时间减去 EXEC_REPLY_MARGIN_MS。
@@ -123,7 +123,7 @@ export async function startVmGateway(options: VmGatewayOptions): Promise<VmGatew
     }
   });
   const gateway: Gateway = await startGateway({ config, logger });
-  const clients = new Map<string, MoorClient>();
+  const clients = new Map<string, DeepSeaClient>();
 
   const waitEvent = (vm: string, want: AgentEvent['event'][], timeoutMs: number, since: number): Promise<number> =>
     new Promise((resolve, reject) => {
@@ -145,7 +145,7 @@ export async function startVmGateway(options: VmGatewayOptions): Promise<VmGatew
       if (!check()) waiters.add(check);
     });
 
-  const client = (vm: string): MoorClient => {
+  const client = (vm: string): DeepSeaClient => {
     const token = clientTokens.get(vm);
     if (token === undefined) throw new Error(`unknown vm ${vm}`);
     let c = clients.get(vm);
@@ -159,7 +159,7 @@ export async function startVmGateway(options: VmGatewayOptions): Promise<VmGatew
   return {
     port: gateway.port,
     caPem: ca.certPem,
-    managerUrl: `wss://moor-manager:${gateway.port}/agent`,
+    managerUrl: `wss://deepsea-manager:${gateway.port}/agent`,
     dir,
     logLines,
     events,

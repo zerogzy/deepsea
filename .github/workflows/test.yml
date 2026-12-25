@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
-  MOOR_CI: '1'
+  DEEPSEA_CI: '1'
 
 defaults:
   run:
@@ -41,7 +41,7 @@ jobs:
     timeout-minutes: 15
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      MOOR_SKIP_FRP: '1'
+      DEEPSEA_SKIP_FRP: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,7 +64,7 @@ jobs:
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       # 同时跑的测试文件压到 2 个（vitest.config.ts 的 maxWorkersCap；4 核 runner 默认算出 3），原因见 docs/ci.md
-      MOOR_MAX_WORKERS: '2'
+      DEEPSEA_MAX_WORKERS: '2'
     strategy:
       fail-fast: false
       matrix:
@@ -90,7 +90,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 20
     env:
-      MOOR_SKIP_FRP: '1'
+      DEEPSEA_SKIP_FRP: '1'
     strategy:
       fail-fast: false
       matrix:
@@ -116,7 +116,7 @@ jobs:
     timeout-minutes: 20
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      MOOR_SKIP_FRP: '1'
+      DEEPSEA_SKIP_FRP: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

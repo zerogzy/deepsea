@@ -2,14 +2,14 @@
 // 依据：openspec/changes/p1a-session-interaction/specs/cli-client/spec.md（ADDED「回答审批和提问」）；
 // p1a design.md 决策 6（审批和提问合成为 control_request 事件，session.answer 回答；allow 没给 updatedInput 时
 // 中转端填上原始 input）、决策 10（CLI 的提示和回答：
-//   审批先打印一行 "moor: allow <工具名>? [y/n]"，再完整打印参数的 JSON（缩进格式，每行前面再加两个空格，不截短），
-//   最后再打印一次 "moor: allow <工具名>? [y/n]"（统一审查第 2 轮安全2-1）；JSON 字符串里连续超过 8 个的空白写成 \uXXXX；
+//   审批先打印一行 "deepsea: allow <工具名>? [y/n]"，再完整打印参数的 JSON（缩进格式，每行前面再加两个空格，不截短），
+//   最后再打印一次 "deepsea: allow <工具名>? [y/n]"（统一审查第 2 轮安全2-1）；JSON 字符串里连续超过 8 个的空白写成 \uXXXX；
 //   y 允许，n 拒绝，拒绝的 message 为 "denied by user"；
 //   提问逐题打印题目和编号后的选项，输入编号选对应选项的 label，全部读完后以 {...input, answers: {题目: 回答}} 允许；
 //   队首请求的提示打印之后输入的下一行才是它的回答，提示打印之前已经输入、还在排队的行仍作为普通消息，排在后面发送；
-//   打印提示时有这样的行，提示之前先打印 "moor: <N> earlier line(s) will be handled after this request, not as its answer"
+//   打印提示时有这样的行，提示之前先打印 "deepsea: <N> earlier line(s) will be handled after this request, not as its answer"
 //   （统一审查第 2 轮安全2-3）；
-//   在别处结束时提示 "moor: request <ID> settled elsewhere" 并移出队列）、决策 11（回放核对审批回答的 behavior，
+//   在别处结束时提示 "deepsea: request <ID> settled elsewhere" 并移出队列）、决策 11（回放核对审批回答的 behavior，
 //   inputMessages 记下 SDK 写入的每一行）。
 // 接口 packages/cli/src/main.ts 文件头（提示写标准错误，标准输出只放回复文字和结束标记）。
 //
@@ -17,13 +17,13 @@
 // - 会话以 default 权限模式打开（chat --permission-mode default，与录制 perm-allow / perm-deny / ask-question 一致）。
 // - 交给 claude 的回答从模拟 claude 的 inputMessages 里取（SDK 写入的 control_response），断言 behavior、
 //   updatedInput、message、answers。回放本身也核对 behavior 和录制相同，不同就以 1 退出。
-// - 审批提示：一个请求的提示是一段：开头一行 "moor: allow <工具名>? [y/n]"，紧跟着以两个空格开头的连续行（参数的 JSON），
+// - 审批提示：一个请求的提示是一段：开头一行 "deepsea: allow <工具名>? [y/n]"，紧跟着以两个空格开头的连续行（参数的 JSON），
 //   JSON 之后紧跟着再一行同样的提示，这一行是这段的最后一行。把 JSON 那几行去掉两格拼起来，
 //   按 JSON 解析后和录制里请求的 input 比较（决策 10 规定缩进格式，但没规定缩进宽度以外的空白，这里不逐字比）。
 //   同一个请求的提示段只打印一次：整个标准错误里这行提示恰好出现两次，一次在 JSON 之前，一次紧跟在 JSON 之后。
 //   参数里特殊字符的转义（DEL、C1、双向控制、零宽、分隔符、连续超过 8 个的空白写成 \uXXXX）由单元测试覆盖，
 //   这里的录制参数里没有这些字符。
-// - "moor: <N> earlier line(s) will be handled after this request, not as its answer"：「提示之前输入的行不算回答」两条断言
+// - "deepsea: <N> earlier line(s) will be handled after this request, not as its answer"：「提示之前输入的行不算回答」两条断言
 //   它在提示之前出现、N 为 1；其余测试提示之前没有排队的行，断言标准错误里没有这行说明。
 // - 提问的显示格式决策 10 只写了"题目和编号后的选项"，这里只断言题目出现、选项带编号 1、2，按这个顺序。
 // - 本连接自己回答的请求不该提示"在别处结束"：批准、拒绝、提问三条断言标准错误里没有 "settled elsewhere"。
@@ -45,7 +45,7 @@
 //   审批先输入 "n"，提示后输入 "y"（预先的 n 被当成回答的话，回放核对 behavior 时就会报错）。
 // - 和「请求在别处被回答」一样，录制里没有第二条用户消息：预先输入的那一行在这一轮结束后作为用户消息交给 claude，
 //   回放记下的唯一错误就是"录制结束后又收到一条 user"。断言它在审批回答之后、作为第二条用户消息写入。
-// - 打印提示时预先输入的那一行还在排队，所以提示之前要有 "moor: 1 earlier line(s) will be handled after this request, not as its answer"：
+// - 打印提示时预先输入的那一行还在排队，所以提示之前要有 "deepsea: 1 earlier line(s) will be handled after this request, not as its answer"：
 //   审批断言它在提示段开头那一行之前，提问断言它在题目那一行之前。
 //
 // 「等回答时的回复文字」（规格同一 Requirement 末句；决策 10「等回答时的输出」：队首请求的提示打印之后、到读到有效回答
@@ -53,7 +53,7 @@
 // - 录制：在 perm-allow 的基础上，在 claude 发出审批请求（can_use_tool 的 control_request）那一行之后、
 //   SDK 写入审批回答那一行之前，插入 claude 输出的一段回复文字：同一条消息（api_message_id 与录制里这条消息相同）
 //   里一个新的文字块，content_block_start / 两个 text_delta / content_block_stop，格式照录制里已有的文字块。
-//   文字里有一行可辨认的标记文字和一行与审批提示一模一样的 "moor: allow Read? [y/n]"，两个增量的分界故意落在
+//   文字里有一行可辨认的标记文字和一行与审批提示一模一样的 "deepsea: allow Read? [y/n]"，两个增量的分界故意落在
 //   假提示行的中间，用来核对写出时内容不缺。不插 assistant 消息：CLI 只在某条消息的增量没显示过时才显示完整消息的
 //   文字，这里不依赖这条规则。插入后各行行号按顺序重排（属于"在真实录制基础上修改"，只加回复文字，不改原有的行）。
 // - 回放规则（test-kit/src/replay.ts 文件头）：out 行由它之前最近的一条 in 行触发，插入的行之前最近的 in 行是第一条
@@ -62,8 +62,8 @@
 //   序号；模拟 claude 也已经吐出了这一行，且还没收到任何审批回答。中转端按序号把同样的事件发给 CLI 的订阅，
 //   之后再等 CLI 打印完整的提示段，并留 500 毫秒让 CLI 收完紧随其后的这几条事件（测不到 CLI 的连接本身，只能这样）。
 // - 断言：回答之前标准输出里没有标记文字、没有假提示行，这一轮还没结束；标准错误最后一个完整行仍是真的审批提示
-//   "moor: allow Bash? [y/n]"，标准错误里没有假提示。输入 y 之后，这一轮照常结束，标准输出恰好是这一轮所有
-//   text_delta 拼起来的文字加结束标记（插入的文字在前、原有的 "moor-perm-ok" 在后），标记文字和假提示行各只出现一次。
+//   "deepsea: allow Bash? [y/n]"，标准错误里没有假提示。输入 y 之后，这一轮照常结束，标准输出恰好是这一轮所有
+//   text_delta 拼起来的文字加结束标记（插入的文字在前、原有的 "…-perm-ok"（录制里是旧产品名开头的写法）在后），标记文字和假提示行各只出现一次。
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording, withFaults } from '../../../../test-kit/src/index.ts';
 import type { ReplayScript } from '../../../../test-kit/src/index.ts';
@@ -92,7 +92,7 @@ import type { Cli } from './helpers.ts';
 const cleanups = new Cleanups();
 afterEach(() => cleanups.run());
 
-const ALLOW_HEADER = (tool: string): string => `moor: allow ${tool}? [y/n]`;
+const ALLOW_HEADER = (tool: string): string => `deepsea: allow ${tool}? [y/n]`;
 const SETTLED_ELSEWHERE = 'settled elsewhere';
 
 /**
@@ -126,7 +126,7 @@ function approvalPromptShown(cli: Cli, tool: string): boolean {
 }
 
 /**
- * 等审批提示段出现：开头一行 "moor: allow <工具>? [y/n]"，之后是参数的 JSON（缩进格式，每行前面再加两个空格），
+ * 等审批提示段出现：开头一行 "deepsea: allow <工具>? [y/n]"，之后是参数的 JSON（缩进格式，每行前面再加两个空格），
  * JSON 之后紧跟着再一行同样的提示，作为这段的最后一行。等到末尾那一行也完整写出为止。
  * 断言这个请求的提示段只打印了一次（提示行总共两行：开头一行、末尾一行），返回参数部分去掉两格拼起来后解析出的值。
  */
@@ -157,7 +157,7 @@ async function waitApprovalPrompt(cli: Cli, tool: string): Promise<unknown> {
   return JSON.parse(body.join('\n'));
 }
 
-const EARLIER_NOTICE = (n: number): string => `moor: ${n} earlier line(s) will be handled after this request, not as its answer`;
+const EARLIER_NOTICE = (n: number): string => `deepsea: ${n} earlier line(s) will be handled after this request, not as its answer`;
 const EARLIER_NOTICE_PATTERN = /earlier line\(s\) will be handled after this request/;
 
 /** 断言标准错误里没有"预先输入的行之后才处理、不作为回答"的说明（提示之前没有排队的行）。 */
@@ -165,7 +165,7 @@ function expectNoEarlierNotice(cli: Cli): void {
   expect(cli.stderr, `unexpected earlier-lines notice\n${cli.describe()}`).not.toMatch(EARLIER_NOTICE_PATTERN);
 }
 
-/** 断言 "moor: <n> earlier line(s) ..." 恰好出现一次，且在第一个满足 isPrompt 的标准错误行之前。 */
+/** 断言 "deepsea: <n> earlier line(s) ..." 恰好出现一次，且在第一个满足 isPrompt 的标准错误行之前。 */
 function expectEarlierNoticeBefore(cli: Cli, n: number, isPrompt: (line: string) => boolean): void {
   const lines = completeStderrLines(cli);
   const noticeAts = lines.flatMap((l, i) => (l === EARLIER_NOTICE(n) ? [i] : []));
@@ -313,7 +313,7 @@ describe('cli-client / 回答审批和提问 / 请求在别处被回答', () => 
     await ok(client, 'session.answer', { sid, requestId, response: { behavior: 'allow' } });
 
     // 提示这个请求已在别处结束；这一轮照常结束
-    await cli.waitStderrLine(`moor: request ${requestId} settled elsewhere`, 5000);
+    await cli.waitStderrLine(`deepsea: request ${requestId} settled elsewhere`, 5000);
     await cli.waitEndMarks(1, 5000);
     expect(cli.stdout).toBe(turnOutput(text!));
     const proc = agent.claudes[0]!;
@@ -448,7 +448,7 @@ describe('cli-client / 回答审批和提问 / 提示之前输入的行不算回
 });
 
 /** 插入的回复文字里可辨认的标记行。 */
-const WAIT_MARKER = 'moor-wait-marker: reply text written while the approval prompt is open';
+const WAIT_MARKER = 'deepsea-wait-marker: reply text written while the approval prompt is open';
 /** 插入的回复文字里和审批提示一模一样的假提示行。 */
 const FAKE_PROMPT = ALLOW_HEADER('Read');
 

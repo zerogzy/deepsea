@@ -13,7 +13,7 @@ import type { OpRunner } from '../../src/hyperv/vms.ts';
 import { generateCa } from '../../src/tls.ts';
 import { readIso } from '../scenarios/vm-provisioning/iso-reader.ts';
 
-const TOKEN = 'moor_at_cli-unit-token-0123456789';
+const TOKEN = 'deepsea_at_cli-unit-token-0123456789';
 let caFile = '';
 
 beforeAll(async () => {
@@ -56,9 +56,9 @@ function vmArgs(root: string, image: string): string[] {
     '--memory-mib', '2048',
     '--disk-gib', '40',
     '--vlan', '100',
-    '--manager-url', 'wss://moor-manager:8443/agent',
+    '--manager-url', 'wss://deepsea-manager:8443/agent',
     '--ca', caFile,
-    '--switch', 'moor-sw',
+    '--switch', 'deepsea-sw',
     '--base-image', image,
     '--vm-root', root,
   ];
@@ -113,18 +113,18 @@ describe('token 只从 stdin 读', () => {
     const iso = readIso(readFileSync(path.join(root, 'vm-a', 'seed.iso')));
     const ud = iso.files.find((f) => f.name === 'user-data')!.data.toString('utf8');
     const parsed = JSON.parse(ud.slice(ud.indexOf('\n') + 1)) as { write_files: { path: string; content: string }[] };
-    const tokenFile = parsed.write_files.find((f) => f.path === '/etc/moor/agent.token');
+    const tokenFile = parsed.write_files.find((f) => f.path === '/etc/deepsea/agent.token');
     expect(tokenFile?.content).toBe(`${TOKEN}\n`);
   });
 
   test('stdin 的 token 不合格：退出 1，错误指出 token，不回显它的任何片段', async () => {
     const { root, image } = vmSetup();
-    const bad = 'moor_at_secretpart has-space-tail';
+    const bad = 'deepsea_at_secretpart has-space-tail';
     const t = io({ stdin: bad });
     expect(await runCli(vmArgs(root, image), t.value)).toBe(1);
     const all = [...t.out, ...t.err].join('\n');
     expect(t.err.join('\n')).toContain('token');
-    for (const piece of ['moor_at_secretpart', 'secretpart', 'has-space-tail']) expect(all).not.toContain(piece);
+    for (const piece of ['deepsea_at_secretpart', 'secretpart', 'has-space-tail']) expect(all).not.toContain(piece);
     expect(t.calls).toEqual([]);
   });
 });
@@ -137,7 +137,7 @@ describe('其他命令', () => {
       ['Off', 'stopped'],
     ] as const) {
       const t = io({ respond: () => ({ state }) });
-      expect(await runCli(['state', '--name', 'moor-test-1-none'], t.value)).toBe(0);
+      expect(await runCli(['state', '--name', 'deepsea-test-1-none'], t.value)).toBe(0);
       expect(t.out).toEqual([want]);
     }
   });
@@ -150,28 +150,28 @@ describe('其他命令', () => {
 
   test('remove-vm、install-network、remove-network 调对应的操作', async () => {
     const { root, image } = vmSetup();
-    const t = io({ respond: (op) => (op === 'getSwitch' ? { name: 'moor-sw', switchType: 'Private' } : null) });
+    const t = io({ respond: (op) => (op === 'getSwitch' ? { name: 'deepsea-sw', switchType: 'Private' } : null) });
     expect(await runCli(['remove-vm', '--name', 'vm-a', '--vm-root', root], t.value)).toBe(0);
     expect(
-      await runCli(['install-network', '--switch', 'moor-sw', '--router', 'moor-router', '--router-image', image, '--vm-root', root, '--relay-port', '7443'], t.value),
+      await runCli(['install-network', '--switch', 'deepsea-sw', '--router', 'deepsea-router', '--router-image', image, '--vm-root', root, '--relay-port', '7443'], t.value),
     ).toBe(0);
-    expect(await runCli(['remove-network', '--switch', 'moor-sw', '--router', 'moor-router', '--vm-root', root, '--keep-switch'], t.value)).toBe(0);
+    expect(await runCli(['remove-network', '--switch', 'deepsea-sw', '--router', 'deepsea-router', '--vm-root', root, '--keep-switch'], t.value)).toBe(0);
     expect(t.calls.map((c) => c.op)).toEqual(['listVms', 'removeVm', 'getSwitch', 'createRouterVm', 'listVms', 'removeVm']);
   });
 
   test('install-network 的 --drop 可重复，地址进路由 VM 的规则集；不合规的地址不调 Hyper-V（p3b-vm-access 决策 5）', async () => {
     const { root, image } = vmSetup();
-    const t = io({ respond: (op) => (op === 'getSwitch' ? { name: 'moor-sw', switchType: 'Private' } : null) });
-    const base = ['install-network', '--switch', 'moor-sw', '--router', 'moor-router', '--router-image', image, '--vm-root', root, '--relay-port', '7443'];
+    const t = io({ respond: (op) => (op === 'getSwitch' ? { name: 'deepsea-sw', switchType: 'Private' } : null) });
+    const base = ['install-network', '--switch', 'deepsea-sw', '--router', 'deepsea-router', '--router-image', image, '--vm-root', root, '--relay-port', '7443'];
     expect(await runCli([...base, '--drop', '8.8.4.4', '--drop', '1.0.0.1'], t.value)).toBe(0);
     const create = t.calls.find((c) => c.op === 'createRouterVm')!;
     const iso = readIso(readFileSync(create.params.seedPath as string));
     const ud = iso.files.find((f) => f.name === 'user-data')!.data.toString('utf8');
     expect(ud).toContain('8.8.4.4, 1.0.0.1');
 
-    const bad = io({ respond: (op) => (op === 'getSwitch' ? { name: 'moor-sw', switchType: 'Private' } : null) });
+    const bad = io({ respond: (op) => (op === 'getSwitch' ? { name: 'deepsea-sw', switchType: 'Private' } : null) });
     const other = vmSetup();
-    const badArgs = ['install-network', '--switch', 'moor-sw', '--router', 'moor-router', '--router-image', other.image, '--vm-root', other.root, '--relay-port', '7443'];
+    const badArgs = ['install-network', '--switch', 'deepsea-sw', '--router', 'deepsea-router', '--router-image', other.image, '--vm-root', other.root, '--relay-port', '7443'];
     expect(await runCli([...badArgs, '--drop', '1.2.3.4/0'], bad.value)).not.toBe(0);
     expect(bad.calls).toEqual([]);
   });

@@ -1,11 +1,11 @@
 // 中转端配置（tasks 5.2）：一个 JSON 文件。
 //
-// 示例（开发 VM 上 ~/moor-agent/agent.json，不进仓库）：
+// 示例（开发 VM 上 ~/deepsea-agent/agent.json，不进仓库）：
 //   {
 //     "managerUrl": "wss://<宿主机>.mshome.net:8443/agent",
 //     "ca": "ca.crt",
 //     "tokenFile": "agent.token",
-//     "claudePath": "/home/moor/.local/bin/claude",
+//     "claudePath": "/home/deepsea/.local/bin/claude",
 //     "shell": "/bin/bash"
 //   }
 // 相对路径相对配置文件所在目录。claudePath 可省略（用 SDK 自带的查找）；shell 默认 /bin/bash；

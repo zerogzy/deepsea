@@ -71,7 +71,7 @@ describe('client-package / 安装包过期时提示', () => {
 
 describe('client-package / 下载安装包', () => {
   test(
-    'client-package / 下载安装包 / 下载：已有一个包，登录的管理员请求下载，返回 200，附件，文件名 Moor-*.zip，内容和数据目录里的包逐字节相同',
+    'client-package / 下载安装包 / 下载：已有一个包，登录的管理员请求下载，返回 200，附件，文件名 DeepSea-*.zip，内容和数据目录里的包逐字节相同',
     async () => {
       tm = await startWithFake(fakeBuild());
       const s = await tm.adminSession();
@@ -85,7 +85,7 @@ describe('client-package / 下载安装包', () => {
       const m = /^attachment;\s*filename="([^"]+)"$/i.exec(cd);
       expect(m, `Content-Disposition：${cd}`).not.toBeNull();
       const fileName = m![1]!;
-      expect(fileName.startsWith('Moor-'), fileName).toBe(true);
+      expect(fileName.startsWith('DeepSea-'), fileName).toBe(true);
       expect(fileName.endsWith('.zip'), fileName).toBe(true);
       expect(fileName).toBe(built.current.fileName);
       const onDisk = readFileSync(path.join(pkgDir(tm), built.current.fileName));
@@ -128,7 +128,7 @@ describe('client-package / 下载安装包', () => {
       expect(res.headers['content-disposition']).toBeUndefined();
       expect(res.body.subarray(0, 2).toString('latin1')).not.toBe('PK');
       // 带一个不存在的会话也一样
-      const bad = await rawGet(tm, DOWNLOAD_PATH, 'moor_admin=moor-test-not-a-session');
+      const bad = await rawGet(tm, DOWNLOAD_PATH, 'deepsea_admin=deepsea-test-not-a-session');
       expect(bad.status).toBe(401);
     },
     MANAGER_TEST_MS,

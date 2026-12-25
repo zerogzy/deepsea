@@ -77,10 +77,10 @@ function setup(): { root: string; params: CreateVmParams } {
       memoryMiB: 2048,
       diskGiB: 40,
       vlan: 100,
-      managerUrl: 'wss://moor-manager:8443/agent',
+      managerUrl: 'wss://deepsea-manager:8443/agent',
       caPem,
-      token: 'moor_at_vms-unit-token',
-      switchName: 'moor-sw',
+      token: 'deepsea_at_vms-unit-token',
+      switchName: 'deepsea-sw',
       baseImage: image,
       vmRoot: root,
     },
@@ -102,7 +102,7 @@ describe('createVm', () => {
       memoryMiB: 2048,
       diskGiB: 40,
       vlan: 100,
-      switchName: 'moor-sw',
+      switchName: 'deepsea-sw',
       baseImage: params.baseImage,
       vmRoot: root,
       seedPath: path.join(root, 'vm-a', 'seed.iso'),
@@ -643,7 +643,7 @@ describe('installNetwork、removeNetwork', () => {
     writeFileSync(image, 'router');
     return { base, root, image };
   }
-  const net = (root: string, image: string) => ({ switchName: 'moor-sw', routerName: 'moor-router', routerImage: image, vmRoot: root, relayPort: 7443 });
+  const net = (root: string, image: string) => ({ switchName: 'deepsea-sw', routerName: 'deepsea-router', routerImage: image, vmRoot: root, relayPort: 7443 });
 
   test('交换机不存在：建交换机，再写 seed、建路由 VM；MAC 固定，seed 里有中转端口', async () => {
     const { root, image } = netSetup();
@@ -655,15 +655,15 @@ describe('installNetwork、removeNetwork', () => {
     });
     const r = await installNetwork(net(root, image), { runner: run });
     expect(calls.map((c) => c.op)).toEqual(['getSwitch', 'createSwitch', 'createRouterVm']);
-    const macs = routerMacs('moor-router');
-    expect(r).toEqual({ switchName: 'moor-sw', switchCreated: true, routerName: 'moor-router', ...macs });
+    const macs = routerMacs('deepsea-router');
+    expect(r).toEqual({ switchName: 'deepsea-sw', switchCreated: true, routerName: 'deepsea-router', ...macs });
     expect(calls[2]!.params).toEqual({
-      name: 'moor-router',
-      switchName: 'moor-sw',
+      name: 'deepsea-router',
+      switchName: 'deepsea-sw',
       uplinkSwitch: 'Default Switch',
       baseImage: image,
       vmRoot: root,
-      seedPath: path.win32.join(root, 'moor-router', 'seed.iso'),
+      seedPath: path.win32.join(root, 'deepsea-router', 'seed.iso'),
       ...macs,
     });
     expect(calls[2]!.seedExisted).toBe(true);
@@ -672,7 +672,7 @@ describe('installNetwork、removeNetwork', () => {
 
   test('已有 Private 交换机：直接用，不再建', async () => {
     const { root, image } = netSetup();
-    const { run, calls } = fakeRunner((op) => (op === 'getSwitch' ? { name: 'moor-sw', switchType: 'Private' } : null));
+    const { run, calls } = fakeRunner((op) => (op === 'getSwitch' ? { name: 'deepsea-sw', switchType: 'Private' } : null));
     const r = await installNetwork(net(root, image), { runner: run });
     expect(calls.map((c) => c.op)).toEqual(['getSwitch', 'createRouterVm']);
     expect(r.switchCreated).toBe(false);
@@ -680,7 +680,7 @@ describe('installNetwork、removeNetwork', () => {
 
   test('同名交换机不是 Private：以 exists 失败，不建路由 VM', async () => {
     const { root, image } = netSetup();
-    const { run, calls } = fakeRunner((op) => (op === 'getSwitch' ? { name: 'moor-sw', switchType: 'Internal' } : null));
+    const { run, calls } = fakeRunner((op) => (op === 'getSwitch' ? { name: 'deepsea-sw', switchType: 'Internal' } : null));
     await expect(installNetwork(net(root, image), { runner: run })).rejects.toMatchObject({ code: 'exists' });
     expect(calls.map((c) => c.op)).toEqual(['getSwitch']);
     expect(readdirSync(root)).toEqual([]);
@@ -702,7 +702,7 @@ describe('installNetwork、removeNetwork', () => {
   test('用已有交换机时建路由 VM 失败：不删交换机', async () => {
     const { root, image } = netSetup();
     const { run, calls } = fakeRunner((op) => {
-      if (op === 'getSwitch') return { name: 'moor-sw', switchType: 'Private' };
+      if (op === 'getSwitch') return { name: 'deepsea-sw', switchType: 'Private' };
       if (op === 'createRouterVm') throw new HyperVOpError('createRouterVm', 'hyperv', 'boom');
       return null;
     });
@@ -714,21 +714,21 @@ describe('installNetwork、removeNetwork', () => {
     const { root, image } = netSetup();
     const { run, calls } = fakeRunner();
     await expect(installNetwork({ ...net(root, image), relayPort: 0 }, { runner: run })).rejects.toMatchObject({ param: 'relayPort' });
-    await expect(installNetwork({ ...net(root, image), switchName: 'Moor' }, { runner: run })).rejects.toMatchObject({ param: 'switchName' });
+    await expect(installNetwork({ ...net(root, image), switchName: 'DeepSea' }, { runner: run })).rejects.toMatchObject({ param: 'switchName' });
     await expect(installNetwork({ ...net(root, image), uplinkSwitch: 'a*' }, { runner: run })).rejects.toMatchObject({ param: 'uplinkSwitch' });
     expect(calls).toEqual([]);
   });
 
   test('removeNetwork：删路由 VM 和目录，再删交换机；keepSwitch 时留下交换机', async () => {
     const { root } = netSetup();
-    mkdirSync(path.join(root, 'moor-router'));
+    mkdirSync(path.join(root, 'deepsea-router'));
     const { run, calls } = fakeRunner();
-    await removeNetwork({ switchName: 'moor-sw', routerName: 'moor-router', vmRoot: root }, { runner: run });
+    await removeNetwork({ switchName: 'deepsea-sw', routerName: 'deepsea-router', vmRoot: root }, { runner: run });
     expect(calls.map((c) => c.op)).toEqual(['checkSwitchFree', 'listVms', 'removeVm', 'removeSwitch']);
-    expect(calls[0]!.params).toEqual({ switchName: 'moor-sw', exceptVm: 'moor-router' });
-    expect(existsSync(path.join(root, 'moor-router'))).toBe(false);
+    expect(calls[0]!.params).toEqual({ switchName: 'deepsea-sw', exceptVm: 'deepsea-router' });
+    expect(existsSync(path.join(root, 'deepsea-router'))).toBe(false);
     calls.length = 0;
-    await removeNetwork({ switchName: 'moor-test-shared-sw', routerName: 'moor-router', vmRoot: root, keepSwitch: true }, { runner: run });
+    await removeNetwork({ switchName: 'deepsea-test-shared-sw', routerName: 'deepsea-router', vmRoot: root, keepSwitch: true }, { runner: run });
     expect(calls.map((c) => c.op)).toEqual(['listVms', 'removeVm']);
   });
 
@@ -741,25 +741,25 @@ describe('installNetwork、removeNetwork', () => {
     ];
     for (const original of errors) {
       const { root } = netSetup();
-      mkdirSync(path.join(root, 'moor-router'));
+      mkdirSync(path.join(root, 'deepsea-router'));
       const { run, calls } = fakeRunner((op) => {
         if (op === 'checkSwitchFree') throw original;
         return null;
       });
-      expect(await removeNetwork({ switchName: 'moor-sw', routerName: 'moor-router', vmRoot: root }, { runner: run }).catch((e: unknown) => e)).toBe(original);
+      expect(await removeNetwork({ switchName: 'deepsea-sw', routerName: 'deepsea-router', vmRoot: root }, { runner: run }).catch((e: unknown) => e)).toBe(original);
       expect(calls.map((c) => c.op)).toEqual(['checkSwitchFree']);
-      expect(existsSync(path.join(root, 'moor-router'))).toBe(true);
+      expect(existsSync(path.join(root, 'deepsea-router'))).toBe(true);
     }
   });
 
   test('removeNetwork：查过之后删交换机仍失败（中间又接上了 VM）：错误写明路由 VM 已经删了', async () => {
     const { root } = netSetup();
-    mkdirSync(path.join(root, 'moor-router'));
+    mkdirSync(path.join(root, 'deepsea-router'));
     const { run, calls } = fakeRunner((op) => {
       if (op === 'removeSwitch') throw new HyperVOpError('removeSwitch', 'exists', 'switch still has network adapters connected', { exitCode: 1 });
       return null;
     });
-    const err = await removeNetwork({ switchName: 'moor-sw', routerName: 'moor-router', vmRoot: root }, { runner: run }).catch((e: unknown) => e);
+    const err = await removeNetwork({ switchName: 'deepsea-sw', routerName: 'deepsea-router', vmRoot: root }, { runner: run }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(HyperVOpError);
     expect((err as HyperVOpError).code).toBe('exists');
     expect((err as Error).message).toContain('the router vm was removed');
@@ -771,9 +771,9 @@ describe('installNetwork、removeNetwork', () => {
   test('removeNetwork：参数不合格时不调 runner', async () => {
     const { base, root } = netSetup();
     const { run, calls } = fakeRunner();
-    await expect(removeNetwork({ switchName: 'Moor', routerName: 'moor-router', vmRoot: root }, { runner: run })).rejects.toMatchObject({ param: 'switchName' });
-    await expect(removeNetwork({ switchName: 'moor-sw', routerName: 'R', vmRoot: root }, { runner: run })).rejects.toMatchObject({ param: 'routerName' });
-    await expect(removeNetwork({ switchName: 'moor-sw', routerName: 'moor-router', vmRoot: path.join(base, 'nope') }, { runner: run })).rejects.toMatchObject({
+    await expect(removeNetwork({ switchName: 'DeepSea', routerName: 'deepsea-router', vmRoot: root }, { runner: run })).rejects.toMatchObject({ param: 'switchName' });
+    await expect(removeNetwork({ switchName: 'deepsea-sw', routerName: 'R', vmRoot: root }, { runner: run })).rejects.toMatchObject({ param: 'routerName' });
+    await expect(removeNetwork({ switchName: 'deepsea-sw', routerName: 'deepsea-router', vmRoot: path.join(base, 'nope') }, { runner: run })).rejects.toMatchObject({
       param: 'vmRoot',
     });
     expect(calls).toEqual([]);

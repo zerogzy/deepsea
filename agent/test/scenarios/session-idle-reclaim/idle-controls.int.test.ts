@@ -56,7 +56,7 @@ describe('session-idle-reclaim / 空闲的会话安静一段时间后休眠 / �
     expect(await ok(client, 'session.setModel', { sid, model: 'sonnet' })).toEqual({});
 
     const dormant = await waitForEvent(client, sid, isDormant(), { timeoutMs: 3000 });
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' });
     expect(arrivals.timeOf(sid, isDormant())).toBeGreaterThanOrEqual(setAt + T);
     expect(seq.errors).toEqual([]);
     expectNoReplayErrors(agent);
@@ -81,13 +81,13 @@ describe('session-idle-reclaim / 空闲的会话安静一段时间后休眠 / �
     expect(events(client, sid).some(isDormant())).toBe(false);
 
     // 让后台任务结束：录制里先停一个不存在的任务 ID，再停真的那个，之后 claude 报告空的后台任务集合
-    expect(await ok(client, 'session.stopTask', { sid, taskId: 'moor-no-such-task' })).toEqual({});
+    expect(await ok(client, 'session.stopTask', { sid, taskId: 'deepsea-no-such-task' })).toEqual({});
     const stopAt = Date.now();
     expect(await ok(client, 'session.stopTask', { sid, taskId })).toEqual({});
     const emptied = await waitForEvent(client, sid, (e) => isBackgroundTasks(e) && Array.isArray(e.msg.tasks) && e.msg.tasks.length === 0);
 
     const dormant = await waitForEvent(client, sid, isDormant(), { timeoutMs: 3000 });
-    expect(dormant.msg).toEqual({ type: 'moor_session_state', state: 'dormant', reason: 'idle' });
+    expect(dormant.msg).toEqual({ type: 'deepsea_session_state', state: 'dormant', reason: 'idle' });
     expect(dormant.seq).toBeGreaterThan(emptied.seq);
     // 不早于任务结束（以及最后一次 stopTask）之后 T
     expect(arrivals.timeOf(sid, isDormant())).toBeGreaterThanOrEqual(stopAt + T);

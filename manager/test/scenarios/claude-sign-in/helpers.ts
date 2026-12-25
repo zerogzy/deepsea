@@ -1,6 +1,6 @@
 // claude-sign-in（管理端这一侧）场景测试共用的小工具（不是测试文件）。只依赖测试脚手架、协议包和后台的错误文字表，
 // 不依赖授权的实现。
-import { RESERVED_CID } from '@moor/protocol';
+import { RESERVED_CID } from '@deepsea/protocol';
 import { expect } from 'vitest';
 import { loadRecording, startTestAgent, startTestManager } from '../../../../packages/test-kit/src/index.ts';
 import type {

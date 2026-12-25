@@ -1,7 +1,7 @@
-// Moor 管理后台的网页（p2-manager design.md 决策 7「网页」）。原生 ES 模块，不打包，由后台直接提供。
+// DeepSea 管理后台的网页（p2-manager design.md 决策 7「网页」）。原生 ES 模块，不打包，由后台直接提供。
 // - 数据一律经 dom.js（textContent / createElement）放进页面，不用 innerHTML：审计正文、VM 名、健康信息都可能来自子账号。
 // - 授权链接经 dom.js 的 linkTo 建：先按决策 12 的规则校验，过了才设 href；不过时只显示文字。
-// - fetch 统一带 X-Moor-Admin: 1，同源；会话在 HttpOnly 的 cookie 里，脚本不碰它，也不往 localStorage 里存任何东西。
+// - fetch 统一带 X-DeepSea-Admin: 1，同源；会话在 HttpOnly 的 cookie 里，脚本不碰它，也不往 localStorage 里存任何东西。
 // - hash 路由：#/、#/vms、#/subs、#/audit、#/usage、#/alerts、#/infra、#/settings、#/admins（元素的 data-testid 见 manager/test/ui/ids.ts）。
 // - #/infra（p3b-vm-access design.md 决策 13）：镜像、网络、公网入口、使用端安装包、备份五块，各自调自己的接口，一块失败只在这一块里报错。
 import { el, linkTo, replace, setText } from './dom.js';
@@ -11,7 +11,7 @@ const byTestId = (root, id) => root.querySelector(`[data-testid="${id}"]`);
 
 /** 调后台接口：回 {status, body}；网络错误时 status 为 0。会话失效（401 unauthorized）时回到登录表单。 */
 export async function api(method, path, body) {
-  const init = { method, headers: { 'X-Moor-Admin': '1' }, credentials: 'same-origin' };
+  const init = { method, headers: { 'X-DeepSea-Admin': '1' }, credentials: 'same-origin' };
   if (body !== undefined) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
@@ -1151,7 +1151,7 @@ async function settingsPage() {
     el('h2', {}, '设置'),
     restart,
     form,
-    el('p', {}, linkTo('/admin/api/ca.crt', { testid: 'ca-download', download: 'moor-ca.crt' }, '下载 CA 证书'), el('span', { class: 'muted' }, '（发给使用端的人导入）')),
+    el('p', {}, linkTo('/admin/api/ca.crt', { testid: 'ca-download', download: 'deepsea-ca.crt' }, '下载 CA 证书'), el('span', { class: 'muted' }, '（发给使用端的人导入）')),
   );
 }
 

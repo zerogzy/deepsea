@@ -1,5 +1,5 @@
 // 终端输出的过滤（design.md 决策 14「终端输出的过滤」）。服务端给的字符串可能来自被攻破的 VM 或被提示注入的
-// claude，原样写到终端能伪造 `moor:` 提示行，或者用 ESC 序列改剪贴板（OSC 52）、清屏、改窗口标题。
+// claude，原样写到终端能伪造 `deepsea:` 提示行，或者用 ESC 序列改剪贴板（OSC 52）、清屏、改窗口标题。
 // 控制字符指 C0（U+0000–U+001F）、DEL（U+007F）和 C1（U+0080–U+009F）。
 // 另外（p1a design.md 决策 10「显示内容的过滤」）：双向控制字符能把显示的内容倒过来排，提示行和正文都去掉；
 // 其他不可见的字符（格式字符、行段分隔符、默认可忽略的字符、显示成空白的韩文填充符）能让提示行看起来不止一行
@@ -17,7 +17,7 @@ const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
  */
 export const INVISIBLE = /[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u115f\u1160\u3164\uffa0]/gu;
 
-/** 写进 `moor:` 提示行的服务端字符串：去掉所有控制字符（含换行）和不可见的字符，保证提示只占一行。 */
+/** 写进 `deepsea:` 提示行的服务端字符串：去掉所有控制字符（含换行）和不可见的字符，保证提示只占一行。 */
 export function cleanLine(text: string): string {
   return text.replace(ALL_CONTROLS, '').replace(INVISIBLE, '');
 }

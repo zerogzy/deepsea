@@ -16,7 +16,7 @@ import type { AddressInfo } from 'node:net';
 import type { NetworkInterfaceInfo } from 'node:os';
 import path from 'node:path';
 import type { Duplex } from 'node:stream';
-import { WS_CLOSE_CODES } from '@moor/protocol';
+import { WS_CLOSE_CODES } from '@deepsea/protocol';
 import { CLIENT_API_PREFIX, createClientApi } from './accounts/client-api.ts';
 import { DbDirectory, subIdentity } from './accounts/directory.ts';
 import { SubAccountService } from './accounts/sub-accounts.ts';
@@ -148,8 +148,8 @@ export interface ManagerHyperVOptions {
   /** 读黄金镜像的虚拟大小（字节），默认读 VHDX 头。测试的假镜像文件不是真的 VHDX，换成固定值。 */
   imageVirtualSizeBytes?: (imagePath: string) => number;
   /**
-   * Hyper-V 上的名字（决策 2）：VM 名前缀（默认 moor-）、Moor 交换机（moor-sw）、路由 VM（moor-router）、上行交换机
-   * （设置 hyperv.uplinkSwitch，默认 Default Switch）。端到端测试用 moor-test-<运行编号>- 前缀。serve 不暴露这个选项。
+   * Hyper-V 上的名字（决策 2）：VM 名前缀（默认 deepsea-）、DeepSea 交换机（deepsea-sw）、路由 VM（deepsea-router）、上行交换机
+   * （设置 hyperv.uplinkSwitch，默认 Default Switch）。端到端测试用 deepsea-test-<运行编号>- 前缀。serve 不暴露这个选项。
    */
   names?: Partial<HyperVNames>;
   /**

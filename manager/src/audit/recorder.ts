@@ -14,7 +14,7 @@
 // - 记录里的 sub 由 writer 按这一刻的分配关系填；告警的子账号同样取这一刻的。
 import { createHash } from 'node:crypto';
 import type { Hash } from 'node:crypto';
-import type { ExecResult, Method, StreamFrame } from '@moor/protocol';
+import type { ExecResult, Method, StreamFrame } from '@deepsea/protocol';
 import type { Clock } from '../clock.ts';
 import type { Logger } from '../log.ts';
 import type { ObservedRequest, ObservedStreamClosed, RouterObserver } from '../router.ts';

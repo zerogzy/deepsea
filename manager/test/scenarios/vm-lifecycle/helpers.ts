@@ -5,7 +5,7 @@ import type { AdminClient, AdminHttpResponse, FakeProvider, TestManager } from '
 
 /** VM 的 ID 和接入凭据的格式（api-vms.ts 文件头、规格 vm-lifecycle「每台 VM 的接入凭据」）。 */
 export const VM_ID_RE = /^vm-[0-9a-f]{12}$/;
-export const AGENT_TOKEN_RE = /^moor_at_[A-Za-z0-9_-]{43}$/;
+export const AGENT_TOKEN_RE = /^deepsea_at_[A-Za-z0-9_-]{43}$/;
 export const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 
 /** 格式对、但不存在的 VM ID。 */

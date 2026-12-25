@@ -4,15 +4,15 @@
 //
 // 造数据：
 // - 模型列表要在应用启动之前换成带邮箱的录制（应用可能一登录就取模型列表），所以这个用例自己起后端和应用：
-//   startUiBackend → useAccountFixtures（models.jsonl 的 account.email 换成 moor-account@example.invalid）→ 启动、登录；
+//   startUiBackend → useAccountFixtures（models.jsonl 的 account.email 换成 deepsea-account@example.invalid）→ 启动、登录；
 // - claude 用回放 single，先跑一轮再打开对话里的模型选择（和切换模型的用例一样）；
 // - 期望的模型从录下的初始化响应里读（value）；
 // - "传给渲染进程的数据"查三处：页面的 HTML、渲染进程的 localStorage 和 sessionStorage、应用的数据目录。
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { assertSandboxPython, launchMoor, loginMoor, startUiBackend } from '../../ui-kit/index.ts';
-import type { MoorApp } from '../../ui-kit/index.ts';
+import { assertSandboxPython, launchDeepSea, loginDeepSea, startUiBackend } from '../../ui-kit/index.ts';
+import type { DeepSeaApp } from '../../ui-kit/index.ts';
 import { ATTRS, byAttr, expectReplayClean, filesContaining, ids, newChat, recording, send, trackedReplay, UI_WAIT_MS, userInputText, visible, waitTurnEnd } from './chat-helpers.ts';
 import type { Json } from './chat-recording.ts';
 import { ACCOUNT_EMAIL, callsFrom, cliFixture, initializeResponse, useAccountFixtures } from './exec-fixtures.ts';
@@ -24,15 +24,15 @@ test('不显示 Claude 账号信息和额度 / 模型列表', async () => {
   const script = recording('single');
   const replay = trackedReplay([script]);
   const be = await startUiBackend({ claude: replay.seq });
-  let moor: MoorApp | undefined;
+  let deepsea: DeepSeaApp | undefined;
   try {
     assertSandboxPython(be.sandbox);
     const dir = useAccountFixtures(be.sandbox);
     expect(readFileSync(path.join(dir, 'models.jsonl'), 'utf8')).toContain(ACCOUNT_EMAIL);
     const calls = callsFrom(be.claudeCalls);
-    moor = await launchMoor({ stubs: { openDialog: [be.caPath] } });
-    const w = moor.window;
-    await loginMoor(moor, be);
+    deepsea = await launchDeepSea({ stubs: { openDialog: [be.caPath] } });
+    const w = deepsea.window;
+    await loginDeepSea(deepsea, be);
 
     await newChat(w);
     await send(w, userInputText(script));
@@ -66,14 +66,14 @@ test('不显示 Claude 账号信息和额度 / 模型列表', async () => {
     });
     expect(stored).not.toContain(ACCOUNT_EMAIL);
     await w.keyboard.press('Escape');
-    const app = moor;
-    moor = undefined;
+    const app = deepsea;
+    deepsea = undefined;
     await app.close();
     expect(filesContaining(app.userData, ACCOUNT_EMAIL)).toEqual([]);
     expectReplayClean(replay);
   } finally {
     try {
-      if (moor !== undefined) await moor.close();
+      if (deepsea !== undefined) await deepsea.close();
     } finally {
       await be.close();
     }

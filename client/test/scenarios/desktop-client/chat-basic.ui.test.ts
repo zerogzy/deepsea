@@ -41,7 +41,7 @@ const chat = sharedChat();
 test('新建对话 / 选好设置后发第一条消息', async () => {
   const script = recording('single');
   await chat([script], async ({ be, rpcs, w }) => {
-    const d = path.join(be.sandbox.home, 'moor-work');
+    const d = path.join(be.sandbox.home, 'deepsea-work');
     mkdirSync(d, { recursive: true });
     await newChat(w, { cwd: d, model: 'haiku', effort: 'low', permissionMode: 'default', planMode: false });
     const text = userInputText(script);
@@ -78,7 +78,7 @@ test('流式显示回复 / 单轮回复', async () => {
     // 输入框可以再次发送（只检查可用，不真的发：录制里只有一轮）
     const input = w.getByTestId(ids.composer.input);
     expect(await input.isEditable()).toBe(true);
-    await input.fill('moor-test next message');
+    await input.fill('deepsea-test next message');
     expect(await w.getByTestId(ids.composer.send).isEnabled()).toBe(true);
     expect(await w.getByTestId(ids.composer.running).isVisible()).toBe(false);
     await input.fill('');
@@ -174,8 +174,8 @@ test('新建对话 / 页面里选的模型和强度：顶栏跟着显示，开�
 test('新建对话 / 顶栏选的文件夹：页面里的工作目录跟着显示，开会话也用它', async () => {
   const script = recording('single');
   await chat([script], async ({ be, rpcs, w }) => {
-    const typed = path.join(be.sandbox.home, 'moor-test-nc-typed');
-    const pickedName = 'moor-test-nc-picked';
+    const typed = path.join(be.sandbox.home, 'deepsea-test-nc-typed');
+    const pickedName = 'deepsea-test-nc-picked';
     const picked = path.join(typed, pickedName);
     mkdirSync(picked, { recursive: true });
     await newChat(w, { cwd: typed });

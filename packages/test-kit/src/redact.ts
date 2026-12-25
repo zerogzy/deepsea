@@ -141,6 +141,7 @@ const URL_CODE = /([?&#]code=)[^&#\s"'\\]+/g;
  * `claude auth status --json` 的账号字段换成的固定假值（p2-manager design.md 决策 18「录制」）。
  * 回放时中转端照常解析出邮箱和组织，测试才能断言健康信息和重复账号。邮箱用保留的 .invalid 域名，不会是真的。
  * 扫描（findSecrets）只放过和这几个值完全相同的字符串。
+ * 这几个值已经写进了仓库里的录制（rename-to-deepsea 决策 7：录制不动），所以保持录制时的旧名字；重新录制时再一起换。
  */
 export const AUTH_STATUS_PLACEHOLDERS = {
   email: 'moor-test@example.invalid',
@@ -149,7 +150,7 @@ export const AUTH_STATUS_PLACEHOLDERS = {
 } as const;
 const AUTH_PLACEHOLDER_VALUES: ReadonlySet<string> = new Set(Object.values(AUTH_STATUS_PLACEHOLDERS));
 
-/** 授权链接的查询部分换成的固定假值：stdout 里的短链接带的是不透明的 ID（p2-manager design.md 决策 18）。 */
+/** 授权链接的查询部分换成的固定假值：stdout 里的短链接带的是不透明的 ID（p2-manager design.md 决策 18）。已写进录制，保持旧名字（同上）。 */
 export const SIGN_IN_LINK_QUERY = 'moor-test-query';
 /**
  * claude.ai、claude.com 的授权链接，查询部分换成固定假值。只认这两个主机和两条授权路径。

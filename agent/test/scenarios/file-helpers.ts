@@ -4,13 +4,13 @@
 // 测试拓扑：test-kit 的网关（真实 WSS）+ startTestAgent（真实中转端，homeDir 注入本测试的临时目录）
 // + gw.connectClient 开的使用端连接。文件 RPC 和流帧都经过网关转发。
 //
-// 临时目录一律 `moor-test-<运行编号>-<标签>-<随机>`，不写 pid 文件（免得多出一个条目影响 fs.list 的断言），
+// 临时目录一律 `deepsea-test-<运行编号>-<标签>-<随机>`，不写 pid 文件（免得多出一个条目影响 fs.list 的断言），
 // 测试结束时删除；万一没删掉，本次运行结束时 removeRunTempDirs 按运行编号前缀清掉。
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { expect } from 'vitest';
-import { STREAM_MAX_DATA_BYTES, STREAM_WINDOW_BYTES, parseFsFailedData } from '@moor/protocol';
-import type { FsFailReason, Method, ParamsOf, ResultOf, RpcError } from '@moor/protocol';
+import { STREAM_MAX_DATA_BYTES, STREAM_WINDOW_BYTES, parseFsFailedData } from '@deepsea/protocol';
+import type { FsFailReason, Method, ParamsOf, ResultOf, RpcError } from '@deepsea/protocol';
 import { canonicalTmpdir, getRunId } from '../../../packages/test-kit/src/index.ts';
 import type { TestConnection, TestGatewayOptions } from '../../../packages/test-kit/src/index.ts';
 import { isResponse, sendRpc } from '../../../manager/test/scenarios/helpers.ts';
@@ -25,7 +25,7 @@ export { UPLOAD_TEMP_PATTERN };
 
 /** 建一个本测试的临时目录，登记到清理列表（测试结束时删除）。 */
 export function makeTestDir(cleanups: Cleanups, label: string): string {
-  const dir = mkdtempSync(path.join(canonicalTmpdir(), `moor-test-${getRunId()}-${label}-`));
+  const dir = mkdtempSync(path.join(canonicalTmpdir(), `deepsea-test-${getRunId()}-${label}-`));
   cleanups.add(() => rmSync(dir, { recursive: true, force: true, maxRetries: 3 }));
   return dir;
 }
@@ -116,9 +116,9 @@ export async function finishUpload(client: TestConnection, streamId: number, fra
   return readStream(client, streamId, { frameTimeoutMs });
 }
 
-/** 目录里的上传临时文件（名字匹配 UPLOAD_TEMP_PATTERN，或含 `.moor-`）。 */
+/** 目录里的上传临时文件（名字匹配 UPLOAD_TEMP_PATTERN，或含 `.deepsea-`）。 */
 export function tempLeftovers(dir: string): string[] {
-  return readdirSync(dir).filter((n) => UPLOAD_TEMP_PATTERN.test(n) || n.includes('.moor-'));
+  return readdirSync(dir).filter((n) => UPLOAD_TEMP_PATTERN.test(n) || n.includes('.deepsea-'));
 }
 
 /** 等目录里出现一个上传临时文件（确认上传已经在写临时文件）。 */

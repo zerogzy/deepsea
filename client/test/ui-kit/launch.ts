@@ -1,11 +1,11 @@
-// launchMoor（p1c design.md 决策 14）：用 Playwright 的 _electron.launch 启动 buildOnce 打包好的应用。
+// launchDeepSea（p1c design.md 决策 14）：用 Playwright 的 _electron.launch 启动 buildOnce 打包好的应用。
 //
-//   const moor = await launchMoor({ stubs: { encryptionAvailable: false } });
-//   await moor.window.getByTestId(ids.login.url).fill(be.url);
+//   const deepsea = await launchDeepSea({ stubs: { encryptionAvailable: false } });
+//   await deepsea.window.getByTestId(ids.login.url).fill(be.url);
 //   ...
-//   await moor.close();   // 有页面错误或 console.error 时在这里报错
+//   await deepsea.close();   // 有页面错误或 console.error 时在这里报错
 //
-// - 每次都设 MOOR_USERDATA（默认本次的临时目录），测试绝不写真实的 %APPDATA%；
+// - 每次都设 DEEPSEA_USERDATA（默认本次的临时目录），测试绝不写真实的 %APPDATA%；
 // - 收集所有窗口的 pageerror 和 console.error，close() 时有就判失败；
 // - stubs 在主进程里替换 Electron 的方法（stubs.cjs）；shell.openExternal 总是被替换，只记下调用；
 // - Electron 进程按 PID 登记，测试文件结束时没关掉的由 test-kit 结束。
@@ -21,7 +21,7 @@ import { buildOnce, CLIENT_ROOT } from './build.ts';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STUBS = path.join(HERE, 'stubs.cjs');
 
-export interface MoorStubs {
+export interface DeepSeaStubs {
   /** dialog.showOpenDialog 返回这些路径；null 或空数组表示取消。不给时不替换。 */
   openDialog?: string[] | null;
   /** dialog.showSaveDialog 返回这个路径；null 表示取消。不给时不替换。 */
@@ -42,14 +42,14 @@ export interface StubCall {
 }
 
 export interface LaunchOptions {
-  /** 数据目录（MOOR_USERDATA），默认新建一个临时目录；同一个目录再启动一次可以测"重启后"。 */
+  /** 数据目录（DEEPSEA_USERDATA），默认新建一个临时目录；同一个目录再启动一次可以测"重启后"。 */
   userData?: string;
-  stubs?: MoorStubs;
-  /** 额外的环境变量（MOOR_USERDATA、MOOR_TEST_STUBS、MOOR_TEST_PID_FILE 不能被覆盖）。 */
+  stubs?: DeepSeaStubs;
+  /** 额外的环境变量（DEEPSEA_USERDATA、DEEPSEA_TEST_STUBS、DEEPSEA_TEST_PID_FILE 不能被覆盖）。 */
   env?: Record<string, string>;
 }
 
-export interface MoorApp {
+export interface DeepSeaApp {
   readonly app: ElectronApplication;
   /** 第一个窗口（主窗口）。 */
   readonly window: Page;
@@ -99,21 +99,21 @@ function killQuietly(pid: number): void {
 const ELECTRON_PATH = createRequire(path.join(CLIENT_ROOT, 'package.json'))('electron') as string;
 
 /** 不交给应用的环境变量：会改变 Electron 的运行方式，或是 claude-remote 留下的开发开关。 */
-// MOOR_CONNECTION_FILE（安装包自带的连接信息，测试用）不从测试进程继承：要用的用例经 options.env 显式给
-const DROPPED_ENV = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'CR_SELFTEST', 'CR_USERDATA', 'NODE_OPTIONS', 'MOOR_CONNECTION_FILE'];
+// DEEPSEA_CONNECTION_FILE（安装包自带的连接信息，测试用）不从测试进程继承：要用的用例经 options.env 显式给
+const DROPPED_ENV = ['ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE', 'CR_SELFTEST', 'CR_USERDATA', 'NODE_OPTIONS', 'DEEPSEA_CONNECTION_FILE'];
 
-export async function launchMoor(options: LaunchOptions = {}): Promise<MoorApp> {
+export async function launchDeepSea(options: LaunchOptions = {}): Promise<DeepSeaApp> {
   const appDir = await buildOnce();
   const userData = options.userData ?? makeTempDir('userdata');
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !DROPPED_ENV.includes(k)) env[k] = v;
   Object.assign(env, options.env, {
-    MOOR_USERDATA: userData,
-    MOOR_TEST_STUBS: JSON.stringify(options.stubs ?? {}),
+    DEEPSEA_USERDATA: userData,
+    DEEPSEA_TEST_STUBS: JSON.stringify(options.stubs ?? {}),
   });
   // launch 失败（例如主进程加载出错）时拿不到进程对象：stubs.cjs 一开始就把主进程的 PID 写进这个文件，按它结束自己启动的进程
   const pidFile = path.join(makeTempDir('electronpid'), 'electron.pid');
-  env.MOOR_TEST_PID_FILE = pidFile;
+  env.DEEPSEA_TEST_PID_FILE = pidFile;
   const deadline = Date.now() + LAUNCH_TIMEOUT_MS;
   let app: ElectronApplication;
   try {
@@ -168,7 +168,7 @@ export async function launchMoor(options: LaunchOptions = {}): Promise<MoorApp> 
     window,
     userData,
     errors,
-    stubCalls: () => app.evaluate(() => (globalThis as { __moorTestStubCalls?: StubCall[] }).__moorTestStubCalls ?? []),
+    stubCalls: () => app.evaluate(() => (globalThis as { __deepseaTestStubCalls?: StubCall[] }).__deepseaTestStubCalls ?? []),
     output: () => Buffer.concat(outputChunks),
     stdout: () => Buffer.concat(streamChunks[0]),
     stderr: () => Buffer.concat(streamChunks[1]),

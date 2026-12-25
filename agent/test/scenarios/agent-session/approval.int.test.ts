@@ -1,6 +1,6 @@
 // 场景测试：agent-session / 按会话选择权限模式（默认模式下执行命令要先批准）、列出会话（有待回答的请求）
 // 依据：openspec/changes/p1a-session-interaction/specs/agent-session/spec.md；审批的格式见 specs/session-approval/spec.md；
-// design.md 决策 6、11；接口 @moor/protocol 的 SessionInfo（pending）、ControlRequestEvent。
+// design.md 决策 6、11；接口 @deepsea/protocol 的 SessionInfo（pending）、ControlRequestEvent。
 import { afterEach, describe, expect, test } from 'vitest';
 import { loadRecording } from '../../../../packages/test-kit/src/index.ts';
 import {

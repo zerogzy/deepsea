@@ -19,7 +19,7 @@ import type { InitOptions, RunCommand } from '../src/data-dir.ts';
 import { DEFAULT_SETTINGS, resolveSettings } from '../src/settings.ts';
 import { openStore } from '../src/store/index.ts';
 
-const PASSWORD = 'moor-test-unit-pass';
+const PASSWORD = 'deepsea-test-unit-pass';
 
 /** 一个还不存在的数据目录（放在 makeTempDir 下面一层：makeTempDir 自己会写 pid 文件）。 */
 function freshDir(): string {
@@ -83,12 +83,12 @@ describe('init', () => {
     const dir = freshDir();
     await initDataDir(opts(dir));
     const before = snapshot(dir);
-    await expect(initDataDir(opts(dir, { password: 'moor-test-other-pass' }))).rejects.toMatchObject({ name: 'InitError', exitCode: 2 });
+    await expect(initDataDir(opts(dir, { password: 'deepsea-test-other-pass' }))).rejects.toMatchObject({ name: 'InitError', exitCode: 2 });
     expect(snapshot(dir)).toEqual(before);
   });
 
   test.each([
-    ['密码 7 个字符', { password: 'moor-te' }],
+    ['密码 7 个字符', { password: 'deepsea' }],
     ['密码 129 个字符', { password: 'x'.repeat(129) }],
     ['用户名 2 个字符', { username: 'ab' }],
     ['用户名带空格', { username: 'a b c' }],
@@ -113,11 +113,11 @@ describe('init', () => {
         initDataDir(
           opts(dir, {
             afterFile: (f) => {
-              if (f === failAt) throw new Error('moor-test-injected');
+              if (f === failAt) throw new Error('deepsea-test-injected');
             },
           }),
         ),
-      ).rejects.toThrow('moor-test-injected');
+      ).rejects.toThrow('deepsea-test-injected');
       expect(existsSync(dir)).toBe(false);
     },
   );
@@ -131,11 +131,11 @@ describe('init', () => {
       initDataDir(
         opts(dir, {
           afterFile: (f) => {
-            if (f === AGENT_ENTRY_KEY_FILE) throw new Error('moor-test-injected');
+            if (f === AGENT_ENTRY_KEY_FILE) throw new Error('deepsea-test-injected');
           },
         }),
       ),
-    ).rejects.toThrow('moor-test-injected');
+    ).rejects.toThrow('deepsea-test-injected');
     expect(readdirSync(dir)).toEqual(['keep-me.txt']);
   });
 });
@@ -153,7 +153,7 @@ describe('Windows 上的 icacls', () => {
   test('以参数数组调用：用户名里的空格、&、" 原样作为一个参数', async () => {
     const dir = freshDir();
     const { calls, run } = recorder(0);
-    const principal = 'MOOR-DOM\\moor test & "x"';
+    const principal = 'DEEPSEA-DOM\\deepsea test & "x"';
     await initDataDir(opts(dir, { skipAcl: false, platform: 'win32', runCommand: run, aclPrincipal: principal }));
     expect(calls).toEqual([{ command: 'icacls', args: [path.resolve(dir), '/inheritance:r', '/grant:r', `${principal}:(OI)(CI)F`] }]);
   });
@@ -192,25 +192,25 @@ describe('serve 启动时的证书检查', () => {
     const ca = readFileSync(path.join(dir, CA_CERT_FILE), 'utf8');
     const caKey = readFileSync(path.join(dir, CA_KEY_FILE), 'utf8');
     const agentCert = readFileSync(path.join(dir, AGENT_ENTRY_CERT_FILE), 'utf8');
-    const r = await ensureEntryCerts(dir, resolveSettings({ 'clientEntry.hostnames': ['moor.example.invalid'] }));
+    const r = await ensureEntryCerts(dir, resolveSettings({ 'clientEntry.hostnames': ['deepsea.example.invalid'] }));
     expect(r.reissued).toEqual([CLIENT_ENTRY_CERT_FILE]);
     expect(readFileSync(path.join(dir, CA_CERT_FILE), 'utf8')).toBe(ca);
     expect(readFileSync(path.join(dir, CA_KEY_FILE), 'utf8')).toBe(caKey);
     expect(readFileSync(path.join(dir, AGENT_ENTRY_CERT_FILE), 'utf8')).toBe(agentCert);
     const cert = readFileSync(path.join(dir, CLIENT_ENTRY_CERT_FILE), 'utf8');
     expect(cert).toBe(r.clientEntry.cert);
-    expect(sans(cert)).toEqual(['DNS:localhost', 'DNS:moor.example.invalid', 'IP Address:127.0.0.1']);
+    expect(sans(cert)).toEqual(['DNS:deepsea.example.invalid', 'DNS:localhost', 'IP Address:127.0.0.1']);
     expect(new X509Certificate(cert).verify(new X509Certificate(ca).publicKey)).toBe(true);
     // 再检查一次就不再重签
-    expect((await ensureEntryCerts(dir, resolveSettings({ 'clientEntry.hostnames': ['moor.example.invalid'] }))).reissued).toEqual([]);
+    expect((await ensureEntryCerts(dir, resolveSettings({ 'clientEntry.hostnames': ['deepsea.example.invalid'] }))).reissued).toEqual([]);
   });
 
-  test('中转端入口的其他主机名改了：重签中转端入口的证书，仍带 moor-manager', async () => {
+  test('中转端入口的其他主机名改了：重签中转端入口的证书，仍带 deepsea-manager', async () => {
     const dir = freshDir();
     await initDataDir(opts(dir));
     const r = await ensureEntryCerts(dir, resolveSettings({ 'agentEntry.extraHostnames': ['localhost'] }));
     expect(r.reissued).toEqual([AGENT_ENTRY_CERT_FILE]);
-    expect(sans(r.agentEntry.cert)).toEqual(['DNS:localhost', 'DNS:moor-manager']);
+    expect(sans(r.agentEntry.cert)).toEqual(['DNS:deepsea-manager', 'DNS:localhost']);
   });
 
   test('30 天内过期：重签；31 天以上不重签', async () => {
