@@ -115,7 +115,7 @@ describe('provisioning 脚本和镜像里的文件', () => {
   });
 
   test('moor-agent.service：以 moor 跑、读 seed 写的配置、结束整个控制组、挂在 cloud-init.target 下', () => {
-    const unit = read('guest/agent/moor-agent.service');
+    const unit = read('guest/agent/deepsea-agent.service');
     expect(unit).toContain('User=moor\n');
     expect(unit).toContain(`ExecStart=/usr/local/bin/node /opt/moor/agent/agent/src/main.ts --config ${AGENT_CONFIG_DIR}/agent.json\n`);
     expect(unit).toContain(`ConditionPathExists=${AGENT_CONFIG_DIR}/agent.json\n`);
@@ -128,18 +128,18 @@ describe('provisioning 脚本和镜像里的文件', () => {
   });
 
   test('claude update 的 timer 和 service', () => {
-    const timer = read('guest/agent/moor-claude-update.timer');
+    const timer = read('guest/agent/deepsea-claude-update.timer');
     expect(timer).toContain('OnCalendar=daily\n');
     expect(timer).toContain('Persistent=true\n');
     expect(timer).toContain('WantedBy=timers.target\n');
-    const svc = read('guest/agent/moor-claude-update.service');
+    const svc = read('guest/agent/deepsea-claude-update.service');
     expect(svc).toContain('User=moor\n');
     expect(svc).toContain(`ExecStart=${CLAUDE_PATH} update\n`);
     expect(svc).toContain('TimeoutStartSec=15min\n');
   });
 
   test('profile.d 把 claude 所在目录加进 PATH', () => {
-    expect(read('guest/agent/moor.sh')).toContain(path.posix.dirname(CLAUDE_PATH));
+    expect(read('guest/agent/deepsea.sh')).toContain(path.posix.dirname(CLAUDE_PATH));
   });
 
   // review.md 第 51 条：resolved 降级成 TCP 后整台 VM 解析不了；端到端只在上游慢的时候才暴露，这里守着配置
@@ -160,9 +160,9 @@ describe('provisioning 脚本和镜像里的文件', () => {
     const script = read('provision/router/provision.sh');
     const installs: [string, string][] = [
       ['nftables-keep-rules.conf', '/etc/systemd/system/nftables.service.d/moor.conf'],
-      ['dnsmasq-after-moor-router.conf', '/etc/systemd/system/dnsmasq.service.d/moor.conf'],
-      ['moor-router.service', '/etc/systemd/system/moor-router.service'],
-      ['99-moor-router.conf', '/etc/sysctl.d/99-moor-router.conf'],
+      ['dnsmasq-after-deepsea-router.conf', '/etc/systemd/system/dnsmasq.service.d/moor.conf'],
+      ['deepsea-router.service', '/etc/systemd/system/moor-router.service'],
+      ['99-deepsea-router.conf', '/etc/sysctl.d/99-moor-router.conf'],
     ];
     for (const [src, dest] of installs) expect(script, src).toContain(`install -m 0644 "$GUEST/${src}" ${dest}\n`);
     const lines = (rel: string): string[] => read(rel).split('\n');
@@ -178,18 +178,18 @@ describe('provisioning 脚本和镜像里的文件', () => {
     expect(keep.indexOf('Wants=moor-router.service')).toBeLessThan(keep.indexOf('[Service]'));
 
     // nftables 重启时跟着重新加载 seed 的规则集（B11）；停止时关转发（B2）
-    const unit = lines('guest/router/moor-router.service');
+    const unit = lines('guest/router/deepsea-router.service');
     expect(unit).toContain('PartOf=nftables.service');
     expect(unit).toContain('After=cloud-init.service nftables.service');
     expect(unit).toContain('ExecStart=/usr/local/sbin/moor-router-up');
     expect(unit).toContain('ExecStop=/usr/sbin/sysctl -q -w net.ipv4.ip_forward=0');
 
     // dnsmasq 在约 4093 个子接口上监听，要放开 fd 上限（B3）
-    const dns = lines('guest/router/dnsmasq-after-moor-router.conf');
+    const dns = lines('guest/router/dnsmasq-after-deepsea-router.conf');
     expect(dns).toContain('After=moor-router.service');
     expect(dns).toContain('LimitNOFILE=16384');
 
-    const sysctl = lines('guest/router/99-moor-router.conf');
+    const sysctl = lines('guest/router/99-deepsea-router.conf');
     // IPv4 转发只由 moor-router 开关；sysctl.d 里设了，重新应用 sysctl 时会在运行中把它关掉（R2-S-3）
     // net.ipv4.conf.<网卡>.forwarding 是同一个开关的另一种写法（R3-I-3）
     expect(sysctl.filter((l) => !l.startsWith('#') && (l.includes('ip_forward') || /net\.ipv4\.conf\.[^.\s]+\.forwarding/.test(l)))).toEqual([]);

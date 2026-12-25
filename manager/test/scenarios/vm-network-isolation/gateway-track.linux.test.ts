@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 
-const SCRIPT = fileURLToPath(new URL('../../../hyperv/guest/router/moor-router-gateway', import.meta.url));
+const SCRIPT = fileURLToPath(new URL('../../../hyperv/guest/router/deepsea-router-gateway', import.meta.url));
 
 const IP_ARGS = '-4 route show default dev uplink0';
 const NFT_LIST_ARGS = 'list set inet moor host_target';

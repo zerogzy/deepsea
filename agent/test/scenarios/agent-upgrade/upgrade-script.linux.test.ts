@@ -29,7 +29,7 @@ import { buildTar } from '../../../../manager/src/hyperv/image/tar.ts';
 import { makeTempDir } from '../../../../packages/test-kit/src/index.ts';
 
 const GUEST = path.join(HYPERV_DIR, 'guest', 'agent');
-const UPGRADE = path.join(GUEST, 'moor-agent-upgrade');
+const UPGRADE = path.join(GUEST, 'deepsea-agent-upgrade');
 const INSTALL = path.join(GUEST, 'install-agent.sh');
 
 const OLDER = '1111111111111111';

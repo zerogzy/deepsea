@@ -11,7 +11,7 @@ import { defaultPowerShellPath } from '../../src/hyperv/powershell.ts';
 
 const HYPERV = fileURLToPath(new URL('../../hyperv/', import.meta.url));
 const INSPECT = fileURLToPath(new URL('./fixtures/inspect-ps.ps1', import.meta.url));
-const FILES = ['runner.ps1', 'MoorHyperV.psm1', 'install-network-admin.ps1'];
+const FILES = ['runner.ps1', 'DeepSeaHyperV.psm1', 'install-network-admin.ps1'];
 
 interface Inspection {
   errors: string[];
@@ -67,7 +67,7 @@ describe('manager/hyperv 的 PowerShell 文件', () => {
       expect(r.errors).toEqual([]);
       expect(r.evaluators).toEqual([]);
       expect(r.members).toEqual([]);
-      if (name === 'MoorHyperV.psm1') {
+      if (name === 'DeepSeaHyperV.psm1') {
         expect(r.dynamic).toEqual(['$Body']);
         expect(r.buildCallsWithLiteralBlock.length).toBe(3);
         expect(r.buildCallsWithLiteralBlock.every((x) => x)).toBe(true);
@@ -88,7 +88,7 @@ describe('manager/hyperv 的 PowerShell 文件', () => {
   }, 60_000);
 
   test('模块导出的只有 Invoke-MoorHyperVOp，每个 OPS 里的操作都有分支', async () => {
-    const text = readFileSync(path.join(HYPERV, 'MoorHyperV.psm1'), 'utf8');
+    const text = readFileSync(path.join(HYPERV, 'DeepSeaHyperV.psm1'), 'utf8');
     expect(text).toMatch(/^Export-ModuleMember -Function Invoke-MoorHyperVOp$/m);
     const { OPS } = await import('../../src/hyperv/validate.ts');
     for (const op of Object.keys(OPS)) expect(text, op).toContain(`    '${op}' { return `);

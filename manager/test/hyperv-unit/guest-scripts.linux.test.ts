@@ -11,9 +11,9 @@ import { buildTar } from '../../src/hyperv/image/tar.ts';
 const SCRIPTS = [
   'provision/agent/provision.sh',
   'provision/router/provision.sh',
-  'guest/router/moor-router-up',
-  'guest/router/moor-router-gateway',
-  'guest/agent/moor.sh',
+  'guest/router/deepsea-router-up',
+  'guest/router/deepsea-router-gateway',
+  'guest/agent/deepsea.sh',
 ];
 
 describe('bash 语法', () => {
@@ -96,7 +96,7 @@ describe('buildTar 的产物 GNU tar 能解', () => {
 });
 
 describe('moor-router-up', () => {
-  const UP = path.join(HYPERV_DIR, 'guest', 'router', 'moor-router-up');
+  const UP = path.join(HYPERV_DIR, 'guest', 'router', 'deepsea-router-up');
 
   /**
    * 建假命令和配置目录。vlans 控制假 ip 看到的子接口：none 一个也没有；all 全在（vl4094 在）；

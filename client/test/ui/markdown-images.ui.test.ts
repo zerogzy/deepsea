@@ -83,7 +83,7 @@ const FORBIDDEN_ATTRS = ['style', 'srcset', 'background', 'poster'];
 const FORBIDDEN_TAGS = ['video', 'audio', 'source', 'picture', 'input', 'svg', 'math'];
 const UNC = 'file://moor-test-host/share';
 /** 对照用的本机图片：应用自己的图标（renderer/img 下），地址后面加上 CONTROL_MARK 好在记录里认出来。 */
-const CONTROL_IMG = 'moor-icon.png';
+const CONTROL_IMG = 'deepsea-icon.png';
 const CONTROL_MARK = 'moor-test-markdown-images';
 /** 等对照请求出现在记录里的期限。 */
 const REQUEST_WAIT_MS = 10_000;

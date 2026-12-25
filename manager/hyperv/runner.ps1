@@ -5,7 +5,7 @@
 # - stdin: one UTF-8 JSON object {"op": "<name>", "params": {...}}.
 # - The op and every parameter are checked against rules.json (generated from manager/src/hyperv/validate.ts)
 #   BEFORE the module is imported. On failure nothing from the module is loaded or called.
-# - Then Import-Module <ModulePath> (default: MoorHyperV.psm1 next to this file) and
+# - Then Import-Module <ModulePath> (default: DeepSeaHyperV.psm1 next to this file) and
 #   Invoke-MoorHyperVOp -Op <op> -Params <object>.
 # - The last line of stdout is {"ok":true,"result":...} or {"ok":false,"error":{"code","message","param"?}}.
 # Parameters are data only: nothing here builds a command string or calls Invoke-Expression.
@@ -133,7 +133,7 @@ try {
   }
   $op = Test-Request $request $rules
 
-  if ($ModulePath -eq '') { $ModulePath = Join-Path $PSScriptRoot 'MoorHyperV.psm1' }
+  if ($ModulePath -eq '') { $ModulePath = Join-Path $PSScriptRoot 'DeepSeaHyperV.psm1' }
   Import-Module -Name ([System.IO.Path]::GetFullPath($ModulePath)) -Force -DisableNameChecking
   $result = Invoke-MoorHyperVOp -Op $op -Params $request.params
   Write-Result ([ordered]@{ ok = $true; result = $result })

@@ -88,7 +88,7 @@ const PROMPT_OK = 'Reply with exactly the word: ok. Do not use any tools.';
 const MCP_SERVER = 'moor-test-mcp';
 const MCP_TOOL_PREFIX = `mcp__${MCP_SERVER}__`;
 /** fixtures 下的 MCP 服务器同步到 VM 后相对 ~/moor-e2e/work 的路径。 */
-const MCP_SCRIPT_REL = 'packages/cli/test/e2e/fixtures/moor-test-mcp-server.mjs';
+const MCP_SCRIPT_REL = 'packages/cli/test/e2e/fixtures/deepsea-test-mcp-server.mjs';
 
 interface Ev {
   seq: number;

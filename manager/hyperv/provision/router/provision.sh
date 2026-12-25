@@ -54,16 +54,16 @@ serial "nftables and dnsmasq installed"
 
 # 开机最早加载的"全部丢弃"规则集；seed 里的规则集由 moor-router.service 加载
 install -m 0644 "$GUEST/nftables.conf" /etc/nftables.conf
-install -m 0755 "$GUEST/moor-router-up" /usr/local/sbin/moor-router-up
-install -m 0755 "$GUEST/moor-router-gateway" /usr/local/sbin/moor-router-gateway
-install -m 0644 "$GUEST/moor-router.service" /etc/systemd/system/moor-router.service
-install -m 0644 "$GUEST/moor-router-gateway.service" /etc/systemd/system/moor-router-gateway.service
-install -m 0644 "$GUEST/moor-router-gateway.timer" /etc/systemd/system/moor-router-gateway.timer
+install -m 0755 "$GUEST/deepsea-router-up" /usr/local/sbin/moor-router-up
+install -m 0755 "$GUEST/deepsea-router-gateway" /usr/local/sbin/moor-router-gateway
+install -m 0644 "$GUEST/deepsea-router.service" /etc/systemd/system/moor-router.service
+install -m 0644 "$GUEST/deepsea-router-gateway.service" /etc/systemd/system/moor-router-gateway.service
+install -m 0644 "$GUEST/deepsea-router-gateway.timer" /etc/systemd/system/moor-router-gateway.timer
 install -d -m 0755 /etc/systemd/system/dnsmasq.service.d
-install -m 0644 "$GUEST/dnsmasq-after-moor-router.conf" /etc/systemd/system/dnsmasq.service.d/moor.conf
+install -m 0644 "$GUEST/dnsmasq-after-deepsea-router.conf" /etc/systemd/system/dnsmasq.service.d/moor.conf
 install -d -m 0755 /etc/systemd/system/nftables.service.d
 install -m 0644 "$GUEST/nftables-keep-rules.conf" /etc/systemd/system/nftables.service.d/moor.conf
-install -m 0644 "$GUEST/99-moor-router.conf" /etc/sysctl.d/99-moor-router.conf
+install -m 0644 "$GUEST/99-deepsea-router.conf" /etc/sysctl.d/99-moor-router.conf
 systemctl daemon-reload
 systemctl enable nftables.service dnsmasq.service moor-router.service moor-router-gateway.timer
 

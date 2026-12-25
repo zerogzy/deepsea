@@ -54,8 +54,8 @@
 
 不写场景测试：只改文件名和引用它们的路径。
 
-- [ ] 3.1 `git ls-files | grep -i moor` 列出文件名带旧名字的（不含例外目录），逐个 `git mv` 成新名字（决策 1 的规则）。连带改引用这些文件名的路径（代码、测试、打包配置、provision 脚本里的源文件路径），不改别的内容。验证：`git ls-files | grep -i moor` 只剩例外目录里的；`npx tsc --noEmit -p .` 通过；`pnpm test:related` 带上引用了这些文件的测试，通过；`git status` 里这些文件显示为 renamed。
-- [ ] 3.2 提交（标题写主要的模块，正文列出全部改名的文件）。
+- [x] 3.1 `git ls-files | grep -i moor` 列出文件名带旧名字的（不含例外目录），逐个 `git mv` 成新名字（决策 1 的规则）。连带改引用这些文件名的路径（代码、测试、打包配置、provision 脚本里的源文件路径），不改别的内容。验证：`git ls-files | grep -i moor` 只剩例外目录里的；`npx tsc --noEmit -p .` 通过；`pnpm test:related` 带上引用了这些文件的测试，通过；`git status` 里这些文件显示为 renamed。
+- [x] 3.2 提交（标题写主要的模块，正文列出全部改名的文件）。
 
 ## 4. 代码、测试和配置里的名字：product-naming「旧名字的凭据和环境变量不再有效」
 

@@ -25,7 +25,7 @@ process.on('exit', () => { for (const w of logFlushers) { try { w.flush(); } cat
 // 图标、渲染层这些静态文件仍在 src/ 下
 const SRC_DIR = path.join(__dirname, '..', 'src');
 // 窗口和托盘用同一张图标（p1c design.md 决策 13）；放在 src/renderer/ 下，打包时随渲染层一起进 asar
-const APP_ICON = path.join(SRC_DIR, 'renderer', 'img', 'moor-icon.png');
+const APP_ICON = path.join(SRC_DIR, 'renderer', 'img', 'deepsea-icon.png');
 const crypto = require('crypto');
 const pageProtocol = require('./page-protocol');
 const history = require('./history');

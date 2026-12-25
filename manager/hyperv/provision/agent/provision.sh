@@ -56,7 +56,7 @@ serial "node $NODE_VERSION installed"
 # 升级时用同一个装包脚本；升级用的暂存目录 moor 可写，安装目录和脚本属 root、moor 不可写
 install -d -o root -g root -m 0755 /usr/local/lib/moor /opt/moor
 install -o root -g root -m 0755 "$GUEST/install-agent.sh" /usr/local/lib/moor/install-agent.sh
-install -o root -g root -m 0755 "$GUEST/moor-agent-upgrade" /usr/local/sbin/moor-agent-upgrade
+install -o root -g root -m 0755 "$GUEST/deepsea-agent-upgrade" /usr/local/sbin/moor-agent-upgrade
 agent_version="$(sha256sum "$SEED/agent.tar" | cut -c1-16)"
 PATH="/usr/local/bin:$PATH" bash /usr/local/lib/moor/install-agent.sh "$SEED/agent.tar" "$agent_version"
 ln -sfn "agent-$agent_version" /opt/moor/agent
@@ -81,17 +81,17 @@ serial "claude installed"
 apt-get update
 apt-get install -y --no-install-recommends unattended-upgrades
 install -m 0644 "$GUEST/20auto-upgrades" /etc/apt/apt.conf.d/20auto-upgrades
-install -m 0644 "$GUEST/52moor-unattended-upgrades" /etc/apt/apt.conf.d/52moor-unattended-upgrades
+install -m 0644 "$GUEST/52deepsea-unattended-upgrades" /etc/apt/apt.conf.d/52moor-unattended-upgrades
 install -d -m 0755 /etc/needrestart/conf.d
-install -m 0644 "$GUEST/needrestart-moor.conf" /etc/needrestart/conf.d/moor.conf
+install -m 0644 "$GUEST/needrestart-deepsea.conf" /etc/needrestart/conf.d/moor.conf
 systemctl enable apt-daily.timer apt-daily-upgrade.timer
 serial "unattended-upgrades configured"
 
 # 服务和登录 shell 的 PATH
-install -m 0644 "$GUEST/moor-agent.service" /etc/systemd/system/moor-agent.service
-install -m 0644 "$GUEST/moor-claude-update.service" /etc/systemd/system/moor-claude-update.service
-install -m 0644 "$GUEST/moor-claude-update.timer" /etc/systemd/system/moor-claude-update.timer
-install -m 0644 "$GUEST/moor.sh" /etc/profile.d/moor.sh
+install -m 0644 "$GUEST/deepsea-agent.service" /etc/systemd/system/moor-agent.service
+install -m 0644 "$GUEST/deepsea-claude-update.service" /etc/systemd/system/moor-claude-update.service
+install -m 0644 "$GUEST/deepsea-claude-update.timer" /etc/systemd/system/moor-claude-update.timer
+install -m 0644 "$GUEST/deepsea.sh" /etc/profile.d/moor.sh
 install -d -o root -g root -m 0755 /etc/moor
 systemctl daemon-reload
 systemctl enable moor-agent.service moor-claude-update.timer
