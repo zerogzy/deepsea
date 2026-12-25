@@ -96,7 +96,7 @@
 
 不写场景测试：文档。
 
-- [ ] 6.1 `pnpm old-name apply docs README.md THIRD_PARTY_NOTICES`（存在的才带；`docs/lessons.md`、`docs/lessons-summary.md` 先不带）。手工部分：`docs/dev-vm.md`（整个文件放行）里提到脚本所建目录的地方改成新名字，机器本身的名字和用户不动；`docs/architecture.md` 加一句"2026-12-25 由 Moor 改名为 DeepSea"；`docs/hyperv.md`、`docs/operations.md` 里的命令和资源名读一遍，确认和代码里的新名字一致（交换机名、防火墙规则名、环境变量、服务名）。验证：`pnpm old-name scan` 在 `docs/`（除两份踩坑记录）下没有发现；文档里引用的命令、文件路径在仓库里都存在（逐个 grep）。提交（`docs:`）。
+- [x] 6.1 `pnpm old-name apply docs README.md THIRD_PARTY_NOTICES`（存在的才带；`docs/lessons.md`、`docs/lessons-summary.md` 先不带）。手工部分：`docs/dev-vm.md`（整个文件放行）里提到脚本所建目录的地方改成新名字，机器本身的名字和用户不动；`docs/architecture.md` 加一句"2026-12-25 由 Moor 改名为 DeepSea"；`docs/hyperv.md`、`docs/operations.md` 里的命令和资源名读一遍，确认和代码里的新名字一致（交换机名、防火墙规则名、环境变量、服务名）。验证：`pnpm old-name scan` 在 `docs/`（除两份踩坑记录）下没有发现；文档里引用的命令、文件路径在仓库里都存在（逐个 grep）。提交（`docs:`）。
 - [ ] 6.2 `CLAUDE.md` 和 `docs/review-and-testing.md`（需用户：已同意）：标题、`~/moor-e2e`、`moor-test-` 前缀、`MOOR_E2E`。只换名字，不改规则的意思。验证：`pnpm old-name verify` 对这两个文件是没有手工改动。单独提交（`docs:`，说明里写明用户 2026-12-25 同意）。
 - [ ] 6.3 `docs/lessons.md` 和 `docs/lessons-summary.md` 里的名字：`pnpm old-name apply` 这两个文件。单独提交（`docs:`）。本变更里自己踩的坑另外追加、另外提交。验证：`pnpm old-name scan` 在这两个文件里没有发现。
 

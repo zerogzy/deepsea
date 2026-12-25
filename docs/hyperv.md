@@ -33,9 +33,9 @@ node manager/src/hyperv/cli.ts build-images --cache <缓存目录>
 | 文件 | 内容 |
 |---|---|
 | `downloads/ubuntu-24.04.5-live-server-amd64.iso`、`downloads/node-v24.24.0-linux-x64.tar.xz` | 下载的安装介质和 Node 包，哈希写死在 `manager/src/hyperv/image/inputs.ts` |
-| `base-<哈希>.vhdx` | 第一阶段：Ubuntu Server 最小安装，用户 moor（免密 sudo、密码锁定），没有 sshd |
-| `agent-<哈希>.vhdx` | 中转端的黄金镜像：Node、中转端（`/opt/moor/agent-<版本>/`，`/opt/moor/agent` 是指向当前版本的符号链接，升级脚本 `/usr/local/sbin/moor-agent-upgrade`）、moor 用户原生安装的 claude（stable 通道）、`moor-agent` 服务、每天一次的 `claude update`、unattended-upgrades（只装安全补丁，不自动重启；needrestart 不重启 `moor-agent`） |
-| `router-<哈希>.vhdx` | 路由镜像：nftables、dnsmasq、`moor-router` 服务和网关跟踪 |
+| `base-<哈希>.vhdx` | 第一阶段：Ubuntu Server 最小安装，用户 deepsea（免密 sudo、密码锁定），没有 sshd |
+| `agent-<哈希>.vhdx` | 中转端的黄金镜像：Node、中转端（`/opt/deepsea/agent-<版本>/`，`/opt/deepsea/agent` 是指向当前版本的符号链接，升级脚本 `/usr/local/sbin/deepsea-agent-upgrade`）、deepsea 用户原生安装的 claude（stable 通道）、`deepsea-agent` 服务、每天一次的 `claude update`、unattended-upgrades（只装安全补丁，不自动重启；needrestart 不重启 `deepsea-agent`） |
+| `router-<哈希>.vhdx` | 路由镜像：nftables、dnsmasq、`deepsea-router` 服务和网关跟踪 |
 | `<产物>.manifest.json` | 清单：输入哈希、每项输入、Ubuntu ISO 的文件名，agent 镜像另有 claude 和 Node 的版本 |
 | `logs/<产物>.serial.log` | 构建 VM 的串口输出，构建失败时看它 |
 
@@ -43,10 +43,10 @@ node manager/src/hyperv/cli.ts build-images --cache <缓存目录>
 
 **过程**
 - 下载的文件先写 `.part`，SHA-256 对得上才改名；缓存里的文件哈希不对就删掉重下。哈希不对时构建失败，不启动构建 VM。
-- 构建 VM 叫 `moor-build-<哈希>-<阶段>`，接 Default Switch 上网，COM1 接命名管道 `\\.\pipe\moor-build-<VM 名>`。宿主机读不了 ext4，进度和结果都经串口上带 `MOOR-BUILD ` 前缀的行回报。
+- 构建 VM 叫 `deepsea-build-<哈希>-<阶段>`，接 Default Switch 上网，COM1 接命名管道 `\\.\pipe\deepsea-build-<VM 名>`。宿主机读不了 ext4，进度和结果都经串口上带 `DEEPSEA-BUILD ` 前缀的行回报。
 - 第一阶段挂 Ubuntu ISO 和 autoinstall seed。开机 60 秒后起每 15 秒经虚拟键盘输入一次 `yes` 回答 `Continue with autoinstall?`，40 分钟内没装完就失败。首次构建大约 30 到 60 分钟，大部分时间花在第一阶段。
 - 第二阶段以 base 为父盘建差分盘，挂 provisioning seed，脚本做完后关机。宿主机用 `Convert-VHD` 把差分盘合成独立的动态盘。
-- 不论成败，构建 VM 和工作目录 `work/` 都会删掉。如果删除失败（例如进程被强行结束），按下面"清理"一节手动删 `moor-build-` 开头的 VM。
+- 不论成败，构建 VM 和工作目录 `work/` 都会删掉。如果删除失败（例如进程被强行结束），按下面"清理"一节手动删 `deepsea-build-` 开头的 VM。
 
 **清理**：缓存里旧哈希的产物不会自动删。确认没有 VM 还在用它作父盘后（`Get-VM | Get-VMHardDiskDrive | Get-VHD` 看 `ParentPath`），先去掉只读属性再删：`attrib -r <文件>`，然后删除产物和它的清单。管理端的镜像缓存（`<数据目录>\images`）怎么清，见 `docs/operations.md`「旧镜像怎么清理」。
 
@@ -58,7 +58,7 @@ node manager/src/hyperv/cli.ts build-images --cache <缓存目录>
 - 用法错误退出 2。
 - 操作失败退出 1，stderr 一行 `error: <信息>`。信息里有操作名和错误码（`bad_param`、`exists`、`not_found`、`permission`、`hyperv`、`timeout`），不含参数的值。
 
-每个操作经 `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File manager/hyperv/runner.ps1` 执行，参数以 JSON 经 stdin 传入。runner 按 `manager/hyperv/rules.json` 再校验一次，才加载 `MoorHyperV.psm1`。`rules.json` 由 `node manager/src/hyperv/write-rules.ts` 从 `validate.ts` 生成，改了规则要重新生成，有单元测试核对两边一致。
+每个操作经 `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File manager/hyperv/runner.ps1` 执行，参数以 JSON 经 stdin 传入。runner 按 `manager/hyperv/rules.json` 再校验一次，才加载 `DeepSeaHyperV.psm1`。`rules.json` 由 `node manager/src/hyperv/write-rules.ts` 从 `validate.ts` 生成，改了规则要重新生成，有单元测试核对两边一致。
 
 ## 网络安装
 
@@ -72,7 +72,7 @@ node manager/src/hyperv/cli.ts remove-network --switch <交换机名> --router <
   - 已经存在并且是 Private 的，直接用；
   - 存在但不是 Private 的，以 `exists` 失败。
 - 然后用路由镜像建路由 VM：1 个 CPU、1024 MiB，自动启动。trunk 网卡接这个交换机，放行 VLAN 2–4094；上行网卡接 `--uplink`，写法要和交换机名完全一致（`"default switch"` 这样只差大小写的以 `exists` 失败）。两张网卡的 MAC 由路由 VM 名算出，每次都一样。中转端口写进路由 VM 自己的 seed，改端口就先 `remove-network --keep-switch` 再 `install-network`，中转端 VM 留在交换机上，镜像不用重建。
-- trunk 网卡和中转端 VM 的网卡都按对象接交换机（p3b-vm-access 决策 14 的 R4-S-1）：`MoorHyperV.psm1` 先按上面的名字规则取到唯一的那一个交换机对象，确认 `SwitchType` 是 `Private`，再 `Connect-VMNetworkAdapter -VMSwitch <对象>`，不按名字接。不是 Private 的以 `exists` 失败（`create-vm` 这时不建 VM）。上行网卡接的是 Default Switch（Internal），同样按对象接，不查类型。
+- trunk 网卡和中转端 VM 的网卡都按对象接交换机（p3b-vm-access 决策 14 的 R4-S-1）：`DeepSeaHyperV.psm1` 先按上面的名字规则取到唯一的那一个交换机对象，确认 `SwitchType` 是 `Private`，再 `Connect-VMNetworkAdapter -VMSwitch <对象>`，不按名字接。不是 Private 的以 `exists` 失败（`create-vm` 这时不建 VM）。上行网卡接的是 Default Switch（Internal），同样按对象接，不查类型。
 - **丢弃集合**：路由 VM 转发时丢掉 VM 去这些地址的包（`manager/src/hyperv/router-config.ts` 的 `PRIVATE_RANGES`，p3b-vm-access 决策 14 的 B7 补全）：`0.0.0.0/8`、`10.0.0.0/8`、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.0.0.0/24`、`192.0.2.0/24`、`192.168.0.0/16`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`224.0.0.0/4`、`240.0.0.0/4`（含 `255.255.255.255`）。到宿主机中转端口的转发不受影响。
 - **`dropAddresses`**（`--drop`，可以给多次；API 是 `InstallNetworkParams.dropAddresses`，p3b-vm-access 决策 5）：额外丢弃的单个 IPv4 地址，用来放宿主机自己的公网地址（它们不在上面的网段里，不丢的话 VM 能连到宿主机在公网地址上的端口）。
   - 每项是点分十进制、不带前导零的 IPv4（规则 `IPV4_PATTERN`，`rules.json` 里是 `ipv4`），最多 64 个（`MAX_DROP_ADDRESSES`），重复的去掉。不合规以 `bad_param`（参数 `dropAddresses`）失败，信息里不带地址，这时还没调 runner。
@@ -85,7 +85,7 @@ node manager/src/hyperv/cli.ts remove-network --switch <交换机名> --router <
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File manager\hyperv\install-network-admin.ps1 -SwitchName <交换机名>
   ```
 
-  这个脚本只建 Private 交换机（已经有了就不动）。之后以普通用户身份再跑 `install-network`，就会用这个交换机。端到端测试用的交换机名是 `moor-test-shared-sw`，也是脚本的默认值。
+  这个脚本只建 Private 交换机（已经有了就不动）。之后以普通用户身份再跑 `install-network`，就会用这个交换机。端到端测试用的交换机名是 `deepsea-test-shared-sw`，也是脚本的默认值。
 - `remove-network` 删路由 VM 和它的目录，再删交换机。`--keep-switch` 时留下交换机（用户建的共用交换机）。都不存在算成功。
 - 交换机上还接着别的 VM 的网卡时，删交换机以 `exists` 失败，交换机和网卡都不动（不会把中转端 VM 悄悄断网）。不带 `--keep-switch` 的 `remove-network` 在删路由 VM 之前就先查这一点：除了路由 VM 还有别的 VM 接着，就以 `exists` 失败，路由 VM 也不删。所以要整个拆掉网络，先 `remove-vm` 删掉这个网络里的中转端 VM，再 `remove-network`。
 
@@ -93,32 +93,32 @@ node manager/src/hyperv/cli.ts remove-network --switch <交换机名> --router <
 
 ```
 node manager/src/hyperv/cli.ts create-vm --name <名字> --cpus <n> --memory-mib <n> --disk-gib <n> --vlan <2-4094> \
-  --manager-url wss://moor-manager:<端口>/agent --ca <CA 证书 PEM 文件> --switch <交换机名> --base-image <agent-哈希.vhdx> --vm-root <VM 根目录> < token 文件
+  --manager-url wss://deepsea-manager:<端口>/agent --ca <CA 证书 PEM 文件> --switch <交换机名> --base-image <agent-哈希.vhdx> --vm-root <VM 根目录> < token 文件
 node manager/src/hyperv/cli.ts remove-vm --name <名字> --vm-root <VM 根目录>
 node manager/src/hyperv/cli.ts state --name <名字>
 ```
 
 - **token 只从 stdin 读**（去掉结尾的换行），命令行上出现 `--token` 一律拒绝：命令行别的进程看得见。token 只写进 VM 目录里的 seed ISO，不交给 PowerShell，不进日志和错误信息。
-- **token 的字符范围**（p3b-vm-access 决策 14 的 A14）：`validate.ts` 的 `TOKEN_PATTERN` 是 `^[A-Za-z0-9_-]{1,512}$`，即 1–512 个 base64url 字符。P2 签发的 `moor_at_` 加 base64url 在范围内。原来的规则只禁空白（`^\S+$`），U+0085 这类字符经 cloud-init 的 YAML 会变样。不合规以 `bad_param`（参数 `token`）失败，信息是 `must be 1-512 characters from A-Z a-z 0-9 _ -`，不带 token 本身。token 不交给 PowerShell，所以这条规则只在 TS 里查，`rules.json` 里没有它。
+- **token 的字符范围**（p3b-vm-access 决策 14 的 A14）：`validate.ts` 的 `TOKEN_PATTERN` 是 `^[A-Za-z0-9_-]{1,512}$`，即 1–512 个 base64url 字符。P2 签发的 `deepsea_at_` 加 base64url 在范围内。原来的规则只禁空白（`^\S+$`），U+0085 这类字符经 cloud-init 的 YAML 会变样。不合规以 `bad_param`（参数 `token`）失败，信息是 `must be 1-512 characters from A-Z a-z 0-9 _ -`，不带 token 本身。token 不交给 PowerShell，所以这条规则只在 TS 里查，`rules.json` 里没有它。
 - `create-vm` 先校验全部参数，不合格就以 `bad_param` 失败，指出是哪个参数，这时什么都还没做。名字 1–63 位，只能是小写字母、数字和 `-`，不以 `-` 开头。内存是 1024 以上的偶数 MiB；磁盘不能小于黄金镜像的虚拟大小。
 - 建 VM 时先建 `<VM 根目录>\<名字>\`（已存在就以 `exists` 失败），再写 `seed.iso`，然后建第二代 VM 并开机：
   - 安全启动，模板 MicrosoftUEFICertificateAuthority；
   - 静态内存，关闭检查点，宿主机开机时自动启动；
   - 系统盘是以黄金镜像为父盘的差分盘，扩到 `--disk-gib`；
   - 网卡是 access 模式的 VLAN，打开 DHCP 防护和路由器防护，关闭 MAC 地址欺骗；
-  - 地址由 VLAN 号算出：VM 是 `10.64.0.0` 加 4v 再加 2，网关和 `moor-manager` 是加 1；
+  - 地址由 VLAN 号算出：VM 是 `10.64.0.0` 加 4v 再加 2，网关和 `deepsea-manager` 是加 1；
   - 网卡按对象接 `--switch` 那台交换机，它不是 Private 时以 `exists` 失败（见「网络安装」）。
   建 VM 失败时收拾这个目录。失败是超时或 Hyper-V 出错时，VM 可能已经建出来了：先查同名 VM，它的目录正是这次的 `<VM 根目录>\<名字>` 才把它删掉，在别处的不动。查不清（同名的不止一台、查询本身失败）或者删 VM 失败时，目录留着、记一行日志：这时再 `remove-vm` 一次，就能把 VM 和目录一起清掉。删目录之前会再定位一次，VM 根目录在这期间被换成指向别处的联接就不删。目录删不掉（被 VM 的文件占着）只记日志。报出的总是建 VM 本身的错误。成功时输出 VM 目录和地址。
 - **seed 写 resolv.conf**（p3b-vm-access 决策 10，`manager/src/hyperv/seed.ts` 的 `resolvConfCommand`）：agent 镜像的 `/etc/resolv.conf` 是指向 `/run/systemd/resolve/resolv.conf` 的符号链接，加不了选项，所以 seed 的 `runcmd` 在第一次开机时跑
 
   ```
-  printf '%s\n' 'nameserver <网关>' 'options edns0' > '/etc/resolv.conf.moor' && mv -T '/etc/resolv.conf.moor' '/etc/resolv.conf'
+  printf '%s\n' 'nameserver <网关>' 'options edns0' > '/etc/resolv.conf.deepsea' && mv -T '/etc/resolv.conf.deepsea' '/etc/resolv.conf'
   ```
 
-  把符号链接换成普通文件，原来指向的文件不动。`<网关>` 是本 VLAN 的网关地址（也就是路由 VM 上的 dnsmasq）。`runcmd` 只在第一次开机跑，写下的文件留在盘上，seed 弹出、重启之后还在（`/etc/hosts` 里的 `moor-manager` 由 `bootcmd` 写，那条每次开机都跑）。效果：glibc 的查询带 EDNS0，回答不超过约 1200 字节时不用改走 TCP；更大的回答（大的 TXT 记录这类）仍会被 dnsmasq 截断、改走 TCP 而失败，因为上游的宿主机 ICS 只听 UDP 53，这是已知的限制。在 VM 里查：`cat /etc/resolv.conf` 应该正好是这两行，`ls -l /etc/resolv.conf` 不是符号链接。
+  把符号链接换成普通文件，原来指向的文件不动。`<网关>` 是本 VLAN 的网关地址（也就是路由 VM 上的 dnsmasq）。`runcmd` 只在第一次开机跑，写下的文件留在盘上，seed 弹出、重启之后还在（`/etc/hosts` 里的 `deepsea-manager` 由 `bootcmd` 写，那条每次开机都跑）。效果：glibc 的查询带 EDNS0，回答不超过约 1200 字节时不用改走 TCP；更大的回答（大的 TXT 记录这类）仍会被 dnsmasq 截断、改走 TCP 而失败，因为上游的宿主机 ICS 只听 UDP 53，这是已知的限制。在 VM 里查：`cat /etc/resolv.conf` 应该正好是这两行，`ls -l /etc/resolv.conf` 不是符号链接。
 - 弹出 seed（`ejectSeed`）：清空 DVD 驱动器，再删 `seed.iso`。VM 不用关机，弹出后重启照常连回。这一步还没有单独的命令，P3b 直接调 API。
 - `remove-vm` 依次强制关机、删 VM、删 `<VM 根目录>\<名字>\` 整个目录，黄金镜像不动。删除前对 VM 根目录和 VM 目录都做 realpath，VM 目录必须正好是 `<VM 根目录>\<名字>`，而且本身不能是符号链接或目录联接，否则以 `bad_param`（参数 `vmRoot`）拒绝，什么都不删。VM 和目录都不存在算成功。
-- Hyper-V 允许重名，VM 和交换机都是。按名字找到不止一台 VM 时，删除、弹出 seed、开关机、查状态都以 `exists` 失败，哪台都不动；建 VM 时已有只差大小写的 VM 也算已存在。同名的交换机不止一台时，查、建、删交换机和在它上面建 VM 都以 `exists` 失败。Hyper-V 按名字接交换机时不分大小写，所以交换机名也不分大小写比较：已有一台只差大小写的交换机（比如自己建的 External 交换机 `MOOR-SW`）时，同样以 `exists` 失败，免得中转端 VM 被接到那台上；要接的交换机不存在时，建 VM 以 `not_found` 失败。删除和弹出 seed 之前还核对按名字找到的 VM 就在 `<VM 根目录>\<名字>`，在别处就以 `exists` 失败，什么都不动；这一步只读 VM 的路径，不碰盘，盘文件已经不在的 VM 也删得掉。
+- Hyper-V 允许重名，VM 和交换机都是。按名字找到不止一台 VM 时，删除、弹出 seed、开关机、查状态都以 `exists` 失败，哪台都不动；建 VM 时已有只差大小写的 VM 也算已存在。同名的交换机不止一台时，查、建、删交换机和在它上面建 VM 都以 `exists` 失败。Hyper-V 按名字接交换机时不分大小写，所以交换机名也不分大小写比较：已有一台只差大小写的交换机（比如自己建的 External 交换机 `DEEPSEA-SW`）时，同样以 `exists` 失败，免得中转端 VM 被接到那台上；要接的交换机不存在时，建 VM 以 `not_found` 失败。删除和弹出 seed 之前还核对按名字找到的 VM 就在 `<VM 根目录>\<名字>`，在别处就以 `exists` 失败，什么都不动；这一步只读 VM 的路径，不碰盘，盘文件已经不在的 VM 也删得掉。
 - **交换机上在用的 VLAN**（design 里叫 `list-switch-vlans`；runner 的操作名是 `listSwitchVlans`，参数 `{switchName}`，p3b-vm-access 决策 2）：按对象取到那台交换机（名字规则同上，不存在是 `not_found`），列出接在它上面的所有网卡里 access 模式、VLAN 号大于 0 的，结果是 `[{vmName, vlan}]`。路由 VM 的 trunk 网卡不是 access 模式，不在里面。期限是默认的 2 分钟（`DEFAULT_OP_TIMEOUT_MS`）。命令行没有对应的命令，只有管理端的 Hyper-V 适配层（`manager/src/vm/hyperv-provider.ts`）调它：建 VM 前现查一次，加上进程内正在建的号，取 2–4094 里最小的空号；没有空号时以 `hyperv` 失败。不靠数据库，库和 Hyper-V 对不上时也不会重号。
 - `state` 把 Hyper-V 的状态归成三种：
   - Running、Starting、Saving、Pausing、Resuming 是 `running`；
@@ -139,12 +139,12 @@ node manager/src/hyperv/cli.ts state --name <名字>
    ```
 
    输出 `preflight ok` 才往下走。不通过时会列出缺什么、要怎么处理。测试不改防火墙。防火墙规则按 `node.exe` 的真实路径匹配：用 nvm 这类工具时，`process.execPath` 是目录联接里的路径（例如 `C:\nvm4w\nodejs\node.exe`），preflight 会先解开联接再查，所以规则要写联接指向的那个 `node.exe`。换了 Node 版本，就要给新版本的 `node.exe` 加规则。
-2. P2 的端到端测试用开发 VM。两边不同时跑：`ssh moor-dev 'flock -n ~/moor-e2e/lock true'` 的退出码为 0 才开始。
+2. P2 的端到端测试用开发 VM。两边不同时跑：`ssh moor-dev 'flock -n ~/deepsea-e2e/lock true'` 的退出码为 0 才开始。
 
 **怎么跑**
 
 ```
-MOOR_E2E=1 pnpm test:e2e manager/test/scenarios/vm-image manager/test/scenarios/vm-provisioning manager/test/scenarios/vm-network-isolation
+DEEPSEA_E2E=1 pnpm test:e2e manager/test/scenarios/vm-image manager/test/scenarios/vm-provisioning manager/test/scenarios/vm-network-isolation
 ```
 
 - 只跑这三个目录，不跑 P0–P1 的端到端测试，那些会耗订阅额度。
@@ -153,7 +153,7 @@ MOOR_E2E=1 pnpm test:e2e manager/test/scenarios/vm-image manager/test/scenarios/
 **锁**
 
 - 同一台宿主机同一时间只跑一组 Hyper-V 端到端测试，几个 worktree 之间也一样。
-- 锁是目录 `<临时目录>\moor-test-hyperv-lock`，里面的 `moor-test.pid` 写着持有锁的进程号。
+- 锁是目录 `<临时目录>\deepsea-test-hyperv-lock`，里面的 `deepsea-test.pid` 写着持有锁的进程号。
 - 端到端文件开始时建这个目录：
   - 目录已存在、进程还在：等，最多 30 分钟，超时就失败，信息写明锁被哪个进程占着；
   - 进程已经不在：删掉旧锁再拿。
@@ -161,20 +161,20 @@ MOOR_E2E=1 pnpm test:e2e manager/test/scenarios/vm-image manager/test/scenarios/
 
 **资源和残留**
 
-- 测试建的 VM、交换机和 VM 目录都叫 `moor-test-<运行编号>-<标签>`，VM 目录放在 `moor-test-` 前缀的临时目录里。
+- 测试建的 VM、交换机和 VM 目录都叫 `deepsea-test-<运行编号>-<标签>`，VM 目录放在 `deepsea-test-` 前缀的临时目录里。
 - 每个端到端文件开始时清理残留：
-  - 列出名字以 `moor-test-` 开头的 VM 和交换机；
-  - 运行编号还有活进程的跳过（临时目录里有 `moor-test.pid` 且进程还在），其余的强制关机后删除；
-  - `moor-test-shared-sw`（用 `install-network-admin.ps1` 建的共用交换机）不删。
+  - 列出名字以 `deepsea-test-` 开头的 VM 和交换机；
+  - 运行编号还有活进程的跳过（临时目录里有 `deepsea-test.pid` 且进程还在），其余的强制关机后删除；
+  - `deepsea-test-shared-sw`（用 `install-network-admin.ps1` 建的共用交换机）不删。
 - 结束时删本次运行建的全部 VM 和交换机。
 
 测试中途被强行结束、又不想等下一次运行来清理时，手动清：
 
 ```powershell
-Get-VM | Where-Object { $_.Name -like 'moor-test-*' } | Stop-VM -TurnOff -Force
-Get-VM | Where-Object { $_.Name -like 'moor-test-*' } | Remove-VM -Force
-Get-VMSwitch | Where-Object { $_.Name -like 'moor-test-*' -and $_.Name -ne 'moor-test-shared-sw' } | Remove-VMSwitch -Force
+Get-VM | Where-Object { $_.Name -like 'deepsea-test-*' } | Stop-VM -TurnOff -Force
+Get-VM | Where-Object { $_.Name -like 'deepsea-test-*' } | Remove-VM -Force
+Get-VMSwitch | Where-Object { $_.Name -like 'deepsea-test-*' -and $_.Name -ne 'deepsea-test-shared-sw' } | Remove-VMSwitch -Force
 ```
 
-- VM 目录在临时目录下，名字以 `moor-test-` 开头，可以直接删掉。
-- 确认没有测试在跑之后，再删 `moor-test-hyperv-lock`。
+- VM 目录在临时目录下，名字以 `deepsea-test-` 开头，可以直接删掉。
+- 确认没有测试在跑之后，再删 `deepsea-test-hyperv-lock`。
