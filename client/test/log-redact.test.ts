@@ -80,14 +80,17 @@ test('格式规则：写入以凭据结尾时先留着，flush 时换掉再写�
   expect(out.join('')).toBe(`token ${REDACTED}`);
 });
 
-test('末尾是普通的 m、mo 时也只是暂留，下一次写入或 flush 时原样写出', () => {
+test('末尾是普通的 d、deeps 时也只是暂留，下一次写入或 flush 时原样写出', () => {
   const r = createRedactor();
   const out: string[] = [];
   const w = r.writer((t) => out.push(t));
-  w.write('hello m');
-  w.write('o and more');
+  w.write('hello deeps');
+  // 前提：末尾像凭据前缀的开头，确实暂留了
+  expect(out.join('')).toBe('hello ');
+  w.write('ide and more d');
+  expect(out.join('')).toBe('hello deepside and more ');
   w.flush();
-  expect(out.join('')).toBe('hello mo and more');
+  expect(out.join('')).toBe('hello deepside and more d');
 });
 
 test('已知秘密和格式规则一起：已知的先精确替换', () => {
