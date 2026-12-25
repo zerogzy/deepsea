@@ -48,8 +48,11 @@ describe('gateway-routing / 日志不记录凭据 / 用票据连接的日志', (
   });
 });
 
-/** 错误的接入凭据：带 deepsea_at_ 前缀的假凭据，和随意的字符串。 */
-const WRONG_AT_PREFIXED = 'deepsea_at_deepsea-test-wrong-agent-token-4f7a1c9e2b6d8a0c3e5f';
+/**
+ * 错误的接入凭据：带 deepsea_at_ 前缀的假凭据，和随意的字符串。
+ * 带前缀的这个主体正好 43 个字符、格式对，走"格式对、按哈希查不到"这条路径（接入凭据加格式检查后改的，见用例里的前提断言）。
+ */
+const WRONG_AT_PREFIXED = 'deepsea_at_deepsea-test-wrong-agent-token-4f7a1c9e2b6d';
 const WRONG_RANDOM_AGENT = 'deepsea-test-random-agent-cred-0a9b8c7d6e5f4a3b2c1d';
 /**
  * 错误的票据：带 deepsea_tk_ 前缀的假票据，和随意的字符串。
@@ -70,6 +73,9 @@ describe('gateway-routing / 日志不记录凭据 / 鉴权失败的日志', () =
     expect(a.agentToken.startsWith('deepsea_at_')).toBe(true);
     expect(refresh.startsWith('deepsea_rt_')).toBe(true);
     expect(stale.startsWith('deepsea_tk_')).toBe(true);
+    // 前提：带前缀的假接入凭据和真接入凭据同一格式，能过格式检查、走到按哈希查缓存
+    expect(WRONG_AT_PREFIXED).toMatch(/^deepsea_at_[A-Za-z0-9_-]{43}$/);
+    expect(WRONG_AT_PREFIXED.length).toBe(a.agentToken.length);
     // 前提：带前缀的假票据和真票据同一格式，能过格式检查、走到按哈希查表
     expect(WRONG_TK_PREFIXED).toMatch(/^deepsea_tk_[A-Za-z0-9_-]{43}$/);
     expect(WRONG_TK_PREFIXED.length).toBe(stale.length);
