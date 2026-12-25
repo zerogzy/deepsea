@@ -42,7 +42,7 @@
 
 **写死的长度**：
 - `log-redact.ts` 注释"前缀 8 个字符加 43 个"改成 11 加 43；`MAX_FORMAT_HOLD = 128` 大于 54，不改。
-- 管理端四个格式正则（`REFRESH_PATTERN`、`TICKET_PATTERN`、会话的 `TOKEN_PATTERN`、审计的 `DEEPSEA_TOKEN_PATTERN`）是"前缀加 `{43}`"，前缀跟着换，长度不受影响；接入凭据按哈希查库，没有格式正则。
+- 管理端四个格式正则（`REFRESH_PATTERN`、`TICKET_PATTERN`、会话的 `TOKEN_PATTERN`、审计的 `DEEPSEA_TOKEN_PATTERN`）是"前缀加 `{43}`"，前缀跟着换，长度不受影响；接入凭据当时按哈希查库，没有格式正则（第 1 轮统一审查后补上了，见「统一审查第 1 轮」安全 1）。
 - 外泄检测 `STREAM_TAIL_BYTES = 255` 大于凭据长度 54，不改。
 - 审计截断尾巴 `/deepsea_[A-Za-z0-9_-]*$/` 和提前返回的 `includes('deepsea_')` 是机械替换的结果，行为和改名前一样（末尾只剩前缀的一部分时不换，那里没有凭据内容）。
 - 镜像输入哈希取 16 位，构建 VM 名 `deepsea-build-<16 位>-router` 37 个字符，命名管道 `deepsea-build-<VM 名>` 去掉 `deepsea-` 后 43 个字符，在 `PIPE_NAME_PATTERN` 的 80 以内。
@@ -192,3 +192,17 @@
 ## 8.5：镜像仍然有效
 
 8.4 之后按当前代码重算镜像输入的哈希（调 `buildImages`，给一个一调就抛错的阶段执行器，只核对不构建）：agent `fff8dc6bd73bc598`、router `95cd264770d37d75` 都命中工作区 `.dev\vm-images` 的缓存；agent 的哈希包含 base 的全部输入，base `5b75eb1e63c2d97b` 也没变。5c2b9a0 之后的提交没有改到镜像输入（中转端包的文件、`manager/hyperv/` 下的文件）。
+
+## `verify` 列出的手工改动和原因（8.6）
+
+`pnpm old-name verify c556508..HEAD` 在 8.3 开始时（e6b38f1）列出 69 项，逐项对上原因如下。8.3 之后的修改各自的原因见三轮统一审查和提交说明；`verify` 本身在 8.4 删掉了。
+
+- **改名的文件（13 个）和"删除 + 新增"的 5 个小文件**：按三条规则改名，git 把 5 个小文件（`guest/agent/` 的 `.sh`、`.service`、`needrestart-*.conf`，`guest/router/` 的 gateway `.service`）认成删除加新增；按规则替换后和新文件逐字节相同（第 1 轮功能审查 manager 一路核对过）。`verify` 只报改名、不算手工改动（「实施中自己定下的事项」第 1 组）。
+- **新增文件**：旧名字工具和守卫（第 1、7 组）、product-naming 的场景测试（第 4、7 组）、本文件。
+- **`client/src/main/log-redact.ts`**：按前缀逐字符写的正则重写成按前缀表算（「第 4 组：决策 9、10 逐类核对」）。
+- **长度、排序相关的测试**：`audit-recorder.test`、`backup-prune.test`、`data-dir.int`、`hyperv/resources.test`、`hyperv-unit/guest-files.test`、`hyperv-unit/image.test`、`hyperv-unit/router-config.test`、`audit-log/no-secrets.int`、`audit-log/redact.int`、`gateway-routing/p2-logs.int`、`sub-accounts/handshake.int`、`packages/cli/.../download.int`（注释）：新名字长 3 个字符、`d` 排在 `l` 前面，见「第 4 组：决策 9、10 逐类核对」的长度、拿旧名字造的词、"测试运行暴露的两类"和子代理逐块核对的结果。
+- **弱密码**：`admin-console/admins.int`、`admin-console/init.int`、`sub-accounts/accounts.int`、`sub-accounts/admin-actions.int`、`sub-accounts/password.int`（以及 `data-dir.int`）：`'moor-te'` 机械替换后变成合规密码，改成 7 个字符的 `'deepsea'`，边界值 `deepsea1` 带长度断言（同上一节）。
+- **回放录制的测试**：`agent/test/health-parts.test`、`agent-connection/mgr-methods.int`、`agent/test/sessions.int`、`caps-cli.int`、`caps-fixtures.ts`、`links.ui.test`、`vm-health/admin-only.int`、`test-kit/src/redact.ts`、`test-kit/test/cli-replay.test`、`test-kit/test/redact.test`：和录制相同的字面量保持旧写法（「第 4 组：回放录制的测试里改回旧写法的字面量」）；其中 `verify` 也会列出已换成新名字的行，因为按例外 `apply` 会保留旧写法，这类行不是手工改动。
+- **文档**：`docs/architecture.md`（产品名那一行写明改名）、`docs/dev-vm.md`（决策 8，只改脚本建的目录）、`docs/lessons.md` 和 `lessons-summary.md`（第 6 组新加的三条踩坑记录）、`tasks.md`（勾选）。
+- **`.gitleaksignore`**：给改名后的假凭据加了一条指纹（ceb5b4a），原有指纹不动。
+- **`package.json`**：加 `old-name` 脚本（第 1 组）。
