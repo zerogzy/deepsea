@@ -219,3 +219,9 @@
   1. 8.6 的归档：`openspec/specs/product-naming/spec.md` 是新能力，增量只有 ADDED，按 openspec-archive-change 同步规格（新建主规格）后移到 `openspec/changes/archive/2026-12-25-rename-to-deepsea`（日期按开机当天会变，tasks 不要求固定日期）；归档后删掉例外表里变更目录那条（`openspec/changes/rename-to-deepsea/`），`pnpm old-name scan` 退出码 0，提交。注意本节的日期 12-25 和归档目录名可能不一致，不影响。
   2. 8.7：merge 最新的 main，`pnpm scan:secrets` 输出到文件、单独取退出码，0 才推送，`pnpm ci:wait`。
   3. 8.8：合回、清理、主仓库同步，发 worker_done。
+
+## 归档（8.6 后半，2026-12-25 重启后接手的会话）
+
+- 增量规格只有 ADDED，按 openspec-archive-change 内联合并：新建 `openspec/specs/product-naming/spec.md`，两条需求和全部场景逐字照搬（和增量比过）。增量里没有 `## Purpose`，`openspec archive` 会填 TBD；主规格里别的 29 份都有 Purpose，这里照 proposal.md「Capabilities」那一句写了一段，不改任何要求。`openspec validate --specs` 30 份全部通过。
+- 场景测试文件头的「依据：openspec/changes/rename-to-deepsea/specs/…」归档后路径失效，照以前几次归档的做法不改（只是注释）。
+- 归档时 tasks 是 30/32：8.7（推送和 CI）、8.8（合回和清理）按 tasks.md 的顺序本来就排在归档之后。
