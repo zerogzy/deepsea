@@ -262,8 +262,8 @@
 
 ## 2026-12-23 expect.poll 没写期限，默认只等 1 秒；分段期限加起来等于用例期限，收尾代码跑不到
 
-- 现象：p1c 16.3 取用例耗时那一轮，notify-fallback.ui 失败「expected 11 to be 12」：在界面里连发 12 次通知，用 `expect.poll` 数主进程里的闪烁次数，负载下没数完就到点了。同一时期 Electron 偶尔卡在建窗口之前（network service 崩溃重启），用例跑满 60 秒超时，留下 `moor-test-…-uiapp` 进程，前后清了 6 个。
-- 原因：`expect.poll` 不写 `timeout` 时默认 1 秒，不是有意定的期限。launchMoor 里 `_electron.launch` 和 `firstWindow` 各给 30 秒，加起来正好是界面层单个用例的 60 秒，vitest 先判用例超时，catch 里按 PID 结束进程的代码没机会执行。
+- 现象：p1c 16.3 取用例耗时那一轮，notify-fallback.ui 失败「expected 11 to be 12」：在界面里连发 12 次通知，用 `expect.poll` 数主进程里的闪烁次数，负载下没数完就到点了。同一时期 Electron 偶尔卡在建窗口之前（network service 崩溃重启），用例跑满 60 秒超时，留下 `deepsea-test-…-uiapp` 进程，前后清了 6 个。
+- 原因：`expect.poll` 不写 `timeout` 时默认 1 秒，不是有意定的期限。launchDeepSea 里 `_electron.launch` 和 `firstWindow` 各给 30 秒，加起来正好是界面层单个用例的 60 秒，vitest 先判用例超时，catch 里按 PID 结束进程的代码没机会执行。
 - 做法：
   - 等的事情能在同一个进程里按顺序做完时，就在那边做完再断言，不轮询：例如在主进程里 `ipcMain.emit` 后等两轮 `setImmediate`，再直接数。
   - 确实要轮询的，写明期限，用本层约定的常量（界面层 `UI_WAIT_MS`），不要靠默认值。默认值已经造成失败后再改长，属于放宽超时。
@@ -338,7 +338,7 @@
 - 原因：脱敏规则只认凭据格式和几个固定键名（`utilization`、`mcp_servers`、`plugins`）。额度接口回应里的新键、命令行的纯文本输出都不经过这些规则；录完只跑了凭据扫描，没有对照 P0 的那条决定逐项核对账号数据。
 - 做法：
   - 录新类型的回应（新的接口、新的命令）时，先把回应里所有和账号有关的内容列出来（用量、额度、插件、连接器、组织、计划），按 P0 的决定换成固定假值，写进录制的 README；
-  - 测试里加一道自动检查（`packages/test-kit/test/recordings.test.ts`）：管理端录制里的插件只能是 `plugin:moor-test:` 开头，`claude.ai ` 连接器只能是假名单里的名字，名字里带 `percent`、`utilization` 的键只能是规定的假值；新录制不符合就失败；
+  - 测试里加一道自动检查（`packages/test-kit/test/recordings.test.ts`）：管理端录制里的插件只能是 `plugin:deepsea-test:` 开头，`claude.ai ` 连接器只能是假名单里的名字，名字里带 `percent`、`utilization` 的键只能是规定的假值；新录制不符合就失败；
   - 推送前发现了：先把原来的历史留在本地备份引用上，再改写，最后在分支全部提交里搜一遍真实值，确认搜不到。
 
 ## 2026-12-24 Hyper-V 虚拟键盘的 TypeText 返回成功，安装器什么也没收到
@@ -367,7 +367,7 @@
 
 ## 2026-12-24 Hyper-V 串口丢字节；/run 带 noexec，退路把失败掩盖了
 
-- 现象：p3a 重建镜像时，构建 VM 经串口回报的约 90 字节的 manifest 行中间丢了几个字节，一次连行尾的换行也丢了，`MOOR-BUILD done` 并进上一行没认出来；短行都完整，首次构建同样的行也完整。改成"写到 /run 下的 python3 小脚本分块写"之后，manifest 完整了，done 却没了。
+- 现象：p3a 重建镜像时，构建 VM 经串口回报的约 90 字节的 manifest 行中间丢了几个字节，一次连行尾的换行也丢了，`DEEPSEA-BUILD done` 并进上一行没认出来；短行都完整，首次构建同样的行也完整。改成"写到 /run 下的 python3 小脚本分块写"之后，manifest 完整了，done 却没了。
 - 原因：Hyper-V 的串口转命名管道在客户机连续写时会丢数据，跟时机有关。第二次是 Ubuntu 的 /run 挂载带 noexec，直接执行 /run 下的脚本失败；provision.sh 的 `serial()` 有 `|| echo` 退路，又把 stderr 丢进 /dev/null，所以那几行照样送到，看不出小脚本没跑；收尾单元没有退路，done 就没了。
 - 做法：串口这类不可靠的通道，客户机分小块写并 `tcdrain`，宿主机按 `\n` 和单独的 `\r` 都切行。写到 /run、/tmp、/dev/shm 的脚本用解释器运行（`python3 <文件>`、`bash <文件>`），不靠可执行位；用 `findmnt -no OPTIONS <目录>` 先看挂载选项。给一条路径加"失败就退回旧做法"时，不吞掉错误输出，并且要有一个检查能看出走的是新路径还是退路，否则新路径坏了也不知道。
 
@@ -415,15 +415,15 @@
 
 ## 2026-12-24 新 worktree 里跑全量端到端，Hyper-V 的测试从头构建镜像
 
-- 现象：p2-manager 合入 P3a 后第一次跑 `MOOR_E2E=1 pnpm test:e2e`，Hyper-V 的两个文件准备约 400 秒后失败，第三个开始构建 base 镜像（P3a 构建一次约 2 小时），只好停掉重跑。
+- 现象：p2-manager 合入 P3a 后第一次跑 `DEEPSEA_E2E=1 pnpm test:e2e`，Hyper-V 的两个文件准备约 400 秒后失败，第三个开始构建 base 镜像（P3a 构建一次约 2 小时），只好停掉重跑。
 - 原因：镜像缓存在 `<仓库根>/.dev/vm-images`，按 worktree 分开；这个 worktree 里没有，构建输入的哈希和主仓库那份一样，却还是要从头建。
-- 做法：新 worktree 要跑 Hyper-V 端到端，先把主仓库 `.dev/vm-images/` 里哈希对得上的 `*.vhdx` 和 `*.manifest.json` 复制过来。停掉跑到一半的端到端以后，残留的 `moor-test-` VM 和锁由下一次运行的 cleanupStaleResources 清理，不用手动删。
+- 做法：新 worktree 要跑 Hyper-V 端到端，先把主仓库 `.dev/vm-images/` 里哈希对得上的 `*.vhdx` 和 `*.manifest.json` 复制过来。停掉跑到一半的端到端以后，残留的 `deepsea-test-` VM 和锁由下一次运行的 cleanupStaleResources 清理，不用手动删。
 
 ## 2026-12-24 宿主机上别的工作区在编译 Rust，Electron 退出慢到分钟级，端到端前提不成立
 
 - 现象：p2-manager 跑 desktop.e2e，「退出后重开接回」的 `app.close()` 用了 148 秒（main）和 243 秒（分支），超过 claude 前台等待的 30 秒，前提"关掉应用时这一轮还没结束"不成立，后面两个用例跟着失败。主代理先怀疑分支改了退出路径，又在 main 上对照了一次，才去看宿主机。
 - 原因：没查明。只知道慢的几次宿主机上都有别的工作区在编译 Rust（4 个左右 rustc），而总 CPU 只有 23% 到 31%。rustc 停了以后，加探针看到主进程和子进程几秒内退完，单独跑 2 次都是 9/9；shared.ui 整个文件从 85 到 95 秒回到 37 秒。
-- 做法：跑端到端之前先单独跑一次 `client/test/ui-kit/shared.ui.test.ts`，明显比平时的 40 秒左右慢，就先看宿主机上别的进程（`Get-Process` 前后各取一次，比 CPU 时间），别急着跑端到端。Electron 慢到分钟级时先查宿主机，不先怀疑退出路径；要查退出路径时，在 `MoorApp.close()` 里先调 close，再同时记进程树（先列树会让 close 晚几秒，可能掩盖竞争）。
+- 做法：跑端到端之前先单独跑一次 `client/test/ui-kit/shared.ui.test.ts`，明显比平时的 40 秒左右慢，就先看宿主机上别的进程（`Get-Process` 前后各取一次，比 CPU 时间），别急着跑端到端。Electron 慢到分钟级时先查宿主机，不先怀疑退出路径；要查退出路径时，在 `DeepSeaApp.close()` 里先调 close，再同时记进程树（先列树会让 close 晚几秒，可能掩盖竞争）。
 
 ## 2026-12-25 场景测试名用模板拼出来，spec:coverage 认不出；覆盖检查和提交接在一条命令里，没看结果就提交了
 
@@ -440,14 +440,14 @@
 ## 2026-12-25 根 package.json 加了 postinstall，它也进了中转端包，VM 里装中转端时失败
 
 - 现象：p3b-vm-access 第 17 组之后重建 agent 镜像，构建 VM 里 `install-agent.sh` 那一行失败，串口只有"failed line 61"。第 13 组在根 `package.json` 加了 `"postinstall": "node scripts/fetch-frp.ts --best-effort"`，当时只在宿主机跑了单项测试和 `pnpm install`，镜像要到端到端才建，没人发现。
-- 原因：中转端包（镜像和在线升级用的 agent.tar）按 `isAgentPackageFile` 收文件，根 `package.json` 在里面、`scripts/` 不在；pnpm 带 `--filter "@moor/agent..."` 装依赖时仍跑根项目的 `postinstall`（在临时目录里实测 pnpm 11.5.2），找不到脚本就失败。
+- 原因：中转端包（镜像和在线升级用的 agent.tar）按 `isAgentPackageFile` 收文件，根 `package.json` 在里面、`scripts/` 不在；pnpm 带 `--filter "@deepsea/agent..."` 装依赖时仍跑根项目的 `postinstall`（在临时目录里实测 pnpm 11.5.2），找不到脚本就失败。
 - 做法：往根 `package.json`、`pnpm-workspace.yaml` 或 `agent/`、`packages/protocol` 的 `package.json` 加东西前，先看 `manager/src/hyperv/image/inputs.ts` 的 `isAgentPackageFile`：进中转端包的文件在 VM 里要能独立成立。只给宿主机用的装依赖脚本放 `manager/package.json`。`manager/test/hyperv-unit/agent-package-scripts.test.ts` 守着"中转端包里没有装依赖时跑的脚本"。改了镜像输入的组，提交前在后台建一次镜像，不等端到端。
 
 ## 2026-12-25 子代理用命令替换算出的路径当 rm -rf 的目标，被安全检查拦下卡住
 
 - 现象：p3b-vm-access 第 19 组的子代理在检查假安装包之后用 `rm -rf "$(dirname "$(dirname "$f")")"` 清理临时目录，Claude Code 的安全检查拦下等人确认（免审批模式下也弹），没人点就一直卡着；协调会话替用户选了"否"。
 - 原因：删除的目标由命令替换算出，`$f` 为空或不是预期路径时，两层 `dirname` 可能落到用户目录甚至更上层，这类命令被当成高风险。
-- 做法：不拿命令替换的输出或没核对过的变量当 `rm -rf` 的目标。清理临时目录让创建它的 node 脚本自己在结尾 `fs.rmSync(dir, { recursive: true, force: true })`，删之前断言它在系统临时目录之下、名字带 `moor-test-` 前缀；或者先打印出来，核对后用写死的字面路径删。派子代理时把这一条写进提示词。
+- 做法：不拿命令替换的输出或没核对过的变量当 `rm -rf` 的目标。清理临时目录让创建它的 node 脚本自己在结尾 `fs.rmSync(dir, { recursive: true, force: true })`，删之前断言它在系统临时目录之下、名字带 `deepsea-test-` 前缀；或者先打印出来，核对后用写死的字面路径删。派子代理时把这一条写进提示词。
 
 ## 2026-12-25 推送前的凭据扫描接了管道，扫出发现还是推了上去
 
@@ -459,4 +459,4 @@
 
 - 现象：p3b-vm-access 推送后，CI 的 host (1) 分片连续两次失败（运行 51666557154、51670128641），四个用例都是超时或计时断言（storage.int 5 秒超时、switch.int 的 afterEach 10 秒超时、p3b-upgrade.int 5 秒超时、push.int 休眠早到 22ms），每次不一样；本机单独跑全部通过，上一次 CI 全过。
 - 原因：这一片的文件耗时合计从 main 的约 300 秒涨到约 490 秒；4 核 runner 上 vitest 默认 3 个文件并发，失败的那段时间几乎一直是 3 个文件同时在跑，同一片里只起很少东西的单元测试也慢了两三倍。四个用例各自和不同的文件重叠，没有共同的肇事文件。为什么并发一高就出现 5 秒级的停顿没有查明。
-- 做法：CI 失败时先按同一用例和 main、和分支上一次全过的运行比耗时（不只看整片的比值：整片 1.18 倍可能掩盖某个用例 12 倍），再按日志时间戳看它和哪些文件重叠、那段时间几个文件并发。确认是整片太挤时，压 CI 那个 job 的并发（`MOOR_MAX_WORKERS`，`vitest.config.ts` 仍和 CPU 数 - 1 取小的），不改测试、不放宽期限；压完连续两次全过才算通过。另外收尾钩子里每个用例都起一次 PowerShell 这类结构性的耗时，平时就占掉期限大半的，单独改掉（e9b325c）。
+- 做法：CI 失败时先按同一用例和 main、和分支上一次全过的运行比耗时（不只看整片的比值：整片 1.18 倍可能掩盖某个用例 12 倍），再按日志时间戳看它和哪些文件重叠、那段时间几个文件并发。确认是整片太挤时，压 CI 那个 job 的并发（`DEEPSEA_MAX_WORKERS`，`vitest.config.ts` 仍和 CPU 数 - 1 取小的），不改测试、不放宽期限；压完连续两次全过才算通过。另外收尾钩子里每个用例都起一次 PowerShell 这类结构性的耗时，平时就占掉期限大半的，单独改掉（e9b325c）。

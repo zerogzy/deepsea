@@ -11,7 +11,7 @@
 - 改代码、测试和文档一律用 Edit 或 Write，不写 python、node、sed 一次性脚本；变异检查也用 Edit 改，先 `git diff` 确认生效再跑测试。
 - 宿主机的 `python3` 是商店占位程序，不执行也不报错；只在开发 VM 上用 `python3`。
 - 确实要脚本批量改文件时不用 `String.replace(a, b)`：替换串里的 `` $` ``、`$&` 会被解释；写成 `.cjs` 文件，用 `indexOf` 加 `slice` 拼接。
-- 不拿命令替换的输出或没核对过的变量当 `rm -rf` 的目标（安全检查会拦下卡住）：让建目录的脚本自己 `fs.rmSync`，删前断言在临时目录下、带 `moor-test-` 前缀；派子代理时写进提示词。
+- 不拿命令替换的输出或没核对过的变量当 `rm -rf` 的目标（安全检查会拦下卡住）：让建目录的脚本自己 `fs.rmSync`，删前断言在临时目录下、带 `deepsea-test-` 前缀；派子代理时写进提示词。
 - 子代理在工作区里干活时不 stash、checkout、reset 工作区；验证部分暂存的提交用 `git show :<文件>` 取暂存内容查。
 - 挑块暂存用带上下文的补丁（至少 `-U1`），不用 `-U0`；暂存后 grep 暂存内容核对每处插入的位置。
 - Edit 的原文和替换文本都不以空白结尾，末尾的空格会被吞掉；把后面紧跟的内容一起写进去。
@@ -37,7 +37,7 @@
 - 测试以"文件出现"为信号时，写方先写临时文件再 `renameSync`；`copyFileSync`、`writeFileSync` 直接写目标会被读到半截。
 - 用 Playwright 启动 Electron：`-r` 预加载里把 `showErrorBox` 换成退出、先写下 PID，`launch` 失败时按 PID 结束；打包产物不依赖 `node_modules`。
 - 全量测试到处超时、每次不同：先看只起一个子进程的单元测试是否也超时，再用 `--maxWorkers` 小并发对照；调 `maxWorkers` 用 `Math.min(上限, CPU 数 - 1)`，写死的数字在小机器上反而变大。
-- CI 某一片每次挂不同的计时敏感用例：按同一用例和 main 比耗时、按时间戳看和谁重叠；整片太挤就用 `MOOR_MAX_WORKERS` 压那个 job 的并发，不改测试，连续两次全过才算通过。
+- CI 某一片每次挂不同的计时敏感用例：按同一用例和 main 比耗时、按时间戳看和谁重叠；整片太挤就用 `DEEPSEA_MAX_WORKERS` 压那个 job 的并发，不改测试，连续两次全过才算通过。
 - 要回放停住、等测试做完准备再继续，用 hold 故障由测试放行，不用 delay 故障赛跑；Playwright 输入后页面 `document.hasFocus()` 会变 true，不能在后台窗口里发消息。
 - `expect.poll` 默认只等 1 秒：能在同一进程里按顺序做完的就做完再断言，要轮询就写明本层的期限常量；分段等待共用一个比用例期限短的总期限，收尾才来得及结束进程。
 - 测试里要拿路径做字符串比较时，用 `makeTempDir` 或 `canonicalTmpdir()`，不直接用 `os.tmpdir()`：Windows runner 上它是 8.3 短名，和被测代码报出的长名对不上。
